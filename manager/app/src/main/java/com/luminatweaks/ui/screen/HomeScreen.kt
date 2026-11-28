@@ -24,7 +24,6 @@ package com.luminatweaks.ui.screen
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
@@ -129,15 +128,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -957,7 +953,6 @@ fun HomeDashboardContent(
     val haptic = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
     val scheme = MaterialTheme.colorScheme
-    val density = LocalDensity.current
     var isRestarting by remember { mutableStateOf(false) }
     var showPowerDialog by remember { mutableStateOf(false) }
     val isRunning = daemonPid != null
@@ -1129,9 +1124,6 @@ fun HomeDashboardContent(
             }
         }
     ) { innerPadding ->
-        val topBarCutoffPx = with(density) { innerPadding.calculateTopPadding().toPx() }
-        val fadeBandPx = with(density) { 18.dp.toPx() }
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1154,33 +1146,7 @@ fun HomeDashboardContent(
 
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (hasHeaderArtwork) {
-                            Modifier
-                                .graphicsLayer {
-                                    compositingStrategy = CompositingStrategy.Offscreen
-                                }
-                                .drawWithContent {
-                                    drawContent()
-                                    val h = size.height.coerceAtLeast(1f)
-                                    val clearStop = ((topBarCutoffPx - fadeBandPx * 0.6f) / h).coerceIn(0f, 0.95f)
-                                    val solidStop = ((topBarCutoffPx + fadeBandPx * 0.4f) / h).coerceIn(clearStop + 0.005f, 1f)
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            0.0f to Color.Transparent,
-                                            clearStop to Color.Transparent,
-                                            solidStop to Color.Black,
-                                            1.0f to Color.Black
-                                        ),
-                                        blendMode = BlendMode.DstIn
-                                    )
-                                }
-                        } else {
-                            Modifier
-                        }
-                    ),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = innerPadding.calculateTopPadding() + 6.dp,
                     bottom = bottomPadding,
