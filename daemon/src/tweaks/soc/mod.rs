@@ -207,18 +207,20 @@ pub(crate) fn find_devfreq(needles: &[&str]) -> Option<String> {
 
 pub(crate) fn platform_matching(suffix: &str) -> Vec<String> {
     let mut found = Vec::new();
-    let Ok(entries) = fs::read_dir("/sys/devices/platform") else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if !name.contains(suffix) {
+    for root in ["/sys/devices/platform", "/sys/devices/platform/soc"] {
+        let Ok(entries) = fs::read_dir(root) else {
             continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if !name.contains(suffix) {
+                continue;
+            }
+            let full = format!("{}/{}", root, entry.file_name().to_string_lossy());
+            if !found.contains(&full) {
+                found.push(full);
+            }
         }
-        found.push(format!(
-            "/sys/devices/platform/{}",
-            entry.file_name().to_string_lossy()
-        ));
     }
     found
 }
@@ -359,7 +361,11 @@ pub(crate) fn apply_profile_cpudcvs(base: &str, profile: SocProfile) -> usize {
 }
 
 pub(crate) fn mali_dir() -> Option<String> {
-    for dir in ["/sys/devices/platform"] {
+    let misc_mali = "/sys/class/misc/mali0/device";
+    if Path::new(misc_mali).join("power_policy").exists() {
+        return Some(misc_mali.to_string());
+    }
+    for dir in ["/sys/devices/platform", "/sys/devices/platform/soc"] {
         let Ok(entries) = fs::read_dir(dir) else {
             continue;
         };
@@ -384,14 +390,7 @@ pub(crate) fn mali_power_policy(profile: SocProfile) -> usize {
     let path = format!("{}/power_policy", base);
     let available = read_node(&path).unwrap_or_default();
     let value = match profile {
-        SocProfile::Balance | SocProfile::Eco => {
-            if available.contains("adaptive") {
-                "adaptive"
-            } else {
-                "coarse_demand"
-            }
-        }
-        SocProfile::Lite => {
+        SocProfile::Balance | SocProfile::Eco | SocProfile::Lite => {
             if available.contains("adaptive") {
                 "adaptive"
             } else {
@@ -473,7 +472,13 @@ fn live_vendor() -> Vendor {
     if has_any_path(&["/sys/class/kgsl", "/sys/module/adreno_idler"]) {
         return Vendor::Snapdragon;
     }
-    if has_any_path(&["/proc/gpufreq", "/sys/kernel/ged", "/sys/module/ged"]) {
+    if has_any_path(&[
+        "/proc/gpufreq",
+        "/proc/gpufreqv2",
+        "/sys/kernel/ged",
+        "/sys/module/ged",
+        "/sys/kernel/fpsgo",
+    ]) {
         return Vendor::Mediatek;
     }
     if has_sprd_devfreq() || Path::new("/sys/module/sprd_gpu").exists() {
@@ -537,8 +542,6 @@ fn classify(value: &str) -> Option<Vendor> {
         return None;
     }
 
-    // Allwinner platforms are named sun50i*/sun8i*; do not let the Snapdragon
-    // "sun" codename match them.
     if value.contains("allwinner")
         || value.contains("sunxi")
         || (value.starts_with("sun") && value.contains('i'))
@@ -605,6 +608,7 @@ mod tests {
     #[test]
     fn detects_mediatek_from_soc_model() {
         assert_eq!(classify("MT6983"), Some(Vendor::Mediatek));
+        assert_eq!(classify("MT6899"), Some(Vendor::Mediatek));
         assert_eq!(classify("MediaTek MT6789"), Some(Vendor::Mediatek));
     }
 

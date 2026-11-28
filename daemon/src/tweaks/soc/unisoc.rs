@@ -16,21 +16,17 @@
 
 use super::SocProfile;
 
-const GPU_NEEDLES: &[&str] = &["gpu", "mali"];
+const GPU_NEEDLES: &[&str] = &["gpu", "mali", "sprd"];
 const BUS_NEEDLES: &[&str] = &["ddr", "emc", "memlat", "mif"];
 
 fn gpu(profile: SocProfile) -> usize {
-    let profile = match profile {
-        SocProfile::Lite | SocProfile::Balance => SocProfile::Balance,
-        SocProfile::Eco | SocProfile::Performance => profile,
-    };
     super::find_devfreq(GPU_NEEDLES)
         .map(|base| super::devfreq_profile(&base, profile))
         .unwrap_or(0)
 }
 
 fn bus(profile: SocProfile) -> usize {
-    if profile == SocProfile::Eco || crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
+    if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
         return 0;
     }
     super::devfreq_group_profile(BUS_NEEDLES, profile)

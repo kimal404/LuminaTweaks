@@ -26,7 +26,7 @@ fn gpu(profile: SocProfile) -> usize {
 }
 
 fn bus(profile: SocProfile) -> usize {
-    if profile == SocProfile::Eco || crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
+    if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
         return 0;
     }
     super::devfreq_group_profile(BUS_NEEDLES, profile)

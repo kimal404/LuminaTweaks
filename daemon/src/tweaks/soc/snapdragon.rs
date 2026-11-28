@@ -19,8 +19,10 @@ use std::fs;
 use std::path::Path;
 
 const KGSL_CANDIDATES: &[&str] = &["/sys/class/kgsl/kgsl-3d0", "/sys/class/kgsl/kgsl-2d0"];
-const DDR_NEEDLES: &[&str] = &["memlat", "latfloor", "ddr-lat"];
-const BUS_COMPONENTS: &[&str] = &["DDR", "LLCC", "L3"];
+const ADRENO_IDLER_DIR: &str = "/sys/module/adreno_idler/parameters";
+const LPM_SLEEP_DISABLED_PATH: &str = "/sys/module/lpm_levels/parameters/sleep_disabled";
+const DDR_NEEDLES: &[&str] = &["memlat", "latfloor", "ddr-lat", "llcc-ddr", "cpu-ddr"];
+const BUS_COMPONENTS: &[&str] = &["DDR", "LLCC", "L3", "DDRQOS"];
 
 fn kgsl_base() -> Option<&'static str> {
     KGSL_CANDIDATES.iter().copied().find(|base| {
@@ -53,7 +55,21 @@ fn kgsl_node(name: &str) -> Option<String> {
     Path::new(&path).exists().then_some(path)
 }
 
-fn set_pwrlevels(performance: bool) -> usize {
+fn pwrlevel_bounds(count: u64, profile: SocProfile) -> Option<(u64, u64)> {
+    if count == 0 {
+        return None;
+    }
+    let lowest = count.saturating_sub(1);
+    let bounds = match profile {
+        SocProfile::Performance => (0, 0),
+        SocProfile::Lite => ((count / 3).min(lowest), 0),
+        SocProfile::Balance => (lowest, 0),
+        SocProfile::Eco => (lowest, (count / 2).min(lowest)),
+    };
+    Some(bounds)
+}
+
+fn set_pwrlevels(profile: SocProfile) -> usize {
     let Some(base) = kgsl_base() else {
         return 0;
     };
@@ -63,30 +79,93 @@ fn set_pwrlevels(performance: bool) -> usize {
     else {
         return 0;
     };
-    let min_value = if performance { 0 } else { count };
+    let Some((min_value, max_value)) = pwrlevel_bounds(count, profile) else {
+        return 0;
+    };
     let mut applied = 0;
-    if super::apply_node(&format!("{}/min_pwrlevel", base), &min_value.to_string()) {
+    if super::apply_node(&format!("{}/max_pwrlevel", base), &max_value.to_string()) {
         applied += 1;
     }
-    if super::apply_node(&format!("{}/max_pwrlevel", base), "0") {
+    if super::apply_node(&format!("{}/min_pwrlevel", base), &min_value.to_string()) {
         applied += 1;
     }
     applied
 }
 
-fn kgsl_flags(bus_split: &str, force_clk_on: &str) -> usize {
+fn kgsl_flags(profile: SocProfile) -> usize {
+    let is_perf = matches!(profile, SocProfile::Performance);
+    let bus_split = if is_perf { "0" } else { "1" };
+    let force_on = if is_perf { "1" } else { "0" };
+    let throttling = if is_perf { "0" } else { "1" };
+
     let mut applied = 0;
-    if let Some(path) = kgsl_node("bus_split") {
-        if super::apply_node(&path, bus_split) {
-            applied += 1;
+    for (name, val) in [
+        ("bus_split", bus_split),
+        ("force_clk_on", force_on),
+        ("force_bus_on", force_on),
+        ("force_rail_on", force_on),
+        ("force_no_nap", force_on),
+        ("throttling", throttling),
+    ] {
+        if let Some(path) = kgsl_node(name) {
+            if super::apply_node(&path, val) {
+                applied += 1;
+            }
         }
     }
-    if let Some(path) = kgsl_node("force_clk_on") {
-        if super::apply_node(&path, force_clk_on) {
+    applied
+}
+
+fn adreno_idler(profile: SocProfile) -> usize {
+    if !Path::new(ADRENO_IDLER_DIR).is_dir() {
+        return 0;
+    }
+    let (active, diff, wait) = match profile {
+        SocProfile::Performance => ("N", "10", "30"),
+        SocProfile::Lite => ("Y", "15", "25"),
+        SocProfile::Balance => ("Y", "20", "20"),
+        SocProfile::Eco => ("Y", "35", "10"),
+    };
+    let mut applied = 0;
+    for (name, val) in [
+        ("adreno_idler_active", active),
+        ("adreno_idler_downdifferential", diff),
+        ("adreno_idler_idlewait", wait),
+    ] {
+        let path = format!("{}/{}", ADRENO_IDLER_DIR, name);
+        if Path::new(&path).exists() && super::apply_node(&path, val) {
             applied += 1;
         }
     }
     applied
+}
+
+fn lpm_and_core_ctl(performance: bool) -> usize {
+    let mut applied = 0;
+    if Path::new(LPM_SLEEP_DISABLED_PATH).exists() {
+        let val = if performance { "1" } else { "0" };
+        if super::apply_node(LPM_SLEEP_DISABLED_PATH, val) {
+            applied += 1;
+        }
+    }
+    let ctl_val = if performance { "0" } else { "1" };
+    for cpu in 0..16 {
+        let path = format!("/sys/devices/system/cpu/cpu{}/core_ctl/enable", cpu);
+        if Path::new(&path).exists() && super::apply_node(&path, ctl_val) {
+            applied += 1;
+        }
+    }
+    applied
+}
+
+fn cpudcvs_eco(base: &str) -> usize {
+    let values = super::read_frequencies(&format!("{}/available_frequencies", base));
+    let Some(min) = crate::tweaks::devfreq::min_frequency(&values) else {
+        return 0;
+    };
+    let value = min.to_string();
+    usize::from(super::apply_node(&format!("{}/hw_min_freq", base), &value))
+        + usize::from(super::apply_node(&format!("{}/hw_max_freq", base), &value))
 }
 
 fn ddr_profile(lite: bool) -> usize {
@@ -129,13 +208,29 @@ fn ddr_balance() -> usize {
     applied
 }
 
+fn ddr_eco() -> usize {
+    let mut applied = 0;
+    for base in super::devfreq_matching(DDR_NEEDLES) {
+        applied += super::devfreq_min_perf(&base);
+    }
+    for component in BUS_COMPONENTS {
+        let base = format!("/sys/devices/system/cpu/bus_dcvs/{}", component);
+        if Path::new(&base).is_dir() {
+            applied += cpudcvs_eco(&base);
+        }
+    }
+    applied
+}
+
 fn lite_profile() -> usize {
     let mut applied = ddr_profile(true) + gpu_devfreq_profile(SocProfile::Lite);
     if let Some(base) = kgsl_devfreq() {
-        applied += super::devfreq_unlock(&base);
+        applied += super::devfreq_mid_perf(&base);
     }
-    applied += set_pwrlevels(false);
-    applied += kgsl_flags("1", "0");
+    applied += set_pwrlevels(SocProfile::Lite);
+    applied += kgsl_flags(SocProfile::Lite);
+    applied += adreno_idler(SocProfile::Lite);
+    applied += lpm_and_core_ctl(false);
     applied
 }
 
@@ -144,8 +239,10 @@ fn performance_profile() -> usize {
     if let Some(base) = kgsl_devfreq() {
         applied += super::devfreq_max_perf(&base);
     }
-    applied += set_pwrlevels(true);
-    applied += kgsl_flags("0", "1");
+    applied += set_pwrlevels(SocProfile::Performance);
+    applied += kgsl_flags(SocProfile::Performance);
+    applied += adreno_idler(SocProfile::Performance);
+    applied += lpm_and_core_ctl(true);
     applied
 }
 
@@ -154,19 +251,26 @@ fn balance_profile() -> usize {
     if let Some(base) = kgsl_devfreq() {
         applied += super::devfreq_unlock(&base);
     }
-    applied += set_pwrlevels(false);
-    applied += kgsl_flags("1", "0");
+    applied += set_pwrlevels(SocProfile::Balance);
+    applied += kgsl_flags(SocProfile::Balance);
+    applied += adreno_idler(SocProfile::Balance);
+    applied += lpm_and_core_ctl(false);
     applied
 }
 
 fn powersave_profile() -> usize {
     if crate::tweaks::mitigation::has("QCOM_NO_GPU_POWERSAVE") {
-        return 0;
+        return ddr_eco() + lpm_and_core_ctl(false);
     }
-    let Some(base) = kgsl_devfreq() else {
-        return gpu_devfreq_profile(SocProfile::Eco);
-    };
-    super::devfreq_min_perf(&base)
+    let mut applied = ddr_eco() + gpu_devfreq_profile(SocProfile::Eco);
+    if let Some(base) = kgsl_devfreq() {
+        applied += super::devfreq_min_perf(&base);
+    }
+    applied += set_pwrlevels(SocProfile::Eco);
+    applied += kgsl_flags(SocProfile::Eco);
+    applied += adreno_idler(SocProfile::Eco);
+    applied += lpm_and_core_ctl(false);
+    applied
 }
 
 pub(crate) fn frame_boost() -> usize {
@@ -174,6 +278,7 @@ pub(crate) fn frame_boost() -> usize {
     if let Some(base) = kgsl_devfreq() {
         applied += super::devfreq_max_perf(&base);
     }
+    applied += set_pwrlevels(SocProfile::Performance);
     applied
 }
 
@@ -182,6 +287,7 @@ pub(crate) fn frame_relax() -> usize {
     if let Some(base) = kgsl_devfreq() {
         applied += super::devfreq_unlock(&base);
     }
+    applied += set_pwrlevels(SocProfile::Balance);
     applied
 }
 
@@ -196,13 +302,14 @@ pub fn apply(profile: SocProfile) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUS_COMPONENTS, DDR_NEEDLES};
+    use super::{pwrlevel_bounds, SocProfile, BUS_COMPONENTS, DDR_NEEDLES};
 
     #[test]
     fn covers_qualcomm_bus_components() {
         assert!(BUS_COMPONENTS.contains(&"DDR"));
         assert!(BUS_COMPONENTS.contains(&"LLCC"));
         assert!(BUS_COMPONENTS.contains(&"L3"));
+        assert!(BUS_COMPONENTS.contains(&"DDRQOS"));
     }
 
     #[test]
@@ -210,5 +317,14 @@ mod tests {
         assert!(DDR_NEEDLES.contains(&"memlat"));
         assert!(DDR_NEEDLES.contains(&"latfloor"));
         assert!(DDR_NEEDLES.contains(&"ddr-lat"));
+    }
+
+    #[test]
+    fn computes_valid_kgsl_power_levels() {
+        assert_eq!(pwrlevel_bounds(0, SocProfile::Performance), None);
+        assert_eq!(pwrlevel_bounds(8, SocProfile::Performance), Some((0, 0)));
+        assert_eq!(pwrlevel_bounds(8, SocProfile::Lite), Some((2, 0)));
+        assert_eq!(pwrlevel_bounds(8, SocProfile::Balance), Some((7, 0)));
+        assert_eq!(pwrlevel_bounds(8, SocProfile::Eco), Some((7, 4)));
     }
 }

@@ -201,6 +201,7 @@ fn fallback_governor() -> String {
         let available =
             fs::read_to_string(format!("{}/scaling_available_governors", base)).unwrap_or_default();
         for preferred in [
+            "sugov_ext",
             "schedutil",
             "walt",
             "interactive",
@@ -293,7 +294,10 @@ fn preferred_governor(base: &str) -> String {
     default_governor()
 }
 
-fn performance_governor(base: &str) -> String {
+fn performance_governor(base: &str, lite: bool) -> String {
+    if lite {
+        return preferred_governor(base);
+    }
     let available =
         fs::read_to_string(format!("{}/scaling_available_governors", base)).unwrap_or_default();
     if !crate::tweaks::mitigation::has("NO_PERFORMANCE_CPUGOV")
@@ -306,9 +310,9 @@ fn performance_governor(base: &str) -> String {
     preferred_governor(base)
 }
 
-fn apply_performance_governor() {
+fn apply_performance_governor(lite: bool) {
     for base in cpu_policy_dirs() {
-        let governor = performance_governor(&base);
+        let governor = performance_governor(&base, lite);
         if !governor.is_empty() {
             profile_write(&format!("{}/scaling_governor", base), &governor);
         }
@@ -325,8 +329,9 @@ fn performance_cap(hw_max: u64, lite: bool, freqs: &[u64]) -> u64 {
         .min(hw_max)
 }
 
-fn performance_floor(hw_min: u64, cap: u64, freqs: &[u64]) -> u64 {
-    let target = cap * 80 / 100;
+fn performance_floor(hw_min: u64, cap: u64, lite: bool, freqs: &[u64]) -> u64 {
+    let ratio = if lite { 55 } else { 80 };
+    let target = cap * ratio / 100;
     crate::tweaks::devfreq::nearest_frequency(freqs, target)
         .unwrap_or(target)
         .clamp(hw_min, cap)
@@ -338,7 +343,7 @@ fn cpufreq_performance(lite: bool) {
             continue;
         };
         let cap = performance_cap(hw_max, lite, &freqs).max(hw_min);
-        let floor = performance_floor(hw_min, cap, &freqs);
+        let floor = performance_floor(hw_min, cap, lite, &freqs);
         profile_write(&format!("{}/scaling_max_freq", base), &cap.to_string());
         profile_write(&format!("{}/scaling_min_freq", base), &floor.to_string());
     }
@@ -350,7 +355,7 @@ fn cpufreq_ppm_performance(lite: bool) {
             continue;
         };
         let cap = performance_cap(hw_max, lite, &freqs).max(hw_min);
-        let floor = performance_floor(hw_min, cap, &freqs);
+        let floor = performance_floor(hw_min, cap, lite, &freqs);
         profile_write(PPM_MAX_PATH, &format!("{} {}", cluster, cap));
         profile_write(PPM_MIN_PATH, &format!("{} {}", cluster, floor));
     }
@@ -486,14 +491,18 @@ pub fn performance_profile(lite: bool) {
         crate::tweaks::sched::apply_performance();
     }
     apply_vfs_cache_pressure("80");
-    apply_performance_governor();
+    apply_performance_governor(lite);
     cpufreq_performance(lite);
     if ppm_available() {
         cpufreq_ppm_performance(lite);
     }
     apply_io_latency(true);
     apply_ufs_antistall();
-    soc::apply(SocProfile::Performance);
+    soc::apply(if lite {
+        SocProfile::Lite
+    } else {
+        SocProfile::Performance
+    });
     drop_caches();
 }
 
@@ -1056,7 +1065,7 @@ mod tests {
         let lite_cap = performance_cap(hw_max, true, &[]);
         assert_eq!(performance_cap(hw_max, false, &[]), hw_max);
         assert_eq!(lite_cap, 1_560_000);
-        assert_eq!(performance_floor(300_000, hw_max, &[]), 1_600_000);
-        assert_eq!(performance_floor(300_000, lite_cap, &[]), 1_248_000);
+        assert_eq!(performance_floor(300_000, hw_max, false, &[]), 1_600_000);
+        assert_eq!(performance_floor(300_000, lite_cap, true, &[]), 858_000);
     }
 }

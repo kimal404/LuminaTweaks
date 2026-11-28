@@ -17,7 +17,13 @@
 use super::SocProfile;
 use std::path::Path;
 
-const BUS_NEEDLES: &[&str] = &["devfreq_mif", "devfreq_int", "devfreq_disp"];
+const BUS_NEEDLES: &[&str] = &[
+    "devfreq_mif",
+    "devfreq_int",
+    "devfreq_disp",
+    "devfreq_memlat",
+    "devfreq_bci",
+];
 
 fn gpu_dir() -> Option<String> {
     let candidates = super::platform_matching("mali");
@@ -26,34 +32,47 @@ fn gpu_dir() -> Option<String> {
             return Some(base);
         }
     }
+    if Path::new("/sys/kernel/gpu/gpu_available_frequencies").exists() {
+        return Some("/sys/kernel/gpu".to_string());
+    }
     super::mali_dir().filter(|base| Path::new(base).join("available_frequencies").exists())
 }
 
-fn set_freq(base: &str, node: &str, value: u64) -> usize {
-    let path = format!("{}/{}", base, node);
-    usize::from(super::apply_node(&path, &value.to_string()))
+fn write_clock(base: &str, primary: &str, fallback: &str, value: u64) -> usize {
+    let primary_path = format!("{}/{}", base, primary);
+    if Path::new(&primary_path).exists() {
+        return usize::from(super::apply_node(&primary_path, &value.to_string()));
+    }
+    let fallback_path = format!("{}/{}", base, fallback);
+    usize::from(super::apply_node(&fallback_path, &value.to_string()))
 }
 
 fn apply_gpu(profile: SocProfile) -> usize {
     let Some(base) = gpu_dir() else {
-        return 0;
+        return super::mali::apply_power_policy(profile);
     };
-    let values = super::read_frequencies(&format!("{}/available_frequencies", base));
+    let freq_path = if Path::new(&format!("{}/available_frequencies", base)).exists() {
+        format!("{}/available_frequencies", base)
+    } else {
+        format!("{}/gpu_available_frequencies", base)
+    };
+    let values = super::read_frequencies(&freq_path);
     let (Some(min), Some(max)) = (
         crate::tweaks::devfreq::min_frequency(&values),
         crate::tweaks::devfreq::max_frequency(&values),
     ) else {
-        return 0;
+        return super::mali::apply_power_policy(profile);
     };
+    let mid = crate::tweaks::devfreq::mid_frequency(&values).unwrap_or(min);
     let (floor, cap) = match profile {
-        SocProfile::Lite => (min, max),
+        SocProfile::Lite => (mid, max),
         SocProfile::Balance => (min, max),
         SocProfile::Eco => (min, min),
         SocProfile::Performance => (max, max),
     };
 
-    let mut applied = set_freq(&base, "scaling_max_freq", cap);
-    applied += set_freq(&base, "scaling_min_freq", floor);
+    let mut applied = write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap);
+    applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor);
     applied += super::mali::apply_power_policy(profile);
     applied
 }
@@ -62,21 +81,15 @@ fn mif(profile: SocProfile) -> usize {
     if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
         return 0;
     }
-    if !matches!(
-        profile,
-        SocProfile::Lite | SocProfile::Balance | SocProfile::Performance
-    ) {
-        return 0;
-    }
     super::devfreq_group_profile(BUS_NEEDLES, profile)
 }
 
 pub(crate) fn frame_boost() -> usize {
-    mif(SocProfile::Performance)
+    apply_gpu(SocProfile::Performance) + mif(SocProfile::Performance)
 }
 
 pub(crate) fn frame_relax() -> usize {
-    mif(SocProfile::Balance)
+    apply_gpu(SocProfile::Balance) + mif(SocProfile::Balance)
 }
 
 pub fn apply(profile: SocProfile) -> usize {

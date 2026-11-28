@@ -18,10 +18,21 @@ use super::SocProfile;
 use std::fs;
 use std::path::Path;
 
-const FPSGO_PATH: &str = "/sys/kernel/fpsgo/common/force_onoff";
+const FPSGO_COMMON_DIR: &str = "/sys/kernel/fpsgo/common";
 const FPSGO_FBT_DIR: &str = "/sys/kernel/fpsgo/fbt";
+const FPSGO_FSTB_DIR: &str = "/sys/kernel/fpsgo/fstb";
+const FPSGO_XGF_DIR: &str = "/sys/kernel/fpsgo/xgf";
+const TASK_TURBO_FEATS_PATH: &str = "/sys/module/task_turbo/parameters/feats";
 const GED_HAL_DIR: &str = "/sys/kernel/ged/hal";
-const GED_HAL_SAFE_NODES: &[&str] = &["gx_game_mode", "gx_force_cpu_boost", "disp_dejitter"];
+const GED_PARAM_DIR: &str = "/sys/module/ged/parameters";
+const GED_HAL_SAFE_NODES: &[&str] = &[
+    "gx_game_mode",
+    "gx_force_cpu_boost",
+    "disp_dejitter",
+    "gpu_boost_level",
+    "custom_upbound_gpu_freq",
+    "custom_boost_gpu_freq",
+];
 const CCI_MODE_PATH: &str = "/proc/cpufreq/cpufreq_cci_mode";
 const POWER_MODE_PATH: &str = "/proc/cpufreq/cpufreq_power_mode";
 const DRAMBOOST_PATH: &str = "/sys/devices/platform/boot_dramboost/dramboost/dramboost";
@@ -66,10 +77,15 @@ fn parse_opp_table(path: &str) -> Vec<(usize, u64)> {
                 .trim()
                 .parse::<usize>()
                 .ok()?;
-            let freq = line
+            let after_freq = line
                 .split("freq:")
-                .nth(1)?
+                .nth(1)
+                .or_else(|| line.split("freq =").nth(1))
+                .or_else(|| line.split("freq=").nth(1))?;
+            let freq = after_freq
                 .split(',')
+                .next()?
+                .split_whitespace()
                 .next()?
                 .trim()
                 .parse::<u64>()
@@ -85,6 +101,24 @@ fn min_opp_index(table: &str) -> Option<usize> {
 
 fn max_opp_index(table: &str) -> Option<usize> {
     parse_opp_table(table).first().map(|(index, _)| *index)
+}
+
+fn sustained_opp_index(table: &str) -> Option<usize> {
+    let opps = parse_opp_table(table);
+    let max_freq = opps.first().map(|(_, freq)| *freq)?;
+    let target = max_freq * 78 / 100;
+    opps.iter()
+        .min_by_key(|(_, freq)| freq.abs_diff(target))
+        .map(|(index, _)| *index)
+}
+
+fn sustained_opp_freq(table: &str) -> Option<u64> {
+    let opps = parse_opp_table(table);
+    let max_freq = opps.first().map(|(_, freq)| *freq)?;
+    let target = max_freq * 78 / 100;
+    opps.iter()
+        .min_by_key(|(_, freq)| freq.abs_diff(target))
+        .map(|(_, freq)| *freq)
 }
 
 #[cfg(test)]
@@ -133,6 +167,210 @@ fn ged_hal_node(name: &str) -> Option<String> {
     Path::new(&path).exists().then_some(path)
 }
 
+fn ged_gpu_opp_bounds(profile: SocProfile) -> usize {
+    let mut applied = 0;
+    if Path::new("/proc/gpufreqv2").is_dir() {
+        let target_opp = match profile {
+            SocProfile::Performance => max_opp_index(GPUFREQ_V2_TABLE).map(|idx| idx.to_string()),
+            SocProfile::Lite => sustained_opp_index(GPUFREQ_V2_TABLE).map(|idx| idx.to_string()),
+            SocProfile::Eco => min_opp_index(GPUFREQ_V2_TABLE).map(|idx| idx.to_string()),
+            SocProfile::Balance => None,
+        };
+        if let Some(opp_str) = target_opp {
+            for node in ["custom_upbound_gpu_freq", "custom_boost_gpu_freq"] {
+                if let Some(path) = ged_hal_node(node) {
+                    if super::apply_node(&path, &opp_str) {
+                        applied += 1;
+                    }
+                }
+            }
+        } else {
+            for node in ["custom_upbound_gpu_freq", "custom_boost_gpu_freq"] {
+                if let Some(path) = ged_hal_node(node) {
+                    if crate::tweaks::state::restore_path(&path) {
+                        applied += 1;
+                    }
+                }
+            }
+        }
+    }
+    applied
+}
+
+fn ged_parameters(profile: SocProfile) -> usize {
+    let is_boost = matches!(profile, SocProfile::Performance | SocProfile::Lite);
+    let is_peak = matches!(profile, SocProfile::Performance);
+    let boost_flag = if is_boost { "1" } else { "0" };
+    let peak_flag = if is_peak { "1" } else { "0" };
+    let smart_flag = if matches!(profile, SocProfile::Eco) {
+        "0"
+    } else {
+        "1"
+    };
+    let mut applied = 0;
+    for (name, val) in [
+        ("gx_game_mode", boost_flag),
+        ("gx_3D_benchmark_on", peak_flag),
+        ("ged_boost_enable", boost_flag),
+        ("boost_gpu_enable", boost_flag),
+        ("enable_gpu_boost", boost_flag),
+        ("boost_extra", peak_flag),
+        ("ged_smart_boost", smart_flag),
+        ("gpu_dvfs_enable", "1"),
+    ] {
+        let path = format!("{}/{}", GED_PARAM_DIR, name);
+        if Path::new(&path).exists() && super::apply_node(&path, val) {
+            applied += 1;
+        }
+    }
+    applied
+}
+
+fn apply_sugov_ext(profile: SocProfile) -> usize {
+    let (up_us, down_us) = match profile {
+        SocProfile::Performance => ("0", "4000"),
+        SocProfile::Lite => ("500", "2500"),
+        SocProfile::Balance => ("1000", "1000"),
+        SocProfile::Eco => ("4000", "500"),
+    };
+    let mut applied = 0;
+    for base in crate::tweaks::engine::cpu_policy_dirs() {
+        let sugov_dir = format!("{}/sugov_ext", base);
+        if !Path::new(&sugov_dir).is_dir() {
+            continue;
+        }
+        if super::apply_node(&format!("{}/up_rate_limit_us", sugov_dir), up_us) {
+            applied += 1;
+        }
+        if super::apply_node(&format!("{}/down_rate_limit_us", sugov_dir), down_us) {
+            applied += 1;
+        }
+    }
+    applied
+}
+
+fn fpsgo_tuning(profile: SocProfile) -> usize {
+    let mut applied = 0;
+    let (force_onoff, gpu_block, fbt_nodes, adopt_low_fps, xgf_uboost): (
+        &str,
+        &str,
+        &[(&str, &str)],
+        &str,
+        &str,
+    ) = match profile {
+        SocProfile::Performance => (
+            "1",
+            "100",
+            &[
+                ("enable_ceiling", "0"),
+                ("engine_cooler_enable", "0"),
+                ("boost_ta", "1"),
+                ("boost_VIP", "1"),
+                ("ultra_rescue", "1"),
+                ("rescue_enhance_f", "1"),
+                ("bhr_opp", "1"),
+            ],
+            "0",
+            "1",
+        ),
+        SocProfile::Lite => (
+            "1",
+            "60",
+            &[
+                ("enable_ceiling", "1"),
+                ("engine_cooler_enable", "1"),
+                ("boost_ta", "1"),
+                ("boost_VIP", "1"),
+                ("ultra_rescue", "1"),
+                ("rescue_enhance_f", "0"),
+                ("bhr_opp", "3"),
+            ],
+            "0",
+            "1",
+        ),
+        SocProfile::Balance => (
+            "2",
+            "0",
+            &[
+                ("enable_ceiling", "1"),
+                ("engine_cooler_enable", "1"),
+                ("boost_ta", "0"),
+                ("boost_VIP", "0"),
+                ("ultra_rescue", "0"),
+                ("rescue_enhance_f", "0"),
+                ("bhr_opp", "5"),
+            ],
+            "1",
+            "0",
+        ),
+        SocProfile::Eco => (
+            "0",
+            "0",
+            &[
+                ("enable_ceiling", "1"),
+                ("engine_cooler_enable", "1"),
+                ("boost_ta", "0"),
+                ("boost_VIP", "0"),
+                ("ultra_rescue", "0"),
+                ("rescue_enhance_f", "0"),
+                ("bhr_opp", "8"),
+            ],
+            "1",
+            "0",
+        ),
+    };
+
+    for (name, val) in [
+        ("force_onoff", force_onoff),
+        ("gpu_block_boost", gpu_block),
+        (
+            "fpsgo_enable",
+            if matches!(profile, SocProfile::Eco) {
+                "0"
+            } else {
+                "1"
+            },
+        ),
+    ] {
+        let path = format!("{}/{}", FPSGO_COMMON_DIR, name);
+        if Path::new(&path).exists() && super::apply_node(&path, val) {
+            applied += 1;
+        }
+    }
+
+    for (name, val) in fbt_nodes {
+        let path = format!("{}/{}", FPSGO_FBT_DIR, name);
+        if Path::new(&path).exists() && super::apply_node(&path, val) {
+            applied += 1;
+        }
+    }
+
+    let adopt_path = format!("{}/adopt_low_fps", FPSGO_FSTB_DIR);
+    if Path::new(&adopt_path).exists() && super::apply_node(&adopt_path, adopt_low_fps) {
+        applied += 1;
+    }
+
+    let xgf_path = format!("{}/xgf_uboost", FPSGO_XGF_DIR);
+    if Path::new(&xgf_path).exists() && super::apply_node(&xgf_path, xgf_uboost) {
+        applied += 1;
+    }
+
+    applied
+}
+
+fn task_turbo(profile: SocProfile) -> usize {
+    if !Path::new(TASK_TURBO_FEATS_PATH).exists() {
+        return 0;
+    }
+    let feats = match profile {
+        SocProfile::Performance => "15",
+        SocProfile::Lite => "11",
+        SocProfile::Balance => "3",
+        SocProfile::Eco => "0",
+    };
+    usize::from(super::apply_node(TASK_TURBO_FEATS_PATH, feats))
+}
+
 fn power_limited(value: &str) -> usize {
     let mut applied = 0;
     for key in POWER_LIMIT_KEYS {
@@ -155,10 +393,24 @@ fn ddr_performance(lite: bool) -> usize {
     if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
         return 0;
     }
-    let mut applied = usize::from(super::apply_node(HELIO_FORCE_PATH, "0"));
-    for path in dvfsrc_platform_nodes() {
-        if super::apply_node(&path, "0") {
+    let mut applied = 0;
+    if lite {
+        if crate::tweaks::state::restore_path(HELIO_FORCE_PATH)
+            || super::write_node(HELIO_FORCE_PATH, "-1")
+        {
             applied += 1;
+        }
+        for path in dvfsrc_platform_nodes() {
+            if crate::tweaks::state::restore_path(&path) || super::write_node(&path, "-1") {
+                applied += 1;
+            }
+        }
+    } else {
+        applied += usize::from(super::apply_node(HELIO_FORCE_PATH, "0"));
+        for path in dvfsrc_platform_nodes() {
+            if super::apply_node(&path, "0") {
+                applied += 1;
+            }
         }
     }
     if let Some(base) = super::find_devfreq(&["mtk-dvfsrc-devfreq"]) {
@@ -181,11 +433,13 @@ fn ddr_performance(lite: bool) -> usize {
 
 fn ddr_balance() -> usize {
     let mut applied = 0;
-    if crate::tweaks::state::restore_path(HELIO_FORCE_PATH) {
+    if crate::tweaks::state::restore_path(HELIO_FORCE_PATH)
+        || super::write_node(HELIO_FORCE_PATH, "-1")
+    {
         applied += 1;
     }
     for path in dvfsrc_platform_nodes() {
-        if crate::tweaks::state::restore_path(&path) {
+        if crate::tweaks::state::restore_path(&path) || super::write_node(&path, "-1") {
             applied += 1;
         }
     }
@@ -193,6 +447,15 @@ fn ddr_balance() -> usize {
         applied += super::devfreq_unlock(&base);
     }
     applied += super::devfreq_group_profile(BUS_NEEDLES, SocProfile::Balance);
+    applied
+}
+
+fn ddr_eco() -> usize {
+    let mut applied = ddr_balance();
+    if let Some(base) = super::find_devfreq(&["mtk-dvfsrc-devfreq"]) {
+        applied += super::devfreq_profile(&base, SocProfile::Eco);
+    }
+    applied += super::devfreq_group_profile(BUS_NEEDLES, SocProfile::Eco);
     applied
 }
 
@@ -217,13 +480,21 @@ fn gpu_max_performance() -> usize {
     usize::from(super::apply_node(LEGACY_GPUFREQ_PATH, &freq.to_string()))
 }
 
+fn gpu_sustained_performance() -> usize {
+    if Path::new("/proc/gpufreqv2").is_dir() {
+        if let Some(index) = sustained_opp_index(GPUFREQ_V2_TABLE) {
+            return usize::from(super::apply_node(FIX_OPP_PATH, &index.to_string()));
+        }
+    }
+    if let Some(freq) = sustained_opp_freq(GPUFREQ_V1_TABLE) {
+        return usize::from(super::apply_node(LEGACY_GPUFREQ_PATH, &freq.to_string()));
+    }
+    gpu_devfreq_profile(SocProfile::Lite)
+}
+
 fn gpu_performance_or_devfreq() -> usize {
     let applied = gpu_max_performance();
-    if applied > 0 {
-        applied
-    } else {
-        gpu_devfreq_profile(SocProfile::Performance)
-    }
+    applied + gpu_devfreq_profile(SocProfile::Performance)
 }
 
 fn gpu_balance_or_devfreq() -> usize {
@@ -234,11 +505,7 @@ fn gpu_balance_or_devfreq() -> usize {
     if super::write_node(FIX_OPP_PATH, "-1") {
         applied += 1;
     }
-    if applied > 0 {
-        applied
-    } else {
-        gpu_devfreq_profile(SocProfile::Balance)
-    }
+    applied + gpu_devfreq_profile(SocProfile::Balance)
 }
 
 fn gpu_eco_or_devfreq() -> usize {
@@ -261,22 +528,20 @@ fn gpu_eco_or_devfreq() -> usize {
     }
 }
 
-fn performance_base_profile() -> usize {
+fn performance_base_profile(lite: bool) -> usize {
+    let profile = if lite {
+        SocProfile::Lite
+    } else {
+        SocProfile::Performance
+    };
     let mut applied = ppm_policies(false);
-    for (name, value) in [
-        ("enable_ceiling", "0"),
-        ("engine_cooler_enable", "1"),
-        ("boost_ta", "0"),
-        ("boost_VIP", "0"),
-    ] {
-        if super::apply_node(&format!("{}/{}", FPSGO_FBT_DIR, name), value) {
-            applied += 1;
-        }
-    }
+    applied += fpsgo_tuning(profile);
+    applied += task_turbo(profile);
     for (name, value) in [
         ("gx_game_mode", "1"),
-        ("gx_force_cpu_boost", "1"),
+        ("gx_force_cpu_boost", if lite { "0" } else { "1" }),
         ("disp_dejitter", "1"),
+        ("gpu_boost_level", if lite { "1" } else { "2" }),
     ] {
         if let Some(path) = ged_hal_node(name) {
             if super::apply_node(&path, value) {
@@ -284,28 +549,31 @@ fn performance_base_profile() -> usize {
             }
         }
     }
+    applied += ged_gpu_opp_bounds(profile);
+    applied += ged_parameters(profile);
     for (path, value) in [
-        (EAS_PATH, "0"),
+        (EAS_PATH, "2"),
         (GED_KPI_PATH, "0"),
-        (BATOC_PATH, "stop 1"),
-        (EARA_THERMAL_PATH, "0"),
+        (BATOC_PATH, if lite { "stop 0" } else { "stop 1" }),
+        (EARA_THERMAL_PATH, if lite { "1" } else { "0" }),
     ] {
         if super::apply_node(path, value) {
             applied += 1;
         }
     }
     for path in POWER_LIMITED_V2_PATHS {
-        if super::apply_node(path, "0") {
+        if super::apply_node(path, if lite { "1" } else { "0" }) {
             applied += 1;
         }
     }
-    applied += power_limited("1");
-    applied += ddr_performance(false);
+    applied += power_limited(if lite { "0" } else { "1" });
+    applied += ddr_performance(lite);
+    applied += apply_sugov_ext(profile);
     applied
 }
 
 fn performance_profile() -> usize {
-    let mut applied = performance_base_profile();
+    let mut applied = performance_base_profile(false);
     applied += usize::from(super::apply_node(CCI_MODE_PATH, "1"));
     applied += usize::from(super::apply_node(POWER_MODE_PATH, "3"));
     applied += usize::from(super::apply_node(DRAMBOOST_PATH, "1"));
@@ -314,31 +582,59 @@ fn performance_profile() -> usize {
     applied
 }
 
+fn lite_profile() -> usize {
+    let mut applied = performance_base_profile(true);
+    applied += usize::from(super::apply_node(CCI_MODE_PATH, "1"));
+    applied += usize::from(super::apply_node(POWER_MODE_PATH, "3"));
+    applied += usize::from(super::apply_node(DRAMBOOST_PATH, "0"));
+    applied += gpu_sustained_performance();
+    applied += gpu_devfreq_profile(SocProfile::Lite);
+    applied += super::mali_power_policy(SocProfile::Lite);
+    applied
+}
+
 fn balance_profile() -> usize {
     let mut applied = ppm_policies(true);
-    if super::apply_node(FPSGO_PATH, "2") {
-        applied += 1;
+    applied += fpsgo_tuning(SocProfile::Balance);
+    applied += task_turbo(SocProfile::Balance);
+    for (name, value) in [
+        ("gx_game_mode", "0"),
+        ("gx_force_cpu_boost", "0"),
+        ("disp_dejitter", "0"),
+        ("gpu_boost_level", "0"),
+    ] {
+        if let Some(path) = ged_hal_node(name) {
+            if super::apply_node(&path, value) {
+                applied += 1;
+            }
+        }
     }
+    applied += ged_gpu_opp_bounds(SocProfile::Balance);
+    applied += ged_parameters(SocProfile::Balance);
     for (path, value) in [
         (CCI_MODE_PATH, "0"),
         (POWER_MODE_PATH, "0"),
         (DRAMBOOST_PATH, "0"),
-        (EAS_PATH, "2"),
+        (EAS_PATH, "1"),
         (GED_KPI_PATH, "1"),
     ] {
         if super::apply_node(path, value) {
             applied += 1;
         }
     }
-
+    for path in POWER_LIMITED_V2_PATHS {
+        if super::apply_node(path, "1") {
+            applied += 1;
+        }
+    }
     applied += gpu_balance_or_devfreq();
-
     applied += power_limited("0");
     applied += super::mali_power_policy(SocProfile::Balance);
     if super::apply_node(BATOC_PATH, "stop 0") {
         applied += 1;
     }
     applied += ddr_balance();
+    applied += apply_sugov_ext(SocProfile::Balance);
     if super::apply_node(EARA_THERMAL_PATH, "1") {
         applied += 1;
     }
@@ -346,9 +642,20 @@ fn balance_profile() -> usize {
 }
 
 fn powersave_profile() -> usize {
-    let mut applied = usize::from(super::apply_node(POWER_MODE_PATH, "1"));
+    let mut applied = ppm_policies(true);
+    applied += fpsgo_tuning(SocProfile::Eco);
+    applied += task_turbo(SocProfile::Eco);
+    applied += ged_gpu_opp_bounds(SocProfile::Eco);
+    applied += ged_parameters(SocProfile::Eco);
+    applied += usize::from(super::apply_node(POWER_MODE_PATH, "1"));
+    applied += usize::from(super::apply_node(CCI_MODE_PATH, "0"));
+    applied += usize::from(super::apply_node(DRAMBOOST_PATH, "0"));
+    applied += usize::from(super::apply_node(EAS_PATH, "1"));
+    applied += usize::from(super::apply_node(EARA_THERMAL_PATH, "1"));
     applied += gpu_eco_or_devfreq();
     applied += super::mali_power_policy(SocProfile::Eco);
+    applied += ddr_eco();
+    applied += apply_sugov_ext(SocProfile::Eco);
     applied
 }
 
@@ -362,9 +669,7 @@ pub(crate) fn frame_relax() -> usize {
 
 pub fn apply(profile: SocProfile) -> usize {
     match profile {
-        SocProfile::Lite => {
-            super::mali_power_policy(SocProfile::Lite) + gpu_devfreq_profile(SocProfile::Lite)
-        }
+        SocProfile::Lite => lite_profile(),
         SocProfile::Balance => balance_profile(),
         SocProfile::Eco => powersave_profile(),
         SocProfile::Performance => performance_profile(),
@@ -374,15 +679,15 @@ pub fn apply(profile: SocProfile) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{
-        first_opp_freq, last_opp_freq, min_opp_index, parse_opp_table, BUS_NEEDLES,
-        GPU_DEVFREQ_NEEDLES,
+        first_opp_freq, last_opp_freq, min_opp_index, parse_opp_table, sustained_opp_index,
+        BUS_NEEDLES, GPU_DEVFREQ_NEEDLES,
     };
 
     fn sample_table(name: &str) -> String {
         let dir = std::env::temp_dir().join(name);
         std::fs::write(
             &dir,
-            "[00] freq: 1300000, volt: 93750, vsram: 93750\n[01] freq: 1274000, volt: 92500, vsram: 92500\n[02] freq: 1248000, volt: 90000, vsram: 90000\n",
+            "[00] freq: 1300000, volt: 93750, vsram: 93750\n[01] freq = 1040000, volt = 85000, vsram = 85000\n[02] freq: 780000, volt: 75000, vsram: 75000\n",
         )
         .unwrap();
         dir.to_string_lossy().into_owned()
@@ -392,7 +697,7 @@ mod tests {
     fn parses_gpufreq_opp_table() {
         let path = sample_table("lumina_mtk_opp_table_parse");
         let opps = parse_opp_table(&path);
-        assert_eq!(opps, vec![(0, 1300000), (1, 1274000), (2, 1248000)]);
+        assert_eq!(opps, vec![(0, 1300000), (1, 1040000), (2, 780000)]);
         let _ = std::fs::remove_file(path);
     }
 
@@ -400,8 +705,9 @@ mod tests {
     fn picks_opp_indices() {
         let path = sample_table("lumina_mtk_opp_table_indices");
         assert_eq!(min_opp_index(&path), Some(2));
+        assert_eq!(sustained_opp_index(&path), Some(1));
         assert_eq!(first_opp_freq(&path), Some(1300000));
-        assert_eq!(last_opp_freq(&path), Some(1248000));
+        assert_eq!(last_opp_freq(&path), Some(780000));
         let _ = std::fs::remove_file(path);
     }
 

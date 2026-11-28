@@ -60,8 +60,9 @@ fn apply_gpu(profile: SocProfile) -> usize {
     ) else {
         return 0;
     };
+    let mid = crate::tweaks::devfreq::mid_frequency(&values).unwrap_or(min);
     let (max_target, min_target) = match profile {
-        SocProfile::Lite => (max, min),
+        SocProfile::Lite => (max, mid),
         SocProfile::Balance => (max, min),
         SocProfile::Eco => (min, min),
         SocProfile::Performance => (max, max),
@@ -76,21 +77,15 @@ fn mif(profile: SocProfile) -> usize {
     if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
         return 0;
     }
-    if !matches!(
-        profile,
-        SocProfile::Lite | SocProfile::Balance | SocProfile::Performance
-    ) {
-        return 0;
-    }
     super::devfreq_group_profile(BUS_NEEDLES, profile)
 }
 
 pub(crate) fn frame_boost() -> usize {
-    mif(SocProfile::Performance)
+    apply_gpu(SocProfile::Performance) + mif(SocProfile::Performance)
 }
 
 pub(crate) fn frame_relax() -> usize {
-    mif(SocProfile::Balance)
+    apply_gpu(SocProfile::Balance) + mif(SocProfile::Balance)
 }
 
 pub fn apply(profile: SocProfile) -> usize {
