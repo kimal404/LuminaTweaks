@@ -2353,7 +2353,7 @@ private fun readSystemTelemetry(context: Context): SystemTelemetrySnapshot {
     val ramPercent = (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
 
     val batteryIntent = runCatching {
-        context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        context.registerReceiver(null, IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
     }.getOrNull()
     val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
     val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
