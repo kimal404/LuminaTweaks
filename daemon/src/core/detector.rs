@@ -198,6 +198,12 @@ pub fn invalidate_config_cache() {
     if let Ok(mut guard) = CACHED_TOAST.lock() {
         *guard = None;
     }
+    if let Ok(mut guard) = CACHED_PROFILE_NOTIF.lock() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = CACHED_STARTUP_NOTIF.lock() {
+        *guard = None;
+    }
 }
 
 fn normalize_option(val: &Value) -> Option<String> {
@@ -378,6 +384,8 @@ static CACHED_LOW_POWER: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 static CACHED_MASTER: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 static CACHED_LITE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 static CACHED_TOAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+static CACHED_PROFILE_NOTIF: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+static CACHED_STARTUP_NOTIF: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 pub fn is_low_power_active() -> bool {
     if let Ok(guard) = CACHED_LOW_POWER.lock() {
@@ -572,6 +580,66 @@ fn read_toast_enabled() -> bool {
     }
 
     let val = get_system_prop("persist.lumina.toast");
+    if val == "0" || val.eq_ignore_ascii_case("false") {
+        return false;
+    }
+    true
+}
+
+pub fn is_profile_notif_enabled() -> bool {
+    if let Ok(guard) = CACHED_PROFILE_NOTIF.lock() {
+        if let Some((at, value)) = *guard {
+            if at.elapsed() < CONFIG_CACHE_TTL {
+                return value;
+            }
+        }
+    }
+
+    let value = read_profile_notif_enabled();
+    if let Ok(mut guard) = CACHED_PROFILE_NOTIF.lock() {
+        *guard = Some((Instant::now(), value));
+    }
+    value
+}
+
+fn read_profile_notif_enabled() -> bool {
+    if let Some(json) = read_global_json() {
+        if let Some(value) = json.get("profile_notifications") {
+            return is_truthy(value);
+        }
+    }
+
+    let val = get_system_prop("persist.lumina.profilenotif");
+    if val == "0" || val.eq_ignore_ascii_case("false") {
+        return false;
+    }
+    true
+}
+
+pub fn is_startup_notif_enabled() -> bool {
+    if let Ok(guard) = CACHED_STARTUP_NOTIF.lock() {
+        if let Some((at, value)) = *guard {
+            if at.elapsed() < CONFIG_CACHE_TTL {
+                return value;
+            }
+        }
+    }
+
+    let value = read_startup_notif_enabled();
+    if let Ok(mut guard) = CACHED_STARTUP_NOTIF.lock() {
+        *guard = Some((Instant::now(), value));
+    }
+    value
+}
+
+fn read_startup_notif_enabled() -> bool {
+    if let Some(json) = read_global_json() {
+        if let Some(value) = json.get("startup_notifications") {
+            return is_truthy(value);
+        }
+    }
+
+    let val = get_system_prop("persist.lumina.startupnotif");
     if val == "0" || val.eq_ignore_ascii_case("false") {
         return false;
     }

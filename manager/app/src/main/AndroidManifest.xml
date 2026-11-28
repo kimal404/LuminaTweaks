@@ -72,6 +72,15 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".receiver.LuminaReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.luminatweaks.ACTION_NOTIFY" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.provider"
@@ -82,7 +91,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-    
         <service
             android:name=".gamedeck.LuminaMediaListenerService"
             android:exported="true"

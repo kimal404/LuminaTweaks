@@ -27,13 +27,12 @@ use core::detector::{
     is_low_power_active, is_master_enabled,
 };
 use core::ipc::{IpcServer, ProfileOverrideRequest, SharedState};
-use core::{capability, detector, perf, watcher};
+use core::{capability, detector, notify, perf, watcher};
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{File, OpenOptions};
 use std::hash::{Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::AsRawFd;
-use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -188,25 +187,46 @@ fn set_dnd(binder: &mut binder_client::BinderClient, mode: &str) {
     }
 }
 
-fn notify_profile_toast(profile: Profile, lite: bool) {
+fn send_toast_with_fallback(binder: &mut binder_client::BinderClient, text: &str) {
     if !detector::is_toast_enabled() {
         return;
     }
-    let helper = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(|dir| dir.join("lumina-binder")))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from("/data/adb/modules/luminatweaks/bin/lumina-binder")
-        });
-    let text = format!("Profile {}", profile.display_name(lite));
-    let mut command = Command::new(helper);
-    command.arg("--toast").arg(text).uid(2000).gid(2000);
-    if let Ok(mut child) = command.spawn() {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+    if !binder.show_toast(text) {
+        notify::notify_toast(text);
     }
+}
+
+fn dispatch_profile_feedback(
+    binder: &mut binder_client::BinderClient,
+    profile: Profile,
+    lite: bool,
+    game_pkg: Option<&str>,
+    toast_override: Option<&str>,
+) {
+    let display = profile.display_name(lite);
+    notify::notify_profile(display, game_pkg);
+
+    if !detector::is_toast_enabled() {
+        return;
+    }
+
+    if let Some(custom) = toast_override {
+        send_toast_with_fallback(binder, custom);
+        return;
+    }
+
+    if let Some(pkg) = game_pkg {
+        notify::notify_game_toast(pkg);
+        return;
+    }
+
+    let message = match (profile, lite) {
+        (Profile::Performance, false) => "Applying Performance",
+        (Profile::Performance, true) => "Applying Performance Lite",
+        (Profile::Balance, _) => "Applying Balanced",
+        (Profile::Eco, _) => "Applying Eco Mode",
+    };
+    send_toast_with_fallback(binder, message);
 }
 
 fn write_runtime_file(path: &str, value: &str) -> bool {
@@ -289,6 +309,7 @@ struct EngineRuntime {
     current_lite: bool,
     profile_override: Option<ProfileOverride>,
     active_target_pkg: Option<String>,
+    last_notified_target: Option<String>,
     active_target_pid: i32,
     target_game_pid: i32,
     current_applied_rr: Option<i32>,
@@ -313,6 +334,7 @@ impl EngineRuntime {
             current_lite: false,
             profile_override: None,
             active_target_pkg: None,
+            last_notified_target: None,
             active_target_pid: 0,
             target_game_pid: 0,
             current_applied_rr: display::get_saved_mode_id(),
@@ -336,7 +358,13 @@ impl EngineRuntime {
         }
     }
 
-    fn apply_profile_override(&mut self, profile: Profile, lite: bool, trigger: &str) {
+    fn apply_profile_override(
+        &mut self,
+        profile: Profile,
+        lite: bool,
+        trigger: &str,
+        binder: &mut binder_client::BinderClient,
+    ) {
         let target_pkg = self.active_target_pkg.clone();
         let already_applied = matches!(
             self.profile_override.as_ref(),
@@ -362,10 +390,23 @@ impl EngineRuntime {
         apply_profile(profile, lite);
         self.current_profile = Some(profile);
         self.current_lite = lite;
+        self.last_notified_target = self.active_target_pkg.clone();
         set_system_profile_prop(profile.display_name(lite));
         self.update_shared_state(profile, lite, self.active_target_pkg.as_deref());
         if had_profile {
-            notify_profile_toast(profile, lite);
+            let message = match (profile, lite) {
+                (Profile::Performance, false) => "Applying Performance",
+                (Profile::Performance, true) => "Applying Performance Lite",
+                (Profile::Balance, _) => "Applying Balanced",
+                (Profile::Eco, _) => "Applying Eco Mode",
+            };
+            dispatch_profile_feedback(
+                binder,
+                profile,
+                lite,
+                self.active_target_pkg.as_deref(),
+                Some(message),
+            );
         }
         log!(
             "[PROFILE] Deck override -> {} [{}]",
@@ -450,6 +491,7 @@ impl EngineRuntime {
             let had_profile = self.current_profile.is_some();
             let is_profile_changing =
                 self.current_profile != Some(target_profile) || self.current_lite != target_lite;
+            let target_changed = self.last_notified_target.as_deref() != target_pkg;
 
             if is_profile_changing {
                 apply_profile(target_profile, target_lite);
@@ -476,10 +518,23 @@ impl EngineRuntime {
                 }
                 self.current_profile = Some(target_profile);
                 self.current_lite = target_lite;
+                self.last_notified_target = target_pkg.map(|s| s.to_string());
                 self.update_shared_state(target_profile, target_lite, target_pkg);
                 if had_profile {
-                    notify_profile_toast(target_profile, target_lite);
+                    dispatch_profile_feedback(
+                        binder,
+                        target_profile,
+                        target_lite,
+                        target_pkg,
+                        None,
+                    );
+                } else {
+                    notify::notify_profile(target_profile.display_name(target_lite), target_pkg);
                 }
+            } else if target_changed && had_profile {
+                self.last_notified_target = target_pkg.map(|s| s.to_string());
+                self.update_shared_state(target_profile, target_lite, target_pkg);
+                dispatch_profile_feedback(binder, target_profile, target_lite, target_pkg, None);
             }
         }
 
@@ -533,11 +588,23 @@ impl EngineRuntime {
         }
 
         let had_profile = self.current_profile.is_some();
-        if self.current_profile != Some(Profile::Balance) || self.current_lite {
+        let had_game = self.active_target_pkg.is_some();
+        if self.current_profile != Some(Profile::Balance) || self.current_lite || had_game {
             engine::balance_profile();
             set_system_profile_prop("Balanced");
             if had_profile {
-                notify_profile_toast(Profile::Balance, false);
+                let toast_override = if had_game {
+                    Some("Game closed, restored Balanced")
+                } else {
+                    None
+                };
+                dispatch_profile_feedback(
+                    binder,
+                    Profile::Balance,
+                    false,
+                    None,
+                    toast_override,
+                );
             }
             log!(
                 "[RESET]  {} ({}) \u{2794} BALANCED [Trigger: {}]",
@@ -552,6 +619,7 @@ impl EngineRuntime {
         self.current_lite = false;
         self.left_foreground_at = None;
         self.active_target_pkg = None;
+        self.last_notified_target = None;
         self.active_target_pid = 0;
         self.target_game_pid = 0;
         self.update_shared_state(Profile::Balance, false, None);
@@ -603,6 +671,7 @@ fn main() {
     publish_pid();
     publish_heartbeat();
     publish_selinux_status();
+    notify::notify_startup_init();
 
     log!(
         "[SYSTEM] Online | v{} build {} | Kernel {} | Binder Socket pending",
@@ -645,6 +714,8 @@ fn main() {
     } else {
         log!("[SYSTEM] Binder Socket Unavailable | cgroup fallback");
     }
+    notify::notify_startup_ready(std::process::id());
+
     let mut config_watcher = watcher::ConfigWatcher::new();
     let mut last_pkg_for_texture: Option<String> = None;
     let mut fallback_blocked_until = Instant::now();
@@ -682,7 +753,12 @@ fn main() {
             match request {
                 ProfileOverrideRequest::Set(name) => {
                     if let Some((profile, lite)) = decode_profile_override(&name) {
-                        runtime.apply_profile_override(profile, lite, "Game Deck");
+                        runtime.apply_profile_override(
+                            profile,
+                            lite,
+                            "Game Deck",
+                            &mut binder_client,
+                        );
                     } else {
                         log!("[PROFILE] Ignored invalid deck override: {}", name);
                     }
@@ -1030,6 +1106,7 @@ fn main() {
                     if !performance_guard {
                         engine::performance_safety_relax();
                         performance_guard = true;
+                        notify::notify_thermal_guard();
                         log!("[THERMAL] PERFORMANCE guard engaged | clocks relaxed");
                     }
                 }

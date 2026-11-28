@@ -1,3 +1,4 @@
+pub mod notify;
 /*
  * Copyright (C) 2026 kimal
  *

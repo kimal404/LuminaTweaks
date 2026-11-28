@@ -20,6 +20,9 @@ use std::path::Path;
 
 use crate::core::detector::CONFIG_DIR;
 
+const MODULE_DIR: &str = "/data/adb/modules/luminatweaks";
+const MODULE_UPDATE_DIR: &str = "/data/adb/modules_update/luminatweaks";
+
 const IN_NONBLOCK: c_int = 0o4000;
 const IN_CLOEXEC: c_int = 0o2000000;
 
@@ -33,10 +36,6 @@ const IN_Q_OVERFLOW: u32 = 0x0000_4000;
 
 const WATCH_MASK: u32 = IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE;
 
-// The config directory also holds daemon runtime files (fps.txt,
-// binder_codes.json, engine_state.json, ...) that are rewritten in a loop.
-// Reloading on those writes would restart the tweak pipeline every second, so
-// only real configuration files may trigger a reload.
 const CONFIG_FILES: [&str; 6] = [
     "config.json",
     "app_config.json",
@@ -59,7 +58,10 @@ extern "C" {
 
 pub struct ConfigWatcher {
     fd: c_int,
-    watching: bool,
+    config_wd: c_int,
+    module_wd: c_int,
+    update_notified: bool,
+    remove_notified: bool,
 }
 
 impl ConfigWatcher {
@@ -67,26 +69,34 @@ impl ConfigWatcher {
         let fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
         let mut watcher = Self {
             fd,
-            watching: false,
+            config_wd: -1,
+            module_wd: -1,
+            update_notified: false,
+            remove_notified: false,
         };
         watcher.ensure_watch();
         watcher
     }
 
     fn ensure_watch(&mut self) {
-        if self.fd < 0 || self.watching {
+        if self.fd < 0 {
             return;
         }
-        if !Path::new(CONFIG_DIR).exists() {
-            return;
+        if self.config_wd < 0 && Path::new(CONFIG_DIR).exists() {
+            if let Ok(cpath) = CString::new(CONFIG_DIR) {
+                let wd = unsafe { inotify_add_watch(self.fd, cpath.as_ptr(), WATCH_MASK) };
+                if wd >= 0 {
+                    self.config_wd = wd;
+                }
+            }
         }
-        let cpath = match CString::new(CONFIG_DIR) {
-            Ok(path) => path,
-            Err(_) => return,
-        };
-        let wd = unsafe { inotify_add_watch(self.fd, cpath.as_ptr(), WATCH_MASK) };
-        if wd >= 0 {
-            self.watching = true;
+        if self.module_wd < 0 && Path::new(MODULE_DIR).exists() {
+            if let Ok(cpath) = CString::new(MODULE_DIR) {
+                let wd = unsafe { inotify_add_watch(self.fd, cpath.as_ptr(), WATCH_MASK) };
+                if wd >= 0 {
+                    self.module_wd = wd;
+                }
+            }
         }
     }
 
@@ -94,14 +104,12 @@ impl ConfigWatcher {
         if self.fd < 0 {
             return false;
         }
-        if !self.watching {
+        if self.config_wd < 0 || self.module_wd < 0 {
             self.ensure_watch();
-            return false;
         }
 
         let mut buf = [0u8; 4096];
         let mut changed = false;
-        let mut watch_lost = false;
 
         loop {
             let n = unsafe { c_read(self.fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
@@ -113,6 +121,14 @@ impl ConfigWatcher {
             let mut offset = 0usize;
 
             while offset + EVENT_HEADER_SIZE <= total {
+                let wd = match buf
+                    .get(offset..offset + 4)
+                    .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+                {
+                    Some(bytes) => i32::from_ne_bytes(bytes),
+                    None => break,
+                };
+
                 let mask = match buf
                     .get(offset + 4..offset + 8)
                     .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
@@ -134,7 +150,11 @@ impl ConfigWatcher {
                 }
 
                 if mask & (IN_IGNORED | IN_DELETE_SELF) != 0 {
-                    watch_lost = true;
+                    if wd == self.config_wd {
+                        self.config_wd = -1;
+                    } else if wd == self.module_wd {
+                        self.module_wd = -1;
+                    }
                 }
 
                 let name = buf
@@ -145,18 +165,38 @@ impl ConfigWatcher {
 
                 if mask & IN_Q_OVERFLOW != 0 {
                     changed = true;
-                } else if mask & WATCH_MASK != 0
-                    && (name.is_empty() || CONFIG_FILES.contains(&name))
-                {
-                    changed = true;
+                } else if wd == self.config_wd {
+                    if mask & WATCH_MASK != 0
+                        && (name.is_empty() || CONFIG_FILES.contains(&name))
+                    {
+                        changed = true;
+                    }
+                } else if wd == self.module_wd {
+                    if name == "update" && !self.update_notified {
+                        self.update_notified = true;
+                        crate::core::notify::notify_module_event(
+                            "Module Updated",
+                            "Reboot device to complete changes",
+                        );
+                    } else if name == "remove" && !self.remove_notified {
+                        self.remove_notified = true;
+                        crate::core::notify::notify_module_event(
+                            "Module Removed",
+                            "Reboot device to complete changes",
+                        );
+                    }
                 }
 
                 offset += EVENT_HEADER_SIZE + len;
             }
         }
 
-        if watch_lost {
-            self.watching = false;
+        if !self.update_notified && Path::new(MODULE_UPDATE_DIR).is_dir() {
+            self.update_notified = true;
+            crate::core::notify::notify_module_event(
+                "Module Updated",
+                "Reboot device to complete changes",
+            );
         }
 
         changed

@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -48,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -179,6 +180,8 @@ fun SettingsScreen(
     var showTweaksScreen by remember { mutableStateOf(false) }
     var showUninstallDialog by remember { mutableStateOf(false) }
     var isToastNotifications by remember { mutableStateOf(true) }
+    var isProfileNotifications by remember { mutableStateOf(true) }
+    var isStartupNotifications by remember { mutableStateOf(true) }
     var isUninstalling by remember { mutableStateOf(false) }
     var uninstallOriginPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     val uninstallOrigin = rememberDialogOrigin()
@@ -190,6 +193,8 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) {
         isToastNotifications = ConfigRepository.getToastNotifications()
+        isProfileNotifications = ConfigRepository.getProfileNotifications()
+        isStartupNotifications = ConfigRepository.getStartupNotifications()
         systemWallpaperBitmap = loadSystemWallpaperBitmap(context)
     }
 
@@ -369,12 +374,12 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SettingsSwitchRow(
                         index = 0,
-                        count = 5,
+                        count = 7,
                         icon = Icons.Rounded.Notifications,
                         title = stringResource(R.string.settings_toast_notifications),
                         subtitle = settingsLocalizedLabel(
-                            "Tampilkan info saat profil aktif berganti",
-                            "Show alert when active profile switches"
+                            "Tampilkan pop-up singkat saat ganti profil & fitur",
+                            "Show brief pop-up on profile & feature switches"
                         ),
                         checked = isToastNotifications,
                         onCheckedChange = { enabled ->
@@ -385,9 +390,51 @@ fun SettingsScreen(
                         }
                     )
 
-                    SettingsActionRow(
+                    SettingsSwitchRow(
                         index = 1,
-                        count = 5,
+                        count = 7,
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = settingsLocalizedLabel(
+                            "Notifikasi Profil Aktif",
+                            "Active Profile Notifications"
+                        ),
+                        subtitle = settingsLocalizedLabel(
+                            "Tampilkan status profil aktif di panel notifikasi",
+                            "Show active profile status in notification shade"
+                        ),
+                        checked = isProfileNotifications,
+                        onCheckedChange = { enabled ->
+                            isProfileNotifications = enabled
+                            coroutineScope.launch {
+                                ConfigRepository.setProfileNotifications(enabled)
+                            }
+                        }
+                    )
+
+                    SettingsSwitchRow(
+                        index = 2,
+                        count = 7,
+                        icon = Icons.Rounded.Campaign,
+                        title = settingsLocalizedLabel(
+                            "Notifikasi Sambutan Startup",
+                            "Startup Welcome Notifications"
+                        ),
+                        subtitle = settingsLocalizedLabel(
+                            "Tampilkan status daemon & sambutan saat mulai",
+                            "Show daemon status & welcome alert on startup"
+                        ),
+                        checked = isStartupNotifications,
+                        onCheckedChange = { enabled ->
+                            isStartupNotifications = enabled
+                            coroutineScope.launch {
+                                ConfigRepository.setStartupNotifications(enabled)
+                            }
+                        }
+                    )
+
+                    SettingsActionRow(
+                        index = 3,
+                        count = 7,
                         icon = Icons.Rounded.Language,
                         title = stringResource(R.string.settings_language),
                         subtitle = if (currentLanguage == "en") {
@@ -400,8 +447,8 @@ fun SettingsScreen(
                     )
 
                     SettingsActionRow(
-                        index = 2,
-                        count = 5,
+                        index = 4,
+                        count = 7,
                         icon = Icons.Rounded.Security,
                         title = stringResource(R.string.settings_compatibility),
                         subtitle = stringResource(R.string.settings_compatibility_desc),
@@ -409,8 +456,8 @@ fun SettingsScreen(
                     )
 
                     SettingsActionRow(
-                        index = 3,
-                        count = 5,
+                        index = 5,
+                        count = 7,
                         icon = Icons.Rounded.Info,
                         title = stringResource(R.string.settings_about),
                         subtitle = stringResource(
@@ -421,8 +468,8 @@ fun SettingsScreen(
                     )
 
                     SettingsActionRow(
-                        index = 4,
-                        count = 5,
+                        index = 6,
+                        count = 7,
                         icon = Icons.Rounded.DeleteForever,
                         title = stringResource(R.string.settings_module_uninstall_title),
                         subtitle = stringResource(R.string.settings_module_uninstall_desc),

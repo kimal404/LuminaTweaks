@@ -33,7 +33,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -47,7 +46,6 @@ data class AngleStatus(
     val settingsKeys: Boolean = false,
     val usable: Boolean = false,
     val detail: String = "",
-
     val known: Boolean = false
 )
 
@@ -133,6 +131,15 @@ object ConfigRepository {
     var customGames: Set<String> = emptySet()
 
     @Volatile
+    var cachedToastEnabled: Boolean = true
+
+    @Volatile
+    var cachedProfileNotifEnabled: Boolean = true
+
+    @Volatile
+    var cachedStartupNotifEnabled: Boolean = true
+
+    @Volatile
     private var cachedAngleStatus: AngleStatus? = null
 
     private fun runSuCmd(cmd: String, timeoutSeconds: Long = 6): String {
@@ -189,6 +196,18 @@ object ConfigRepository {
         runSuCmd("mkdir -p $CONFIG_DIR", 3)
     }
 
+    private fun ensureNotificationDefaults(json: JSONObject) {
+        if (!json.has("toast_notifications")) {
+            json.put("toast_notifications", true)
+        }
+        if (!json.has("profile_notifications")) {
+            json.put("profile_notifications", true)
+        }
+        if (!json.has("startup_notifications")) {
+            json.put("startup_notifications", true)
+        }
+    }
+
     private fun updateGlobalConfigInternal(updater: (JSONObject) -> Unit) {
         val currentContent = runSuCmd("cat $GLOBAL_CONFIG_PATH 2>/dev/null", 4)
         val json = try {
@@ -197,9 +216,7 @@ object ConfigRepository {
             JSONObject()
         }
         updater(json)
-        if (!json.has("toast_notifications")) {
-            json.put("toast_notifications", true)
-        }
+        ensureNotificationDefaults(json)
         writeFileAtomically(GLOBAL_CONFIG_PATH, json.toString(), reloadDaemon = true)
     }
 
@@ -249,6 +266,12 @@ object ConfigRepository {
         val zramSize = globalJson?.optInt("zram_size_gb", 8) ?: 8
         val zramAlgo = globalJson?.optString("zram_algorithm", "zstd")?.takeIf { it.isNotBlank() } ?: "zstd"
         val swappiness = globalJson?.optInt("swappiness", 100) ?: 100
+
+        globalJson?.let {
+            cachedToastEnabled = it.optBoolean("toast_notifications", true)
+            cachedProfileNotifEnabled = it.optBoolean("profile_notifications", true)
+            cachedStartupNotifEnabled = it.optBoolean("startup_notifications", true)
+        }
 
         val rrModes = if (parts.size > 1 && parts[1].isNotBlank()) {
             try {
@@ -361,16 +384,78 @@ object ConfigRepository {
         } else {
             null
         }
-        if (fromJson != null) return@withContext fromJson
-        val prop = runSuCmd("getprop persist.lumina.toast", 3).trim()
-        prop != "0" && !prop.equals("false", ignoreCase = true)
+        val resolved = fromJson ?: run {
+            val prop = runSuCmd("getprop persist.lumina.toast", 3).trim()
+            prop != "0" && !prop.equals("false", ignoreCase = true)
+        }
+        cachedToastEnabled = resolved
+        resolved
     }
 
     suspend fun setToastNotifications(enabled: Boolean) = withContext(Dispatchers.IO) {
+        cachedToastEnabled = enabled
         fileMutex.withLock {
             updateGlobalConfigInternal { it.put("toast_notifications", enabled) }
             val propVal = if (enabled) "1" else "0"
             runSuCmd("setprop persist.lumina.toast $propVal", 4)
+        }
+        DaemonManager.reloadConfig()
+    }
+
+    suspend fun getProfileNotifications(): Boolean = withContext(Dispatchers.IO) {
+        val content = runSuCmd("cat $GLOBAL_CONFIG_PATH 2>/dev/null", 4)
+        val fromJson = if (content.isNotBlank()) {
+            try {
+                JSONObject(content).optBoolean("profile_notifications", true)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        val resolved = fromJson ?: run {
+            val prop = runSuCmd("getprop persist.lumina.profilenotif", 3).trim()
+            prop != "0" && !prop.equals("false", ignoreCase = true)
+        }
+        cachedProfileNotifEnabled = resolved
+        resolved
+    }
+
+    suspend fun setProfileNotifications(enabled: Boolean) = withContext(Dispatchers.IO) {
+        cachedProfileNotifEnabled = enabled
+        fileMutex.withLock {
+            updateGlobalConfigInternal { it.put("profile_notifications", enabled) }
+            val propVal = if (enabled) "1" else "0"
+            runSuCmd("setprop persist.lumina.profilenotif $propVal", 4)
+        }
+        DaemonManager.reloadConfig()
+    }
+
+    suspend fun getStartupNotifications(): Boolean = withContext(Dispatchers.IO) {
+        val content = runSuCmd("cat $GLOBAL_CONFIG_PATH 2>/dev/null", 4)
+        val fromJson = if (content.isNotBlank()) {
+            try {
+                JSONObject(content).optBoolean("startup_notifications", true)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        val resolved = fromJson ?: run {
+            val prop = runSuCmd("getprop persist.lumina.startupnotif", 3).trim()
+            prop != "0" && !prop.equals("false", ignoreCase = true)
+        }
+        cachedStartupNotifEnabled = resolved
+        resolved
+    }
+
+    suspend fun setStartupNotifications(enabled: Boolean) = withContext(Dispatchers.IO) {
+        cachedStartupNotifEnabled = enabled
+        fileMutex.withLock {
+            updateGlobalConfigInternal { it.put("startup_notifications", enabled) }
+            val propVal = if (enabled) "1" else "0"
+            runSuCmd("setprop persist.lumina.startupnotif $propVal", 4)
         }
         DaemonManager.reloadConfig()
     }
@@ -553,9 +638,7 @@ object ConfigRepository {
         val disabledSet = JSONArray()
         configs.values.filter { it.disabled }.forEach { disabledSet.put(it.pkg) }
         globalJson.put("disabled_games", disabledSet)
-        if (!globalJson.has("toast_notifications")) {
-            globalJson.put("toast_notifications", true)
-        }
+        ensureNotificationDefaults(globalJson)
         writeFileAtomically(GLOBAL_CONFIG_PATH, globalJson.toString(), reloadDaemon = true)
     }
 
