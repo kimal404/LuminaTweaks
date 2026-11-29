@@ -109,21 +109,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -143,6 +140,8 @@ import com.luminatweaks.ui.theme.ColorEngine
 import com.luminatweaks.ui.theme.ColorMode
 import com.luminatweaks.ui.theme.HapticSettings
 import com.luminatweaks.ui.theme.LocalHapticConfig
+import com.luminatweaks.ui.theme.ArtworkMediaSource
+import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LuminaArtworkManager
 import com.luminatweaks.ui.theme.LuminaArtworkState
 import com.luminatweaks.ui.theme.LuminaHapticEngine
@@ -207,12 +206,12 @@ fun PersonalisasiScreen(
     var hapticEnabled by remember { mutableStateOf(savedSettings.hapticEnabled) }
     var hapticIntensity by remember { mutableFloatStateOf(savedSettings.hapticIntensity) }
 
-    var headerPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var headerMediaSource by remember { mutableStateOf<ArtworkMediaSource?>(null) }
 
     LaunchedEffect(artworkState.revision, artworkState.hasImage, bitmapRefreshKey) {
-        headerPreviewBitmap = if (artworkState.hasImage) {
+        headerMediaSource = if (artworkState.hasImage) {
             withContext(Dispatchers.IO) {
-                LuminaArtworkManager.loadBitmap(context)
+                LuminaArtworkManager.loadMediaSource(context)
             }
         } else {
             null
@@ -484,7 +483,7 @@ fun PersonalisasiScreen(
                     )
                     HeaderBannerStudioCard(
                         state = artworkState,
-                        bitmap = headerPreviewBitmap,
+                        media = headerMediaSource,
                         onToggle = { checked ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (checked && !artworkState.hasImage) {
@@ -608,7 +607,7 @@ fun PersonalisasiScreen(
 @Composable
 private fun HeaderBannerStudioCard(
     state: LuminaArtworkState,
-    bitmap: ImageBitmap?,
+    media: ArtworkMediaSource?,
     onToggle: (Boolean) -> Unit,
     onPickImage: () -> Unit,
     onOpenEditor: () -> Unit,
@@ -638,19 +637,7 @@ private fun HeaderBannerStudioCard(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, scheme.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                )
-            } else {
-                PersSquircleIcon(icon = Icons.Rounded.Wallpaper)
-            }
+            PersSquircleIcon(icon = Icons.Rounded.Wallpaper)
 
             Spacer(modifier = Modifier.width(14.dp))
 
@@ -665,8 +652,8 @@ private fun HeaderBannerStudioCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = persLocalizedLabel(
-                        "Ilustrasi lembut di balik area atas beranda",
-                        "Soft illustration behind the home top header"
+                        "Mendukung foto maupun GIF animasi di balik header beranda",
+                        "Supports photos and animated GIFs behind the home header"
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
@@ -701,10 +688,10 @@ private fun HeaderBannerStudioCard(
             )
         }
 
-        AnimatedVisibility(visible = state.enabled && bitmap != null) {
-            if (bitmap != null) {
+        AnimatedVisibility(visible = state.enabled && media != null) {
+            if (media != null) {
                 HeaderBannerCompactPreview(
-                    bitmap = bitmap,
+                    media = media,
                     state = state,
                     onClick = onOpenEditor,
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -736,9 +723,9 @@ private fun HeaderBannerStudioCard(
                 )
                 Text(
                     text = if (state.hasImage) {
-                        persLocalizedLabel("Ganti gambar", "Change image")
+                        persLocalizedLabel("Ganti media", "Change media")
                     } else {
-                        persLocalizedLabel("Pilih dari galeri", "Pick from gallery")
+                        persLocalizedLabel("Pilih foto / GIF", "Pick photo / GIF")
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -763,7 +750,7 @@ private fun HeaderBannerStudioCard(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = persLocalizedLabel("Edit Studio", "Edit Studio"),
+                        text = persLocalizedLabel("Atur Header", "Adjust Header"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface
@@ -780,7 +767,7 @@ private fun HeaderBannerStudioCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = persLocalizedLabel("Hapus gambar", "Remove image"),
+                        contentDescription = persLocalizedLabel("Hapus media", "Remove media"),
                         tint = scheme.error,
                         modifier = Modifier.size(19.dp)
                     )
@@ -792,7 +779,7 @@ private fun HeaderBannerStudioCard(
 
 @Composable
 private fun HeaderBannerCompactPreview(
-    bitmap: ImageBitmap,
+    media: ArtworkMediaSource,
     state: LuminaArtworkState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -805,7 +792,7 @@ private fun HeaderBannerCompactPreview(
     val clearStop = (0.48f - fade * 0.28f).coerceIn(0.15f, 0.45f)
     val midStop = (0.78f - fade * 0.20f).coerceIn(clearStop + 0.12f, 0.76f)
     val endStop = (0.98f - fade * 0.10f).coerceIn(midStop + 0.10f, 0.98f)
-    val previewHeightDp = (state.bannerHeightDp * 0.56f).coerceIn(118f, 180f).dp
+    val previewHeightDp = (state.bannerHeightDp * 0.58f).coerceIn(124f, 192f).dp
     val interactionSource = remember { MutableInteractionSource() }
     val scaleModifier = pressScale(interactionSource, 0.98f)
 
@@ -824,27 +811,17 @@ private fun HeaderBannerCompactPreview(
             )
             .clipToBounds()
     ) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.Center,
-            alpha = effectiveAlpha,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (state.blurDp > 0.5f) {
-                        Modifier.blur((state.blurDp * 0.75f).dp)
-                    } else {
-                        Modifier
-                    }
-                )
-                .graphicsLayer {
-                    scaleX = state.zoom
-                    scaleY = state.zoom
-                    translationX = state.offsetX * size.width * 0.35f
-                    translationY = state.offsetY * size.height * 0.40f
-                }
+        FullBleedArtworkLayer(
+            media = media,
+            effectiveAlpha = effectiveAlpha,
+            offsetX = state.offsetX,
+            offsetY = state.offsetY,
+            zoom = state.zoom,
+            rotationDegrees = state.rotationDegrees,
+            flipHorizontal = state.flipHorizontal,
+            flipVertical = state.flipVertical,
+            blurDp = state.blurDp * 0.75f,
+            modifier = Modifier.fillMaxSize()
         )
 
         Box(

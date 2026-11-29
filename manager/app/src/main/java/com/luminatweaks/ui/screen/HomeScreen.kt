@@ -185,6 +185,8 @@ import com.luminatweaks.ui.component.rememberDialogOrigin
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.ui.theme.LocalPageTransition
+import com.luminatweaks.ui.theme.ArtworkMediaSource
+import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LuminaArtworkManager
 import com.luminatweaks.ui.theme.LuminaArtworkState
 import com.luminatweaks.ui.theme.PageTransition
@@ -958,12 +960,12 @@ fun HomeDashboardContent(
     val isRunning = daemonPid != null
 
     val artworkState = rememberLuminaArtworkState()
-    var headerBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var headerMedia by remember { mutableStateOf<ArtworkMediaSource?>(null) }
 
     LaunchedEffect(artworkState.revision, artworkState.enabled) {
-        headerBitmap = if (artworkState.enabled) {
+        headerMedia = if (artworkState.enabled) {
             withContext(Dispatchers.IO) {
-                LuminaArtworkManager.loadBitmap(context)
+                LuminaArtworkManager.loadMediaSource(context)
             }
         } else {
             null
@@ -1071,7 +1073,7 @@ fun HomeDashboardContent(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val hazeState = remember { HazeState() }
     val listState = rememberLazyListState()
-    val hasHeaderArtwork = headerBitmap != null
+    val hasHeaderArtwork = headerMedia != null
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -1136,9 +1138,9 @@ fun HomeDashboardContent(
                     }
                 )
         ) {
-            if (headerBitmap != null) {
+            if (headerMedia != null) {
                 HomeHeaderArtworkBackdrop(
-                    bitmap = headerBitmap!!,
+                    media = headerMedia!!,
                     artwork = artworkState,
                     surfaceColor = scheme.background
                 )
@@ -1291,7 +1293,7 @@ fun HomeDashboardContent(
 
 @Composable
 private fun HomeHeaderArtworkBackdrop(
-    bitmap: ImageBitmap,
+    media: ArtworkMediaSource,
     artwork: LuminaArtworkState,
     surfaceColor: Color
 ) {
@@ -1309,27 +1311,17 @@ private fun HomeHeaderArtworkBackdrop(
             .height(artwork.bannerHeightDp.dp)
             .clipToBounds()
     ) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.Center,
-            alpha = effectiveAlpha,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (artwork.blurDp > 0.5f) {
-                        Modifier.blur(artwork.blurDp.dp)
-                    } else {
-                        Modifier
-                    }
-                )
-                .graphicsLayer {
-                    scaleX = artwork.zoom
-                    scaleY = artwork.zoom
-                    translationX = artwork.offsetX * size.width * 0.35f
-                    translationY = artwork.offsetY * size.height * 0.40f
-                }
+        FullBleedArtworkLayer(
+            media = media,
+            effectiveAlpha = effectiveAlpha,
+            offsetX = artwork.offsetX,
+            offsetY = artwork.offsetY,
+            zoom = artwork.zoom,
+            rotationDegrees = artwork.rotationDegrees,
+            flipHorizontal = artwork.flipHorizontal,
+            flipVertical = artwork.flipVertical,
+            blurDp = artwork.blurDp,
+            modifier = Modifier.fillMaxSize()
         )
 
         Box(
