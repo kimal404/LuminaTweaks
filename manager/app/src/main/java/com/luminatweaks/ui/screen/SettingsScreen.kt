@@ -845,63 +845,46 @@ private fun LockscreenHeroTile(
             val dateSize = (digitSize.value * 0.27f).coerceIn(11f, 13.5f).sp
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(contentAlignment = Alignment.Center) {
-                    Row(
-                        modifier = Modifier.graphicsLayer { scaleY = 1.1f },
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = clockParts[0],
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = digitSize,
-                                lineHeight = digitSize,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-1.0).sp,
-                                fontFeatureSettings = "tnum",
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = Color.White.copy(alpha = 0.56f),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = clockParts[1],
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = digitSize,
-                                lineHeight = digitSize,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-1.0).sp,
-                                fontFeatureSettings = "tnum",
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = Color.White.copy(alpha = 0.56f),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = clockParts[2],
-                        modifier = Modifier.offset(y = 1.dp),
-                        style = MaterialTheme.typography.headlineSmall.copy(
+                        text = "${clockParts[0]}:${clockParts[1]}",
+                        style = MaterialTheme.typography.displayLarge.copy(
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = daySize,
-                            lineHeight = daySize,
+                            fontSize = digitSize,
+                            lineHeight = digitSize,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = (-0.3).sp,
+                            letterSpacing = (-1.0).sp,
+                            fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
                         color = Color.White,
                         maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false
                     )
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = clockParts[2],
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = (daySize.value * 0.82f).sp,
+                        lineHeight = (daySize.value * 0.82f).sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = Color.White.copy(alpha = 0.94f),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
 
                 Text(
                     text = clockParts[3],

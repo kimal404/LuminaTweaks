@@ -220,7 +220,7 @@ private fun CollapsibleLabel(
     progress: Float,
     content: @Composable () -> Unit
 ) {
-    val alpha = ((progress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+    val alpha = ((progress - 0.58f) / 0.42f).coerceIn(0f, 1f)
     Layout(
         content = content,
         modifier = Modifier
