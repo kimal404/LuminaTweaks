@@ -541,7 +541,7 @@ fun AppsScreen(
                 val isAppsListScrolled =
                     listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
                 val appsHeaderBackdropAlpha by animateFloatAsState(
-                    targetValue = if (isAppsListScrolled || collapseProgress > 0.05f) 0.97f else 0f,
+                    targetValue = if (isAppsListScrolled || collapseProgress > 0.05f) 1f else 0f,
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                     label = "appsHeaderBackdropAlpha"
                 )
@@ -550,12 +550,12 @@ fun AppsScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .background(scheme.background.copy(alpha = appsHeaderBackdropAlpha))
                         .luminaHazeHeader(
                             hazeState = hazeState,
                             surfaceColor = scheme.background,
                             overlappedFraction = collapseProgress
                         )
+                        .background(scheme.background.copy(alpha = appsHeaderBackdropAlpha))
                 ) {
                     Box(
                         modifier = Modifier
