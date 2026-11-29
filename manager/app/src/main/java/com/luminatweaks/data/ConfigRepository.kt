@@ -1,19 +1,3 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 package com.luminatweaks.data
 
 import android.content.Context
@@ -203,9 +187,7 @@ object ConfigRepository {
         if (!json.has("profile_notifications")) {
             json.put("profile_notifications", true)
         }
-        if (!json.has("startup_notifications")) {
-            json.put("startup_notifications", true)
-        }
+        json.put("startup_notifications", true)
     }
 
     private fun updateGlobalConfigInternal(updater: (JSONObject) -> Unit) {
@@ -270,8 +252,8 @@ object ConfigRepository {
         globalJson?.let {
             cachedToastEnabled = it.optBoolean("toast_notifications", true)
             cachedProfileNotifEnabled = it.optBoolean("profile_notifications", true)
-            cachedStartupNotifEnabled = it.optBoolean("startup_notifications", true)
         }
+        cachedStartupNotifEnabled = true
 
         val rrModes = if (parts.size > 1 && parts[1].isNotBlank()) {
             try {
@@ -432,30 +414,15 @@ object ConfigRepository {
     }
 
     suspend fun getStartupNotifications(): Boolean = withContext(Dispatchers.IO) {
-        val content = runSuCmd("cat $GLOBAL_CONFIG_PATH 2>/dev/null", 4)
-        val fromJson = if (content.isNotBlank()) {
-            try {
-                JSONObject(content).optBoolean("startup_notifications", true)
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            null
-        }
-        val resolved = fromJson ?: run {
-            val prop = runSuCmd("getprop persist.lumina.startupnotif", 3).trim()
-            prop != "0" && !prop.equals("false", ignoreCase = true)
-        }
-        cachedStartupNotifEnabled = resolved
-        resolved
+        cachedStartupNotifEnabled = true
+        true
     }
 
     suspend fun setStartupNotifications(enabled: Boolean) = withContext(Dispatchers.IO) {
-        cachedStartupNotifEnabled = enabled
+        cachedStartupNotifEnabled = true
         fileMutex.withLock {
-            updateGlobalConfigInternal { it.put("startup_notifications", enabled) }
-            val propVal = if (enabled) "1" else "0"
-            runSuCmd("setprop persist.lumina.startupnotif $propVal", 4)
+            updateGlobalConfigInternal { it.put("startup_notifications", true) }
+            runSuCmd("setprop persist.lumina.startupnotif 1", 4)
         }
         DaemonManager.reloadConfig()
     }

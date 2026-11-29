@@ -170,14 +170,20 @@ object LuminaArtworkManager {
             .apply()
     }
 
-    fun saveFromUri(context: Context, uri: Uri): Boolean {
+    fun decodeSourceBitmap(context: Context, uri: Uri?): Bitmap? {
+        if (uri == null) {
+            val file = headerFile(context)
+            if (!file.exists() || file.length() == 0L) return null
+            return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        }
+
         return runCatching {
             val resolver = context.contentResolver
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, bounds)
             }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
             var sampleSize = 1
             val longest = maxOf(bounds.outWidth, bounds.outHeight)
@@ -191,51 +197,95 @@ object LuminaArtworkManager {
             }
             val rawBitmap = resolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return false
+            } ?: return null
 
-            val rotationDegrees = resolver.openInputStream(uri)?.use { stream ->
-                val exif = ExifInterface(stream)
-                when (
-                    exif.getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL
-                    )
-                ) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
+            val exifOrientation = resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+
+            val exifMatrix = Matrix()
+            when (exifOrientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> exifMatrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> exifMatrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> exifMatrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> exifMatrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> exifMatrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    exifMatrix.postRotate(90f)
+                    exifMatrix.postScale(-1f, 1f)
                 }
-            } ?: 0f
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    exifMatrix.postRotate(270f)
+                    exifMatrix.postScale(-1f, 1f)
+                }
+            }
 
-            val oriented = if (rotationDegrees != 0f) {
-                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+            val oriented = if (!exifMatrix.isIdentity) {
                 Bitmap.createBitmap(
                     rawBitmap,
                     0,
                     0,
                     rawBitmap.width,
                     rawBitmap.height,
-                    matrix,
+                    exifMatrix,
                     true
-                ).also {
-                    if (it !== rawBitmap) rawBitmap.recycle()
-                }
+                )
             } else {
                 rawBitmap
             }
 
-            val finalBitmap = if (maxOf(oriented.width, oriented.height) > MAX_DIMENSION_PX) {
+            if (maxOf(oriented.width, oriented.height) > MAX_DIMENSION_PX) {
                 val scale = MAX_DIMENSION_PX.toFloat() / maxOf(oriented.width, oriented.height).toFloat()
                 val targetW = (oriented.width * scale).toInt().coerceAtLeast(1)
                 val targetH = (oriented.height * scale).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
-                    if (it !== oriented) oriented.recycle()
-                }
+                Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
             } else {
                 oriented
             }
+        }.getOrNull()
+    }
 
+    fun createTransformedBitmap(
+        source: Bitmap,
+        rotationDegrees: Int,
+        flipHorizontal: Boolean,
+        flipVertical: Boolean
+    ): Bitmap {
+        val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+        if (normalizedRotation == 0 && !flipHorizontal && !flipVertical) {
+            return source
+        }
+        val matrix = Matrix().apply {
+            if (normalizedRotation != 0) {
+                postRotate(normalizedRotation.toFloat())
+            }
+            if (flipHorizontal || flipVertical) {
+                postScale(
+                    if (flipHorizontal) -1f else 1f,
+                    if (flipVertical) -1f else 1f
+                )
+            }
+        }
+        return runCatching {
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        }.getOrDefault(source)
+    }
+
+    fun saveEditedArtwork(
+        context: Context,
+        bitmap: Bitmap,
+        offsetX: Float,
+        offsetY: Float,
+        zoom: Float,
+        alpha: Float,
+        bannerHeightDp: Float,
+        fadeStrength: Float,
+        blurDp: Float
+    ): Boolean {
+        return runCatching {
             val outFile = headerFile(context)
             val compressFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Bitmap.CompressFormat.WEBP_LOSSY
@@ -244,21 +294,40 @@ object LuminaArtworkManager {
                 Bitmap.CompressFormat.WEBP
             }
             FileOutputStream(outFile).use { out ->
-                finalBitmap.compress(compressFormat, 92, out)
+                bitmap.compress(compressFormat, 92, out)
             }
-            finalBitmap.recycle()
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val nextRev = prefs.getInt(KEY_REVISION, 0) + 1
             prefs.edit()
                 .putBoolean(KEY_ENABLED, true)
-                .putFloat(KEY_OFFSET_X, 0f)
-                .putFloat(KEY_OFFSET_Y, 0f)
-                .putFloat(KEY_ZOOM, DEFAULT_ZOOM)
+                .putFloat(KEY_OFFSET_X, offsetX.coerceIn(-1f, 1f))
+                .putFloat(KEY_OFFSET_Y, offsetY.coerceIn(-1f, 1f))
+                .putFloat(KEY_ZOOM, zoom.coerceIn(MIN_ZOOM, MAX_ZOOM))
+                .putFloat(KEY_ALPHA, alpha.coerceIn(MIN_ALPHA, MAX_ALPHA))
+                .putFloat(KEY_HEIGHT_DP, bannerHeightDp.coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP))
+                .putFloat(KEY_FADE, fadeStrength.coerceIn(MIN_FADE, MAX_FADE))
+                .putFloat(KEY_BLUR_DP, blurDp.coerceIn(MIN_BLUR_DP, MAX_BLUR_DP))
                 .putInt(KEY_REVISION, nextRev)
                 .apply()
             true
         }.getOrDefault(false)
+    }
+
+    fun saveFromUri(context: Context, uri: Uri): Boolean {
+        val decoded = decodeSourceBitmap(context, uri) ?: return false
+        val current = getState(context)
+        return saveEditedArtwork(
+            context = context,
+            bitmap = decoded,
+            offsetX = 0f,
+            offsetY = 0f,
+            zoom = DEFAULT_ZOOM,
+            alpha = current.alpha,
+            bannerHeightDp = current.bannerHeightDp,
+            fadeStrength = current.fadeStrength,
+            blurDp = current.blurDp
+        )
     }
 
     fun clear(context: Context) {
