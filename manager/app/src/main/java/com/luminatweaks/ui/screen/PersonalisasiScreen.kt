@@ -488,7 +488,7 @@ fun PersonalisasiScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (checked && !artworkState.hasImage) {
                                 headerPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                 )
                             } else {
                                 LuminaArtworkManager.setEnabled(context, checked)
@@ -497,7 +497,7 @@ fun PersonalisasiScreen(
                         onPickImage = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             headerPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                             )
                         },
                         onOpenEditor = {
@@ -652,8 +652,8 @@ private fun HeaderBannerStudioCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = persLocalizedLabel(
-                        "Mendukung foto maupun GIF animasi di balik header beranda",
-                        "Supports photos and animated GIFs behind the home header"
+                        "Mendukung foto, GIF, maupun video HD di balik header beranda",
+                        "Supports photos, GIFs, and HD videos behind the home header"
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
@@ -725,7 +725,7 @@ private fun HeaderBannerStudioCard(
                     text = if (state.hasImage) {
                         persLocalizedLabel("Ganti media", "Change media")
                     } else {
-                        persLocalizedLabel("Pilih foto / GIF", "Pick photo / GIF")
+                        persLocalizedLabel("Pilih media", "Pick media")
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,

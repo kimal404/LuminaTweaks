@@ -6,11 +6,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.view.Surface
+import android.view.TextureView
 import android.widget.ImageView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +47,7 @@ data class LuminaArtworkState(
     val enabled: Boolean = false,
     val hasImage: Boolean = false,
     val isGif: Boolean = false,
+    val isVideo: Boolean = false,
     val alpha: Float = LuminaArtworkManager.DEFAULT_ALPHA,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
@@ -63,12 +69,14 @@ data class ArtworkDimensions(
 sealed interface ArtworkMediaSource {
     data class StaticBitmap(val bitmap: ImageBitmap) : ArtworkMediaSource
     data class AnimatedGif(val file: File, val width: Int, val height: Int) : ArtworkMediaSource
+    data class LoopingVideo(val file: File, val width: Int, val height: Int) : ArtworkMediaSource
 }
 
 object LuminaArtworkManager {
     private const val PREFS_NAME = "settings"
     private const val HEADER_WEBP_NAME = "header_banner.webp"
     private const val HEADER_GIF_NAME = "header_banner.gif"
+    private const val HEADER_VIDEO_NAME = "header_banner.mp4"
     private const val LEGACY_CARD_FILE_NAME = "card_watermark.webp"
     private const val MAX_DIMENSION_PX = 1440
 
@@ -114,7 +122,11 @@ object LuminaArtworkManager {
 
     private fun gifFile(context: Context): File = File(artworkDir(context), HEADER_GIF_NAME)
 
+    private fun videoFile(context: Context): File = File(artworkDir(context), HEADER_VIDEO_NAME)
+
     fun activeArtworkFile(context: Context): File? {
+        val vid = videoFile(context)
+        if (vid.exists() && vid.length() > 0L) return vid
         val gif = gifFile(context)
         if (gif.exists() && gif.length() > 0L) return gif
         val webp = webpFile(context)
@@ -139,17 +151,29 @@ object LuminaArtworkManager {
         }.getOrDefault(false)
     }
 
+    fun isVideoUri(context: Context, uri: Uri): Boolean {
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (mime?.startsWith("video/", ignoreCase = true) == true) return true
+        val path = uri.toString().lowercase()
+        return listOf(".mp4", ".mkv", ".webm", ".mov", ".3gp", ".avi").any { ext ->
+            path.endsWith(ext) || path.contains("$ext?")
+        }
+    }
+
     fun getState(context: Context): LuminaArtworkState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val vid = videoFile(context)
         val gif = gifFile(context)
         val webp = webpFile(context)
-        val hasGif = gif.exists() && gif.length() > 0L
-        val hasWebp = webp.exists() && webp.length() > 0L
-        val exists = hasGif || hasWebp
+        val hasVideo = vid.exists() && vid.length() > 0L
+        val hasGif = !hasVideo && gif.exists() && gif.length() > 0L
+        val hasWebp = !hasVideo && !hasGif && webp.exists() && webp.length() > 0L
+        val exists = hasVideo || hasGif || hasWebp
         return LuminaArtworkState(
             enabled = prefs.getBoolean(KEY_ENABLED, false) && exists,
             hasImage = exists,
             isGif = hasGif,
+            isVideo = hasVideo,
             alpha = prefs.getFloat(KEY_ALPHA, DEFAULT_ALPHA).coerceIn(MIN_ALPHA, MAX_ALPHA),
             offsetX = prefs.getFloat(KEY_OFFSET_X, 0f).coerceIn(-1f, 1f),
             offsetY = prefs.getFloat(KEY_OFFSET_Y, 0f).coerceIn(-1f, 1f),
@@ -271,6 +295,31 @@ object LuminaArtworkManager {
         )
     }
 
+    fun probeVideoDimensions(context: Context, uri: Uri?): ArtworkDimensions {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (uri != null) {
+                retriever.setDataSource(context, uri)
+            } else {
+                val file = videoFile(context)
+                if (!file.exists()) return ArtworkDimensions(16, 9)
+                retriever.setDataSource(file.absolutePath)
+            }
+            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1920
+            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1080
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val isSwapped = ((rot % 360) + 360) % 360 % 180 != 0
+            ArtworkDimensions(
+                width = (if (isSwapped) rawH else rawW).coerceAtLeast(1),
+                height = (if (isSwapped) rawW else rawH).coerceAtLeast(1)
+            )
+        } catch (_: Exception) {
+            ArtworkDimensions(16, 9)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     fun saveEditedStaticArtwork(
         context: Context,
         bitmap: Bitmap,
@@ -288,6 +337,8 @@ object LuminaArtworkManager {
         return runCatching {
             val gif = gifFile(context)
             if (gif.exists()) runCatching { gif.delete() }
+            val vid = videoFile(context)
+            if (vid.exists()) runCatching { vid.delete() }
 
             val outFile = webpFile(context)
             val compressFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -334,10 +385,65 @@ object LuminaArtworkManager {
         return runCatching {
             val webp = webpFile(context)
             if (webp.exists()) runCatching { webp.delete() }
+            val vid = videoFile(context)
+            if (vid.exists()) runCatching { vid.delete() }
 
             val outFile = gifFile(context)
             if (sourceUri != null) {
                 val tmpFile = File(artworkDir(context), "$HEADER_GIF_NAME.tmp")
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: return false
+                if (outFile.exists()) runCatching { outFile.delete() }
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.copyTo(outFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            }
+            if (!outFile.exists() || outFile.length() == 0L) return false
+
+            persistArtworkPrefs(
+                context = context,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                zoom = zoom,
+                rotationDegrees = rotationDegrees,
+                flipHorizontal = flipHorizontal,
+                flipVertical = flipVertical,
+                alpha = alpha,
+                bannerHeightDp = bannerHeightDp,
+                fadeStrength = fadeStrength,
+                blurDp = blurDp
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    fun saveEditedVideoArtwork(
+        context: Context,
+        sourceUri: Uri?,
+        offsetX: Float,
+        offsetY: Float,
+        zoom: Float,
+        rotationDegrees: Int,
+        flipHorizontal: Boolean,
+        flipVertical: Boolean,
+        alpha: Float,
+        bannerHeightDp: Float,
+        fadeStrength: Float,
+        blurDp: Float
+    ): Boolean {
+        return runCatching {
+            val webp = webpFile(context)
+            if (webp.exists()) runCatching { webp.delete() }
+            val gif = gifFile(context)
+            if (gif.exists()) runCatching { gif.delete() }
+
+            val outFile = videoFile(context)
+            if (sourceUri != null) {
+                val tmpFile = File(artworkDir(context), "$HEADER_VIDEO_NAME.tmp")
                 context.contentResolver.openInputStream(sourceUri)?.use { input ->
                     FileOutputStream(tmpFile).use { output ->
                         input.copyTo(output)
@@ -400,6 +506,8 @@ object LuminaArtworkManager {
     }
 
     fun clear(context: Context) {
+        val vid = videoFile(context)
+        if (vid.exists()) runCatching { vid.delete() }
         val webp = webpFile(context)
         if (webp.exists()) runCatching { webp.delete() }
         val gif = gifFile(context)
@@ -416,6 +524,11 @@ object LuminaArtworkManager {
     }
 
     fun loadMediaSource(context: Context): ArtworkMediaSource? {
+        val vid = videoFile(context)
+        if (vid.exists() && vid.length() > 0L) {
+            val dims = probeVideoDimensions(context, null)
+            return ArtworkMediaSource.LoopingVideo(vid, dims.width, dims.height)
+        }
         val gif = gifFile(context)
         if (gif.exists() && gif.length() > 0L) {
             val dims = probeGifDimensions(context, null)
@@ -493,6 +606,7 @@ fun FullBleedArtworkLayer(
         val (mediaW, mediaH) = when (media) {
             is ArtworkMediaSource.StaticBitmap -> media.bitmap.width to media.bitmap.height
             is ArtworkMediaSource.AnimatedGif -> media.width to media.height
+            is ArtworkMediaSource.LoopingVideo -> media.width to media.height
         }
 
         val (maxPanX, maxPanY) = remember(boxW, boxH, mediaW, mediaH, rotationDegrees, zoom) {
@@ -547,6 +661,15 @@ fun FullBleedArtworkLayer(
                 AnimatedGifView(
                     file = media.file,
                     uri = null,
+                    modifier = transformModifier
+                )
+            }
+            is ArtworkMediaSource.LoopingVideo -> {
+                LoopingVideoView(
+                    file = media.file,
+                    uri = null,
+                    videoWidth = media.width,
+                    videoHeight = media.height,
                     modifier = transformModifier
                 )
             }
@@ -637,6 +760,135 @@ fun AnimatedGifView(
             )
         }
     }
+}
+
+@Composable
+fun LoopingVideoView(
+    file: File?,
+    uri: Uri?,
+    videoWidth: Int,
+    videoHeight: Int,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val mediaKey = remember(file?.absolutePath, file?.lastModified(), uri) {
+        "${file?.absolutePath ?: ""}_${file?.lastModified() ?: 0L}_${uri?.toString() ?: ""}"
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                isOpaque = false
+            }
+        },
+        update = { textureView ->
+            val currentTag = textureView.tag as? String
+            if (currentTag == mediaKey) {
+                applyCenterCropMatrix(textureView, textureView.width, textureView.height, videoWidth, videoHeight)
+                return@AndroidView
+            }
+            textureView.tag = mediaKey
+
+            fun startPlayback(surfaceTexture: SurfaceTexture, viewW: Int, viewH: Int) {
+                val player = MediaPlayer()
+                val surface = Surface(surfaceTexture)
+                runCatching {
+                    when {
+                        uri != null -> player.setDataSource(ctx, uri)
+                        file != null && file.exists() -> player.setDataSource(file.absolutePath)
+                        else -> {
+                            surface.release()
+                            player.release()
+                            return
+                        }
+                    }
+                    player.setSurface(surface)
+                    player.isLooping = true
+                    player.setVolume(0f, 0f)
+                    player.setOnVideoSizeChangedListener { _, w, h ->
+                        if (w > 0 && h > 0) {
+                            applyCenterCropMatrix(textureView, textureView.width, textureView.height, w, h)
+                        }
+                    }
+                    player.setOnPreparedListener { mp ->
+                        applyCenterCropMatrix(
+                            textureView,
+                            textureView.width.takeIf { it > 0 } ?: viewW,
+                            textureView.height.takeIf { it > 0 } ?: viewH,
+                            mp.videoWidth.takeIf { it > 0 } ?: videoWidth,
+                            mp.videoHeight.takeIf { it > 0 } ?: videoHeight
+                        )
+                        mp.start()
+                    }
+                    player.prepareAsync()
+                }.onFailure {
+                    runCatching { surface.release() }
+                    runCatching { player.release() }
+                }
+
+                textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        applyCenterCropMatrix(textureView, w, h, videoWidth, videoHeight)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                        applyCenterCropMatrix(textureView, w, h, videoWidth, videoHeight)
+                    }
+
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        runCatching { player.stop() }
+                        runCatching { player.release() }
+                        runCatching { surface.release() }
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                }
+            }
+
+            val existingSt = textureView.surfaceTexture
+            if (existingSt != null && textureView.isAvailable) {
+                startPlayback(existingSt, textureView.width, textureView.height)
+            } else {
+                textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        startPlayback(st, w, h)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                        applyCenterCropMatrix(textureView, w, h, videoWidth, videoHeight)
+                    }
+
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                }
+            }
+        },
+        modifier = modifier
+    )
+}
+
+private fun applyCenterCropMatrix(
+    textureView: TextureView,
+    viewWidth: Int,
+    viewHeight: Int,
+    videoWidth: Int,
+    videoHeight: Int
+) {
+    if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+    val sx = viewWidth.toFloat() / videoWidth.toFloat()
+    val sy = viewHeight.toFloat() / videoHeight.toFloat()
+    val maxScale = maxOf(sx, sy)
+    val scaledW = videoWidth * maxScale
+    val scaledH = videoHeight * maxScale
+    val dx = (viewWidth - scaledW) * 0.5f
+    val dy = (viewHeight - scaledH) * 0.5f
+    val matrix = Matrix().apply {
+        setScale(scaledW / viewWidth.toFloat(), scaledH / viewHeight.toFloat())
+        postTranslate(dx, dy)
+    }
+    textureView.setTransform(matrix)
 }
 
 @Composable

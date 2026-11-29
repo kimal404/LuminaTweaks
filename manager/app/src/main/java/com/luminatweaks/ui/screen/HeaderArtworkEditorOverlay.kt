@@ -43,7 +43,6 @@ import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Opacity
-import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.CircularWavyProgressIndicator
@@ -89,6 +88,7 @@ import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.theme.AnimatedGifView
 import com.luminatweaks.ui.theme.ArtworkMediaSource
 import com.luminatweaks.ui.theme.FullBleedArtworkLayer
+import com.luminatweaks.ui.theme.LoopingVideoView
 import com.luminatweaks.ui.theme.LuminaArtworkManager
 import com.luminatweaks.ui.theme.LuminaArtworkState
 import com.luminatweaks.ui.theme.computeFullBleedPanRange
@@ -127,8 +127,18 @@ fun HeaderArtworkEditorOverlay(
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
 
-    val isGifSource = remember(sourceUri, initialState.isGif) {
+    val isVideoSource = remember(sourceUri, initialState.isVideo) {
         if (sourceUri != null) {
+            LuminaArtworkManager.isVideoUri(context, sourceUri)
+        } else {
+            initialState.isVideo
+        }
+    }
+
+    val isGifSource = remember(sourceUri, initialState.isGif, isVideoSource) {
+        if (isVideoSource) {
+            false
+        } else if (sourceUri != null) {
             LuminaArtworkManager.isGifUri(context, sourceUri)
         } else {
             initialState.isGif
@@ -136,7 +146,7 @@ fun HeaderArtworkEditorOverlay(
     }
 
     var staticBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
-    var existingGifFile by remember(sourceUri) { mutableStateOf<File?>(null) }
+    var existingMediaFile by remember(sourceUri) { mutableStateOf<File?>(null) }
     var mediaWidth by remember(sourceUri) { mutableIntStateOf(1) }
     var mediaHeight by remember(sourceUri) { mutableIntStateOf(1) }
     var isLoading by remember(sourceUri) { mutableStateOf(true) }
@@ -156,27 +166,39 @@ fun HeaderArtworkEditorOverlay(
 
     var activeTool by remember { mutableStateOf(FloatingEditorTool.Zoom) }
 
-    LaunchedEffect(sourceUri, isGifSource) {
+    LaunchedEffect(sourceUri, isVideoSource, isGifSource) {
         isLoading = true
-        if (isGifSource) {
-            val dims = withContext(Dispatchers.IO) {
-                LuminaArtworkManager.probeGifDimensions(context, sourceUri)
-            }
-            mediaWidth = dims.width
-            mediaHeight = dims.height
-            existingGifFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
-            isLoading = false
-        } else {
-            val decoded = withContext(Dispatchers.IO) {
-                LuminaArtworkManager.decodeSourceBitmap(context, sourceUri)
-            }
-            if (decoded == null) {
-                onDismiss()
-            } else {
-                staticBitmap = decoded
-                mediaWidth = decoded.width
-                mediaHeight = decoded.height
+        when {
+            isVideoSource -> {
+                val dims = withContext(Dispatchers.IO) {
+                    LuminaArtworkManager.probeVideoDimensions(context, sourceUri)
+                }
+                mediaWidth = dims.width
+                mediaHeight = dims.height
+                existingMediaFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
                 isLoading = false
+            }
+            isGifSource -> {
+                val dims = withContext(Dispatchers.IO) {
+                    LuminaArtworkManager.probeGifDimensions(context, sourceUri)
+                }
+                mediaWidth = dims.width
+                mediaHeight = dims.height
+                existingMediaFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
+                isLoading = false
+            }
+            else -> {
+                val decoded = withContext(Dispatchers.IO) {
+                    LuminaArtworkManager.decodeSourceBitmap(context, sourceUri)
+                }
+                if (decoded == null) {
+                    onDismiss()
+                } else {
+                    staticBitmap = decoded
+                    mediaWidth = decoded.width
+                    mediaHeight = decoded.height
+                    isLoading = false
+                }
             }
         }
     }
@@ -259,59 +281,74 @@ fun HeaderArtworkEditorOverlay(
                                     }
                                 }
                         ) {
-                            if (isGifSource) {
-                                val (maxPanX, maxPanY) = remember(boxW, boxH, mediaWidth, mediaHeight, rotationDegrees, zoom) {
-                                    computeFullBleedPanRange(
-                                        containerWidthPx = boxW,
-                                        containerHeightPx = boxH,
-                                        mediaWidth = mediaWidth,
-                                        mediaHeight = mediaHeight,
-                                        rotationDegrees = rotationDegrees,
-                                        zoom = zoom
+                            val (maxPanX, maxPanY) = remember(boxW, boxH, mediaWidth, mediaHeight, rotationDegrees, zoom) {
+                                computeFullBleedPanRange(
+                                    containerWidthPx = boxW,
+                                    containerHeightPx = boxH,
+                                    mediaWidth = mediaWidth,
+                                    mediaHeight = mediaHeight,
+                                    rotationDegrees = rotationDegrees,
+                                    zoom = zoom
+                                )
+                            }
+                            val rotated = (rotationDegrees % 180) != 0
+                            val baseExtraScale = if (rotated && boxW > 0f && boxH > 0f && mediaWidth > 0 && mediaHeight > 0) {
+                                val origAspect = mediaWidth.toFloat() / mediaHeight.toFloat()
+                                val rotAspect = mediaHeight.toFloat() / mediaWidth.toFloat()
+                                val boxAspect = boxW / boxH
+                                val origW = if (origAspect > boxAspect) boxH * origAspect else boxW
+                                val origH = if (origAspect > boxAspect) boxH else boxW / origAspect
+                                val targetW = if (rotAspect > boxAspect) boxH * rotAspect else boxW
+                                val targetH = if (rotAspect > boxAspect) boxH else boxW / rotAspect
+                                maxOf(targetW / origH, targetH / origW).coerceAtLeast(1f)
+                            } else {
+                                1f
+                            }
+
+                            val mediaTransformModifier = Modifier
+                                .fillMaxSize()
+                                .then(if (blurDp > 0.5f) Modifier.blur(blurDp.dp) else Modifier)
+                                .graphicsLayer {
+                                    val totalScale = zoom * baseExtraScale
+                                    scaleX = if (flipHorizontal) -totalScale else totalScale
+                                    scaleY = if (flipVertical) -totalScale else totalScale
+                                    rotationZ = rotationDegrees.toFloat()
+                                    translationX = offsetX * maxPanX
+                                    translationY = offsetY * maxPanY
+                                    this.alpha = effectiveAlpha
+                                }
+
+                            when {
+                                isVideoSource -> {
+                                    LoopingVideoView(
+                                        file = existingMediaFile,
+                                        uri = sourceUri,
+                                        videoWidth = mediaWidth,
+                                        videoHeight = mediaHeight,
+                                        modifier = mediaTransformModifier
                                     )
                                 }
-                                val rotated = (rotationDegrees % 180) != 0
-                                val baseExtraScale = if (rotated && boxW > 0f && boxH > 0f && mediaWidth > 0 && mediaHeight > 0) {
-                                    val origAspect = mediaWidth.toFloat() / mediaHeight.toFloat()
-                                    val rotAspect = mediaHeight.toFloat() / mediaWidth.toFloat()
-                                    val boxAspect = boxW / boxH
-                                    val origW = if (origAspect > boxAspect) boxH * origAspect else boxW
-                                    val origH = if (origAspect > boxAspect) boxH else boxW / origAspect
-                                    val targetW = if (rotAspect > boxAspect) boxH * rotAspect else boxW
-                                    val targetH = if (rotAspect > boxAspect) boxH else boxW / rotAspect
-                                    maxOf(targetW / origH, targetH / origW).coerceAtLeast(1f)
-                                } else {
-                                    1f
+                                isGifSource -> {
+                                    AnimatedGifView(
+                                        file = existingMediaFile,
+                                        uri = sourceUri,
+                                        modifier = mediaTransformModifier
+                                    )
                                 }
-                                AnimatedGifView(
-                                    file = existingGifFile,
-                                    uri = sourceUri,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(if (blurDp > 0.5f) Modifier.blur(blurDp.dp) else Modifier)
-                                        .graphicsLayer {
-                                            val totalScale = zoom * baseExtraScale
-                                            scaleX = if (flipHorizontal) -totalScale else totalScale
-                                            scaleY = if (flipVertical) -totalScale else totalScale
-                                            rotationZ = rotationDegrees.toFloat()
-                                            translationX = offsetX * maxPanX
-                                            translationY = offsetY * maxPanY
-                                            this.alpha = effectiveAlpha
-                                        }
-                                )
-                            } else if (previewMedia != null) {
-                                FullBleedArtworkLayer(
-                                    media = previewMedia,
-                                    effectiveAlpha = effectiveAlpha,
-                                    offsetX = offsetX,
-                                    offsetY = offsetY,
-                                    zoom = zoom,
-                                    rotationDegrees = rotationDegrees,
-                                    flipHorizontal = flipHorizontal,
-                                    flipVertical = flipVertical,
-                                    blurDp = blurDp,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                previewMedia != null -> {
+                                    FullBleedArtworkLayer(
+                                        media = previewMedia,
+                                        effectiveAlpha = effectiveAlpha,
+                                        offsetX = offsetX,
+                                        offsetY = offsetY,
+                                        zoom = zoom,
+                                        rotationDegrees = rotationDegrees,
+                                        flipHorizontal = flipHorizontal,
+                                        flipVertical = flipVertical,
+                                        blurDp = blurDp,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
 
                             Box(
@@ -348,37 +385,6 @@ fun HeaderArtworkEditorOverlay(
                                     tint = scheme.onSurface,
                                     modifier = Modifier.size(22.dp)
                                 )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 6.dp)
-                                    .clip(CircleShape)
-                                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.82f))
-                                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CircleShape)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OpenWith,
-                                        contentDescription = null,
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = if (isGifSource) {
-                                            studioLabel("GIF Live · Geser & cubit area atas", "Live GIF · Drag & pinch top area")
-                                        } else {
-                                            studioLabel("Geser & cubit langsung di area atas", "Drag & pinch directly on header")
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurfaceVariant
-                                    )
-                                }
                             }
                         }
                     }
@@ -460,48 +466,52 @@ fun HeaderArtworkEditorOverlay(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.96f))
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FloatingCircleAction(
-                            icon = Icons.Rounded.RotateRight,
-                            contentDescription = studioLabel("Putar 90°", "Rotate 90°"),
-                            active = rotationDegrees != 0,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                rotationDegrees = (rotationDegrees + 90) % 360
-                            }
-                        )
-                        FloatingCircleAction(
-                            icon = Icons.Rounded.Flip,
-                            contentDescription = "Flip Horizontal",
-                            active = flipHorizontal,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                flipHorizontal = !flipHorizontal
-                            }
-                        )
-                        FloatingCircleAction(
-                            icon = Icons.Rounded.Flip,
-                            iconRotation = 90f,
-                            contentDescription = "Flip Vertical",
-                            active = flipVertical,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                flipVertical = !flipVertical
-                            }
-                        )
-                    }
-
-                    FloatingCircleAction(
+                    CompactTransformChip(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Rounded.RotateRight,
+                        label = studioLabel("Putar", "Rotate"),
+                        active = rotationDegrees != 0,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            rotationDegrees = (rotationDegrees + 90) % 360
+                        }
+                    )
+                    CompactTransformChip(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Rounded.Flip,
+                        label = "Flip H",
+                        active = flipHorizontal,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            flipHorizontal = !flipHorizontal
+                        }
+                    )
+                    CompactTransformChip(
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Rounded.Flip,
+                        iconRotation = 90f,
+                        label = "Flip V",
+                        active = flipVertical,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            flipVertical = !flipVertical
+                        }
+                    )
+                    CompactTransformChip(
+                        modifier = Modifier.weight(1f),
                         icon = Icons.Filled.Restore,
-                        contentDescription = "Reset",
+                        label = "Reset",
                         active = false,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -519,140 +529,125 @@ fun HeaderArtworkEditorOverlay(
                     )
                 }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.96f))
-                        .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AnimatedContent(
-                        targetState = activeTool,
-                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-                        label = "floatingEditorSlider"
-                    ) { tool ->
-                        when (tool) {
-                            FloatingEditorTool.Zoom -> FloatingSliderRow(
-                                label = "Zoom",
-                                valueText = String.format(Locale.US, "%.2fx", zoom),
-                                value = zoom,
-                                range = LuminaArtworkManager.MIN_ZOOM..LuminaArtworkManager.MAX_ZOOM,
-                                onValueChange = { zoom = it }
-                            )
-                            FloatingEditorTool.Opacity -> FloatingSliderRow(
-                                label = studioLabel("Opasitas", "Opacity"),
-                                valueText = "${(alpha * 100f).roundToInt()}%",
-                                value = alpha,
-                                range = LuminaArtworkManager.MIN_ALPHA..LuminaArtworkManager.MAX_ALPHA,
-                                onValueChange = { alpha = it }
-                            )
-                            FloatingEditorTool.Fade -> FloatingSliderRow(
-                                label = studioLabel("Pudar Bawah", "Bottom Fade"),
-                                valueText = "${(fadeStrength * 100f).roundToInt()}%",
-                                value = fadeStrength,
-                                range = LuminaArtworkManager.MIN_FADE..LuminaArtworkManager.MAX_FADE,
-                                onValueChange = { fadeStrength = it }
-                            )
-                            FloatingEditorTool.Height -> FloatingSliderRow(
-                                label = studioLabel("Tinggi Area", "Header Height"),
-                                valueText = "${bannerHeightDp.roundToInt()} dp",
-                                value = bannerHeightDp,
-                                range = LuminaArtworkManager.MIN_HEIGHT_DP..LuminaArtworkManager.MAX_HEIGHT_DP,
-                                onValueChange = { bannerHeightDp = it }
-                            )
-                            FloatingEditorTool.Blur -> FloatingSliderRow(
-                                label = "Blur",
-                                valueText = "${blurDp.roundToInt()} dp",
-                                value = blurDp,
-                                range = LuminaArtworkManager.MIN_BLUR_DP..LuminaArtworkManager.MAX_BLUR_DP,
-                                onValueChange = { blurDp = it }
-                            )
-                        }
+                AnimatedContent(
+                    targetState = activeTool,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                    label = "floatingEditorSlider"
+                ) { tool ->
+                    when (tool) {
+                        FloatingEditorTool.Zoom -> FloatingSliderRow(
+                            label = "Zoom",
+                            valueText = String.format(Locale.US, "%.2fx", zoom),
+                            value = zoom,
+                            range = LuminaArtworkManager.MIN_ZOOM..LuminaArtworkManager.MAX_ZOOM,
+                            onValueChange = { zoom = it }
+                        )
+                        FloatingEditorTool.Opacity -> FloatingSliderRow(
+                            label = studioLabel("Opasitas", "Opacity"),
+                            valueText = "${(alpha * 100f).roundToInt()}%",
+                            value = alpha,
+                            range = LuminaArtworkManager.MIN_ALPHA..LuminaArtworkManager.MAX_ALPHA,
+                            onValueChange = { alpha = it }
+                        )
+                        FloatingEditorTool.Fade -> FloatingSliderRow(
+                            label = studioLabel("Pudar Bawah", "Bottom Fade"),
+                            valueText = "${(fadeStrength * 100f).roundToInt()}%",
+                            value = fadeStrength,
+                            range = LuminaArtworkManager.MIN_FADE..LuminaArtworkManager.MAX_FADE,
+                            onValueChange = { fadeStrength = it }
+                        )
+                        FloatingEditorTool.Height -> FloatingSliderRow(
+                            label = studioLabel("Tinggi Area", "Header Height"),
+                            valueText = "${bannerHeightDp.roundToInt()} dp",
+                            value = bannerHeightDp,
+                            range = LuminaArtworkManager.MIN_HEIGHT_DP..LuminaArtworkManager.MAX_HEIGHT_DP,
+                            onValueChange = { bannerHeightDp = it }
+                        )
+                        FloatingEditorTool.Blur -> FloatingSliderRow(
+                            label = "Blur",
+                            valueText = "${blurDp.roundToInt()} dp",
+                            value = blurDp,
+                            range = LuminaArtworkManager.MIN_BLUR_DP..LuminaArtworkManager.MAX_BLUR_DP,
+                            onValueChange = { blurDp = it }
+                        )
                     }
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FloatingEditorTool.entries.forEach { tool ->
-                            val selected = activeTool == tool
-                            val pillBg by animateColorAsState(
-                                targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
-                                animationSpec = tween(160),
-                                label = "toolPillBg"
-                            )
-                            val pillFg by animateColorAsState(
-                                targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                animationSpec = tween(160),
-                                label = "toolPillFg"
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(pillBg)
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        activeTool = tool
-                                    }
-                                    .padding(horizontal = if (selected) 12.dp else 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = when (tool) {
-                                        FloatingEditorTool.Zoom -> Icons.Rounded.ZoomIn
-                                        FloatingEditorTool.Opacity -> Icons.Rounded.Opacity
-                                        FloatingEditorTool.Fade -> Icons.Rounded.Gradient
-                                        FloatingEditorTool.Height -> Icons.Rounded.Height
-                                        FloatingEditorTool.Blur -> Icons.Rounded.BlurOn
-                                    },
-                                    contentDescription = null,
-                                    tint = pillFg,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                if (selected) {
-                                    Text(
-                                        text = when (tool) {
-                                            FloatingEditorTool.Zoom -> "Zoom"
-                                            FloatingEditorTool.Opacity -> studioLabel("Opasitas", "Opacity")
-                                            FloatingEditorTool.Fade -> studioLabel("Pudar", "Fade")
-                                            FloatingEditorTool.Height -> studioLabel("Tinggi", "Height")
-                                            FloatingEditorTool.Blur -> "Blur"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = pillFg,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FloatingEditorTool.entries.forEach { tool ->
+                        val selected = activeTool == tool
+                        val pillBg by animateColorAsState(
+                            targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
+                            animationSpec = tween(160),
+                            label = "toolPillBg"
+                        )
+                        val pillFg by animateColorAsState(
+                            targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            animationSpec = tween(160),
+                            label = "toolPillFg"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(pillBg)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    activeTool = tool
                                 }
+                                .padding(horizontal = if (selected) 12.dp else 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = when (tool) {
+                                    FloatingEditorTool.Zoom -> Icons.Rounded.ZoomIn
+                                    FloatingEditorTool.Opacity -> Icons.Rounded.Opacity
+                                    FloatingEditorTool.Fade -> Icons.Rounded.Gradient
+                                    FloatingEditorTool.Height -> Icons.Rounded.Height
+                                    FloatingEditorTool.Blur -> Icons.Rounded.BlurOn
+                                },
+                                contentDescription = null,
+                                tint = pillFg,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            if (selected) {
+                                Text(
+                                    text = when (tool) {
+                                        FloatingEditorTool.Zoom -> "Zoom"
+                                        FloatingEditorTool.Opacity -> studioLabel("Opasitas", "Opacity")
+                                        FloatingEditorTool.Fade -> studioLabel("Pudar", "Fade")
+                                        FloatingEditorTool.Height -> studioLabel("Tinggi", "Height")
+                                        FloatingEditorTool.Blur -> "Blur"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = pillFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.96f))
-                        .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CircleShape)
-                        .padding(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val cancelSource = remember { MutableInteractionSource() }
-                    val cancelPress = pressScale(cancelSource, 0.95f)
+                    val cancelPress = pressScale(cancelSource, 0.96f)
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
                             .then(cancelPress)
                             .clip(CircleShape)
-                            .background(scheme.surfaceContainer)
+                            .background(scheme.surfaceContainerHighest)
                             .clickable(
                                 interactionSource = cancelSource,
                                 indication = null,
@@ -678,7 +673,7 @@ fun HeaderArtworkEditorOverlay(
                     }
 
                     val applySource = remember { MutableInteractionSource() }
-                    val applyPress = pressScale(applySource, 0.95f)
+                    val applyPress = pressScale(applySource, 0.96f)
                     Row(
                         modifier = Modifier
                             .weight(1.35f)
@@ -696,8 +691,8 @@ fun HeaderArtworkEditorOverlay(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 scope.launch {
                                     val ok = withContext(Dispatchers.IO) {
-                                        if (isGifSource) {
-                                            LuminaArtworkManager.saveEditedGifArtwork(
+                                        when {
+                                            isVideoSource -> LuminaArtworkManager.saveEditedVideoArtwork(
                                                 context = context,
                                                 sourceUri = sourceUri,
                                                 offsetX = offsetX,
@@ -711,11 +706,9 @@ fun HeaderArtworkEditorOverlay(
                                                 fadeStrength = fadeStrength,
                                                 blurDp = blurDp
                                             )
-                                        } else {
-                                            val bmp = staticBitmap ?: return@withContext false
-                                            LuminaArtworkManager.saveEditedStaticArtwork(
+                                            isGifSource -> LuminaArtworkManager.saveEditedGifArtwork(
                                                 context = context,
-                                                bitmap = bmp,
+                                                sourceUri = sourceUri,
                                                 offsetX = offsetX,
                                                 offsetY = offsetY,
                                                 zoom = zoom,
@@ -727,6 +720,23 @@ fun HeaderArtworkEditorOverlay(
                                                 fadeStrength = fadeStrength,
                                                 blurDp = blurDp
                                             )
+                                            else -> {
+                                                val bmp = staticBitmap ?: return@withContext false
+                                                LuminaArtworkManager.saveEditedStaticArtwork(
+                                                    context = context,
+                                                    bitmap = bmp,
+                                                    offsetX = offsetX,
+                                                    offsetY = offsetY,
+                                                    zoom = zoom,
+                                                    rotationDegrees = rotationDegrees,
+                                                    flipHorizontal = flipHorizontal,
+                                                    flipVertical = flipVertical,
+                                                    alpha = alpha,
+                                                    bannerHeightDp = bannerHeightDp,
+                                                    fadeStrength = fadeStrength,
+                                                    blurDp = blurDp
+                                                )
+                                            }
                                         }
                                     }
                                     isSaving = false
@@ -757,48 +767,60 @@ fun HeaderArtworkEditorOverlay(
 }
 
 @Composable
-private fun FloatingCircleAction(
+private fun CompactTransformChip(
     icon: ImageVector,
-    contentDescription: String,
+    label: String,
     active: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     iconRotation: Float = 0f
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.9f)
+    val scaleModifier = pressScale(interactionSource, 0.94f)
     val bg by animateColorAsState(
-        targetValue = if (active) scheme.secondaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        targetValue = if (active) scheme.secondaryContainer else scheme.surfaceContainerHighest,
         animationSpec = tween(160),
-        label = "floatingCircleBg"
+        label = "compactChipBg"
     )
     val fg by animateColorAsState(
         targetValue = if (active) scheme.onSecondaryContainer else scheme.onSurface,
         animationSpec = tween(160),
-        label = "floatingCircleFg"
+        label = "compactChipFg"
     )
 
-    Box(
-        modifier = Modifier
-            .size(40.dp)
+    Row(
+        modifier = modifier
+            .height(36.dp)
             .then(scaleModifier)
             .clip(CircleShape)
             .background(bg)
-            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
+            )
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = contentDescription,
+            contentDescription = label,
             tint = fg,
             modifier = Modifier
-                .size(19.dp)
+                .size(16.dp)
                 .graphicsLayer { rotationZ = iconRotation }
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
