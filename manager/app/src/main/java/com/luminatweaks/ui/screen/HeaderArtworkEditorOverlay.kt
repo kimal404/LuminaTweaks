@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -34,30 +34,38 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.Deblur
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Height
-import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RotateRight
-import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,12 +88,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminatweaks.R
 import com.luminatweaks.ui.component.pressScale
-import com.luminatweaks.ui.theme.AnimatedGifView
 import com.luminatweaks.ui.theme.ArtworkMediaSource
 import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LoopingVideoView
@@ -100,7 +110,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class FloatingEditorTool {
-    Zoom,
+    Clip,
     Opacity,
     Fade,
     Height,
@@ -110,6 +120,13 @@ private enum class FloatingEditorTool {
 private fun studioLabel(id: String, en: String): String {
     val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
     return if (lang == "in" || lang == "id") id else en
+}
+
+private fun formatClipSeconds(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return String.format(Locale.US, "%02d:%02d", min, sec)
 }
 
 @Composable
@@ -135,20 +152,19 @@ fun HeaderArtworkEditorOverlay(
         }
     }
 
-    val isGifSource = remember(sourceUri, initialState.isGif, isVideoSource) {
-        if (isVideoSource) {
-            false
-        } else if (sourceUri != null) {
-            LuminaArtworkManager.isGifUri(context, sourceUri)
-        } else {
-            initialState.isGif
-        }
-    }
-
     var staticBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
-    var existingMediaFile by remember(sourceUri) { mutableStateOf<File?>(null) }
+    var existingVideoFile by remember(sourceUri) { mutableStateOf<File?>(null) }
     var mediaWidth by remember(sourceUri) { mutableIntStateOf(1) }
     var mediaHeight by remember(sourceUri) { mutableIntStateOf(1) }
+    var videoDurationMs by remember(sourceUri) { mutableLongStateOf(0L) }
+    var trimStartMs by remember(sourceUri) { mutableLongStateOf(0L) }
+    var trimEndMs by remember(sourceUri) { mutableLongStateOf(0L) }
+    var videoAudioEnabled by remember(sourceUri) {
+        mutableStateOf(if (sourceUri == null) initialState.videoAudioEnabled else false)
+    }
+    var isVideoPlaying by remember(sourceUri) { mutableStateOf(true) }
+    var seekPreviewMs by remember(sourceUri) { mutableStateOf<Long?>(null) }
+
     var isLoading by remember(sourceUri) { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -164,41 +180,61 @@ fun HeaderArtworkEditorOverlay(
     var fadeStrength by remember { mutableFloatStateOf(initialState.fadeStrength) }
     var blurDp by remember { mutableFloatStateOf(initialState.blurDp) }
 
-    var activeTool by remember { mutableStateOf(FloatingEditorTool.Zoom) }
+    val availableTools = remember(isVideoSource) {
+        if (isVideoSource) {
+            listOf(
+                FloatingEditorTool.Clip,
+                FloatingEditorTool.Opacity,
+                FloatingEditorTool.Fade,
+                FloatingEditorTool.Height,
+                FloatingEditorTool.Blur
+            )
+        } else {
+            listOf(
+                FloatingEditorTool.Opacity,
+                FloatingEditorTool.Fade,
+                FloatingEditorTool.Height,
+                FloatingEditorTool.Blur
+            )
+        }
+    }
+    var activeTool by remember(isVideoSource) {
+        mutableStateOf(if (isVideoSource) FloatingEditorTool.Clip else FloatingEditorTool.Opacity)
+    }
 
-    LaunchedEffect(sourceUri, isVideoSource, isGifSource) {
+    LaunchedEffect(sourceUri, isVideoSource) {
         isLoading = true
-        when {
-            isVideoSource -> {
-                val dims = withContext(Dispatchers.IO) {
-                    LuminaArtworkManager.probeVideoDimensions(context, sourceUri)
-                }
-                mediaWidth = dims.width
-                mediaHeight = dims.height
-                existingMediaFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
-                isLoading = false
+        if (isVideoSource) {
+            val meta = withContext(Dispatchers.IO) {
+                LuminaArtworkManager.probeVideoMetadata(context, sourceUri)
             }
-            isGifSource -> {
-                val dims = withContext(Dispatchers.IO) {
-                    LuminaArtworkManager.probeGifDimensions(context, sourceUri)
-                }
-                mediaWidth = dims.width
-                mediaHeight = dims.height
-                existingMediaFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
-                isLoading = false
+            mediaWidth = meta.width
+            mediaHeight = meta.height
+            videoDurationMs = meta.durationMs
+            val defaultEnd = meta.durationMs.coerceAtMost(LuminaArtworkManager.MAX_VIDEO_DURATION_MS)
+            if (sourceUri == null && initialState.videoTrimEndMs > initialState.videoTrimStartMs) {
+                trimStartMs = initialState.videoTrimStartMs.coerceIn(0L, meta.durationMs)
+                trimEndMs = initialState.videoTrimEndMs.coerceIn(
+                    (trimStartMs + LuminaArtworkManager.MIN_VIDEO_DURATION_MS).coerceAtMost(meta.durationMs),
+                    (trimStartMs + LuminaArtworkManager.MAX_VIDEO_DURATION_MS).coerceAtMost(meta.durationMs)
+                )
+            } else {
+                trimStartMs = 0L
+                trimEndMs = defaultEnd
             }
-            else -> {
-                val decoded = withContext(Dispatchers.IO) {
-                    LuminaArtworkManager.decodeSourceBitmap(context, sourceUri)
-                }
-                if (decoded == null) {
-                    onDismiss()
-                } else {
-                    staticBitmap = decoded
-                    mediaWidth = decoded.width
-                    mediaHeight = decoded.height
-                    isLoading = false
-                }
+            existingVideoFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
+            isLoading = false
+        } else {
+            val decoded = withContext(Dispatchers.IO) {
+                LuminaArtworkManager.decodeSourceBitmap(context, sourceUri)
+            }
+            if (decoded == null) {
+                onDismiss()
+            } else {
+                staticBitmap = decoded
+                mediaWidth = decoded.width
+                mediaHeight = decoded.height
+                isLoading = false
             }
         }
     }
@@ -318,37 +354,32 @@ fun HeaderArtworkEditorOverlay(
                                     this.alpha = effectiveAlpha
                                 }
 
-                            when {
-                                isVideoSource -> {
-                                    LoopingVideoView(
-                                        file = existingMediaFile,
-                                        uri = sourceUri,
-                                        videoWidth = mediaWidth,
-                                        videoHeight = mediaHeight,
-                                        modifier = mediaTransformModifier
-                                    )
-                                }
-                                isGifSource -> {
-                                    AnimatedGifView(
-                                        file = existingMediaFile,
-                                        uri = sourceUri,
-                                        modifier = mediaTransformModifier
-                                    )
-                                }
-                                previewMedia != null -> {
-                                    FullBleedArtworkLayer(
-                                        media = previewMedia,
-                                        effectiveAlpha = effectiveAlpha,
-                                        offsetX = offsetX,
-                                        offsetY = offsetY,
-                                        zoom = zoom,
-                                        rotationDegrees = rotationDegrees,
-                                        flipHorizontal = flipHorizontal,
-                                        flipVertical = flipVertical,
-                                        blurDp = blurDp,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
+                            if (isVideoSource) {
+                                LoopingVideoView(
+                                    file = existingVideoFile,
+                                    uri = sourceUri,
+                                    videoWidth = mediaWidth,
+                                    videoHeight = mediaHeight,
+                                    trimStartMs = trimStartMs,
+                                    trimEndMs = trimEndMs,
+                                    audioEnabled = videoAudioEnabled,
+                                    isPlaying = isVideoPlaying,
+                                    seekPreviewMs = seekPreviewMs,
+                                    modifier = mediaTransformModifier
+                                )
+                            } else if (previewMedia != null) {
+                                FullBleedArtworkLayer(
+                                    media = previewMedia,
+                                    effectiveAlpha = effectiveAlpha,
+                                    offsetX = offsetX,
+                                    offsetY = offsetY,
+                                    zoom = zoom,
+                                    rotationDegrees = rotationDegrees,
+                                    flipHorizontal = flipHorizontal,
+                                    flipVertical = flipVertical,
+                                    blurDp = blurDp,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
 
                             Box(
@@ -468,8 +499,7 @@ fun HeaderArtworkEditorOverlay(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.96f))
-                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
+                    .background(scheme.surfaceContainerHigh)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -525,6 +555,13 @@ fun HeaderArtworkEditorOverlay(
                             bannerHeightDp = LuminaArtworkManager.DEFAULT_HEIGHT_DP
                             fadeStrength = LuminaArtworkManager.DEFAULT_FADE
                             blurDp = 0f
+                            if (isVideoSource) {
+                                trimStartMs = 0L
+                                trimEndMs = videoDurationMs.coerceAtMost(LuminaArtworkManager.MAX_VIDEO_DURATION_MS)
+                                videoAudioEnabled = false
+                                isVideoPlaying = true
+                                seekPreviewMs = 0L
+                            }
                         }
                     )
                 }
@@ -535,12 +572,34 @@ fun HeaderArtworkEditorOverlay(
                     label = "floatingEditorSlider"
                 ) { tool ->
                     when (tool) {
-                        FloatingEditorTool.Zoom -> FloatingSliderRow(
-                            label = "Zoom",
-                            valueText = String.format(Locale.US, "%.2fx", zoom),
-                            value = zoom,
-                            range = LuminaArtworkManager.MIN_ZOOM..LuminaArtworkManager.MAX_ZOOM,
-                            onValueChange = { zoom = it }
+                        FloatingEditorTool.Clip -> VideoClipTrimPanel(
+                            totalDurationMs = videoDurationMs,
+                            trimStartMs = trimStartMs,
+                            trimEndMs = trimEndMs,
+                            isPlaying = isVideoPlaying,
+                            audioEnabled = videoAudioEnabled,
+                            onTogglePlay = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!isVideoPlaying) {
+                                    seekPreviewMs = null
+                                }
+                                isVideoPlaying = !isVideoPlaying
+                            },
+                            onToggleAudio = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                videoAudioEnabled = !videoAudioEnabled
+                            },
+                            onRangeChange = { newStart, newEnd ->
+                                val movedStart = newStart != trimStartMs
+                                trimStartMs = newStart
+                                trimEndMs = newEnd
+                                isVideoPlaying = false
+                                seekPreviewMs = if (movedStart) newStart else newEnd
+                            },
+                            onRangeFinish = {
+                                seekPreviewMs = trimStartMs
+                                isVideoPlaying = true
+                            }
                         )
                         FloatingEditorTool.Opacity -> FloatingSliderRow(
                             label = studioLabel("Opasitas", "Opacity"),
@@ -575,58 +634,62 @@ fun HeaderArtworkEditorOverlay(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                 ) {
-                    FloatingEditorTool.entries.forEach { tool ->
-                        val selected = activeTool == tool
-                        val pillBg by animateColorAsState(
-                            targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
-                            animationSpec = tween(160),
-                            label = "toolPillBg"
-                        )
-                        val pillFg by animateColorAsState(
-                            targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                            animationSpec = tween(160),
-                            label = "toolPillFg"
-                        )
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(pillBg)
-                                .clickable {
+                    availableTools.forEachIndexed { index, tool ->
+                        val tabSource = remember { MutableInteractionSource() }
+                        val tabPress = pressScale(tabSource, 0.95f)
+                        val toolIcon = when (tool) {
+                            FloatingEditorTool.Clip -> Icons.Rounded.ContentCut
+                            FloatingEditorTool.Opacity -> Icons.Rounded.Contrast
+                            FloatingEditorTool.Fade -> Icons.Rounded.Gradient
+                            FloatingEditorTool.Height -> Icons.Rounded.Height
+                            FloatingEditorTool.Blur -> Icons.Rounded.Deblur
+                        }
+                        val toolLabel = when (tool) {
+                            FloatingEditorTool.Clip -> studioLabel("Klip", "Clip")
+                            FloatingEditorTool.Opacity -> studioLabel("Opasitas", "Opacity")
+                            FloatingEditorTool.Fade -> studioLabel("Pudar", "Fade")
+                            FloatingEditorTool.Height -> studioLabel("Tinggi", "Height")
+                            FloatingEditorTool.Blur -> "Blur"
+                        }
+
+                        ToggleButton(
+                            checked = activeTool == tool,
+                            onCheckedChange = { checked ->
+                                if (checked && activeTool != tool) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     activeTool = tool
                                 }
-                                .padding(horizontal = if (selected) 12.dp else 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            },
+                            interactionSource = tabSource,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .then(tabPress)
+                                .semantics { role = Role.RadioButton },
+                            shapes = when (index) {
+                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                availableTools.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                            }
                         ) {
-                            Icon(
-                                imageVector = when (tool) {
-                                    FloatingEditorTool.Zoom -> Icons.Rounded.ZoomIn
-                                    FloatingEditorTool.Opacity -> Icons.Rounded.Opacity
-                                    FloatingEditorTool.Fade -> Icons.Rounded.Gradient
-                                    FloatingEditorTool.Height -> Icons.Rounded.Height
-                                    FloatingEditorTool.Blur -> Icons.Rounded.BlurOn
-                                },
-                                contentDescription = null,
-                                tint = pillFg,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            if (selected) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = toolIcon,
+                                    contentDescription = toolLabel,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Text(
-                                    text = when (tool) {
-                                        FloatingEditorTool.Zoom -> "Zoom"
-                                        FloatingEditorTool.Opacity -> studioLabel("Opasitas", "Opacity")
-                                        FloatingEditorTool.Fade -> studioLabel("Pudar", "Fade")
-                                        FloatingEditorTool.Height -> studioLabel("Tinggi", "Height")
-                                        FloatingEditorTool.Blur -> "Blur"
-                                    },
+                                    text = toolLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = pillFg,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -676,7 +739,7 @@ fun HeaderArtworkEditorOverlay(
                     val applyPress = pressScale(applySource, 0.96f)
                     Row(
                         modifier = Modifier
-                            .weight(1.35f)
+                            .weight(1.2f)
                             .height(44.dp)
                             .then(applyPress)
                             .clip(CircleShape)
@@ -691,10 +754,14 @@ fun HeaderArtworkEditorOverlay(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 scope.launch {
                                     val ok = withContext(Dispatchers.IO) {
-                                        when {
-                                            isVideoSource -> LuminaArtworkManager.saveEditedVideoArtwork(
+                                        if (isVideoSource) {
+                                            LuminaArtworkManager.saveEditedVideoArtwork(
                                                 context = context,
                                                 sourceUri = sourceUri,
+                                                trimStartMs = trimStartMs,
+                                                trimEndMs = trimEndMs,
+                                                durationMs = videoDurationMs,
+                                                audioEnabled = videoAudioEnabled,
                                                 offsetX = offsetX,
                                                 offsetY = offsetY,
                                                 zoom = zoom,
@@ -706,9 +773,11 @@ fun HeaderArtworkEditorOverlay(
                                                 fadeStrength = fadeStrength,
                                                 blurDp = blurDp
                                             )
-                                            isGifSource -> LuminaArtworkManager.saveEditedGifArtwork(
+                                        } else {
+                                            val bmp = staticBitmap ?: return@withContext false
+                                            LuminaArtworkManager.saveEditedStaticArtwork(
                                                 context = context,
-                                                sourceUri = sourceUri,
+                                                bitmap = bmp,
                                                 offsetX = offsetX,
                                                 offsetY = offsetY,
                                                 zoom = zoom,
@@ -720,23 +789,6 @@ fun HeaderArtworkEditorOverlay(
                                                 fadeStrength = fadeStrength,
                                                 blurDp = blurDp
                                             )
-                                            else -> {
-                                                val bmp = staticBitmap ?: return@withContext false
-                                                LuminaArtworkManager.saveEditedStaticArtwork(
-                                                    context = context,
-                                                    bitmap = bmp,
-                                                    offsetX = offsetX,
-                                                    offsetY = offsetY,
-                                                    zoom = zoom,
-                                                    rotationDegrees = rotationDegrees,
-                                                    flipHorizontal = flipHorizontal,
-                                                    flipVertical = flipVertical,
-                                                    alpha = alpha,
-                                                    bannerHeightDp = bannerHeightDp,
-                                                    fadeStrength = fadeStrength,
-                                                    blurDp = blurDp
-                                                )
-                                            }
                                         }
                                     }
                                     isSaving = false
@@ -754,7 +806,7 @@ fun HeaderArtworkEditorOverlay(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = studioLabel("Terapkan ke Beranda", "Apply to Home"),
+                            text = "Apply",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = scheme.onPrimary
@@ -762,6 +814,129 @@ fun HeaderArtworkEditorOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun VideoClipTrimPanel(
+    totalDurationMs: Long,
+    trimStartMs: Long,
+    trimEndMs: Long,
+    isPlaying: Boolean,
+    audioEnabled: Boolean,
+    onTogglePlay: () -> Unit,
+    onToggleAudio: () -> Unit,
+    onRangeChange: (Long, Long) -> Unit,
+    onRangeFinish: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val maxTotalSec = (totalDurationMs.coerceAtLeast(LuminaArtworkManager.MIN_VIDEO_DURATION_MS) / 1000f)
+    val startSec = (trimStartMs / 1000f).coerceIn(0f, maxTotalSec)
+    val endSec = (trimEndMs / 1000f).coerceIn(startSec, maxTotalSec)
+    val selectedDurationSec = ((trimEndMs - trimStartMs).coerceAtLeast(0L) / 1000f).roundToInt()
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(scheme.secondaryContainer)
+                    .clickable(onClick = onTogglePlay),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = scheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            val audioBg by animateColorAsState(
+                targetValue = if (audioEnabled) scheme.primaryContainer else scheme.surfaceContainerHighest,
+                animationSpec = tween(160),
+                label = "clipAudioBg"
+            )
+            val audioFg by animateColorAsState(
+                targetValue = if (audioEnabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                animationSpec = tween(160),
+                label = "clipAudioFg"
+            )
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(CircleShape)
+                    .background(audioBg)
+                    .clickable(onClick = onToggleAudio)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = if (audioEnabled) {
+                        Icons.AutoMirrored.Rounded.VolumeUp
+                    } else {
+                        Icons.AutoMirrored.Rounded.VolumeOff
+                    },
+                    contentDescription = null,
+                    tint = audioFg,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (audioEnabled) {
+                        studioLabel("Suara On", "Audio On")
+                    } else {
+                        studioLabel("Bisu", "Muted")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = audioFg
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Text(
+                text = "${formatClipSeconds(trimStartMs)} – ${formatClipSeconds(trimEndMs)} · ${selectedDurationSec}s",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.primary
+            )
+        }
+
+        if (maxTotalSec > 1.2f) {
+            RangeSlider(
+                value = startSec..endSec,
+                onValueChange = { range ->
+                    val maxSpanSec = (LuminaArtworkManager.MAX_VIDEO_DURATION_MS / 1000f).coerceAtMost(maxTotalSec)
+                    val minSpanSec = (LuminaArtworkManager.MIN_VIDEO_DURATION_MS / 1000f).coerceAtMost(maxTotalSec)
+                    var rawStart = range.start.coerceIn(0f, (maxTotalSec - minSpanSec).coerceAtLeast(0f))
+                    var rawEnd = range.endInclusive.coerceIn(rawStart + minSpanSec, maxTotalSec)
+
+                    if (rawEnd - rawStart > maxSpanSec) {
+                        val startMoved = kotlin.math.abs(rawStart - startSec) > kotlin.math.abs(rawEnd - endSec)
+                        if (startMoved) {
+                            rawEnd = (rawStart + maxSpanSec).coerceAtMost(maxTotalSec)
+                        } else {
+                            rawStart = (rawEnd - maxSpanSec).coerceAtLeast(0f)
+                        }
+                    }
+
+                    onRangeChange((rawStart * 1000f).toLong(), (rawEnd * 1000f).toLong())
+                },
+                onValueChangeFinished = onRangeFinish,
+                valueRange = 0f..maxTotalSec,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

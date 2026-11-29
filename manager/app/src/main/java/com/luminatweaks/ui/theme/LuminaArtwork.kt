@@ -4,11 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
-import android.graphics.drawable.AnimatedImageDrawable
-import android.graphics.drawable.Drawable
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -16,7 +13,6 @@ import android.net.Uri
 import android.os.Build
 import android.view.Surface
 import android.view.TextureView
-import android.widget.ImageView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,16 +35,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.io.FileOutputStream
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 data class LuminaArtworkState(
     val enabled: Boolean = false,
     val hasImage: Boolean = false,
-    val isGif: Boolean = false,
     val isVideo: Boolean = false,
+    val videoTrimStartMs: Long = 0L,
+    val videoTrimEndMs: Long = 0L,
+    val videoDurationMs: Long = 0L,
+    val videoAudioEnabled: Boolean = false,
     val alpha: Float = LuminaArtworkManager.DEFAULT_ALPHA,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
@@ -61,22 +64,29 @@ data class LuminaArtworkState(
     val revision: Int = 0
 )
 
-data class ArtworkDimensions(
+data class VideoMetadata(
     val width: Int,
-    val height: Int
+    val height: Int,
+    val durationMs: Long
 )
 
 sealed interface ArtworkMediaSource {
     data class StaticBitmap(val bitmap: ImageBitmap) : ArtworkMediaSource
-    data class AnimatedGif(val file: File, val width: Int, val height: Int) : ArtworkMediaSource
-    data class LoopingVideo(val file: File, val width: Int, val height: Int) : ArtworkMediaSource
+    data class LoopingVideo(
+        val file: File,
+        val width: Int,
+        val height: Int,
+        val trimStartMs: Long,
+        val trimEndMs: Long,
+        val audioEnabled: Boolean
+    ) : ArtworkMediaSource
 }
 
 object LuminaArtworkManager {
     private const val PREFS_NAME = "settings"
     private const val HEADER_WEBP_NAME = "header_banner.webp"
-    private const val HEADER_GIF_NAME = "header_banner.gif"
     private const val HEADER_VIDEO_NAME = "header_banner.mp4"
+    private const val LEGACY_GIF_NAME = "header_banner.gif"
     private const val LEGACY_CARD_FILE_NAME = "card_watermark.webp"
     private const val MAX_DIMENSION_PX = 1440
 
@@ -91,7 +101,14 @@ object LuminaArtworkManager {
     private const val KEY_HEIGHT_DP = "artwork_header_height_dp"
     private const val KEY_FADE = "artwork_header_fade"
     private const val KEY_BLUR_DP = "artwork_header_blur_dp"
+    private const val KEY_VIDEO_TRIM_START = "artwork_header_video_trim_start"
+    private const val KEY_VIDEO_TRIM_END = "artwork_header_video_trim_end"
+    private const val KEY_VIDEO_DURATION = "artwork_header_video_duration"
+    private const val KEY_VIDEO_AUDIO = "artwork_header_video_audio"
     private const val KEY_REVISION = "artwork_revision"
+
+    const val MAX_VIDEO_DURATION_MS = 15_000L
+    const val MIN_VIDEO_DURATION_MS = 1_000L
 
     const val DEFAULT_ALPHA = 0.56f
     const val MIN_ALPHA = 0.15f
@@ -120,35 +137,14 @@ object LuminaArtworkManager {
 
     private fun webpFile(context: Context): File = File(artworkDir(context), HEADER_WEBP_NAME)
 
-    private fun gifFile(context: Context): File = File(artworkDir(context), HEADER_GIF_NAME)
-
     private fun videoFile(context: Context): File = File(artworkDir(context), HEADER_VIDEO_NAME)
 
     fun activeArtworkFile(context: Context): File? {
         val vid = videoFile(context)
         if (vid.exists() && vid.length() > 0L) return vid
-        val gif = gifFile(context)
-        if (gif.exists() && gif.length() > 0L) return gif
         val webp = webpFile(context)
         if (webp.exists() && webp.length() > 0L) return webp
         return null
-    }
-
-    fun isGifUri(context: Context, uri: Uri): Boolean {
-        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-        if (mime?.equals("image/gif", ignoreCase = true) == true) return true
-        val path = uri.toString().lowercase()
-        if (path.endsWith(".gif") || path.contains(".gif?")) return true
-        return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val header = ByteArray(6)
-                val read = stream.read(header)
-                read >= 4 && header[0] == 'G'.code.toByte() &&
-                    header[1] == 'I'.code.toByte() &&
-                    header[2] == 'F'.code.toByte() &&
-                    header[3] == '8'.code.toByte()
-            } ?: false
-        }.getOrDefault(false)
     }
 
     fun isVideoUri(context: Context, uri: Uri): Boolean {
@@ -163,17 +159,18 @@ object LuminaArtworkManager {
     fun getState(context: Context): LuminaArtworkState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val vid = videoFile(context)
-        val gif = gifFile(context)
         val webp = webpFile(context)
         val hasVideo = vid.exists() && vid.length() > 0L
-        val hasGif = !hasVideo && gif.exists() && gif.length() > 0L
-        val hasWebp = !hasVideo && !hasGif && webp.exists() && webp.length() > 0L
-        val exists = hasVideo || hasGif || hasWebp
+        val hasWebp = !hasVideo && webp.exists() && webp.length() > 0L
+        val exists = hasVideo || hasWebp
         return LuminaArtworkState(
             enabled = prefs.getBoolean(KEY_ENABLED, false) && exists,
             hasImage = exists,
-            isGif = hasGif,
             isVideo = hasVideo,
+            videoTrimStartMs = prefs.getLong(KEY_VIDEO_TRIM_START, 0L).coerceAtLeast(0L),
+            videoTrimEndMs = prefs.getLong(KEY_VIDEO_TRIM_END, 0L).coerceAtLeast(0L),
+            videoDurationMs = prefs.getLong(KEY_VIDEO_DURATION, 0L).coerceAtLeast(0L),
+            videoAudioEnabled = prefs.getBoolean(KEY_VIDEO_AUDIO, false),
             alpha = prefs.getFloat(KEY_ALPHA, DEFAULT_ALPHA).coerceIn(MIN_ALPHA, MAX_ALPHA),
             offsetX = prefs.getFloat(KEY_OFFSET_X, 0f).coerceIn(-1f, 1f),
             offsetY = prefs.getFloat(KEY_OFFSET_Y, 0f).coerceIn(-1f, 1f),
@@ -200,7 +197,8 @@ object LuminaArtworkManager {
 
     fun decodeSourceBitmap(context: Context, uri: Uri?): Bitmap? {
         if (uri == null) {
-            val file = activeArtworkFile(context) ?: return null
+            val file = webpFile(context)
+            if (!file.exists() || file.length() == 0L) return null
             return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
         }
 
@@ -275,46 +273,28 @@ object LuminaArtworkManager {
         }.getOrNull()
     }
 
-    fun probeGifDimensions(context: Context, uri: Uri?): ArtworkDimensions {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        runCatching {
-            if (uri != null) {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, opts)
-                }
-            } else {
-                val file = gifFile(context)
-                if (file.exists()) {
-                    BitmapFactory.decodeFile(file.absolutePath, opts)
-                }
-            }
-        }
-        return ArtworkDimensions(
-            width = opts.outWidth.coerceAtLeast(1),
-            height = opts.outHeight.coerceAtLeast(1)
-        )
-    }
-
-    fun probeVideoDimensions(context: Context, uri: Uri?): ArtworkDimensions {
+    fun probeVideoMetadata(context: Context, uri: Uri?): VideoMetadata {
         val retriever = MediaMetadataRetriever()
         return try {
             if (uri != null) {
                 retriever.setDataSource(context, uri)
             } else {
                 val file = videoFile(context)
-                if (!file.exists()) return ArtworkDimensions(16, 9)
+                if (!file.exists()) return VideoMetadata(1920, 1080, 0L)
                 retriever.setDataSource(file.absolutePath)
             }
             val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1920
             val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1080
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
             val isSwapped = ((rot % 360) + 360) % 360 % 180 != 0
-            ArtworkDimensions(
+            VideoMetadata(
                 width = (if (isSwapped) rawH else rawW).coerceAtLeast(1),
-                height = (if (isSwapped) rawW else rawH).coerceAtLeast(1)
+                height = (if (isSwapped) rawW else rawH).coerceAtLeast(1),
+                durationMs = durationMs.coerceAtLeast(0L)
             )
         } catch (_: Exception) {
-            ArtworkDimensions(16, 9)
+            VideoMetadata(1920, 1080, 0L)
         } finally {
             runCatching { retriever.release() }
         }
@@ -335,10 +315,10 @@ object LuminaArtworkManager {
         blurDp: Float
     ): Boolean {
         return runCatching {
-            val gif = gifFile(context)
-            if (gif.exists()) runCatching { gif.delete() }
             val vid = videoFile(context)
             if (vid.exists()) runCatching { vid.delete() }
+            val legacyGif = File(artworkDir(context), LEGACY_GIF_NAME)
+            if (legacyGif.exists()) runCatching { legacyGif.delete() }
 
             val outFile = webpFile(context)
             val compressFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -362,60 +342,11 @@ object LuminaArtworkManager {
                 alpha = alpha,
                 bannerHeightDp = bannerHeightDp,
                 fadeStrength = fadeStrength,
-                blurDp = blurDp
-            )
-            true
-        }.getOrDefault(false)
-    }
-
-    fun saveEditedGifArtwork(
-        context: Context,
-        sourceUri: Uri?,
-        offsetX: Float,
-        offsetY: Float,
-        zoom: Float,
-        rotationDegrees: Int,
-        flipHorizontal: Boolean,
-        flipVertical: Boolean,
-        alpha: Float,
-        bannerHeightDp: Float,
-        fadeStrength: Float,
-        blurDp: Float
-    ): Boolean {
-        return runCatching {
-            val webp = webpFile(context)
-            if (webp.exists()) runCatching { webp.delete() }
-            val vid = videoFile(context)
-            if (vid.exists()) runCatching { vid.delete() }
-
-            val outFile = gifFile(context)
-            if (sourceUri != null) {
-                val tmpFile = File(artworkDir(context), "$HEADER_GIF_NAME.tmp")
-                context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        input.copyTo(output)
-                    }
-                } ?: return false
-                if (outFile.exists()) runCatching { outFile.delete() }
-                if (!tmpFile.renameTo(outFile)) {
-                    tmpFile.copyTo(outFile, overwrite = true)
-                    tmpFile.delete()
-                }
-            }
-            if (!outFile.exists() || outFile.length() == 0L) return false
-
-            persistArtworkPrefs(
-                context = context,
-                offsetX = offsetX,
-                offsetY = offsetY,
-                zoom = zoom,
-                rotationDegrees = rotationDegrees,
-                flipHorizontal = flipHorizontal,
-                flipVertical = flipVertical,
-                alpha = alpha,
-                bannerHeightDp = bannerHeightDp,
-                fadeStrength = fadeStrength,
-                blurDp = blurDp
+                blurDp = blurDp,
+                videoTrimStartMs = 0L,
+                videoTrimEndMs = 0L,
+                videoDurationMs = 0L,
+                videoAudioEnabled = false
             )
             true
         }.getOrDefault(false)
@@ -424,6 +355,10 @@ object LuminaArtworkManager {
     fun saveEditedVideoArtwork(
         context: Context,
         sourceUri: Uri?,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        durationMs: Long,
+        audioEnabled: Boolean,
         offsetX: Float,
         offsetY: Float,
         zoom: Float,
@@ -438,8 +373,8 @@ object LuminaArtworkManager {
         return runCatching {
             val webp = webpFile(context)
             if (webp.exists()) runCatching { webp.delete() }
-            val gif = gifFile(context)
-            if (gif.exists()) runCatching { gif.delete() }
+            val legacyGif = File(artworkDir(context), LEGACY_GIF_NAME)
+            if (legacyGif.exists()) runCatching { legacyGif.delete() }
 
             val outFile = videoFile(context)
             if (sourceUri != null) {
@@ -457,6 +392,13 @@ object LuminaArtworkManager {
             }
             if (!outFile.exists() || outFile.length() == 0L) return false
 
+            val safeStart = trimStartMs.coerceAtLeast(0L)
+            val safeEnd = if (trimEndMs > safeStart) {
+                trimEndMs.coerceAtMost(safeStart + MAX_VIDEO_DURATION_MS)
+            } else {
+                0L
+            }
+
             persistArtworkPrefs(
                 context = context,
                 offsetX = offsetX,
@@ -468,7 +410,11 @@ object LuminaArtworkManager {
                 alpha = alpha,
                 bannerHeightDp = bannerHeightDp,
                 fadeStrength = fadeStrength,
-                blurDp = blurDp
+                blurDp = blurDp,
+                videoTrimStartMs = safeStart,
+                videoTrimEndMs = safeEnd,
+                videoDurationMs = durationMs.coerceAtLeast(0L),
+                videoAudioEnabled = audioEnabled
             )
             true
         }.getOrDefault(false)
@@ -485,7 +431,11 @@ object LuminaArtworkManager {
         alpha: Float,
         bannerHeightDp: Float,
         fadeStrength: Float,
-        blurDp: Float
+        blurDp: Float,
+        videoTrimStartMs: Long,
+        videoTrimEndMs: Long,
+        videoDurationMs: Long,
+        videoAudioEnabled: Boolean
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val nextRev = prefs.getInt(KEY_REVISION, 0) + 1
@@ -501,6 +451,10 @@ object LuminaArtworkManager {
             .putFloat(KEY_HEIGHT_DP, bannerHeightDp.coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP))
             .putFloat(KEY_FADE, fadeStrength.coerceIn(MIN_FADE, MAX_FADE))
             .putFloat(KEY_BLUR_DP, blurDp.coerceIn(MIN_BLUR_DP, MAX_BLUR_DP))
+            .putLong(KEY_VIDEO_TRIM_START, videoTrimStartMs)
+            .putLong(KEY_VIDEO_TRIM_END, videoTrimEndMs)
+            .putLong(KEY_VIDEO_DURATION, videoDurationMs)
+            .putBoolean(KEY_VIDEO_AUDIO, videoAudioEnabled)
             .putInt(KEY_REVISION, nextRev)
             .apply()
     }
@@ -510,8 +464,8 @@ object LuminaArtworkManager {
         if (vid.exists()) runCatching { vid.delete() }
         val webp = webpFile(context)
         if (webp.exists()) runCatching { webp.delete() }
-        val gif = gifFile(context)
-        if (gif.exists()) runCatching { gif.delete() }
+        val legacyGif = File(artworkDir(context), LEGACY_GIF_NAME)
+        if (legacyGif.exists()) runCatching { legacyGif.delete() }
         val legacyCard = File(artworkDir(context), LEGACY_CARD_FILE_NAME)
         if (legacyCard.exists()) runCatching { legacyCard.delete() }
 
@@ -524,15 +478,18 @@ object LuminaArtworkManager {
     }
 
     fun loadMediaSource(context: Context): ArtworkMediaSource? {
+        val state = getState(context)
         val vid = videoFile(context)
         if (vid.exists() && vid.length() > 0L) {
-            val dims = probeVideoDimensions(context, null)
-            return ArtworkMediaSource.LoopingVideo(vid, dims.width, dims.height)
-        }
-        val gif = gifFile(context)
-        if (gif.exists() && gif.length() > 0L) {
-            val dims = probeGifDimensions(context, null)
-            return ArtworkMediaSource.AnimatedGif(gif, dims.width, dims.height)
+            val meta = probeVideoMetadata(context, null)
+            return ArtworkMediaSource.LoopingVideo(
+                file = vid,
+                width = meta.width,
+                height = meta.height,
+                trimStartMs = state.videoTrimStartMs,
+                trimEndMs = state.videoTrimEndMs,
+                audioEnabled = state.videoAudioEnabled
+            )
         }
         val webp = webpFile(context)
         if (webp.exists() && webp.length() > 0L) {
@@ -540,13 +497,6 @@ object LuminaArtworkManager {
             if (bmp != null) return ArtworkMediaSource.StaticBitmap(bmp)
         }
         return null
-    }
-
-    fun loadBitmap(context: Context): ImageBitmap? {
-        val file = activeArtworkFile(context) ?: return null
-        return runCatching {
-            BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-        }.getOrNull()
     }
 }
 
@@ -595,7 +545,8 @@ fun FullBleedArtworkLayer(
     flipHorizontal: Boolean,
     flipVertical: Boolean,
     blurDp: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPlaying: Boolean = true
 ) {
     val density = LocalDensity.current
 
@@ -605,7 +556,6 @@ fun FullBleedArtworkLayer(
 
         val (mediaW, mediaH) = when (media) {
             is ArtworkMediaSource.StaticBitmap -> media.bitmap.width to media.bitmap.height
-            is ArtworkMediaSource.AnimatedGif -> media.width to media.height
             is ArtworkMediaSource.LoopingVideo -> media.width to media.height
         }
 
@@ -657,107 +607,19 @@ fun FullBleedArtworkLayer(
                     modifier = transformModifier
                 )
             }
-            is ArtworkMediaSource.AnimatedGif -> {
-                AnimatedGifView(
-                    file = media.file,
-                    uri = null,
-                    modifier = transformModifier
-                )
-            }
             is ArtworkMediaSource.LoopingVideo -> {
                 LoopingVideoView(
                     file = media.file,
                     uri = null,
                     videoWidth = media.width,
                     videoHeight = media.height,
+                    trimStartMs = media.trimStartMs,
+                    trimEndMs = media.trimEndMs,
+                    audioEnabled = media.audioEnabled,
+                    isPlaying = isPlaying,
                     modifier = transformModifier
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun AnimatedGifView(
-    file: File?,
-    uri: Uri?,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    var drawableState by remember(file?.absolutePath, file?.lastModified(), uri) {
-        mutableStateOf<Drawable?>(null)
-    }
-
-    LaunchedEffect(file?.absolutePath, file?.lastModified(), uri) {
-        drawableState = withContext(Dispatchers.IO) {
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val source = when {
-                        uri != null -> ImageDecoder.createSource(context.contentResolver, uri)
-                        file != null && file.exists() -> ImageDecoder.createSource(file)
-                        else -> null
-                    }
-                    source?.let { ImageDecoder.decodeDrawable(it) }
-                } else {
-                    null
-                }
-            }.getOrNull()
-        }
-    }
-
-    val activeDrawable = drawableState
-    if (activeDrawable != null) {
-        DisposableEffect(activeDrawable) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activeDrawable is AnimatedImageDrawable) {
-                activeDrawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-                activeDrawable.start()
-            }
-            onDispose {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activeDrawable is AnimatedImageDrawable) {
-                    activeDrawable.stop()
-                }
-            }
-        }
-
-        AndroidView(
-            factory = { ctx ->
-                ImageView(ctx).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                }
-            },
-            update = { view ->
-                if (view.drawable !== activeDrawable) {
-                    view.setImageDrawable(activeDrawable)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activeDrawable is AnimatedImageDrawable) {
-                    if (!activeDrawable.isRunning) activeDrawable.start()
-                }
-            },
-            modifier = modifier
-        )
-    } else {
-        var fallbackBitmap by remember(file?.absolutePath, uri) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(file?.absolutePath, uri) {
-            fallbackBitmap = withContext(Dispatchers.IO) {
-                runCatching {
-                    when {
-                        uri != null -> context.contentResolver.openInputStream(uri)?.use {
-                            BitmapFactory.decodeStream(it)?.asImageBitmap()
-                        }
-                        file != null && file.exists() -> BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                        else -> null
-                    }
-                }.getOrNull()
-            }
-        }
-        fallbackBitmap?.let { bmp ->
-            Image(
-                bitmap = bmp,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.Center,
-                modifier = modifier
-            )
         }
     }
 }
@@ -768,11 +630,88 @@ fun LoopingVideoView(
     uri: Uri?,
     videoWidth: Int,
     videoHeight: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trimStartMs: Long = 0L,
+    trimEndMs: Long = 0L,
+    audioEnabled: Boolean = false,
+    isPlaying: Boolean = true,
+    seekPreviewMs: Long? = null
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var isResumed by remember { mutableStateOf(true) }
+    var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isPrepared by remember { mutableStateOf(false) }
+
+    val latestAudio by rememberUpdatedState(audioEnabled)
+    val latestPlaying by rememberUpdatedState(isPlaying && isResumed)
+    val latestStartMs by rememberUpdatedState(trimStartMs)
+    val latestEndMs by rememberUpdatedState(trimEndMs)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val mediaKey = remember(file?.absolutePath, file?.lastModified(), uri) {
         "${file?.absolutePath ?: ""}_${file?.lastModified() ?: 0L}_${uri?.toString() ?: ""}"
+    }
+
+    LaunchedEffect(activePlayer, isPrepared, audioEnabled) {
+        val mp = activePlayer ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        val vol = if (audioEnabled) 1f else 0f
+        runCatching { mp.setVolume(vol, vol) }
+    }
+
+    LaunchedEffect(activePlayer, isPrepared, isPlaying, isResumed) {
+        val mp = activePlayer ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        val shouldPlay = isPlaying && isResumed
+        runCatching {
+            if (shouldPlay && !mp.isPlaying) {
+                mp.start()
+            } else if (!shouldPlay && mp.isPlaying) {
+                mp.pause()
+            }
+        }
+    }
+
+    LaunchedEffect(activePlayer, isPrepared, seekPreviewMs) {
+        val targetMs = seekPreviewMs ?: return@LaunchedEffect
+        val mp = activePlayer ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        runCatching {
+            mp.seekTo(targetMs.coerceAtLeast(0L), MediaPlayer.SEEK_CLOSEST)
+        }
+    }
+
+    LaunchedEffect(activePlayer, isPrepared, trimStartMs, trimEndMs, isPlaying, isResumed) {
+        val mp = activePlayer ?: return@LaunchedEffect
+        if (!isPrepared || !isPlaying || !isResumed) return@LaunchedEffect
+        while (isActive) {
+            val start = latestStartMs.coerceAtLeast(0L)
+            val end = latestEndMs
+            if (end > start) {
+                val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(start)
+                if (pos >= end || pos < start - 200L) {
+                    runCatching {
+                        mp.seekTo(start, MediaPlayer.SEEK_CLOSEST)
+                    }
+                }
+            }
+            delay(65L)
+        }
     }
 
     AndroidView(
@@ -788,8 +727,13 @@ fun LoopingVideoView(
                 return@AndroidView
             }
             textureView.tag = mediaKey
+            isPrepared = false
 
             fun startPlayback(surfaceTexture: SurfaceTexture, viewW: Int, viewH: Int) {
+                runCatching { activePlayer?.stop() }
+                runCatching { activePlayer?.release() }
+                activePlayer = null
+
                 val player = MediaPlayer()
                 val surface = Surface(surfaceTexture)
                 runCatching {
@@ -804,7 +748,8 @@ fun LoopingVideoView(
                     }
                     player.setSurface(surface)
                     player.isLooping = true
-                    player.setVolume(0f, 0f)
+                    val initialVol = if (latestAudio) 1f else 0f
+                    player.setVolume(initialVol, initialVol)
                     player.setOnVideoSizeChangedListener { _, w, h ->
                         if (w > 0 && h > 0) {
                             applyCenterCropMatrix(textureView, textureView.width, textureView.height, w, h)
@@ -818,7 +763,15 @@ fun LoopingVideoView(
                             mp.videoWidth.takeIf { it > 0 } ?: videoWidth,
                             mp.videoHeight.takeIf { it > 0 } ?: videoHeight
                         )
-                        mp.start()
+                        val startPos = latestStartMs.coerceAtLeast(0L)
+                        if (startPos > 0L) {
+                            runCatching { mp.seekTo(startPos, MediaPlayer.SEEK_CLOSEST) }
+                        }
+                        activePlayer = mp
+                        isPrepared = true
+                        if (latestPlaying) {
+                            runCatching { mp.start() }
+                        }
                     }
                     player.prepareAsync()
                 }.onFailure {
@@ -836,6 +789,8 @@ fun LoopingVideoView(
                     }
 
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        isPrepared = false
+                        activePlayer = null
                         runCatching { player.stop() }
                         runCatching { player.release() }
                         runCatching { surface.release() }

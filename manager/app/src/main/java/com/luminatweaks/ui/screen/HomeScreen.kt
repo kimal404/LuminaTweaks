@@ -570,6 +570,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                 ) { tab ->
                     when (tab) {
                         0 -> HomeDashboardContent(
+                            isTabActive = pagerState.currentPage == 0 && !isAnyOverlayOpen,
                             batteryTemp = batteryTemp,
                             daemonPid = daemonPid,
                             isChecking = isChecking,
@@ -651,6 +652,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                 ) { tab ->
                     when (tab) {
                         0 -> HomeDashboardContent(
+                            isTabActive = pagerState.currentPage == 0 && !isAnyOverlayOpen,
                             batteryTemp = batteryTemp,
                             daemonPid = daemonPid,
                             isChecking = isChecking,
@@ -937,6 +939,7 @@ internal fun <T> LuminaDrillTransition(
 
 @Composable
 fun HomeDashboardContent(
+    isTabActive: Boolean = true,
     batteryTemp: String,
     daemonPid: String?,
     isChecking: Boolean = false,
@@ -1142,7 +1145,8 @@ fun HomeDashboardContent(
                 HomeHeaderArtworkBackdrop(
                     media = headerMedia!!,
                     artwork = artworkState,
-                    surfaceColor = scheme.background
+                    surfaceColor = scheme.background,
+                    isPlaying = isTabActive
                 )
             }
 
@@ -1295,7 +1299,8 @@ fun HomeDashboardContent(
 private fun HomeHeaderArtworkBackdrop(
     media: ArtworkMediaSource,
     artwork: LuminaArtworkState,
-    surfaceColor: Color
+    surfaceColor: Color,
+    isPlaying: Boolean = true
 ) {
     val isDark = surfaceColor.luminance() < 0.5f
     val effectiveAlpha = if (isDark) artwork.alpha * 0.88f else artwork.alpha
@@ -1321,6 +1326,7 @@ private fun HomeHeaderArtworkBackdrop(
             flipHorizontal = artwork.flipHorizontal,
             flipVertical = artwork.flipVertical,
             blurDp = artwork.blurDp,
+            isPlaying = isPlaying,
             modifier = Modifier.fillMaxSize()
         )
 

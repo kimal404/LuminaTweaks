@@ -652,8 +652,8 @@ private fun HeaderBannerStudioCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = persLocalizedLabel(
-                        "Mendukung foto, GIF, maupun video HD di balik header beranda",
-                        "Supports photos, GIFs, and HD videos behind the home header"
+                        "Mendukung foto maupun video HD di balik header beranda",
+                        "Supports photos and HD videos behind the home header"
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
@@ -693,6 +693,7 @@ private fun HeaderBannerStudioCard(
                 HeaderBannerCompactPreview(
                     media = media,
                     state = state,
+                    isPlaying = !showArtworkEditor,
                     onClick = onOpenEditor,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
@@ -781,6 +782,7 @@ private fun HeaderBannerStudioCard(
 private fun HeaderBannerCompactPreview(
     media: ArtworkMediaSource,
     state: LuminaArtworkState,
+    isPlaying: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -821,6 +823,7 @@ private fun HeaderBannerCompactPreview(
             flipHorizontal = state.flipHorizontal,
             flipVertical = state.flipVertical,
             blurDp = state.blurDp * 0.75f,
+            isPlaying = isPlaying,
             modifier = Modifier.fillMaxSize()
         )
 
