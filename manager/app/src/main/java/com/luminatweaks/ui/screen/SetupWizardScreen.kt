@@ -55,8 +55,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -179,7 +182,7 @@ fun SetupWizardScreen(
     val scope = rememberCoroutineScope()
     val savedTheme = remember { ThemeController.getAppSettings(context) }
 
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { PAGE_COUNT })
+    var currentPage by rememberSaveable { mutableIntStateOf(0) }
 
     var isCheckingRoot by remember { mutableStateOf(true) }
     var isRootGranted by remember { mutableStateOf(false) }
@@ -244,7 +247,9 @@ fun SetupWizardScreen(
         }
     }
 
-    val currentPage = pagerState.currentPage
+    BackHandler(enabled = currentPage > 0) {
+        currentPage = (currentPage - 1).coerceAtLeast(0)
+    }
 
     LaunchedEffect(currentPage, isRootGranted) {
         if (currentPage == 0 && !isRootGranted) {
@@ -257,7 +262,7 @@ fun SetupWizardScreen(
 
     val goNext: () -> Unit = {
         if (currentPage < PAGE_COUNT - 1) {
-            scope.launch { pagerState.animateScrollToPage(currentPage + 1) }
+            currentPage += 1
         } else {
             onComplete()
         }
@@ -270,11 +275,10 @@ fun SetupWizardScreen(
         topBar = {
             WizardTopBar(
                 page = currentPage,
-                pageOffsetFraction = pagerState.currentPageOffsetFraction,
                 canGoBack = currentPage > 0,
                 onBack = {
                     if (currentPage > 0) {
-                        scope.launch { pagerState.animateScrollToPage(currentPage - 1) }
+                        currentPage -= 1
                     }
                 },
                 onSkip = onComplete
@@ -287,13 +291,20 @@ fun SetupWizardScreen(
             )
         }
     ) { innerPadding ->
-        HorizontalPager(
-            state = pagerState,
+        AnimatedContent(
+            targetState = currentPage,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            beyondViewportPageCount = 1,
-            key = { it }
+            transitionSpec = {
+                if (targetState >= initialState) {
+                    HorizontalSharedAxisNavigationTransitions.forwardTransform()
+                } else {
+                    HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                }
+            },
+            contentKey = { it },
+            label = "setupWizardSharedAxisTransition"
         ) { page ->
             when (page) {
                 0 -> WelcomePage(
@@ -332,7 +343,6 @@ fun SetupWizardScreen(
 @Composable
 private fun WizardTopBar(
     page: Int,
-    pageOffsetFraction: Float,
     canGoBack: Boolean,
     onBack: () -> Unit,
     onSkip: () -> Unit
@@ -351,28 +361,34 @@ private fun WizardTopBar(
             WizardBackButton(visible = canGoBack, onClick = onBack)
         }
 
-        val position = (page + pageOffsetFraction).coerceIn(0f, (PAGE_COUNT - 1).toFloat())
-
         Row(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             repeat(PAGE_COUNT) { index ->
-                val strength = (1f - abs(position - index)).coerceIn(0f, 1f)
+                val isSelected = index == page
+                val pillWidth by animateDpAsState(
+                    targetValue = if (isSelected) 36.dp else 16.dp,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    label = "wizardPillWidth"
+                )
+                val pillColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                    label = "wizardPillColor"
+                )
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 3.dp)
                         .height(6.dp)
-                        .width((16f + 20f * strength).dp)
+                        .width(pillWidth)
                         .clip(CircleShape)
-                        .background(
-                            lerp(
-                                MaterialTheme.colorScheme.surfaceContainerHighest,
-                                MaterialTheme.colorScheme.primary,
-                                strength
-                            )
-                        )
+                        .background(pillColor)
                 )
             }
         }

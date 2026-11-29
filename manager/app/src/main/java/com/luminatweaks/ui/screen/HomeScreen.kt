@@ -76,9 +76,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.FadeThroughNavigationTransitions
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -255,47 +255,13 @@ private fun homeLocalizedLabel(id: String, en: String): String {
 @Composable
 fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     val context = LocalContext.current
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
-    val tabScope = rememberCoroutineScope()
-    var targetTab by remember { mutableIntStateOf(0) }
-    var isNavigating by remember { mutableStateOf(false) }
-    var navigationToken by remember { mutableIntStateOf(0) }
-    val tabFadeScale = remember { Animatable(1f) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val tabStateHolder = rememberSaveableStateHolder()
 
     val onTabSelected: (Int) -> Unit = { index ->
-        targetTab = index
-        if (pagerState.currentPage != index) {
-            navigationToken += 1
-            val token = navigationToken
-            tabScope.launch {
-                isNavigating = true
-                try {
-                    val current = pagerState.currentPage
-                    if (abs(index - current) > 1) {
-                        tabFadeScale.animateTo(0.955f, tween(110, easing = FastOutSlowInEasing))
-                        pagerState.scrollToPage(index)
-                        tabFadeScale.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 420f))
-                    } else {
-                        launch {
-                            tabFadeScale.snapTo(0.975f)
-                            tabFadeScale.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 420f))
-                        }
-                        pagerState.animateScrollToPage(
-                            page = index,
-                            animationSpec = tween(
-                                durationMillis = 250,
-                                easing = FastOutSlowInEasing
-                            )
-                        )
-                    }
-                } finally {
-                    if (navigationToken == token) isNavigating = false
-                }
-            }
+        if (selectedTab != index) {
+            selectedTab = index
         }
-    }
-    LaunchedEffect(pagerState.currentPage) {
-        if (!isNavigating) targetTab = pagerState.currentPage
     }
 
     var currentSubscreen by remember { mutableStateOf<String?>(null) }
@@ -375,8 +341,8 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, isScreenResumed, isAnyOverlayOpen, resumeToken) {
-        if (pagerState.currentPage != 0 || !isScreenResumed || isAnyOverlayOpen) {
+    LaunchedEffect(selectedTab, isScreenResumed, isAnyOverlayOpen, resumeToken) {
+        if (selectedTab != 0 || !isScreenResumed || isAnyOverlayOpen) {
             return@LaunchedEffect
         }
 
@@ -393,22 +359,14 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, isScreenResumed, isAnyOverlayOpen, resumeToken) {
-        if (pagerState.currentPage != 0 || !isScreenResumed || isAnyOverlayOpen) {
+    LaunchedEffect(selectedTab, isScreenResumed, isAnyOverlayOpen, resumeToken) {
+        if (selectedTab != 0 || !isScreenResumed || isAnyOverlayOpen) {
             return@LaunchedEffect
         }
 
         withContext(Dispatchers.IO) {
-            while (pagerState.isScrollInProgress && isActive) {
-                delay(100L)
-            }
-
             var fallbackChecks = 0
             while (isActive) {
-                if (pagerState.isScrollInProgress) {
-                    delay(200L)
-                    continue
-                }
                 val currentTemp = DeviceUtil.getBatteryTemperature(context)
                 val status = DaemonManager.getStatus()
                 val checkFallback = status.pid == null && fallbackChecks % 4 == 0
@@ -553,24 +511,22 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
             .onSizeChanged { rootSizePx = it }
     ) {
         val pagerScaleModifier = Modifier.graphicsLayer {
-            val s = tabFadeScale.value * containerDepthScale
-            scaleX = s
-            scaleY = s
-            alpha = ((tabFadeScale.value - 0.94f) / 0.06f).coerceIn(0f, 1f)
+            scaleX = containerDepthScale
+            scaleY = containerDepthScale
         }
 
         if (isFloating) {
             Box(modifier = Modifier.fillMaxSize()) {
-                LuminaTabPager(
-                    pagerState = pagerState,
+                LuminaFadeThroughTabHost(
+                    selectedTab = selectedTab,
+                    stateHolder = tabStateHolder,
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(pagerScaleModifier),
-                    userScrollEnabled = !isAnyOverlayOpen
+                        .then(pagerScaleModifier)
                 ) { tab ->
                     when (tab) {
                         0 -> HomeDashboardContent(
-                            isTabActive = pagerState.currentPage == 0 && !isAnyOverlayOpen,
+                            isTabActive = selectedTab == 0 && !isAnyOverlayOpen,
                             batteryTemp = batteryTemp,
                             daemonPid = daemonPid,
                             isChecking = isChecking,
@@ -582,11 +538,8 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                             onRequestRebootDialog = { showRebootDialog = true },
                             onRestartDaemon = restartAction
                         )
-                        1 -> AppsScreen(
-                            pagerState = pagerState
-                        )
+                        1 -> AppsScreen()
                         2 -> TweaksScreen(
-                            pagerState = pagerState,
                             onRegisterSubpageBounds = { subpage, rect ->
                                 subpageBounds[subpage] = rect
                             },
@@ -619,7 +572,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         .align(Alignment.BottomCenter)
                 ) {
                     LuminaBottomBar(
-                        selectedTab = targetTab,
+                        selectedTab = selectedTab,
                         onTabSelected = onTabSelected
                     )
                 }
@@ -636,23 +589,23 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         exit = slideOutVertically(animationSpec = barSpatial) { it } + fadeOut(animationSpec = barEffects)
                     ) {
                         LuminaBottomBar(
-                            selectedTab = targetTab,
+                            selectedTab = selectedTab,
                             onTabSelected = onTabSelected
                         )
                     }
                 }
             ) { innerPadding ->
-                LuminaTabPager(
-                    pagerState = pagerState,
+                LuminaFadeThroughTabHost(
+                    selectedTab = selectedTab,
+                    stateHolder = tabStateHolder,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .then(pagerScaleModifier),
-                    userScrollEnabled = !isAnyOverlayOpen
+                        .then(pagerScaleModifier)
                 ) { tab ->
                     when (tab) {
                         0 -> HomeDashboardContent(
-                            isTabActive = pagerState.currentPage == 0 && !isAnyOverlayOpen,
+                            isTabActive = selectedTab == 0 && !isAnyOverlayOpen,
                             batteryTemp = batteryTemp,
                             daemonPid = daemonPid,
                             isChecking = isChecking,
@@ -664,11 +617,8 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                             onRequestRebootDialog = { showRebootDialog = true },
                             onRestartDaemon = restartAction
                         )
-                        1 -> AppsScreen(
-                            pagerState = pagerState
-                        )
+                        1 -> AppsScreen()
                         2 -> TweaksScreen(
-                            pagerState = pagerState,
                             onRegisterSubpageBounds = { subpage, rect ->
                                 subpageBounds[subpage] = rect
                             },
@@ -815,22 +765,25 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
 }
 
 @Composable
-internal fun LuminaTabPager(
-    pagerState: PagerState,
+internal fun LuminaFadeThroughTabHost(
+    selectedTab: Int,
+    stateHolder: SaveableStateHolder,
     modifier: Modifier = Modifier,
-    userScrollEnabled: Boolean = true,
     pageContent: @Composable (Int) -> Unit
 ) {
-    HorizontalPager(
-        state = pagerState,
+    AnimatedContent(
+        targetState = selectedTab,
         modifier = modifier,
-        beyondViewportPageCount = 1,
-        pageSpacing = 12.dp,
-        userScrollEnabled = userScrollEnabled,
-        key = { it }
-    ) { page ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            pageContent(page)
+        transitionSpec = {
+            FadeThroughNavigationTransitions.transform()
+        },
+        contentKey = { it },
+        label = "homeFadeThroughTabTransition"
+    ) { tab ->
+        stateHolder.SaveableStateProvider(key = tab) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                pageContent(tab)
+            }
         }
     }
 }
