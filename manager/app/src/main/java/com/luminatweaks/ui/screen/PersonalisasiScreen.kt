@@ -484,6 +484,7 @@ fun PersonalisasiScreen(
                     HeaderBannerStudioCard(
                         state = artworkState,
                         media = headerMediaSource,
+                        isPlaying = isPlaying,
                         onToggle = { checked ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (checked && !artworkState.hasImage) {
@@ -608,6 +609,7 @@ fun PersonalisasiScreen(
 private fun HeaderBannerStudioCard(
     state: LuminaArtworkState,
     media: ArtworkMediaSource?,
+    isPlaying: Boolean,
     onToggle: (Boolean) -> Unit,
     onPickImage: () -> Unit,
     onOpenEditor: () -> Unit,
@@ -693,7 +695,7 @@ private fun HeaderBannerStudioCard(
                 HeaderBannerCompactPreview(
                     media = media,
                     state = state,
-                    isPlaying = !showArtworkEditor,
+                    isPlaying = isPlaying,
                     onClick = onOpenEditor,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
