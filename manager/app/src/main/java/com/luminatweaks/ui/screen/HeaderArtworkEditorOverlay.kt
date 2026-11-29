@@ -96,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminatweaks.R
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.theme.AnimatedGifView
 import com.luminatweaks.ui.theme.ArtworkMediaSource
 import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LoopingVideoView
@@ -152,8 +153,18 @@ fun HeaderArtworkEditorOverlay(
         }
     }
 
+    val isGifSource = remember(sourceUri, initialState.isGif, isVideoSource) {
+        if (isVideoSource) {
+            false
+        } else if (sourceUri != null) {
+            LuminaArtworkManager.isGifUri(context, sourceUri)
+        } else {
+            initialState.isGif
+        }
+    }
+
     var staticBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
-    var existingVideoFile by remember(sourceUri) { mutableStateOf<File?>(null) }
+    var existingMediaFile by remember(sourceUri) { mutableStateOf<File?>(null) }
     var mediaWidth by remember(sourceUri) { mutableIntStateOf(1) }
     var mediaHeight by remember(sourceUri) { mutableIntStateOf(1) }
     var videoDurationMs by remember(sourceUri) { mutableLongStateOf(0L) }
@@ -202,39 +213,51 @@ fun HeaderArtworkEditorOverlay(
         mutableStateOf(if (isVideoSource) FloatingEditorTool.Clip else FloatingEditorTool.Opacity)
     }
 
-    LaunchedEffect(sourceUri, isVideoSource) {
+    LaunchedEffect(sourceUri, isVideoSource, isGifSource) {
         isLoading = true
-        if (isVideoSource) {
-            val meta = withContext(Dispatchers.IO) {
-                LuminaArtworkManager.probeVideoMetadata(context, sourceUri)
-            }
-            mediaWidth = meta.width
-            mediaHeight = meta.height
-            videoDurationMs = meta.durationMs
-            val defaultEnd = meta.durationMs.coerceAtMost(LuminaArtworkManager.MAX_VIDEO_DURATION_MS)
-            if (sourceUri == null && initialState.videoTrimEndMs > initialState.videoTrimStartMs) {
-                trimStartMs = initialState.videoTrimStartMs.coerceIn(0L, meta.durationMs)
-                trimEndMs = initialState.videoTrimEndMs.coerceIn(
-                    (trimStartMs + LuminaArtworkManager.MIN_VIDEO_DURATION_MS).coerceAtMost(meta.durationMs),
-                    (trimStartMs + LuminaArtworkManager.MAX_VIDEO_DURATION_MS).coerceAtMost(meta.durationMs)
-                )
-            } else {
-                trimStartMs = 0L
-                trimEndMs = defaultEnd
-            }
-            existingVideoFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
-            isLoading = false
-        } else {
-            val decoded = withContext(Dispatchers.IO) {
-                LuminaArtworkManager.decodeSourceBitmap(context, sourceUri)
-            }
-            if (decoded == null) {
-                onDismiss()
-            } else {
-                staticBitmap = decoded
-                mediaWidth = decoded.width
-                mediaHeight = decoded.height
+        when {
+            isVideoSource -> {
+                val meta = withContext(Dispatchers.IO) {
+                    LuminaArtworkManager.probeVideoMetadata(context, sourceUri)
+                }
+                mediaWidth = meta.width
+                mediaHeight = meta.height
+                videoDurationMs = meta.durationMs
+                val defaultEnd = meta.durationMs.coerceAtMost(LuminaArtworkManager.MAX_VIDEO_DURATION_MS)
+                if (sourceUri == null && initialState.videoTrimEndMs > initialState.videoTrimStartMs) {
+                    trimStartMs = initialState.videoTrimStartMs.coerceIn(0L, meta.durationMs)
+                    trimEndMs = initialState.videoTrimEndMs.coerceIn(
+                        (trimStartMs + LuminaArtworkManager.MIN_VIDEO_DURATION_MS).coerceAtMost(meta.durationMs),
+                        (trimStartMs + LuminaArtworkManager.MAX_VIDEO_DURATION_MS).coerceAtMost(meta.durationMs)
+                    )
+                } else {
+                    trimStartMs = 0L
+                    trimEndMs = defaultEnd
+                }
+                existingMediaFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
                 isLoading = false
+            }
+            isGifSource -> {
+                val dims = withContext(Dispatchers.IO) {
+                    LuminaArtworkManager.probeGifDimensions(context, sourceUri)
+                }
+                mediaWidth = dims.width
+                mediaHeight = dims.height
+                existingMediaFile = if (sourceUri == null) LuminaArtworkManager.activeArtworkFile(context) else null
+                isLoading = false
+            }
+            else -> {
+                val decoded = withContext(Dispatchers.IO) {
+                    LuminaArtworkManager.decodeSourceBitmap(context, sourceUri)
+                }
+                if (decoded == null) {
+                    onDismiss()
+                } else {
+                    staticBitmap = decoded
+                    mediaWidth = decoded.width
+                    mediaHeight = decoded.height
+                    isLoading = false
+                }
             }
         }
     }
@@ -354,32 +377,43 @@ fun HeaderArtworkEditorOverlay(
                                     this.alpha = effectiveAlpha
                                 }
 
-                            if (isVideoSource) {
-                                LoopingVideoView(
-                                    file = existingVideoFile,
-                                    uri = sourceUri,
-                                    videoWidth = mediaWidth,
-                                    videoHeight = mediaHeight,
-                                    trimStartMs = trimStartMs,
-                                    trimEndMs = trimEndMs,
-                                    audioEnabled = videoAudioEnabled,
-                                    isPlaying = isVideoPlaying,
-                                    seekPreviewMs = seekPreviewMs,
-                                    modifier = mediaTransformModifier
-                                )
-                            } else if (previewMedia != null) {
-                                FullBleedArtworkLayer(
-                                    media = previewMedia,
-                                    effectiveAlpha = effectiveAlpha,
-                                    offsetX = offsetX,
-                                    offsetY = offsetY,
-                                    zoom = zoom,
-                                    rotationDegrees = rotationDegrees,
-                                    flipHorizontal = flipHorizontal,
-                                    flipVertical = flipVertical,
-                                    blurDp = blurDp,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            when {
+                                isVideoSource -> {
+                                    LoopingVideoView(
+                                        file = existingMediaFile,
+                                        uri = sourceUri,
+                                        videoWidth = mediaWidth,
+                                        videoHeight = mediaHeight,
+                                        trimStartMs = trimStartMs,
+                                        trimEndMs = trimEndMs,
+                                        audioEnabled = videoAudioEnabled,
+                                        isPlaying = isVideoPlaying,
+                                        seekPreviewMs = seekPreviewMs,
+                                        modifier = mediaTransformModifier
+                                    )
+                                }
+                                isGifSource -> {
+                                    AnimatedGifView(
+                                        file = existingMediaFile,
+                                        uri = sourceUri,
+                                        isPlaying = true,
+                                        modifier = mediaTransformModifier
+                                    )
+                                }
+                                previewMedia != null -> {
+                                    FullBleedArtworkLayer(
+                                        media = previewMedia,
+                                        effectiveAlpha = effectiveAlpha,
+                                        offsetX = offsetX,
+                                        offsetY = offsetY,
+                                        zoom = zoom,
+                                        rotationDegrees = rotationDegrees,
+                                        flipHorizontal = flipHorizontal,
+                                        flipVertical = flipVertical,
+                                        blurDp = blurDp,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
 
                             Box(
@@ -754,8 +788,8 @@ fun HeaderArtworkEditorOverlay(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 scope.launch {
                                     val ok = withContext(Dispatchers.IO) {
-                                        if (isVideoSource) {
-                                            LuminaArtworkManager.saveEditedVideoArtwork(
+                                        when {
+                                            isVideoSource -> LuminaArtworkManager.saveEditedVideoArtwork(
                                                 context = context,
                                                 sourceUri = sourceUri,
                                                 trimStartMs = trimStartMs,
@@ -773,11 +807,9 @@ fun HeaderArtworkEditorOverlay(
                                                 fadeStrength = fadeStrength,
                                                 blurDp = blurDp
                                             )
-                                        } else {
-                                            val bmp = staticBitmap ?: return@withContext false
-                                            LuminaArtworkManager.saveEditedStaticArtwork(
+                                            isGifSource -> LuminaArtworkManager.saveEditedGifArtwork(
                                                 context = context,
-                                                bitmap = bmp,
+                                                sourceUri = sourceUri,
                                                 offsetX = offsetX,
                                                 offsetY = offsetY,
                                                 zoom = zoom,
@@ -789,6 +821,23 @@ fun HeaderArtworkEditorOverlay(
                                                 fadeStrength = fadeStrength,
                                                 blurDp = blurDp
                                             )
+                                            else -> {
+                                                val bmp = staticBitmap ?: return@withContext false
+                                                LuminaArtworkManager.saveEditedStaticArtwork(
+                                                    context = context,
+                                                    bitmap = bmp,
+                                                    offsetX = offsetX,
+                                                    offsetY = offsetY,
+                                                    zoom = zoom,
+                                                    rotationDegrees = rotationDegrees,
+                                                    flipHorizontal = flipHorizontal,
+                                                    flipVertical = flipVertical,
+                                                    alpha = alpha,
+                                                    bannerHeightDp = bannerHeightDp,
+                                                    fadeStrength = fadeStrength,
+                                                    blurDp = blurDp
+                                                )
+                                            }
                                         }
                                     }
                                     isSaving = false
