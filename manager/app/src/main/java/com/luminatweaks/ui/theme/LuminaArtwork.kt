@@ -794,7 +794,7 @@ fun LoopingVideoView(
                 val surface = Surface(surfaceTexture)
                 runCatching {
                     when {
-                        uri != null -> player.setDataSource(ctx, uri)
+                        uri != null -> player.setDataSource(context, uri)
                         file != null && file.exists() -> player.setDataSource(file.absolutePath)
                         else -> {
                             surface.release()
