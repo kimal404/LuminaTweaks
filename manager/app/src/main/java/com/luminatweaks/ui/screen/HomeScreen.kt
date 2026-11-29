@@ -76,7 +76,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.FadeThroughNavigationTransitions
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.shape.CircleShape
@@ -122,6 +121,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -264,13 +264,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
         }
     }
 
-    var currentSubscreen by remember { mutableStateOf<String?>(null) }
-    var renderedSubscreen by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(currentSubscreen) {
-        if (currentSubscreen != null) {
-            renderedSubscreen = currentSubscreen
-        }
-    }
+    var currentSubscreen by rememberSaveable { mutableStateOf<String?>(null) }
 
     var activeTweaksSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
     var tweaksTargetHz by rememberSaveable { mutableIntStateOf(120) }
@@ -731,38 +725,46 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
             }
         }
 
-        AnimatedVisibility(
-            visible = currentSubscreen != null,
-            enter = slideInHorizontally(
-                animationSpec = tween(320, easing = DrillEmphasizedDecelerate)
-            ) { it } + fadeIn(animationSpec = tween(220)),
-            exit = slideOutHorizontally(
-                animationSpec = tween(280, easing = DrillEmphasizedAccelerate)
-            ) { it } + fadeOut(animationSpec = tween(220)),
+        AnimatedContent(
+            targetState = currentSubscreen,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(3f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-            ) {
-                when (renderedSubscreen) {
-                    "personalisasi" -> PersonalisasiScreen(
-                        onBackClick = { currentSubscreen = null }
-                    )
-                    "compatibility" -> CompatibilityScreen(
-                        onBackClick = { currentSubscreen = null }
-                    )
-                    "about" -> AboutScreen(
-                        onBackClick = { currentSubscreen = null }
-                    )
+                .zIndex(3f),
+            transitionSpec = {
+                if (targetState != null) {
+                    HorizontalSharedAxisNavigationTransitions.forwardTransform()
+                } else {
+                    HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                }
+            },
+            contentKey = { it ?: "no_subscreen" },
+            label = "homeSubscreenSharedAxisTransition"
+        ) { activeSubscreen ->
+            if (activeSubscreen != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    when (activeSubscreen) {
+                        "personalisasi" -> PersonalisasiScreen(
+                            onBackClick = { currentSubscreen = null }
+                        )
+                        "compatibility" -> CompatibilityScreen(
+                            onBackClick = { currentSubscreen = null }
+                        )
+                        "about" -> AboutScreen(
+                            onBackClick = { currentSubscreen = null }
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+private val TabEmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+private val TabEmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
 @Composable
 internal fun LuminaFadeThroughTabHost(
@@ -775,7 +777,43 @@ internal fun LuminaFadeThroughTabHost(
         targetState = selectedTab,
         modifier = modifier,
         transitionSpec = {
-            FadeThroughNavigationTransitions.transform()
+            val enter = fadeIn(
+                animationSpec = tween(
+                    durationMillis = 260,
+                    delayMillis = 70,
+                    easing = TabEmphasizedDecelerate
+                )
+            ) + scaleIn(
+                initialScale = 0.955f,
+                animationSpec = tween(
+                    durationMillis = 290,
+                    delayMillis = 70,
+                    easing = TabEmphasizedDecelerate
+                )
+            ) + slideInVertically(
+                animationSpec = tween(
+                    durationMillis = 290,
+                    delayMillis = 70,
+                    easing = TabEmphasizedDecelerate
+                )
+            ) { (it * 0.022f).toInt() }
+
+            val exit = fadeOut(
+                animationSpec = tween(
+                    durationMillis = 120,
+                    easing = TabEmphasizedAccelerate
+                )
+            ) + scaleOut(
+                targetScale = 0.965f,
+                animationSpec = tween(
+                    durationMillis = 120,
+                    easing = TabEmphasizedAccelerate
+                )
+            )
+
+            (enter togetherWith exit).apply {
+                targetContentZIndex = 1f
+            }.using(SizeTransform(clip = false))
         },
         contentKey = { it },
         label = "homeFadeThroughTabTransition"
@@ -863,26 +901,17 @@ internal fun <T> LuminaDrillTransition(
         modifier = modifier.background(backgroundColor),
         contentKey = contentKey,
         transitionSpec = {
-            val forward = isForward(initialState, targetState)
-            val transform = if (forward) {
-                slideInHorizontally(
-                    animationSpec = tween(DRILL_TRANSITION_DURATION, easing = DrillEmphasizedDecelerate)
-                ) { it } togetherWith ExitTransition.None
+            if (isForward(initialState, targetState)) {
+                HorizontalSharedAxisNavigationTransitions.forwardTransform()
             } else {
-                EnterTransition.None togetherWith
-                    slideOutHorizontally(
-                        animationSpec = tween(DRILL_TRANSITION_DURATION, easing = DrillEmphasizedAccelerate)
-                    ) { it }
+                HorizontalSharedAxisNavigationTransitions.backwardTransform()
             }
-            transform
         },
         label = "subscreenDrillTransition"
     ) { state ->
-        val isTopLayer = isForward(targetState, state)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (isTopLayer) 1f else 0f)
                 .background(backgroundColor)
         ) {
             content(state)
