@@ -189,6 +189,7 @@ fun PersonalisasiScreen(
     var showArtworkEditor by remember { mutableStateOf(false) }
     var editorSourceUri by remember { mutableStateOf<Uri?>(null) }
     var bitmapRefreshKey by remember { mutableIntStateOf(0) }
+    val isPlaying = true
 
     BackHandler(enabled = !showArtworkEditor, onBack = onBackClick)
 
