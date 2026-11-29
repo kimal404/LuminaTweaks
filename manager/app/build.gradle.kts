@@ -25,7 +25,11 @@ android {
     }
 
     namespace = "com.luminatweaks"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         ndk {
@@ -73,6 +77,7 @@ kotlin {
 dependencies {
     implementation("dev.chrisbanes.haze:haze:1.5.2")
     implementation("io.coil-kt:coil-compose:2.6.0")
+    implementation("io.coil-kt:coil-gif:2.6.0")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.material3)
