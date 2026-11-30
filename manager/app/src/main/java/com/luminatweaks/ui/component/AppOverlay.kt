@@ -10,6 +10,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -36,6 +37,25 @@ fun AppOverlayHost(
         registry.entries.values.forEach { entryContent ->
             entryContent()
         }
+    }
+}
+
+@Composable
+fun RootAppDialog(
+    key: String,
+    content: @Composable () -> Unit
+) {
+    val registry = LocalAppOverlayRegistry.current
+    if (registry != null) {
+        val currentContent = rememberUpdatedState(content)
+        DisposableEffect(registry, key) {
+            registry.entries[key] = { currentContent.value() }
+            onDispose {
+                registry.entries.remove(key)
+            }
+        }
+    } else {
+        content()
     }
 }
 
