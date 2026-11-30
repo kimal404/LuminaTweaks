@@ -191,6 +191,7 @@ import com.luminatweaks.ui.component.OdometerNumber
 import com.luminatweaks.ui.component.TouchOriginDialog
 import com.luminatweaks.ui.component.bouncyClickable
 import com.luminatweaks.ui.component.RootAppDialog
+import com.luminatweaks.ui.component.SharedBoundsAnchor
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
@@ -1019,7 +1020,6 @@ fun HomeDashboardContent(
         }
     }
 
-    val sharedScope = LocalAppSharedTransitionScope.current
     var activePowerSharedKey by remember { mutableStateOf<String?>(null) }
 
     RootAppDialog(key = "home_power_dialog") {
@@ -1178,32 +1178,12 @@ fun HomeDashboardContent(
                                         }
                                     }
                                 )
-                                androidx.compose.animation.AnimatedVisibility(
+                                SharedBoundsAnchor(
                                     visible = daemonTileVisible,
-                                    enter = fadeIn(animationSpec = tween(180)),
-                                    exit = fadeOut(animationSpec = tween(120)),
+                                    sharedKey = "home_shared_power",
+                                    shape = daemonTileShape,
                                     modifier = Modifier.fillMaxSize()
-                                ) {
-                                    val sharedDaemonMod = if (sharedScope != null) {
-                                        with(sharedScope) {
-                                            Modifier.sharedBounds(
-                                                sharedContentState = rememberSharedContentState(key = "home_shared_power"),
-                                                animatedVisibilityScope = this@AnimatedVisibility,
-                                                enter = fadeIn(animationSpec = tween(180)),
-                                                exit = fadeOut(animationSpec = tween(120)),
-                                                zIndexInOverlay = 0f,
-                                                clipInOverlayDuringTransition = OverlayClip(daemonTileShape)
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(sharedDaemonMod)
-                                    )
-                                }
+                                )
                             }
 
                             ActiveProfileBentoTile(

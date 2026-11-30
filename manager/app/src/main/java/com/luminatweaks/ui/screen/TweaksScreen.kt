@@ -157,6 +157,7 @@ import com.luminatweaks.ui.component.OdometerNumber
 import androidx.compose.ui.zIndex
 import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
 import com.luminatweaks.ui.component.RootAppDialog
+import com.luminatweaks.ui.component.SharedBoundsAnchor
 import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
@@ -316,7 +317,6 @@ fun TweaksScreen(
     var showRefreshRateDialog by rememberSaveable { mutableStateOf(false) }
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
     var showIoSchedulerDialog by rememberSaveable { mutableStateOf(false) }
-    val sharedScope = LocalAppSharedTransitionScope.current
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
 
@@ -542,32 +542,12 @@ fun TweaksScreen(
                                     subtitle = rrModeSubtitle,
                                     onClick = { showRefreshRateDialog = true }
                                 )
-                                AnimatedVisibility(
+                                SharedBoundsAnchor(
                                     visible = !showRefreshRateDialog,
-                                    enter = fadeIn(animationSpec = tween(180)),
-                                    exit = fadeOut(animationSpec = tween(120)),
+                                    sharedKey = "tweaks_shared_rr",
+                                    shape = tileShape,
                                     modifier = Modifier.fillMaxSize()
-                                ) {
-                                    val sharedRrMod = if (sharedScope != null) {
-                                        with(sharedScope) {
-                                            Modifier.sharedBounds(
-                                                sharedContentState = rememberSharedContentState(key = "tweaks_shared_rr"),
-                                                animatedVisibilityScope = this@AnimatedVisibility,
-                                                enter = fadeIn(animationSpec = tween(180)),
-                                                exit = fadeOut(animationSpec = tween(120)),
-                                                zIndexInOverlay = 0f,
-                                                clipInOverlayDuringTransition = OverlayClip(tileShape)
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(sharedRrMod)
-                                    )
-                                }
+                                )
                             }
 
                             Box(
@@ -582,32 +562,12 @@ fun TweaksScreen(
                                     value = currentIoScheduler,
                                     onClick = { showIoSchedulerDialog = true }
                                 )
-                                AnimatedVisibility(
+                                SharedBoundsAnchor(
                                     visible = !showIoSchedulerDialog,
-                                    enter = fadeIn(animationSpec = tween(180)),
-                                    exit = fadeOut(animationSpec = tween(120)),
+                                    sharedKey = "tweaks_shared_io",
+                                    shape = tileShape,
                                     modifier = Modifier.fillMaxSize()
-                                ) {
-                                    val sharedIoMod = if (sharedScope != null) {
-                                        with(sharedScope) {
-                                            Modifier.sharedBounds(
-                                                sharedContentState = rememberSharedContentState(key = "tweaks_shared_io"),
-                                                animatedVisibilityScope = this@AnimatedVisibility,
-                                                enter = fadeIn(animationSpec = tween(180)),
-                                                exit = fadeOut(animationSpec = tween(120)),
-                                                zIndexInOverlay = 0f,
-                                                clipInOverlayDuringTransition = OverlayClip(tileShape)
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(sharedIoMod)
-                                    )
-                                }
+                                )
                             }
                         }
 
@@ -629,32 +589,12 @@ fun TweaksScreen(
                                     locked = isGlobalTextureEnabled,
                                     onClick = { showRenderDialog = true }
                                 )
-                                AnimatedVisibility(
+                                SharedBoundsAnchor(
                                     visible = !showRenderDialog,
-                                    enter = fadeIn(animationSpec = tween(180)),
-                                    exit = fadeOut(animationSpec = tween(120)),
+                                    sharedKey = "tweaks_shared_renderer",
+                                    shape = tileShape,
                                     modifier = Modifier.fillMaxSize()
-                                ) {
-                                    val sharedRenderMod = if (sharedScope != null) {
-                                        with(sharedScope) {
-                                            Modifier.sharedBounds(
-                                                sharedContentState = rememberSharedContentState(key = "tweaks_shared_renderer"),
-                                                animatedVisibilityScope = this@AnimatedVisibility,
-                                                enter = fadeIn(animationSpec = tween(180)),
-                                                exit = fadeOut(animationSpec = tween(120)),
-                                                zIndexInOverlay = 0f,
-                                                clipInOverlayDuringTransition = OverlayClip(tileShape)
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(sharedRenderMod)
-                                    )
-                                }
+                                )
                             }
 
                             LiteModeBentoTile(
