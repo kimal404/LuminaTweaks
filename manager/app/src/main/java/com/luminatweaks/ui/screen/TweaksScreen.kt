@@ -27,6 +27,8 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -157,7 +159,9 @@ import com.luminatweaks.ui.component.OdometerNumber
 import androidx.compose.ui.zIndex
 import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
 import com.luminatweaks.ui.component.RootAppDialog
+import com.luminatweaks.ui.component.LuminaMorphBoundsTransform
 import com.luminatweaks.ui.component.SharedBoundsAnchor
+import com.luminatweaks.ui.component.luminaDialogBoundsTransform
 import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
@@ -535,18 +539,19 @@ fun TweaksScreen(
                                     .weight(0.60f)
                                     .fillMaxWidth()
                             ) {
+                                SharedBoundsAnchor(
+                                    visible = !showRefreshRateDialog,
+                                    sharedKey = "tweaks_shared_rr",
+                                    shape = tileShape,
+                                    containerColor = scheme.secondaryContainer,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 RefreshRateHeroBentoTile(
                                     modifier = Modifier.fillMaxSize(),
                                     label = stringResource(R.string.tweaks_refresh_rate),
                                     hzValue = "$liveRefreshRate Hz",
                                     subtitle = rrModeSubtitle,
                                     onClick = { showRefreshRateDialog = true }
-                                )
-                                SharedBoundsAnchor(
-                                    visible = !showRefreshRateDialog,
-                                    sharedKey = "tweaks_shared_rr",
-                                    shape = tileShape,
-                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
 
@@ -555,18 +560,19 @@ fun TweaksScreen(
                                     .weight(0.40f)
                                     .fillMaxWidth()
                             ) {
+                                SharedBoundsAnchor(
+                                    visible = !showIoSchedulerDialog,
+                                    sharedKey = "tweaks_shared_io",
+                                    shape = tileShape,
+                                    containerColor = scheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 CompactSelectorBentoTile(
                                     modifier = Modifier.fillMaxSize(),
                                     icon = Icons.Rounded.Storage,
                                     label = stringResource(R.string.tweak_io_scheduler),
                                     value = currentIoScheduler,
                                     onClick = { showIoSchedulerDialog = true }
-                                )
-                                SharedBoundsAnchor(
-                                    visible = !showIoSchedulerDialog,
-                                    sharedKey = "tweaks_shared_io",
-                                    shape = tileShape,
-                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                         }
@@ -582,18 +588,19 @@ fun TweaksScreen(
                                     .weight(0.50f)
                                     .fillMaxWidth()
                             ) {
+                                SharedBoundsAnchor(
+                                    visible = !showRenderDialog,
+                                    sharedKey = "tweaks_shared_renderer",
+                                    shape = tileShape,
+                                    containerColor = scheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 RendererBentoTile(
                                     modifier = Modifier.fillMaxSize(),
                                     label = stringResource(R.string.tweaks_renderer),
                                     value = effectiveRendererText,
                                     locked = isGlobalTextureEnabled,
                                     onClick = { showRenderDialog = true }
-                                )
-                                SharedBoundsAnchor(
-                                    visible = !showRenderDialog,
-                                    sharedKey = "tweaks_shared_renderer",
-                                    shape = tileShape,
-                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
 
@@ -1358,7 +1365,7 @@ private fun <T> TweakMorphOptionDialog(
     val scrimOverlayModifier = if (useSharedBounds) {
         with(sharedScope) {
             Modifier.renderInSharedTransitionScopeOverlay(
-                renderInOverlay = { isTransitionActive && visible },
+                renderInOverlay = { isTransitionActive },
                 zIndexInOverlay = 1f
             )
         }
@@ -1370,8 +1377,8 @@ private fun <T> TweakMorphOptionDialog(
         AnimatedVisibility(
             visible = visible,
             modifier = scrimOverlayModifier,
-            enter = fadeIn(animationSpec = tween(200)),
-            exit = fadeOut(animationSpec = tween(180))
+            enter = fadeIn(animationSpec = tween(260, easing = FastOutSlowInEasing)),
+            exit = fadeOut(animationSpec = tween(240, easing = FastOutSlowInEasing))
         ) {
             Box(
                 modifier = Modifier
@@ -1395,19 +1402,19 @@ private fun <T> TweakMorphOptionDialog(
             AnimatedVisibility(
                 visible = visible,
                 enter = if (useSharedBounds) {
-                    fadeIn(animationSpec = tween(180))
+                    EnterTransition.None
                 } else {
-                    fadeIn(animationSpec = tween(180)) + scaleIn(
+                    fadeIn(animationSpec = tween(200)) + scaleIn(
                         initialScale = 0.90f,
-                        animationSpec = tween(200, easing = FastOutSlowInEasing)
+                        animationSpec = tween(240, easing = FastOutSlowInEasing)
                     )
                 },
                 exit = if (useSharedBounds) {
-                    fadeOut(animationSpec = tween(150))
+                    ExitTransition.None
                 } else {
-                    fadeOut(animationSpec = tween(150)) + scaleOut(
+                    fadeOut(animationSpec = tween(160)) + scaleOut(
                         targetScale = 0.90f,
-                        animationSpec = tween(160, easing = FastOutSlowInEasing)
+                        animationSpec = tween(180, easing = FastOutSlowInEasing)
                     )
                 }
             ) {
@@ -1416,9 +1423,21 @@ private fun <T> TweakMorphOptionDialog(
                         Modifier.sharedBounds(
                             sharedContentState = rememberSharedContentState(key = sharedKey),
                             animatedVisibilityScope = this@AnimatedVisibility,
-                            enter = fadeIn(animationSpec = tween(180)),
-                            exit = fadeOut(animationSpec = tween(150)),
-                            zIndexInOverlay = if (visible) 2f else 0f,
+                            boundsTransform = luminaDialogBoundsTransform(expanding = visible),
+                            enter = fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = 150,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ),
+                            exit = fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 170,
+                                    delayMillis = 45,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ),
+                            zIndexInOverlay = 2f,
                             clipInOverlayDuringTransition = OverlayClip(cardShape)
                         )
                     }
@@ -1445,6 +1464,27 @@ private fun <T> TweakMorphOptionDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(
+                                if (useSharedBounds) {
+                                    Modifier.animateEnterExit(
+                                        enter = fadeIn(
+                                            animationSpec = tween(
+                                                durationMillis = 200,
+                                                delayMillis = 80,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        ),
+                                        exit = fadeOut(
+                                            animationSpec = tween(
+                                                durationMillis = 90,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        )
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {

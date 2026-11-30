@@ -192,6 +192,7 @@ import com.luminatweaks.ui.component.TouchOriginDialog
 import com.luminatweaks.ui.component.bouncyClickable
 import com.luminatweaks.ui.component.RootAppDialog
 import com.luminatweaks.ui.component.SharedBoundsAnchor
+import com.luminatweaks.ui.component.luminaDialogBoundsTransform
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
@@ -1157,6 +1158,13 @@ fun HomeDashboardContent(
                             ) {
                                 val daemonTileVisible = !(showPowerDialog && activePowerSharedKey == "home_shared_power")
                                 val daemonTileShape = RoundedCornerShape(26.dp)
+                                SharedBoundsAnchor(
+                                    visible = daemonTileVisible,
+                                    sharedKey = "home_shared_power",
+                                    shape = daemonTileShape,
+                                    containerColor = scheme.secondaryContainer,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 DaemonStatusBentoTile(
                                     modifier = Modifier.fillMaxSize(),
                                     isChecking = isChecking,
@@ -1177,12 +1185,6 @@ fun HomeDashboardContent(
                                             else -> launchRestart()
                                         }
                                     }
-                                )
-                                SharedBoundsAnchor(
-                                    visible = daemonTileVisible,
-                                    sharedKey = "home_shared_power",
-                                    shape = daemonTileShape,
-                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
 
@@ -2404,7 +2406,7 @@ private fun PowerMenuMorphDialog(
     val scrimOverlayModifier = if (useSharedBounds) {
         with(sharedScope) {
             Modifier.renderInSharedTransitionScopeOverlay(
-                renderInOverlay = { isTransitionActive && visible },
+                renderInOverlay = { isTransitionActive },
                 zIndexInOverlay = 1f
             )
         }
@@ -2416,8 +2418,8 @@ private fun PowerMenuMorphDialog(
         AnimatedVisibility(
             visible = visible,
             modifier = scrimOverlayModifier,
-            enter = fadeIn(animationSpec = tween(200)),
-            exit = fadeOut(animationSpec = tween(180))
+            enter = fadeIn(animationSpec = tween(260, easing = FastOutSlowInEasing)),
+            exit = fadeOut(animationSpec = tween(240, easing = FastOutSlowInEasing))
         ) {
             Box(
                 modifier = Modifier
@@ -2441,19 +2443,19 @@ private fun PowerMenuMorphDialog(
             AnimatedVisibility(
                 visible = visible,
                 enter = if (useSharedBounds) {
-                    fadeIn(animationSpec = tween(180))
+                    EnterTransition.None
                 } else {
-                    fadeIn(animationSpec = tween(180)) + scaleIn(
+                    fadeIn(animationSpec = tween(200)) + scaleIn(
                         initialScale = 0.90f,
-                        animationSpec = tween(200, easing = FastOutSlowInEasing)
+                        animationSpec = tween(240, easing = FastOutSlowInEasing)
                     )
                 },
                 exit = if (useSharedBounds) {
-                    fadeOut(animationSpec = tween(150))
+                    ExitTransition.None
                 } else {
-                    fadeOut(animationSpec = tween(150)) + scaleOut(
+                    fadeOut(animationSpec = tween(160)) + scaleOut(
                         targetScale = 0.90f,
-                        animationSpec = tween(160, easing = FastOutSlowInEasing)
+                        animationSpec = tween(180, easing = FastOutSlowInEasing)
                     )
                 }
             ) {
@@ -2462,9 +2464,21 @@ private fun PowerMenuMorphDialog(
                         Modifier.sharedBounds(
                             sharedContentState = rememberSharedContentState(key = sharedKey),
                             animatedVisibilityScope = this@AnimatedVisibility,
-                            enter = fadeIn(animationSpec = tween(180)),
-                            exit = fadeOut(animationSpec = tween(150)),
-                            zIndexInOverlay = if (visible) 2f else 0f,
+                            boundsTransform = luminaDialogBoundsTransform(expanding = visible),
+                            enter = fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = 150,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ),
+                            exit = fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 170,
+                                    delayMillis = 45,
+                                    easing = FastOutSlowInEasing
+                                )
+                            ),
+                            zIndexInOverlay = 2f,
                             clipInOverlayDuringTransition = OverlayClip(cardShape)
                         )
                     }
@@ -2491,6 +2505,27 @@ private fun PowerMenuMorphDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(
+                                if (useSharedBounds) {
+                                    Modifier.animateEnterExit(
+                                        enter = fadeIn(
+                                            animationSpec = tween(
+                                                durationMillis = 200,
+                                                delayMillis = 80,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        ),
+                                        exit = fadeOut(
+                                            animationSpec = tween(
+                                                durationMillis = 90,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        )
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {

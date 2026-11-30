@@ -2,11 +2,18 @@ package com.luminatweaks.ui.component
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -16,6 +23,9 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -33,18 +43,36 @@ class AppOverlayRegistry {
 val LocalAppOverlayRegistry = compositionLocalOf<AppOverlayRegistry?> { null }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
+fun luminaDialogBoundsTransform(expanding: Boolean): BoundsTransform = BoundsTransform { _, _ ->
+    if (expanding) {
+        spring(
+            dampingRatio = 0.84f,
+            stiffness = 260f,
+            visibilityThreshold = Rect.VisibilityThreshold
+        )
+    } else {
+        spring(
+            dampingRatio = 0.90f,
+            stiffness = 320f,
+            visibilityThreshold = Rect.VisibilityThreshold
+        )
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SharedBoundsAnchor(
     visible: Boolean,
     sharedKey: String,
     shape: Shape,
+    containerColor: Color = Color.Transparent,
     modifier: Modifier = Modifier
 ) {
     val sharedScope = LocalAppSharedTransitionScope.current
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(180)),
-        exit = fadeOut(animationSpec = tween(120)),
+        enter = EnterTransition.None,
+        exit = ExitTransition.None,
         modifier = modifier
     ) {
         val sharedMod = if (sharedScope != null) {
@@ -52,9 +80,21 @@ fun SharedBoundsAnchor(
                 Modifier.sharedBounds(
                     sharedContentState = rememberSharedContentState(key = sharedKey),
                     animatedVisibilityScope = this@AnimatedVisibility,
-                    enter = fadeIn(animationSpec = tween(180)),
-                    exit = fadeOut(animationSpec = tween(120)),
-                    zIndexInOverlay = 0f,
+                    boundsTransform = luminaDialogBoundsTransform(expanding = !visible),
+                    enter = fadeIn(
+                        animationSpec = tween(
+                            durationMillis = 180,
+                            delayMillis = 50,
+                            easing = FastOutSlowInEasing
+                        )
+                    ),
+                    exit = fadeOut(
+                        animationSpec = tween(
+                            durationMillis = 160,
+                            easing = FastOutSlowInEasing
+                        )
+                    ),
+                    zIndexInOverlay = 2f,
                     clipInOverlayDuringTransition = OverlayClip(shape)
                 )
             }
@@ -65,6 +105,8 @@ fun SharedBoundsAnchor(
             modifier = Modifier
                 .fillMaxSize()
                 .then(sharedMod)
+                .clip(shape)
+                .background(containerColor)
         )
     }
 }
