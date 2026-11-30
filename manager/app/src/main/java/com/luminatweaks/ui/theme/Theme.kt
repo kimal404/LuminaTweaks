@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2025 Zexshia
+ * Copyright (C) 2026-2027 KowX
  * Copyright (C) 2026 kimal
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -48,7 +49,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -109,7 +109,13 @@ fun LuminaTheme(
             seedColor = baseScheme.primary,
             isDark = isDark,
             isAmoled = amoledMode,
-            specVersion = colorSpec
+            specVersion = colorSpec,
+            primary = baseScheme.primary,
+            secondary = baseScheme.secondary,
+            tertiary = baseScheme.tertiary,
+            neutral = baseScheme.surface,
+            neutralVariant = baseScheme.surfaceVariant,
+            error = baseScheme.error
         )
     } else {
         rememberDynamicColorScheme(
@@ -120,15 +126,48 @@ fun LuminaTheme(
         )
     }
 
-    val tonedScheme = rawColorScheme
-        .withLuminousSurfaceLadder(isDark = isDark, isAmoled = amoledMode)
-        .withAccentIntensity(
+    val colorScheme = if (amoledMode) {
+        rawColorScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceDim = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0A0A0A)
+        )
+    } else if (!isDark) {
+        rawColorScheme.copy(
+            background = rawColorScheme.surfaceVariant,
+            surface = rawColorScheme.surfaceVariant
+        )
+    } else {
+        if (
+            rawColorScheme.surfaceContainerLowest == Color.Black ||
+            rawColorScheme.surface == Color.Black ||
+            rawColorScheme.background == Color.Black
+        ) {
+            val safeSurface = if (rawColorScheme.surface == Color.Black) Color(0xFF141218) else rawColorScheme.surface
+            val safeLowest = if (rawColorScheme.surfaceContainerLowest == Color.Black) Color(0xFF0F0D13) else rawColorScheme.surfaceContainerLowest
+            val safeDim = if (rawColorScheme.surfaceDim == Color.Black) safeSurface else rawColorScheme.surfaceDim
+            rawColorScheme.copy(
+                background = safeSurface,
+                surface = safeSurface,
+                surfaceDim = safeDim,
+                surfaceContainerLowest = safeLowest
+            )
+        } else {
+            rawColorScheme.copy(
+                background = rawColorScheme.surface
+            )
+        }
+    }
+
+    val animatedColorScheme = animateColorSchemeAsState(
+        targetColorScheme = colorScheme.withAccentIntensity(
             intensity = themeState.accentIntensity,
             isDark = isDark,
             isAmoled = amoledMode
         )
-
-    val animatedColorScheme = animateColorSchemeAsState(targetColorScheme = tonedScheme)
+    )
 
     val dynamicShapes = remember(themeState.cornerRadius) {
         createLuminaShapes(themeState.cornerRadius)
@@ -194,53 +233,6 @@ fun LuminaTheme(
             LocalHapticConfig provides hapticSettings,
             LocalHapticFeedback provides luminaHaptic,
             content = content
-        )
-    }
-}
-
-private fun ColorScheme.withLuminousSurfaceLadder(
-    isDark: Boolean,
-    isAmoled: Boolean
-): ColorScheme {
-    val cardAnchor = lerp(primary, tertiary, 0.22f)
-    return when {
-        isAmoled -> copy(
-            background = Color.Black,
-            surface = Color.Black,
-            surfaceDim = Color.Black,
-            surfaceBright = cardAnchor.asTintedNeutral(0.18f, 0.20f),
-            surfaceContainerLowest = Color.Black,
-            surfaceContainerLow = primary.asTintedNeutral(0.085f, 0.16f),
-            surfaceContainer = primary.asTintedNeutral(0.125f, 0.19f),
-            surfaceContainerHigh = cardAnchor.asTintedNeutral(0.17f, 0.22f),
-            surfaceContainerHighest = cardAnchor.asTintedNeutral(0.22f, 0.25f),
-            outlineVariant = cardAnchor.asTintedNeutral(0.30f, 0.20f)
-        )
-        isDark -> copy(
-            background = primary.asTintedNeutral(0.112f, 0.20f),
-            surface = primary.asTintedNeutral(0.112f, 0.20f),
-            surfaceDim = primary.asTintedNeutral(0.092f, 0.18f),
-            surfaceBright = cardAnchor.asTintedNeutral(0.265f, 0.25f),
-            surfaceContainerLowest = primary.asTintedNeutral(0.082f, 0.18f),
-            surfaceContainerLow = primary.asTintedNeutral(0.142f, 0.21f),
-            surfaceContainer = primary.asTintedNeutral(0.168f, 0.23f),
-            surfaceContainerHigh = cardAnchor.asTintedNeutral(0.202f, 0.25f),
-            surfaceContainerHighest = cardAnchor.asTintedNeutral(0.248f, 0.27f),
-            surfaceVariant = cardAnchor.asTintedNeutral(0.222f, 0.26f),
-            outlineVariant = cardAnchor.asTintedNeutral(0.36f, 0.23f)
-        )
-        else -> copy(
-            background = primary.asTintedNeutral(0.902f, 0.28f),
-            surface = primary.asTintedNeutral(0.902f, 0.28f),
-            surfaceDim = primary.asTintedNeutral(0.872f, 0.30f),
-            surfaceBright = primary.asTintedNeutral(0.988f, 0.12f),
-            surfaceContainerLowest = Color.White,
-            surfaceContainerLow = primary.asTintedNeutral(0.985f, 0.14f),
-            surfaceContainer = primary.asTintedNeutral(0.974f, 0.16f),
-            surfaceContainerHigh = primary.asTintedNeutral(0.964f, 0.18f),
-            surfaceContainerHighest = cardAnchor.asTintedNeutral(0.926f, 0.22f),
-            surfaceVariant = primary.asTintedNeutral(0.895f, 0.28f),
-            outlineVariant = cardAnchor.asTintedNeutral(0.76f, 0.24f)
         )
     }
 }

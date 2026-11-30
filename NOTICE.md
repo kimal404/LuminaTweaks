@@ -43,3 +43,16 @@ This project incorporates adapted components, architectural patterns, and design
 This software is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
 USE AT YOUR OWN RISK (DWYOR). The author (@kimal404) assumes no responsibility or liability for any bricked devices, damaged partitions, hardware degradation, or data loss resulting from the installation or usage of this module.
+
+## Theme & Color System Components (Apache License 2.0)
+
+Portions of the Material 3 theme engine, color scheme animation, and accent saturation logic are adapted from open-source components licensed under the Apache License, Version 2.0:
+
+- Copyright (C) 2025-2026 Zexshia
+- Copyright (C) 2026-2027 KowX
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use these files except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0

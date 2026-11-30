@@ -1,5 +1,6 @@
 /*
- * Copyright (C) 2025 Zexshia
+ * Copyright (C) 2025-2026 Zexshia
+ * Copyright (C) 2026-2027 KowX
  * Copyright (C) 2026 kimal
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -92,26 +93,10 @@ enum class AccentIntensity(val label: String) {
 
     val saturationFactor: Float
         get() = when (this) {
-            Neutral -> 0.78f
-            Balanced -> 1.12f
-            Bright -> 1.30f
-            Vibrant -> 1.48f
-        }
-
-    val minAccentSaturation: Float
-        get() = when (this) {
-            Neutral -> 0.42f
-            Balanced -> 0.68f
-            Bright -> 0.80f
-            Vibrant -> 0.90f
-        }
-
-    val lightnessShift: Float
-        get() = when (this) {
-            Neutral -> 0.02f
-            Balanced -> 0.0f
-            Bright -> 0.03f
-            Vibrant -> 0.015f
+            Neutral -> 0.72f
+            Balanced -> 1f
+            Bright -> 1.28f
+            Vibrant -> 1.55f
         }
 
     companion object {
@@ -390,21 +375,21 @@ object ThemeController {
 }
 
 val keyColorOptions = listOf(
-    Color(0xFFFF3B6B).toArgb(),
-    Color(0xFFFF5252).toArgb(),
-    Color(0xFFE040FB).toArgb(),
-    Color(0xFF7C4DFF).toArgb(),
-    Color(0xFF448AFF).toArgb(),
-    Color(0xFF00B0FF).toArgb(),
-    Color(0xFF00E5FF).toArgb(),
-    Color(0xFF1DE9B6).toArgb(),
-    Color(0xFF00E676).toArgb(),
-    Color(0xFFC6FF00).toArgb(),
-    Color(0xFFFFD740).toArgb(),
-    Color(0xFFFF9100).toArgb(),
-    Color(0xFFFF6E40).toArgb(),
-    Color(0xFF536DFE).toArgb(),
-    Color(0xFFFF80AB).toArgb()
+    Color(0xFFF44336).toArgb(),
+    Color(0xFFE91E63).toArgb(),
+    Color(0xFF9C27B0).toArgb(),
+    Color(0xFF673AB7).toArgb(),
+    Color(0xFF3F51B5).toArgb(),
+    Color(0xFF2196F3).toArgb(),
+    Color(0xFF00BCD4).toArgb(),
+    Color(0xFF009688).toArgb(),
+    Color(0xFF4FAF50).toArgb(),
+    Color(0xFFFFEB3B).toArgb(),
+    Color(0xFFFFC107).toArgb(),
+    Color(0xFFFF9800).toArgb(),
+    Color(0xFF795548).toArgb(),
+    Color(0xFF607D8F).toArgb(),
+    Color(0xFFFF9CA8).toArgb()
 )
 
 fun ColorScheme.withAccentIntensity(
@@ -412,33 +397,26 @@ fun ColorScheme.withAccentIntensity(
     isDark: Boolean = true,
     isAmoled: Boolean = false
 ): ColorScheme {
-    val satFactor = intensity.saturationFactor
-    val minSat = intensity.minAccentSaturation
-    val lift = intensity.lightnessShift
-
-    val accentMinL = if (isDark) 0.66f else 0.36f
-    val accentMaxL = if (isDark) 0.78f else 0.50f
-    val accentShift = if (isDark) lift else -lift * 0.4f
-
-    val containerMinL = if (isDark) 0.27f else 0.85f
-    val containerMaxL = if (isDark) 0.37f else 0.93f
-    val containerShift = if (isDark) lift * 0.8f else lift * 0.2f
-    val containerMinSat = (minSat * 0.78f).coerceIn(0.32f, 0.86f)
-
+    if (intensity == AccentIntensity.Balanced) return this
+    val f = intensity.saturationFactor
     return copy(
-        primary = primary.withVividTone(satFactor, minSat, accentMinL, accentMaxL, accentShift),
-        onPrimary = onPrimary.withVividTone(satFactor, 0.25f, if (isDark) 0.10f else 0.97f, if (isDark) 0.20f else 1f, 0f),
-        primaryContainer = primaryContainer.withVividTone(satFactor, containerMinSat, containerMinL, containerMaxL, containerShift),
-        onPrimaryContainer = onPrimaryContainer.withVividTone(satFactor, 0.45f, if (isDark) 0.91f else 0.10f, if (isDark) 0.97f else 0.20f, 0f),
-        secondary = secondary.withVividTone(satFactor * 0.96f, minSat * 0.88f, accentMinL - 0.02f, accentMaxL - 0.01f, accentShift * 0.85f),
-        onSecondary = onSecondary.withVividTone(satFactor * 0.96f, 0.25f, if (isDark) 0.10f else 0.97f, if (isDark) 0.20f else 1f, 0f),
-        secondaryContainer = secondaryContainer.withVividTone(satFactor * 0.96f, containerMinSat * 0.92f, containerMinL - 0.01f, containerMaxL - 0.01f, containerShift * 0.85f),
-        onSecondaryContainer = onSecondaryContainer.withVividTone(satFactor * 0.96f, 0.45f, if (isDark) 0.91f else 0.10f, if (isDark) 0.97f else 0.20f, 0f),
-        tertiary = tertiary.withVividTone(satFactor * 1.04f, minSat, accentMinL, accentMaxL + 0.01f, accentShift),
-        onTertiary = onTertiary.withVividTone(satFactor * 1.04f, 0.25f, if (isDark) 0.10f else 0.97f, if (isDark) 0.20f else 1f, 0f),
-        tertiaryContainer = tertiaryContainer.withVividTone(satFactor * 1.04f, containerMinSat, containerMinL, containerMaxL, containerShift),
-        onTertiaryContainer = onTertiaryContainer.withVividTone(satFactor * 1.04f, 0.45f, if (isDark) 0.91f else 0.10f, if (isDark) 0.97f else 0.20f, 0f)
+        primary = primary.scaledSaturation(f),
+        onPrimary = onPrimary.scaledSaturation(f),
+        primaryContainer = primaryContainer.scaledSaturation(f),
+        onPrimaryContainer = onPrimaryContainer.scaledSaturation(f),
+        secondary = secondary.scaledSaturation(f),
+        onSecondary = onSecondary.scaledSaturation(f),
+        secondaryContainer = secondaryContainer.scaledSaturation(f),
+        tertiary = tertiary.scaledSaturation(f),
+        tertiaryContainer = tertiaryContainer.scaledSaturation(f)
     )
+}
+
+private fun Color.scaledSaturation(factor: Float): Color {
+    val hsl = FloatArray(3)
+    colorToHSL(this, hsl)
+    hsl[1] = (hsl[1] * factor).coerceIn(0f, 1f)
+    return hslToColor(hsl, this.alpha)
 }
 
 internal fun Color.asTintedNeutral(targetLightness: Float, targetSaturation: Float): Color {
@@ -449,22 +427,6 @@ internal fun Color.asTintedNeutral(targetLightness: Float, targetSaturation: Flo
         floatArrayOf(hsl[0], effectiveSat, targetLightness.coerceIn(0f, 1f)),
         this.alpha
     )
-}
-
-private fun Color.withVividTone(
-    satFactor: Float,
-    minSaturation: Float,
-    minLightness: Float,
-    maxLightness: Float,
-    lightnessShift: Float
-): Color {
-    val hsl = FloatArray(3)
-    colorToHSL(this, hsl)
-    if (hsl[1] >= 0.04f) {
-        hsl[1] = (hsl[1] * satFactor).coerceIn(minSaturation, 0.98f)
-    }
-    hsl[2] = (hsl[2] + lightnessShift).coerceIn(minLightness, maxLightness)
-    return hslToColor(hsl, this.alpha)
 }
 
 data class OverlayPalette(
