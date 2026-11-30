@@ -74,6 +74,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -147,6 +148,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -184,11 +187,13 @@ import com.luminatweaks.ui.component.LuminaMicroTicker
 import com.luminatweaks.ui.component.OdometerNumber
 import com.luminatweaks.ui.component.TouchOriginDialog
 import com.luminatweaks.ui.component.bouncyClickable
+import com.luminatweaks.ui.component.AppWindowOverlay
+import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
-import com.luminatweaks.ui.component.rememberDialogOrigin
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
+import com.luminatweaks.ui.theme.LocalGlassBlurSettings
 import com.luminatweaks.ui.theme.LocalPageTransition
 import com.luminatweaks.ui.theme.ArtworkMediaSource
 import com.luminatweaks.ui.theme.FullBleedArtworkLayer
@@ -1008,71 +1013,34 @@ fun HomeDashboardContent(
         }
     }
 
-    var powerDialogOriginPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
-    val heroOrigin = rememberDialogOrigin()
-    val topBarPowerOrigin = rememberDialogOrigin()
+    var daemonTileBounds by remember { mutableStateOf<Rect?>(null) }
+    var topBarPowerBounds by remember { mutableStateOf<Rect?>(null) }
+    var activePowerSourceBounds by remember { mutableStateOf<Rect?>(null) }
+    var activePowerSourceColor by remember { mutableStateOf(scheme.secondaryContainer) }
 
-    TouchOriginDialog(
+    PowerMenuMorphDialog(
         visible = showPowerDialog,
+        sourceBounds = activePowerSourceBounds,
+        sourceContainerColor = activePowerSourceColor,
         onDismiss = { showPowerDialog = false },
-        origin = powerDialogOriginPoint
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HomeSquircleIcon(icon = Icons.Rounded.PowerSettingsNew)
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = stringResource(R.string.power_menu_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface
-            )
+        onReboot = {
+            showPowerDialog = false
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Toast.makeText(context, context.getString(R.string.toast_rebooting_device), Toast.LENGTH_SHORT).show()
+            restartScope.launch { rootReboot("") }
+        },
+        onRecovery = {
+            showPowerDialog = false
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Toast.makeText(context, context.getString(R.string.toast_rebooting_recovery), Toast.LENGTH_SHORT).show()
+            restartScope.launch { rootReboot("recovery") }
+        },
+        onRestartService = {
+            showPowerDialog = false
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            launchRestart()
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            PowerActionRow(
-                index = 0,
-                count = 3,
-                icon = Icons.Rounded.Refresh,
-                title = stringResource(R.string.power_action_reboot),
-                onClick = {
-                    showPowerDialog = false
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    Toast.makeText(context, context.getString(R.string.toast_rebooting_device), Toast.LENGTH_SHORT).show()
-                    restartScope.launch { rootReboot("") }
-                }
-            )
-            PowerActionRow(
-                index = 1,
-                count = 3,
-                icon = Icons.Rounded.Memory,
-                title = stringResource(R.string.power_action_recovery),
-                onClick = {
-                    showPowerDialog = false
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    Toast.makeText(context, context.getString(R.string.toast_rebooting_recovery), Toast.LENGTH_SHORT).show()
-                    restartScope.launch { rootReboot("recovery") }
-                }
-            )
-            PowerActionRow(
-                index = 2,
-                count = 3,
-                icon = Icons.Rounded.PowerSettingsNew,
-                title = stringResource(R.string.power_action_restart_service),
-                onClick = {
-                    showPowerDialog = false
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    launchRestart()
-                }
-            )
-        }
-    }
+    )
 
     val isFloating = LocalFloatingNavBar.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1110,10 +1078,15 @@ fun HomeDashboardContent(
                     },
                     actions = {
                         IconButton(
-                            modifier = topBarPowerOrigin.trackedModifier(),
+                            modifier = Modifier.onGloballyPositioned { coords ->
+                                if (coords.isAttached) {
+                                    topBarPowerBounds = coords.boundsInWindow()
+                                }
+                            },
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                powerDialogOriginPoint = topBarPowerOrigin.origin
+                                activePowerSourceBounds = topBarPowerBounds
+                                activePowerSourceColor = scheme.surfaceContainerHigh
                                 showPowerDialog = true
                             }
                         ) {
@@ -1181,7 +1154,11 @@ fun HomeDashboardContent(
                             DaemonStatusBentoTile(
                                 modifier = Modifier
                                     .weight(0.58f)
-                                    .then(heroOrigin.trackedModifier()),
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            daemonTileBounds = coords.boundsInWindow()
+                                        }
+                                    },
                                 isChecking = isChecking,
                                 isRestarting = isRestarting,
                                 isRunning = isRunning,
@@ -1193,7 +1170,8 @@ fun HomeDashboardContent(
                                         isChecking || isRestarting -> Unit
                                         isRunning -> {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            powerDialogOriginPoint = heroOrigin.origin
+                                            activePowerSourceBounds = daemonTileBounds
+                                            activePowerSourceColor = scheme.secondaryContainer
                                             showPowerDialog = true
                                         }
                                         isRebootRequired -> onRequestRebootDialog()
@@ -2393,6 +2371,216 @@ private suspend fun rootReboot(mode: String) {
 }
 
 @Composable
+private fun PowerMenuMorphDialog(
+    visible: Boolean,
+    sourceBounds: Rect?,
+    sourceContainerColor: Color,
+    onDismiss: () -> Unit,
+    onReboot: () -> Unit,
+    onRecovery: () -> Unit,
+    onRestartService: () -> Unit
+) {
+    var composed by remember { mutableStateOf(false) }
+    var isClosing by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            isClosing = false
+            composed = true
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = 430f
+                )
+            )
+        } else if (composed) {
+            isClosing = true
+            progress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 175,
+                    easing = CubicBezierEasing(0.32f, 0.0f, 0.78f, 0.12f)
+                )
+            )
+            isClosing = false
+            composed = false
+        }
+    }
+
+    if (!composed) return
+
+    val scheme = MaterialTheme.colorScheme
+    val blurSettings = LocalGlassBlurSettings.current
+    val appHazeState = LocalAppHazeState.current
+    val useGlass = blurSettings.enabled && appHazeState != null
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val p = progress.value.coerceIn(0f, 1f)
+    val cardShape = RoundedCornerShape(28.dp)
+    val animatedContainerColor = lerpGraphicsColor(sourceContainerColor, scheme.surfaceContainerHigh, p)
+    val contentAlpha = if (isClosing) {
+        ((p - 0.52f) / 0.48f).coerceIn(0f, 1f)
+    } else {
+        ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
+    }
+
+    AppWindowOverlay(
+        visible = composed,
+        key = "home_power_menu_morph",
+        onDismiss = onDismiss
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { rootSize = it.size },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scheme.scrim.copy(alpha = 0.44f * (if (isClosing) p * p else p)))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+
+            val hasGeometry = sourceBounds != null &&
+                sourceBounds.width > 1f &&
+                sourceBounds.height > 1f &&
+                rootSize.width > 0 &&
+                rootSize.height > 0 &&
+                cardSize.width > 0 &&
+                cardSize.height > 0
+
+            val startScaleX = if (hasGeometry) {
+                (sourceBounds!!.width / cardSize.width.toFloat()).coerceIn(0.16f, 1.2f)
+            } else {
+                0.86f
+            }
+            val startScaleY = if (hasGeometry) {
+                (sourceBounds!!.height / cardSize.height.toFloat()).coerceIn(0.16f, 1.2f)
+            } else {
+                0.86f
+            }
+            val startTx = if (hasGeometry) {
+                sourceBounds!!.center.x - (rootSize.width / 2f)
+            } else {
+                0f
+            }
+            val startTy = if (hasGeometry) {
+                sourceBounds!!.center.y - (rootSize.height / 2f)
+            } else {
+                0f
+            }
+
+            val cardAlpha = when {
+                cardSize == IntSize.Zero -> 0f
+                isClosing -> {
+                    val t = (p / 0.45f).coerceIn(0f, 1f)
+                    t * t * (3f - 2f * t)
+                }
+                else -> (p / 0.14f).coerceIn(0f, 1f)
+            }
+
+            val rowFillColor = if (useGlass) {
+                scheme.surfaceContainerLow.copy(alpha = 0.56f)
+            } else {
+                scheme.surfaceContainerLow
+            }
+
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(min = 280.dp, max = 352.dp)
+                    .onGloballyPositioned { cardSize = it.size }
+                    .graphicsLayer {
+                        scaleX = lerpFloat(startScaleX, 1f, p)
+                        scaleY = lerpFloat(startScaleY, 1f, p)
+                        translationX = lerpFloat(startTx, 0f, p)
+                        translationY = lerpFloat(startTy, 0f, p)
+                        alpha = cardAlpha
+                    }
+                    .clip(cardShape)
+                    .luminaGlassSurface(
+                        hazeState = appHazeState,
+                        baseColor = animatedContainerColor,
+                        blurSettings = blurSettings,
+                        progress = p
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = contentAlpha }
+                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.power_menu_title),
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        PowerActionRow(
+                            index = 0,
+                            count = 3,
+                            icon = Icons.Rounded.Refresh,
+                            title = stringResource(R.string.power_action_reboot),
+                            containerColor = rowFillColor,
+                            onClick = onReboot
+                        )
+                        PowerActionRow(
+                            index = 1,
+                            count = 3,
+                            icon = Icons.Rounded.Memory,
+                            title = stringResource(R.string.power_action_recovery),
+                            containerColor = rowFillColor,
+                            onClick = onRecovery
+                        )
+                        PowerActionRow(
+                            index = 2,
+                            count = 3,
+                            icon = Icons.Rounded.PowerSettingsNew,
+                            title = stringResource(R.string.power_action_restart_service),
+                            containerColor = rowFillColor,
+                            onClick = onRestartService
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(
+                                text = homeLocalizedLabel("Tutup", "Close"),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeSquircleIcon(
     icon: ImageVector,
     tint: Color = MaterialTheme.colorScheme.primary,
@@ -2420,7 +2608,8 @@ private fun PowerActionRow(
     count: Int,
     icon: ImageVector,
     title: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -2436,7 +2625,7 @@ private fun PowerActionRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(containerColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
