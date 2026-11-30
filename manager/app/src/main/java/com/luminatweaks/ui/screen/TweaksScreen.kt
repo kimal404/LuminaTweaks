@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.animation.ExperimentalSharedTransitionApi::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalMaterial3Api::class
+)
 
 package com.luminatweaks.ui.screen
 
@@ -22,7 +26,12 @@ import android.content.Context
 import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -145,7 +154,9 @@ import com.luminatweaks.ui.component.ExpressiveInfoTile
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.trackSubpageBounds
 import com.luminatweaks.ui.component.OdometerNumber
-import com.luminatweaks.ui.component.AppWindowOverlay
+import androidx.compose.ui.zIndex
+import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
+import com.luminatweaks.ui.component.RootAppDialog
 import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
@@ -305,12 +316,7 @@ fun TweaksScreen(
     var showRefreshRateDialog by rememberSaveable { mutableStateOf(false) }
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
     var showIoSchedulerDialog by rememberSaveable { mutableStateOf(false) }
-    var refreshRateTileBounds by remember { mutableStateOf<Rect?>(null) }
-    var rendererTileBounds by remember { mutableStateOf<Rect?>(null) }
-    var ioSchedulerTileBounds by remember { mutableStateOf<Rect?>(null) }
-    val rrMorphProgress = remember { Animatable(0f) }
-    val rendererMorphProgress = remember { Animatable(0f) }
-    val ioMorphProgress = remember { Animatable(0f) }
+    val sharedScope = LocalAppSharedTransitionScope.current
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
 
@@ -399,74 +405,70 @@ fun TweaksScreen(
             .distinct()
     }
 
-    TweakMorphOptionDialog(
-        visible = showRefreshRateDialog,
-        progress = rrMorphProgress,
-        sourceBounds = refreshRateTileBounds,
-        sourceContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-        onDismiss = { showRefreshRateDialog = false },
-        title = stringResource(R.string.tweaks_dialog_select_rr),
-        options = rrModes.map { TweakDialogOption(it.id, "${it.hz} Hz") },
-        isSelected = { it == currentRrId },
-        onSelect = { id ->
-            val previous = currentRrId
-            currentRrId = id
-            showRefreshRateDialog = false
-            coroutineScope.launch {
-                applyTweakChange(
-                    snackbarHostState = snackbarHostState,
-                    errorMessage = applyFailedText,
-                    revert = { currentRrId = previous }
-                ) { ConfigRepository.setRefreshRate(id) }
+    RootAppDialog(key = "tweaks_option_dialogs") {
+        TweakMorphOptionDialog(
+            visible = showRefreshRateDialog,
+            sharedKey = "tweaks_shared_rr",
+            onDismiss = { showRefreshRateDialog = false },
+            title = stringResource(R.string.tweaks_dialog_select_rr),
+            options = rrModes.map { TweakDialogOption(it.id, "${it.hz} Hz") },
+            isSelected = { it == currentRrId },
+            onSelect = { id ->
+                val previous = currentRrId
+                currentRrId = id
+                showRefreshRateDialog = false
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { currentRrId = previous }
+                    ) { ConfigRepository.setRefreshRate(id) }
+                }
             }
-        }
-    )
+        )
 
-    TweakMorphOptionDialog(
-        visible = showRenderDialog,
-        progress = rendererMorphProgress,
-        sourceBounds = rendererTileBounds,
-        sourceContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        onDismiss = { showRenderDialog = false },
-        title = stringResource(R.string.tweaks_dialog_select_renderer),
-        options = rendererOptions,
-        isSelected = { it.equals(normalizeRendererId(currentRendererId), ignoreCase = true) },
-        onSelect = { rawId ->
-            val previous = currentRendererId
-            currentRendererId = rawId
-            showRenderDialog = false
-            coroutineScope.launch {
-                applyTweakChange(
-                    snackbarHostState = snackbarHostState,
-                    errorMessage = applyFailedText,
-                    revert = { currentRendererId = previous }
-                ) { ConfigRepository.setRenderer(rawId) }
+        TweakMorphOptionDialog(
+            visible = showRenderDialog,
+            sharedKey = "tweaks_shared_renderer",
+            onDismiss = { showRenderDialog = false },
+            title = stringResource(R.string.tweaks_dialog_select_renderer),
+            options = rendererOptions,
+            isSelected = { it.equals(normalizeRendererId(currentRendererId), ignoreCase = true) },
+            onSelect = { rawId ->
+                val previous = currentRendererId
+                currentRendererId = rawId
+                showRenderDialog = false
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { currentRendererId = previous }
+                    ) { ConfigRepository.setRenderer(rawId) }
+                }
             }
-        }
-    )
+        )
 
-    TweakMorphOptionDialog(
-        visible = showIoSchedulerDialog,
-        progress = ioMorphProgress,
-        sourceBounds = ioSchedulerTileBounds,
-        sourceContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        onDismiss = { showIoSchedulerDialog = false },
-        title = stringResource(R.string.dialog_select_io_scheduler),
-        options = ioSchedulerOptions.map { TweakDialogOption(it, it) },
-        isSelected = { it.equals(currentIoScheduler, ignoreCase = true) },
-        onSelect = { scheduler ->
-            val previous = currentIoScheduler
-            currentIoScheduler = scheduler
-            showIoSchedulerDialog = false
-            coroutineScope.launch {
-                applyTweakChange(
-                    snackbarHostState = snackbarHostState,
-                    errorMessage = applyFailedText,
-                    revert = { currentIoScheduler = previous }
-                ) { ConfigRepository.setIoScheduler(scheduler) }
+        TweakMorphOptionDialog(
+            visible = showIoSchedulerDialog,
+            sharedKey = "tweaks_shared_io",
+            onDismiss = { showIoSchedulerDialog = false },
+            title = stringResource(R.string.dialog_select_io_scheduler),
+            options = ioSchedulerOptions.map { TweakDialogOption(it, it) },
+            isSelected = { it.equals(currentIoScheduler, ignoreCase = true) },
+            onSelect = { scheduler ->
+                val previous = currentIoScheduler
+                currentIoScheduler = scheduler
+                showIoSchedulerDialog = false
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { currentIoScheduler = previous }
+                    ) { ConfigRepository.setIoScheduler(scheduler) }
+                }
             }
-        }
-    )
+        )
+    }
 
     val scheme = MaterialTheme.colorScheme
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -515,6 +517,7 @@ fun TweaksScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "hero_tweaks_bento") {
+                    val tileShape = RoundedCornerShape(26.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -527,41 +530,85 @@ fun TweaksScreen(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            RefreshRateHeroBentoTile(
+                            Box(
                                 modifier = Modifier
                                     .weight(0.60f)
-                                    .graphicsLayer {
-                                        val mp = rrMorphProgress.value.coerceIn(0f, 1f)
-                                        alpha = 1f - (mp / 0.32f).coerceIn(0f, 1f)
-                                    }
-                                    .onGloballyPositioned { coords ->
-                                        if (coords.isAttached) {
-                                            refreshRateTileBounds = coords.boundsInWindow()
+                                    .fillMaxWidth()
+                            ) {
+                                RefreshRateHeroBentoTile(
+                                    modifier = Modifier.fillMaxSize(),
+                                    label = stringResource(R.string.tweaks_refresh_rate),
+                                    hzValue = "$liveRefreshRate Hz",
+                                    subtitle = rrModeSubtitle,
+                                    onClick = { showRefreshRateDialog = true }
+                                )
+                                AnimatedVisibility(
+                                    visible = !showRefreshRateDialog,
+                                    enter = fadeIn(animationSpec = tween(180)),
+                                    exit = fadeOut(animationSpec = tween(120)),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    val sharedRrMod = if (sharedScope != null) {
+                                        with(sharedScope) {
+                                            Modifier.sharedBounds(
+                                                sharedContentState = rememberSharedContentState(key = "tweaks_shared_rr"),
+                                                animatedVisibilityScope = this@AnimatedVisibility,
+                                                enter = fadeIn(animationSpec = tween(180)),
+                                                exit = fadeOut(animationSpec = tween(120)),
+                                                zIndexInOverlay = 0f,
+                                                clipInOverlayDuringTransition = OverlayClip(tileShape)
+                                            )
                                         }
-                                    },
-                                label = stringResource(R.string.tweaks_refresh_rate),
-                                hzValue = "$liveRefreshRate Hz",
-                                subtitle = rrModeSubtitle,
-                                onClick = { showRefreshRateDialog = true }
-                            )
+                                    } else {
+                                        Modifier
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(sharedRrMod)
+                                    )
+                                }
+                            }
 
-                            CompactSelectorBentoTile(
+                            Box(
                                 modifier = Modifier
                                     .weight(0.40f)
-                                    .graphicsLayer {
-                                        val mp = ioMorphProgress.value.coerceIn(0f, 1f)
-                                        alpha = 1f - (mp / 0.32f).coerceIn(0f, 1f)
-                                    }
-                                    .onGloballyPositioned { coords ->
-                                        if (coords.isAttached) {
-                                            ioSchedulerTileBounds = coords.boundsInWindow()
+                                    .fillMaxWidth()
+                            ) {
+                                CompactSelectorBentoTile(
+                                    modifier = Modifier.fillMaxSize(),
+                                    icon = Icons.Rounded.Storage,
+                                    label = stringResource(R.string.tweak_io_scheduler),
+                                    value = currentIoScheduler,
+                                    onClick = { showIoSchedulerDialog = true }
+                                )
+                                AnimatedVisibility(
+                                    visible = !showIoSchedulerDialog,
+                                    enter = fadeIn(animationSpec = tween(180)),
+                                    exit = fadeOut(animationSpec = tween(120)),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    val sharedIoMod = if (sharedScope != null) {
+                                        with(sharedScope) {
+                                            Modifier.sharedBounds(
+                                                sharedContentState = rememberSharedContentState(key = "tweaks_shared_io"),
+                                                animatedVisibilityScope = this@AnimatedVisibility,
+                                                enter = fadeIn(animationSpec = tween(180)),
+                                                exit = fadeOut(animationSpec = tween(120)),
+                                                zIndexInOverlay = 0f,
+                                                clipInOverlayDuringTransition = OverlayClip(tileShape)
+                                            )
                                         }
-                                    },
-                                icon = Icons.Rounded.Storage,
-                                label = stringResource(R.string.tweak_io_scheduler),
-                                value = currentIoScheduler,
-                                onClick = { showIoSchedulerDialog = true }
-                            )
+                                    } else {
+                                        Modifier
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(sharedIoMod)
+                                    )
+                                }
+                            }
                         }
 
                         Column(
@@ -570,23 +617,45 @@ fun TweaksScreen(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            RendererBentoTile(
+                            Box(
                                 modifier = Modifier
                                     .weight(0.50f)
-                                    .graphicsLayer {
-                                        val mp = rendererMorphProgress.value.coerceIn(0f, 1f)
-                                        alpha = 1f - (mp / 0.32f).coerceIn(0f, 1f)
-                                    }
-                                    .onGloballyPositioned { coords ->
-                                        if (coords.isAttached) {
-                                            rendererTileBounds = coords.boundsInWindow()
+                                    .fillMaxWidth()
+                            ) {
+                                RendererBentoTile(
+                                    modifier = Modifier.fillMaxSize(),
+                                    label = stringResource(R.string.tweaks_renderer),
+                                    value = effectiveRendererText,
+                                    locked = isGlobalTextureEnabled,
+                                    onClick = { showRenderDialog = true }
+                                )
+                                AnimatedVisibility(
+                                    visible = !showRenderDialog,
+                                    enter = fadeIn(animationSpec = tween(180)),
+                                    exit = fadeOut(animationSpec = tween(120)),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    val sharedRenderMod = if (sharedScope != null) {
+                                        with(sharedScope) {
+                                            Modifier.sharedBounds(
+                                                sharedContentState = rememberSharedContentState(key = "tweaks_shared_renderer"),
+                                                animatedVisibilityScope = this@AnimatedVisibility,
+                                                enter = fadeIn(animationSpec = tween(180)),
+                                                exit = fadeOut(animationSpec = tween(120)),
+                                                zIndexInOverlay = 0f,
+                                                clipInOverlayDuringTransition = OverlayClip(tileShape)
+                                            )
                                         }
-                                    },
-                                label = stringResource(R.string.tweaks_renderer),
-                                value = effectiveRendererText,
-                                locked = isGlobalTextureEnabled,
-                                onClick = { showRenderDialog = true }
-                            )
+                                    } else {
+                                        Modifier
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(sharedRenderMod)
+                                    )
+                                }
+                            }
 
                             LiteModeBentoTile(
                                 modifier = Modifier.weight(0.50f),
@@ -1326,289 +1395,218 @@ private fun ExpressiveTweakTile(
 @Composable
 private fun <T> TweakMorphOptionDialog(
     visible: Boolean,
-    progress: Animatable<Float, *>,
-    sourceBounds: Rect?,
-    sourceContainerColor: Color,
+    sharedKey: String,
     onDismiss: () -> Unit,
     title: String,
     options: List<TweakDialogOption<T>>,
     isSelected: (T) -> Boolean,
     onSelect: (T) -> Unit
 ) {
-    var composed by remember { mutableStateOf(false) }
-    var isClosing by remember { mutableStateOf(false) }
-    var targetSize by remember { mutableStateOf(IntSize.Zero) }
-
-    LaunchedEffect(visible, targetSize != IntSize.Zero) {
-        if (visible) {
-            isClosing = false
-            composed = true
-            if (targetSize != IntSize.Zero) {
-                progress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = 350,
-                        easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-                    )
-                )
-            }
-        } else if (composed) {
-            isClosing = true
-            progress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = 280,
-                    easing = CubicBezierEasing(0.22f, 0.0f, 0.12f, 1.0f)
-                )
-            )
-            isClosing = false
-            composed = false
-            targetSize = IntSize.Zero
-        }
-    }
-
-    if (!composed) return
-
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
-    val density = LocalDensity.current
     val hapticConfig = LocalHapticConfig.current
     val scheme = MaterialTheme.colorScheme
     val blurSettings = LocalGlassBlurSettings.current
     val appHazeState = LocalAppHazeState.current
+    val sharedScope = LocalAppSharedTransitionScope.current
+    val useSharedBounds = sharedScope != null
     val useGlass = blurSettings.enabled && appHazeState != null
+    val cardShape = RoundedCornerShape(28.dp)
 
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
-    var rootWindowOffset by remember { mutableStateOf(Offset.Zero) }
+    BackHandler(enabled = visible, onBack = onDismiss)
 
-    val p = progress.value.coerceIn(0f, 1f)
-    val animatedContainerColor = lerpColor(sourceContainerColor, scheme.surfaceContainerHigh, p)
-    val contentAlpha = if (isClosing) {
-        ((p - 0.62f) / 0.38f).coerceIn(0f, 1f)
-    } else {
-        ((p - 0.24f) / 0.68f).coerceIn(0f, 1f)
-    }
-    val glassProgress = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
-
-    val dialogBody: @Composable (Modifier) -> Unit = { bodyModifier ->
-        Column(
-            modifier = bodyModifier
-                .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLargeEmphasized,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+    val scrimOverlayModifier = if (useSharedBounds) {
+        with(sharedScope) {
+            Modifier.renderInSharedTransitionScopeOverlay(
+                renderInOverlay = { isTransitionActive && visible },
+                zIndexInOverlay = 1f
             )
-
-            if (options.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = localizedLabel(
-                            "Belum ada opsi tersedia",
-                            "No options available yet"
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    options.forEachIndexed { index, option ->
-                        val selected = isSelected(option.value)
-                        val rowShape = connectedContainerShape(
-                            index = index,
-                            count = options.size,
-                            outerRadius = 20.dp,
-                            innerRadius = 4.dp
-                        )
-                        val targetRowFill = when {
-                            selected && useGlass -> scheme.secondaryContainer.copy(alpha = 0.86f)
-                            selected -> scheme.secondaryContainer
-                            useGlass -> scheme.surfaceContainerLow.copy(alpha = 0.52f)
-                            else -> scheme.surfaceContainerLow
-                        }
-                        val fillColor by animateColorAsState(
-                            targetValue = targetRowFill,
-                            animationSpec = tween(200),
-                            label = "morphOptionFill"
-                        )
-                        val textColor by animateColorAsState(
-                            targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
-                            animationSpec = tween(200),
-                            label = "morphOptionText"
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(rowShape)
-                                .background(fillColor, rowShape)
-                                .clickable {
-                                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Click)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(option.value)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            DialogRadioRing(selected = selected)
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text(
-                        text = localizedLabel("Tutup", "Close"),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
         }
+    } else {
+        Modifier
     }
 
-    AppWindowOverlay(
-        visible = composed,
-        key = "tweak_morph_$title",
-        onDismiss = onDismiss
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onGloballyPositioned { coords ->
-                    rootSize = coords.size
-                    rootWindowOffset = coords.boundsInWindow().topLeft
-                }
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            modifier = scrimOverlayModifier,
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(180))
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(scheme.scrim.copy(alpha = 0.44f * p))
+                    .background(scheme.scrim.copy(alpha = 0.44f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onDismiss
                     )
             )
+        }
 
-            if (targetSize == IntSize.Zero) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    dialogBody(
-                        Modifier
-                            .widthIn(min = 280.dp, max = 348.dp)
-                            .graphicsLayer { alpha = 0f }
-                            .onGloballyPositioned { coords ->
-                                if (coords.size.width > 0 && coords.size.height > 0) {
-                                    targetSize = coords.size
-                                }
-                            }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2f)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = if (useSharedBounds) {
+                    fadeIn(animationSpec = tween(180))
+                } else {
+                    fadeIn(animationSpec = tween(180)) + scaleIn(
+                        initialScale = 0.90f,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing)
+                    )
+                },
+                exit = if (useSharedBounds) {
+                    fadeOut(animationSpec = tween(150))
+                } else {
+                    fadeOut(animationSpec = tween(150)) + scaleOut(
+                        targetScale = 0.90f,
+                        animationSpec = tween(160, easing = FastOutSlowInEasing)
                     )
                 }
-            } else if (rootSize.width > 0 && rootSize.height > 0) {
-                val targetLeft = (rootSize.width - targetSize.width) / 2f
-                val targetTop = (rootSize.height - targetSize.height) / 2f
-                val targetRect = Rect(
-                    left = targetLeft,
-                    top = targetTop,
-                    right = targetLeft + targetSize.width,
-                    bottom = targetTop + targetSize.height
-                )
-
-                val startRect = if (sourceBounds != null && sourceBounds.width > 1f && sourceBounds.height > 1f) {
-                    sourceBounds.translate(-rootWindowOffset.x, -rootWindowOffset.y)
+            ) {
+                val sharedCardModifier = if (useSharedBounds) {
+                    with(sharedScope) {
+                        Modifier.sharedBounds(
+                            sharedContentState = rememberSharedContentState(key = sharedKey),
+                            animatedVisibilityScope = this@AnimatedVisibility,
+                            enter = fadeIn(animationSpec = tween(180)),
+                            exit = fadeOut(animationSpec = tween(150)),
+                            zIndexInOverlay = if (visible) 2f else 0f,
+                            clipInOverlayDuringTransition = OverlayClip(cardShape)
+                        )
+                    }
                 } else {
-                    val insetW = targetRect.width * 0.08f
-                    val insetH = targetRect.height * 0.08f
-                    Rect(
-                        left = targetRect.left + insetW,
-                        top = targetRect.top + insetH,
-                        right = targetRect.right - insetW,
-                        bottom = targetRect.bottom - insetH
-                    )
-                }
-
-                val curLeft = lerp(startRect.left, targetRect.left, p)
-                val curTop = lerp(startRect.top, targetRect.top, p)
-                val curRight = lerp(startRect.right, targetRect.right, p)
-                val curBottom = lerp(startRect.bottom, targetRect.bottom, p)
-                val curWidthDp = with(density) { (curRight - curLeft).coerceAtLeast(1f).toDp() }
-                val curHeightDp = with(density) { (curBottom - curTop).coerceAtLeast(1f).toDp() }
-                val targetWidthDp = with(density) { targetSize.width.toDp() }
-                val curCornerDp = lerpDp(26.dp, 28.dp, p)
-                val cardShape = RoundedCornerShape(curCornerDp)
-
-                val containerAlpha = if (isClosing) {
-                    (p / 0.22f).coerceIn(0f, 1f)
-                } else {
-                    (p / 0.12f).coerceIn(0f, 1f)
+                    Modifier
                 }
 
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(curLeft.roundToInt(), curTop.roundToInt()) }
-                        .size(width = curWidthDp, height = curHeightDp)
-                        .graphicsLayer { alpha = containerAlpha }
+                        .then(sharedCardModifier)
+                        .widthIn(min = 280.dp, max = 352.dp)
                         .clip(cardShape)
-                        .background(animatedContainerColor)
-                        .then(
-                            if (useGlass && glassProgress > 0.01f) {
-                                Modifier.luminaGlassSurface(
-                                    hazeState = appHazeState,
-                                    baseColor = animatedContainerColor,
-                                    blurSettings = blurSettings,
-                                    progress = glassProgress
-                                )
-                            } else {
-                                Modifier
-                            }
+                        .luminaGlassSurface(
+                            hazeState = appHazeState,
+                            baseColor = scheme.surfaceContainerHigh,
+                            blurSettings = blurSettings
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {}
-                        ),
-                    contentAlignment = Alignment.TopCenter
+                        )
                 ) {
-                    dialogBody(
-                        Modifier
-                            .requiredWidth(targetWidthDp)
-                            .graphicsLayer { alpha = contentAlpha }
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        if (options.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = localizedLabel(
+                                        "Belum ada opsi tersedia",
+                                        "No options available yet"
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                options.forEachIndexed { index, option ->
+                                    val selected = isSelected(option.value)
+                                    val rowShape = connectedContainerShape(
+                                        index = index,
+                                        count = options.size,
+                                        outerRadius = 20.dp,
+                                        innerRadius = 4.dp
+                                    )
+                                    val targetRowFill = when {
+                                        selected && useGlass -> scheme.secondaryContainer.copy(alpha = 0.86f)
+                                        selected -> scheme.secondaryContainer
+                                        useGlass -> scheme.surfaceContainerLow.copy(alpha = 0.52f)
+                                        else -> scheme.surfaceContainerLow
+                                    }
+                                    val fillColor by animateColorAsState(
+                                        targetValue = targetRowFill,
+                                        animationSpec = tween(200),
+                                        label = "morphOptionFill"
+                                    )
+                                    val textColor by animateColorAsState(
+                                        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                                        animationSpec = tween(200),
+                                        label = "morphOptionText"
+                                    )
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(rowShape)
+                                            .background(fillColor, rowShape)
+                                            .clickable {
+                                                LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Click)
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelect(option.value)
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
+                                            color = textColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        DialogRadioRing(selected = selected)
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = onDismiss) {
+                                Text(
+                                    text = localizedLabel("Tutup", "Close"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

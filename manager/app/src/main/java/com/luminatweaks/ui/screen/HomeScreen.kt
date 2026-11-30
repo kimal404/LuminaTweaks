@@ -1157,6 +1157,27 @@ fun HomeDashboardContent(
                             ) {
                                 val daemonTileVisible = !(showPowerDialog && activePowerSharedKey == "home_shared_power")
                                 val daemonTileShape = RoundedCornerShape(26.dp)
+                                DaemonStatusBentoTile(
+                                    modifier = Modifier.fillMaxSize(),
+                                    isChecking = isChecking,
+                                    isRestarting = isRestarting,
+                                    isRunning = isRunning,
+                                    isModuleInstalled = isModuleInstalled,
+                                    isRebootRequired = isRebootRequired,
+                                    daemonPid = daemonPid,
+                                    onClick = {
+                                        when {
+                                            isChecking || isRestarting -> Unit
+                                            isRunning -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                activePowerSharedKey = "home_shared_power"
+                                                showPowerDialog = true
+                                            }
+                                            isRebootRequired -> onRequestRebootDialog()
+                                            else -> launchRestart()
+                                        }
+                                    }
+                                )
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = daemonTileVisible,
                                     enter = fadeIn(animationSpec = tween(180)),
@@ -1170,35 +1191,17 @@ fun HomeDashboardContent(
                                                 animatedVisibilityScope = this@AnimatedVisibility,
                                                 enter = fadeIn(animationSpec = tween(180)),
                                                 exit = fadeOut(animationSpec = tween(120)),
-                                                zIndexInOverlay = if (!daemonTileVisible) 2f else 0f,
+                                                zIndexInOverlay = 0f,
                                                 clipInOverlayDuringTransition = OverlayClip(daemonTileShape)
                                             )
                                         }
                                     } else {
                                         Modifier
                                     }
-                                    DaemonStatusBentoTile(
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .then(sharedDaemonMod),
-                                        isChecking = isChecking,
-                                        isRestarting = isRestarting,
-                                        isRunning = isRunning,
-                                        isModuleInstalled = isModuleInstalled,
-                                        isRebootRequired = isRebootRequired,
-                                        daemonPid = daemonPid,
-                                        onClick = {
-                                            when {
-                                                isChecking || isRestarting -> Unit
-                                                isRunning -> {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    activePowerSharedKey = "home_shared_power"
-                                                    showPowerDialog = true
-                                                }
-                                                isRebootRequired -> onRequestRebootDialog()
-                                                else -> launchRestart()
-                                            }
-                                        }
+                                            .then(sharedDaemonMod)
                                     )
                                 }
                             }
