@@ -230,7 +230,10 @@ data class AppThemeSettings(
     val edgeSwipeBack: Boolean = true,
     val pageTransition: PageTransition = PageTransition.CrossAxis,
     val hapticEnabled: Boolean = true,
-    val hapticIntensity: Float = ThemeController.DEFAULT_HAPTIC_INTENSITY
+    val hapticIntensity: Float = ThemeController.DEFAULT_HAPTIC_INTENSITY,
+    val glassBlurEnabled: Boolean = false,
+    val glassBlurRadius: Float = ThemeController.DEFAULT_GLASS_BLUR_RADIUS,
+    val glassBlurAlpha: Float = ThemeController.DEFAULT_GLASS_BLUR_ALPHA
 )
 
 object ThemeController {
@@ -241,6 +244,14 @@ object ThemeController {
     const val DEFAULT_HAPTIC_INTENSITY = 0.7f
     const val MIN_HAPTIC_INTENSITY = 0.1f
     const val MAX_HAPTIC_INTENSITY = 1.0f
+
+    const val DEFAULT_GLASS_BLUR_RADIUS = 24f
+    const val MIN_GLASS_BLUR_RADIUS = 12f
+    const val MAX_GLASS_BLUR_RADIUS = 36f
+
+    const val DEFAULT_GLASS_BLUR_ALPHA = 0.55f
+    const val MIN_GLASS_BLUR_ALPHA = 0.25f
+    const val MAX_GLASS_BLUR_ALPHA = 0.85f
 
     fun getAppSettings(context: Context): AppThemeSettings {
         val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -263,6 +274,11 @@ object ThemeController {
         val hapticEnabled = prefs.getBoolean("haptic_feedback_enabled", true)
         val hapticIntensity = prefs.getFloat("haptic_feedback_intensity", DEFAULT_HAPTIC_INTENSITY)
             .coerceIn(MIN_HAPTIC_INTENSITY, MAX_HAPTIC_INTENSITY)
+        val glassBlurEnabled = prefs.getBoolean("glass_blur_enabled", false)
+        val glassBlurRadius = prefs.getFloat("glass_blur_radius_dp", DEFAULT_GLASS_BLUR_RADIUS)
+            .coerceIn(MIN_GLASS_BLUR_RADIUS, MAX_GLASS_BLUR_RADIUS)
+        val glassBlurAlpha = prefs.getFloat("glass_blur_alpha", DEFAULT_GLASS_BLUR_ALPHA)
+            .coerceIn(MIN_GLASS_BLUR_ALPHA, MAX_GLASS_BLUR_ALPHA)
 
         return AppThemeSettings(
             colorMode = colorMode,
@@ -276,7 +292,10 @@ object ThemeController {
             edgeSwipeBack = edgeSwipeBack,
             pageTransition = pageTransition,
             hapticEnabled = hapticEnabled,
-            hapticIntensity = hapticIntensity
+            hapticIntensity = hapticIntensity,
+            glassBlurEnabled = glassBlurEnabled,
+            glassBlurRadius = glassBlurRadius,
+            glassBlurAlpha = glassBlurAlpha
         )
     }
 
@@ -345,6 +364,20 @@ object ThemeController {
         val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         prefs.edit()
             .putString("page_transition", transition.persistedName)
+            .apply()
+    }
+
+    fun saveGlassBlurSettings(
+        context: Context,
+        enabled: Boolean,
+        radiusDp: Float = DEFAULT_GLASS_BLUR_RADIUS,
+        surfaceAlpha: Float = DEFAULT_GLASS_BLUR_ALPHA
+    ) {
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean("glass_blur_enabled", enabled)
+            .putFloat("glass_blur_radius_dp", radiusDp.coerceIn(MIN_GLASS_BLUR_RADIUS, MAX_GLASS_BLUR_RADIUS))
+            .putFloat("glass_blur_alpha", surfaceAlpha.coerceIn(MIN_GLASS_BLUR_ALPHA, MAX_GLASS_BLUR_ALPHA))
             .apply()
     }
 

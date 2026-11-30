@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -206,6 +207,9 @@ fun PersonalisasiScreen(
     var isFloatingNavBar by remember { mutableStateOf(savedSettings.floatingNavBar) }
     var hapticEnabled by remember { mutableStateOf(savedSettings.hapticEnabled) }
     var hapticIntensity by remember { mutableFloatStateOf(savedSettings.hapticIntensity) }
+    var glassBlurEnabled by remember { mutableStateOf(savedSettings.glassBlurEnabled) }
+    var glassBlurRadius by remember { mutableFloatStateOf(savedSettings.glassBlurRadius) }
+    var glassBlurAlpha by remember { mutableFloatStateOf(savedSettings.glassBlurAlpha) }
 
     var headerMediaSource by remember { mutableStateOf<ArtworkMediaSource?>(null) }
 
@@ -557,9 +561,44 @@ fun PersonalisasiScreen(
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 8.dp)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        PersFloatingNavRow(
+                        PersGlassBlurRow(
                             index = 0,
-                            count = 2,
+                            count = 3,
+                            enabled = glassBlurEnabled,
+                            radiusDp = glassBlurRadius,
+                            surfaceAlpha = glassBlurAlpha,
+                            onEnabledChange = { checked ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                glassBlurEnabled = checked
+                                ThemeController.saveGlassBlurSettings(
+                                    context = context,
+                                    enabled = checked,
+                                    radiusDp = glassBlurRadius,
+                                    surfaceAlpha = glassBlurAlpha
+                                )
+                            },
+                            onRadiusChange = { newRadius ->
+                                glassBlurRadius = newRadius
+                                ThemeController.saveGlassBlurSettings(
+                                    context = context,
+                                    enabled = glassBlurEnabled,
+                                    radiusDp = newRadius,
+                                    surfaceAlpha = glassBlurAlpha
+                                )
+                            },
+                            onAlphaChange = { newAlpha ->
+                                glassBlurAlpha = newAlpha
+                                ThemeController.saveGlassBlurSettings(
+                                    context = context,
+                                    enabled = glassBlurEnabled,
+                                    radiusDp = glassBlurRadius,
+                                    surfaceAlpha = newAlpha
+                                )
+                            }
+                        )
+                        PersFloatingNavRow(
+                            index = 1,
+                            count = 3,
                             checked = isFloatingNavBar,
                             onCheckedChange = { checked ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -567,8 +606,8 @@ fun PersonalisasiScreen(
                             }
                         )
                         PersCornerRadiusRow(
-                            index = 1,
-                            count = 2,
+                            index = 2,
+                            count = 3,
                             radius = currentCornerRadius,
                             onRadiusChange = { radius ->
                                 if (radius != currentCornerRadius) {
@@ -1088,6 +1127,211 @@ private fun PersSquircleIcon(icon: ImageVector) {
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(22.dp)
         )
+    }
+}
+
+@Composable
+private fun PersGlassBlurRow(
+    index: Int,
+    count: Int,
+    enabled: Boolean,
+    radiusDp: Float,
+    surfaceAlpha: Float,
+    onEnabledChange: (Boolean) -> Unit,
+    onRadiusChange: (Float) -> Unit,
+    onAlphaChange: (Float) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val shape = connectedContainerShape(index = index, count = count)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+
+    val minRadius = ThemeController.MIN_GLASS_BLUR_RADIUS
+    val maxRadius = ThemeController.MAX_GLASS_BLUR_RADIUS
+    var radiusSlider by remember(radiusDp) { mutableFloatStateOf(radiusDp.coerceIn(minRadius, maxRadius)) }
+
+    val minAlpha = ThemeController.MIN_GLASS_BLUR_ALPHA
+    val maxAlpha = ThemeController.MAX_GLASS_BLUR_ALPHA
+    var alphaSlider by remember(surfaceAlpha) { mutableFloatStateOf(surfaceAlpha.coerceIn(minAlpha, maxAlpha)) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(pressScaleModifier)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null
+                ) { onEnabledChange(!enabled) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PersSquircleIcon(icon = Icons.Rounded.BlurOn)
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 4.dp)
+            ) {
+                Text(
+                    text = persLocalizedLabel("Efek kaca buram", "Glass blur effect"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = persLocalizedLabel(
+                        "Aktifkan efek buram kaca pada dialog, bilah bawah, dan header",
+                        "Enable frosted glass blur on dialogs, bottom bar, and headers"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Switch(
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+                interactionSource = interactionSource,
+                thumbContent = {
+                    if (enabled) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
+                }
+            )
+        }
+
+        AnimatedVisibility(visible = enabled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = persLocalizedLabel("Radius buram", "Blur radius"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${radiusSlider.roundToInt()} dp",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val defR = ThemeController.DEFAULT_GLASS_BLUR_RADIUS
+                                radiusSlider = defR
+                                onRadiusChange(defR)
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Restore,
+                                contentDescription = stringResource(R.string.action_reset),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Slider(
+                        value = radiusSlider,
+                        onValueChange = { raw ->
+                            val snapped = raw.roundToInt().toFloat().coerceIn(minRadius, maxRadius)
+                            if (snapped != radiusSlider) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                radiusSlider = snapped
+                                onRadiusChange(snapped)
+                            }
+                        },
+                        valueRange = minRadius..maxRadius,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = persLocalizedLabel("Opasitas kaca", "Glass opacity"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${(alphaSlider * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val defA = ThemeController.DEFAULT_GLASS_BLUR_ALPHA
+                                alphaSlider = defA
+                                onAlphaChange(defA)
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Restore,
+                                contentDescription = stringResource(R.string.action_reset),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Slider(
+                        value = alphaSlider,
+                        onValueChange = { raw ->
+                            val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(minAlpha, maxAlpha)
+                            if (stepped != alphaSlider) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                alphaSlider = stepped
+                                onAlphaChange(stepped)
+                            }
+                        },
+                        valueRange = minAlpha..maxAlpha,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
     }
 }
 

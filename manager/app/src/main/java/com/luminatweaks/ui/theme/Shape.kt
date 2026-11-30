@@ -30,7 +30,14 @@ val LocalCornerRadius = compositionLocalOf { 18.dp }
 val LocalFloatingNavBar = compositionLocalOf { false }
 val LocalScrollAnimation = compositionLocalOf { true }
 val LocalEdgeSwipeBack = compositionLocalOf { true }
+data class GlassBlurSettings(
+    val enabled: Boolean = false,
+    val radiusDp: Float = ThemeController.DEFAULT_GLASS_BLUR_RADIUS,
+    val surfaceAlpha: Float = ThemeController.DEFAULT_GLASS_BLUR_ALPHA
+)
+
 val LocalPageTransition = compositionLocalOf { PageTransition.CrossAxis }
+val LocalGlassBlurSettings = compositionLocalOf { GlassBlurSettings() }
 
 val LuminaShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),

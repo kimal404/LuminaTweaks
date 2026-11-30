@@ -125,8 +125,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.luminatweaks.R
 import com.luminatweaks.ui.theme.LocalHapticConfig
 import com.luminatweaks.ui.theme.LuminaHapticEngine
@@ -140,7 +138,11 @@ import com.luminatweaks.ui.component.ExpressiveInfoTile
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.trackSubpageBounds
 import com.luminatweaks.ui.component.OdometerNumber
+import com.luminatweaks.ui.component.AppWindowOverlay
+import com.luminatweaks.ui.component.LocalAppHazeState
+import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
+import com.luminatweaks.ui.theme.LocalGlassBlurSettings
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.util.DeviceUtil
@@ -1341,17 +1343,18 @@ private fun <T> TweakMorphOptionDialog(
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
+    val blurSettings = LocalGlassBlurSettings.current
+    val appHazeState = LocalAppHazeState.current
+    val useGlass = blurSettings.enabled && appHazeState != null
     val p = progress.value.coerceIn(0f, 1f)
     val cardShape = RoundedCornerShape(28.dp)
     val animatedContainerColor = lerpColor(sourceContainerColor, scheme.surfaceContainerHigh, p)
     val contentAlpha = ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    AppWindowOverlay(
+        visible = composed,
+        key = "tweak_morph_$title",
+        onDismiss = onDismiss
     ) {
         Box(
             modifier = Modifier
@@ -1418,7 +1421,12 @@ private fun <T> TweakMorphOptionDialog(
                         alpha = cardAlpha
                     }
                     .clip(cardShape)
-                    .background(animatedContainerColor, cardShape)
+                    .luminaGlassSurface(
+                        hazeState = appHazeState,
+                        baseColor = animatedContainerColor,
+                        blurSettings = blurSettings,
+                        progress = p
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1472,8 +1480,14 @@ private fun <T> TweakMorphOptionDialog(
                                     outerRadius = 20.dp,
                                     innerRadius = 4.dp
                                 )
+                                val targetRowFill = when {
+                                    selected && useGlass -> scheme.secondaryContainer.copy(alpha = 0.86f)
+                                    selected -> scheme.secondaryContainer
+                                    useGlass -> scheme.surfaceContainerLow.copy(alpha = 0.52f)
+                                    else -> scheme.surfaceContainerLow
+                                }
                                 val fillColor by animateColorAsState(
-                                    targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
+                                    targetValue = targetRowFill,
                                     animationSpec = tween(200),
                                     label = "morphOptionFill"
                                 )

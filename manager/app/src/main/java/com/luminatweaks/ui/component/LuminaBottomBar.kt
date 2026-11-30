@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,7 +64,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.luminatweaks.R
+import androidx.compose.ui.graphics.Color
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
+import com.luminatweaks.ui.theme.LocalGlassBlurSettings
 import kotlin.math.roundToInt
 
 private data class NavTab(
@@ -86,6 +89,11 @@ fun LuminaBottomBar(
     val isFloating = LocalFloatingNavBar.current
 
     if (isFloating) {
+        val blurSettings = LocalGlassBlurSettings.current
+        val appHazeState = LocalAppHazeState.current
+        val useGlass = blurSettings.enabled && appHazeState != null
+        val pillBaseColor = MaterialTheme.colorScheme.surfaceContainer
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -96,12 +104,19 @@ fun LuminaBottomBar(
             Surface(
                 modifier = Modifier.wrapContentWidth(),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 4.dp,
-                shadowElevation = 8.dp
+                color = if (useGlass) Color.Transparent else pillBaseColor,
+                tonalElevation = if (useGlass) 0.dp else 4.dp,
+                shadowElevation = if (useGlass) 4.dp else 8.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(7.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .luminaGlassSurface(
+                            hazeState = appHazeState,
+                            baseColor = pillBaseColor,
+                            blurSettings = blurSettings
+                        )
+                        .padding(7.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

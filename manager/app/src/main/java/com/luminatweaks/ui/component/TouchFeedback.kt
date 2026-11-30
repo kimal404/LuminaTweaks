@@ -290,9 +290,13 @@ fun TouchOriginDialog(
     val shape = RoundedCornerShape(cornerRadius)
     val scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    val blurSettings = com.luminatweaks.ui.theme.LocalGlassBlurSettings.current
+    val appHazeState = LocalAppHazeState.current
+
+    AppWindowOverlay(
+        visible = composed,
+        key = "touch_origin_dialog",
+        onDismiss = onDismiss
     ) {
         Box(
             modifier = Modifier
@@ -332,7 +336,11 @@ fun TouchOriginDialog(
                             .widthIn(min = minWidth, max = maxWidth)
                             .onGloballyPositioned { cardSize = it.size }
                             .clip(shape)
-                            .background(containerColor, shape)
+                            .luminaGlassSurface(
+                                hazeState = appHazeState,
+                                baseColor = containerColor,
+                                blurSettings = blurSettings
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,

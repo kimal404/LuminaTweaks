@@ -140,6 +140,17 @@ fun LuminaTheme(
             intensity = themeState.hapticIntensity
         )
     }
+    val glassBlurSettings = remember(
+        themeState.glassBlurEnabled,
+        themeState.glassBlurRadius,
+        themeState.glassBlurAlpha
+    ) {
+        GlassBlurSettings(
+            enabled = themeState.glassBlurEnabled,
+            radiusDp = themeState.glassBlurRadius,
+            surfaceAlpha = themeState.glassBlurAlpha
+        )
+    }
     val systemHaptic = LocalHapticFeedback.current
     val luminaHaptic = remember(context, systemHaptic, hapticSettings) {
         LuminaHapticFeedback(context, systemHaptic, hapticSettings)
@@ -179,6 +190,7 @@ fun LuminaTheme(
             LocalScrollAnimation provides themeState.scrollAnimation,
             LocalEdgeSwipeBack provides themeState.edgeSwipeBack,
             LocalPageTransition provides themeState.pageTransition,
+            LocalGlassBlurSettings provides glassBlurSettings,
             LocalHapticConfig provides hapticSettings,
             LocalHapticFeedback provides luminaHaptic,
             content = content

@@ -112,6 +112,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -174,6 +175,10 @@ import com.luminatweaks.data.DaemonManager
 import com.luminatweaks.gamedeck.GameDeckSettingsScreen
 import com.luminatweaks.service.FloatingFpsService
 import com.luminatweaks.ui.component.ExpressiveInfoTile
+import com.luminatweaks.ui.component.AppOverlayHost
+import com.luminatweaks.ui.component.AppOverlayRegistry
+import com.luminatweaks.ui.component.LocalAppHazeState
+import com.luminatweaks.ui.component.LocalAppOverlayRegistry
 import com.luminatweaks.ui.component.LuminaBottomBar
 import com.luminatweaks.ui.component.LuminaMicroTicker
 import com.luminatweaks.ui.component.OdometerNumber
@@ -498,6 +503,13 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
         activeTweaksSubpage = null
     }
 
+    val appHazeState = remember { HazeState() }
+    val overlayRegistry = remember { AppOverlayRegistry() }
+
+    CompositionLocalProvider(
+        LocalAppHazeState provides appHazeState,
+        LocalAppOverlayRegistry provides overlayRegistry
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -516,6 +528,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                     stateHolder = tabStateHolder,
                     modifier = Modifier
                         .fillMaxSize()
+                        .hazeSource(state = appHazeState)
                         .then(pagerScaleModifier)
                 ) { tab ->
                     when (tab) {
@@ -595,6 +608,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .hazeSource(state = appHazeState)
                         .then(pagerScaleModifier)
                 ) { tab ->
                     when (tab) {
@@ -760,6 +774,14 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                 }
             }
         }
+
+        AppOverlayHost(
+            registry = overlayRegistry,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(10f)
+        )
+    }
     }
 }
 
