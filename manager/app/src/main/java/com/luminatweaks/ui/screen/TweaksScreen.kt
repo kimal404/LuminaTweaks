@@ -24,6 +24,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -49,7 +50,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -102,6 +105,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -114,6 +118,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -121,8 +126,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.luminatweaks.R
@@ -301,6 +308,9 @@ fun TweaksScreen(
     var refreshRateTileBounds by remember { mutableStateOf<Rect?>(null) }
     var rendererTileBounds by remember { mutableStateOf<Rect?>(null) }
     var ioSchedulerTileBounds by remember { mutableStateOf<Rect?>(null) }
+    val rrMorphProgress = remember { Animatable(0f) }
+    val rendererMorphProgress = remember { Animatable(0f) }
+    val ioMorphProgress = remember { Animatable(0f) }
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
 
@@ -391,6 +401,7 @@ fun TweaksScreen(
 
     TweakMorphOptionDialog(
         visible = showRefreshRateDialog,
+        progress = rrMorphProgress,
         sourceBounds = refreshRateTileBounds,
         sourceContainerColor = MaterialTheme.colorScheme.secondaryContainer,
         onDismiss = { showRefreshRateDialog = false },
@@ -413,6 +424,7 @@ fun TweaksScreen(
 
     TweakMorphOptionDialog(
         visible = showRenderDialog,
+        progress = rendererMorphProgress,
         sourceBounds = rendererTileBounds,
         sourceContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         onDismiss = { showRenderDialog = false },
@@ -435,6 +447,7 @@ fun TweaksScreen(
 
     TweakMorphOptionDialog(
         visible = showIoSchedulerDialog,
+        progress = ioMorphProgress,
         sourceBounds = ioSchedulerTileBounds,
         sourceContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         onDismiss = { showIoSchedulerDialog = false },
@@ -517,6 +530,10 @@ fun TweaksScreen(
                             RefreshRateHeroBentoTile(
                                 modifier = Modifier
                                     .weight(0.60f)
+                                    .graphicsLayer {
+                                        val mp = rrMorphProgress.value.coerceIn(0f, 1f)
+                                        alpha = 1f - (mp / 0.32f).coerceIn(0f, 1f)
+                                    }
                                     .onGloballyPositioned { coords ->
                                         if (coords.isAttached) {
                                             refreshRateTileBounds = coords.boundsInWindow()
@@ -531,6 +548,10 @@ fun TweaksScreen(
                             CompactSelectorBentoTile(
                                 modifier = Modifier
                                     .weight(0.40f)
+                                    .graphicsLayer {
+                                        val mp = ioMorphProgress.value.coerceIn(0f, 1f)
+                                        alpha = 1f - (mp / 0.32f).coerceIn(0f, 1f)
+                                    }
                                     .onGloballyPositioned { coords ->
                                         if (coords.isAttached) {
                                             ioSchedulerTileBounds = coords.boundsInWindow()
@@ -552,6 +573,10 @@ fun TweaksScreen(
                             RendererBentoTile(
                                 modifier = Modifier
                                     .weight(0.50f)
+                                    .graphicsLayer {
+                                        val mp = rendererMorphProgress.value.coerceIn(0f, 1f)
+                                        alpha = 1f - (mp / 0.32f).coerceIn(0f, 1f)
+                                    }
                                     .onGloballyPositioned { coords ->
                                         if (coords.isAttached) {
                                             rendererTileBounds = coords.boundsInWindow()
@@ -1301,6 +1326,7 @@ private fun ExpressiveTweakTile(
 @Composable
 private fun <T> TweakMorphOptionDialog(
     visible: Boolean,
+    progress: Animatable<Float, *>,
     sourceBounds: Rect?,
     sourceContainerColor: Color,
     onDismiss: () -> Unit,
@@ -1310,27 +1336,34 @@ private fun <T> TweakMorphOptionDialog(
     onSelect: (T) -> Unit
 ) {
     var composed by remember { mutableStateOf(false) }
-    val progress = remember { Animatable(0f) }
+    var isClosing by remember { mutableStateOf(false) }
+    var targetSize by remember { mutableStateOf(IntSize.Zero) }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, targetSize != IntSize.Zero) {
         if (visible) {
+            isClosing = false
             composed = true
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = 430f
+            if (targetSize != IntSize.Zero) {
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 350,
+                        easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+                    )
                 )
-            )
+            }
         } else if (composed) {
+            isClosing = true
             progress.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(
-                    durationMillis = 200,
-                    easing = FastOutSlowInEasing
+                    durationMillis = 280,
+                    easing = CubicBezierEasing(0.22f, 0.0f, 0.12f, 1.0f)
                 )
             )
+            isClosing = false
             composed = false
+            targetSize = IntSize.Zero
         }
     }
 
@@ -1338,18 +1371,131 @@ private fun <T> TweakMorphOptionDialog(
 
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val hapticConfig = LocalHapticConfig.current
     val scheme = MaterialTheme.colorScheme
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
-    var cardSize by remember { mutableStateOf(IntSize.Zero) }
-
     val blurSettings = LocalGlassBlurSettings.current
     val appHazeState = LocalAppHazeState.current
     val useGlass = blurSettings.enabled && appHazeState != null
+
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var rootWindowOffset by remember { mutableStateOf(Offset.Zero) }
+
     val p = progress.value.coerceIn(0f, 1f)
-    val cardShape = RoundedCornerShape(28.dp)
     val animatedContainerColor = lerpColor(sourceContainerColor, scheme.surfaceContainerHigh, p)
-    val contentAlpha = ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
+    val contentAlpha = if (isClosing) {
+        ((p - 0.62f) / 0.38f).coerceIn(0f, 1f)
+    } else {
+        ((p - 0.24f) / 0.68f).coerceIn(0f, 1f)
+    }
+    val glassProgress = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
+
+    val dialogBody: @Composable (Modifier) -> Unit = { bodyModifier ->
+        Column(
+            modifier = bodyModifier
+                .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (options.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = localizedLabel(
+                            "Belum ada opsi tersedia",
+                            "No options available yet"
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    options.forEachIndexed { index, option ->
+                        val selected = isSelected(option.value)
+                        val rowShape = connectedContainerShape(
+                            index = index,
+                            count = options.size,
+                            outerRadius = 20.dp,
+                            innerRadius = 4.dp
+                        )
+                        val targetRowFill = when {
+                            selected && useGlass -> scheme.secondaryContainer.copy(alpha = 0.86f)
+                            selected -> scheme.secondaryContainer
+                            useGlass -> scheme.surfaceContainerLow.copy(alpha = 0.52f)
+                            else -> scheme.surfaceContainerLow
+                        }
+                        val fillColor by animateColorAsState(
+                            targetValue = targetRowFill,
+                            animationSpec = tween(200),
+                            label = "morphOptionFill"
+                        )
+                        val textColor by animateColorAsState(
+                            targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                            animationSpec = tween(200),
+                            label = "morphOptionText"
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(rowShape)
+                                .background(fillColor, rowShape)
+                                .clickable {
+                                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Click)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(option.value)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            DialogRadioRing(selected = selected)
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = localizedLabel("Tutup", "Close"),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
 
     AppWindowOverlay(
         visible = composed,
@@ -1359,8 +1505,10 @@ private fun <T> TweakMorphOptionDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { rootSize = it.size },
-            contentAlignment = Alignment.Center
+                .onGloballyPositioned { coords ->
+                    rootSize = coords.size
+                    rootWindowOffset = coords.boundsInWindow().topLeft
+                }
         ) {
             Box(
                 modifier = Modifier
@@ -1373,171 +1521,94 @@ private fun <T> TweakMorphOptionDialog(
                     )
             )
 
-            val hasGeometry = sourceBounds != null &&
-                sourceBounds.width > 1f &&
-                sourceBounds.height > 1f &&
-                rootSize.width > 0 &&
-                rootSize.height > 0 &&
-                cardSize.width > 0 &&
-                cardSize.height > 0
-
-            val startScaleX = if (hasGeometry) {
-                (sourceBounds!!.width / cardSize.width.toFloat()).coerceIn(0.2f, 1.2f)
-            } else {
-                0.86f
-            }
-            val startScaleY = if (hasGeometry) {
-                (sourceBounds!!.height / cardSize.height.toFloat()).coerceIn(0.2f, 1.2f)
-            } else {
-                0.86f
-            }
-            val startTx = if (hasGeometry) {
-                sourceBounds!!.center.x - (rootSize.width / 2f)
-            } else {
-                0f
-            }
-            val startTy = if (hasGeometry) {
-                sourceBounds!!.center.y - (rootSize.height / 2f)
-            } else {
-                0f
-            }
-
-            val cardAlpha = if (cardSize == IntSize.Zero) {
-                0f
-            } else {
-                (p / 0.14f).coerceIn(0f, 1f)
-            }
-
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(min = 280.dp, max = 352.dp)
-                    .onGloballyPositioned { cardSize = it.size }
-                    .graphicsLayer {
-                        scaleX = lerp(startScaleX, 1f, p)
-                        scaleY = lerp(startScaleY, 1f, p)
-                        translationX = lerp(startTx, 0f, p)
-                        translationY = lerp(startTy, 0f, p)
-                        alpha = cardAlpha
-                    }
-                    .clip(cardShape)
-                    .luminaGlassSurface(
-                        hazeState = appHazeState,
-                        baseColor = animatedContainerColor,
-                        blurSettings = blurSettings,
-                        progress = p
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-            ) {
-                Column(
+            if (targetSize == IntSize.Zero) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = contentAlpha }
-                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    if (options.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = localizedLabel(
-                                    "Belum ada opsi tersedia",
-                                    "No options available yet"
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 360.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            options.forEachIndexed { index, option ->
-                                val selected = isSelected(option.value)
-                                val rowShape = connectedContainerShape(
-                                    index = index,
-                                    count = options.size,
-                                    outerRadius = 20.dp,
-                                    innerRadius = 4.dp
-                                )
-                                val targetRowFill = when {
-                                    selected && useGlass -> scheme.secondaryContainer.copy(alpha = 0.86f)
-                                    selected -> scheme.secondaryContainer
-                                    useGlass -> scheme.surfaceContainerLow.copy(alpha = 0.52f)
-                                    else -> scheme.surfaceContainerLow
-                                }
-                                val fillColor by animateColorAsState(
-                                    targetValue = targetRowFill,
-                                    animationSpec = tween(200),
-                                    label = "morphOptionFill"
-                                )
-                                val textColor by animateColorAsState(
-                                    targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
-                                    animationSpec = tween(200),
-                                    label = "morphOptionText"
-                                )
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(rowShape)
-                                        .background(fillColor, rowShape)
-                                        .clickable {
-                                            LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Click)
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelect(option.value)
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = option.label,
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                        ),
-                                        color = textColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    DialogRadioRing(selected = selected)
+                    dialogBody(
+                        Modifier
+                            .widthIn(min = 280.dp, max = 348.dp)
+                            .graphicsLayer { alpha = 0f }
+                            .onGloballyPositioned { coords ->
+                                if (coords.size.width > 0 && coords.size.height > 0) {
+                                    targetSize = coords.size
                                 }
                             }
-                        }
-                    }
+                    )
+                }
+            } else if (rootSize.width > 0 && rootSize.height > 0) {
+                val targetLeft = (rootSize.width - targetSize.width) / 2f
+                val targetTop = (rootSize.height - targetSize.height) / 2f
+                val targetRect = Rect(
+                    left = targetLeft,
+                    top = targetTop,
+                    right = targetLeft + targetSize.width,
+                    bottom = targetTop + targetSize.height
+                )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(
-                                text = localizedLabel("Tutup", "Close"),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
+                val startRect = if (sourceBounds != null && sourceBounds.width > 1f && sourceBounds.height > 1f) {
+                    sourceBounds.translate(-rootWindowOffset.x, -rootWindowOffset.y)
+                } else {
+                    val insetW = targetRect.width * 0.08f
+                    val insetH = targetRect.height * 0.08f
+                    Rect(
+                        left = targetRect.left + insetW,
+                        top = targetRect.top + insetH,
+                        right = targetRect.right - insetW,
+                        bottom = targetRect.bottom - insetH
+                    )
+                }
+
+                val curLeft = lerp(startRect.left, targetRect.left, p)
+                val curTop = lerp(startRect.top, targetRect.top, p)
+                val curRight = lerp(startRect.right, targetRect.right, p)
+                val curBottom = lerp(startRect.bottom, targetRect.bottom, p)
+                val curWidthDp = with(density) { (curRight - curLeft).coerceAtLeast(1f).toDp() }
+                val curHeightDp = with(density) { (curBottom - curTop).coerceAtLeast(1f).toDp() }
+                val targetWidthDp = with(density) { targetSize.width.toDp() }
+                val curCornerDp = lerpDp(26.dp, 28.dp, p)
+                val cardShape = RoundedCornerShape(curCornerDp)
+
+                val containerAlpha = if (isClosing) {
+                    (p / 0.22f).coerceIn(0f, 1f)
+                } else {
+                    (p / 0.12f).coerceIn(0f, 1f)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(curLeft.roundToInt(), curTop.roundToInt()) }
+                        .size(width = curWidthDp, height = curHeightDp)
+                        .graphicsLayer { alpha = containerAlpha }
+                        .clip(cardShape)
+                        .background(animatedContainerColor)
+                        .then(
+                            if (useGlass && glassProgress > 0.01f) {
+                                Modifier.luminaGlassSurface(
+                                    hazeState = appHazeState,
+                                    baseColor = animatedContainerColor,
+                                    blurSettings = blurSettings,
+                                    progress = glassProgress
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    dialogBody(
+                        Modifier
+                            .requiredWidth(targetWidthDp)
+                            .graphicsLayer { alpha = contentAlpha }
+                    )
                 }
             }
         }
