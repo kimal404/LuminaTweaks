@@ -15,6 +15,7 @@
  */
 
 @file:OptIn(
+    androidx.compose.animation.ExperimentalSharedTransitionApi::class,
     androidx.compose.foundation.ExperimentalFoundationApi::class,
     ExperimentalMaterial3ExpressiveApi::class,
     ExperimentalMaterial3Api::class,
@@ -34,12 +35,14 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -182,6 +185,7 @@ import com.luminatweaks.ui.component.AppOverlayHost
 import com.luminatweaks.ui.component.AppOverlayRegistry
 import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.LocalAppOverlayRegistry
+import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
 import com.luminatweaks.ui.component.LuminaBottomBar
 import com.luminatweaks.ui.component.LuminaMicroTicker
 import com.luminatweaks.ui.component.OdometerNumber
@@ -511,9 +515,11 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     val appHazeState = remember { HazeState() }
     val overlayRegistry = remember { AppOverlayRegistry() }
 
+    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
     CompositionLocalProvider(
         LocalAppHazeState provides appHazeState,
-        LocalAppOverlayRegistry provides overlayRegistry
+        LocalAppOverlayRegistry provides overlayRegistry,
+        LocalAppSharedTransitionScope provides this
     ) {
     Box(
         modifier = Modifier
@@ -788,6 +794,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
         )
     }
     }
+    }
 }
 
 private val TabEmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
@@ -1013,15 +1020,12 @@ fun HomeDashboardContent(
         }
     }
 
-    var daemonTileBounds by remember { mutableStateOf<Rect?>(null) }
-    var topBarPowerBounds by remember { mutableStateOf<Rect?>(null) }
-    var activePowerSourceBounds by remember { mutableStateOf<Rect?>(null) }
-    var activePowerSourceColor by remember { mutableStateOf(scheme.secondaryContainer) }
+    val sharedScope = LocalAppSharedTransitionScope.current
+    var activePowerSharedKey by remember { mutableStateOf<String?>(null) }
 
     PowerMenuMorphDialog(
         visible = showPowerDialog,
-        sourceBounds = activePowerSourceBounds,
-        sourceContainerColor = activePowerSourceColor,
+        sharedKey = activePowerSharedKey,
         onDismiss = { showPowerDialog = false },
         onReboot = {
             showPowerDialog = false
@@ -1078,15 +1082,9 @@ fun HomeDashboardContent(
                     },
                     actions = {
                         IconButton(
-                            modifier = Modifier.onGloballyPositioned { coords ->
-                                if (coords.isAttached) {
-                                    topBarPowerBounds = coords.boundsInWindow()
-                                }
-                            },
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activePowerSourceBounds = topBarPowerBounds
-                                activePowerSourceColor = scheme.surfaceContainerHigh
+                                activePowerSharedKey = null
                                 showPowerDialog = true
                             }
                         ) {
@@ -1151,34 +1149,58 @@ fun HomeDashboardContent(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            DaemonStatusBentoTile(
+                            Box(
                                 modifier = Modifier
                                     .weight(0.58f)
-                                    .onGloballyPositioned { coords ->
-                                        if (coords.isAttached) {
-                                            daemonTileBounds = coords.boundsInWindow()
+                                    .fillMaxWidth()
+                            ) {
+                                val daemonTileVisible = !(showPowerDialog && activePowerSharedKey == "home_shared_power")
+                                val daemonTileShape = RoundedCornerShape(26.dp)
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = daemonTileVisible,
+                                    enter = fadeIn(animationSpec = tween(180)),
+                                    exit = fadeOut(animationSpec = tween(120)),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    val sharedDaemonMod = if (sharedScope != null) {
+                                        with(sharedScope) {
+                                            Modifier.sharedBounds(
+                                                sharedContentState = rememberSharedContentState(key = "home_shared_power"),
+                                                animatedVisibilityScope = this@AnimatedVisibility,
+                                                enter = fadeIn(animationSpec = tween(180)),
+                                                exit = fadeOut(animationSpec = tween(120)),
+                                                zIndexInOverlay = if (!daemonTileVisible) 2f else 0f,
+                                                clipInOverlayDuringTransition = OverlayClip(daemonTileShape)
+                                            )
                                         }
-                                    },
-                                isChecking = isChecking,
-                                isRestarting = isRestarting,
-                                isRunning = isRunning,
-                                isModuleInstalled = isModuleInstalled,
-                                isRebootRequired = isRebootRequired,
-                                daemonPid = daemonPid,
-                                onClick = {
-                                    when {
-                                        isChecking || isRestarting -> Unit
-                                        isRunning -> {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            activePowerSourceBounds = daemonTileBounds
-                                            activePowerSourceColor = scheme.secondaryContainer
-                                            showPowerDialog = true
-                                        }
-                                        isRebootRequired -> onRequestRebootDialog()
-                                        else -> launchRestart()
+                                    } else {
+                                        Modifier
                                     }
+                                    DaemonStatusBentoTile(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(sharedDaemonMod),
+                                        isChecking = isChecking,
+                                        isRestarting = isRestarting,
+                                        isRunning = isRunning,
+                                        isModuleInstalled = isModuleInstalled,
+                                        isRebootRequired = isRebootRequired,
+                                        daemonPid = daemonPid,
+                                        onClick = {
+                                            when {
+                                                isChecking || isRestarting -> Unit
+                                                isRunning -> {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    activePowerSharedKey = "home_shared_power"
+                                                    showPowerDialog = true
+                                                }
+                                                isRebootRequired -> onRequestRebootDialog()
+                                                else -> launchRestart()
+                                            }
+                                        }
+                                    )
                                 }
-                            )
+                            }
 
                             ActiveProfileBentoTile(
                                 modifier = Modifier.weight(0.42f),
@@ -2373,205 +2395,166 @@ private suspend fun rootReboot(mode: String) {
 @Composable
 private fun PowerMenuMorphDialog(
     visible: Boolean,
-    sourceBounds: Rect?,
-    sourceContainerColor: Color,
+    sharedKey: String?,
     onDismiss: () -> Unit,
     onReboot: () -> Unit,
     onRecovery: () -> Unit,
     onRestartService: () -> Unit
 ) {
-    var composed by remember { mutableStateOf(false) }
-    var isClosing by remember { mutableStateOf(false) }
-    val progress = remember { Animatable(0f) }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            isClosing = false
-            composed = true
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = 430f
-                )
-            )
-        } else if (composed) {
-            isClosing = true
-            progress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = 175,
-                    easing = CubicBezierEasing(0.32f, 0.0f, 0.78f, 0.12f)
-                )
-            )
-            isClosing = false
-            composed = false
-        }
-    }
-
-    if (!composed) return
+    val transitionState = remember { MutableTransitionState(false) }
+    transitionState.targetState = visible
+    val shouldMount = transitionState.currentState || transitionState.targetState
+    if (!shouldMount) return
 
     val scheme = MaterialTheme.colorScheme
     val blurSettings = LocalGlassBlurSettings.current
     val appHazeState = LocalAppHazeState.current
+    val sharedScope = LocalAppSharedTransitionScope.current
+    val useSharedBounds = sharedScope != null && sharedKey != null
     val useGlass = blurSettings.enabled && appHazeState != null
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
-    var cardSize by remember { mutableStateOf(IntSize.Zero) }
-
-    val p = progress.value.coerceIn(0f, 1f)
     val cardShape = RoundedCornerShape(28.dp)
-    val animatedContainerColor = lerpGraphicsColor(sourceContainerColor, scheme.surfaceContainerHigh, p)
-    val contentAlpha = if (isClosing) {
-        ((p - 0.52f) / 0.48f).coerceIn(0f, 1f)
+
+    val rowFillColor = if (useGlass) {
+        scheme.surfaceContainerLow.copy(alpha = 0.56f)
     } else {
-        ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
+        scheme.surfaceContainerLow
     }
 
     AppWindowOverlay(
-        visible = composed,
+        visible = shouldMount,
         key = "home_power_menu_morph",
         onDismiss = onDismiss
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onGloballyPositioned { rootSize = it.size },
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visibleState = transitionState,
+                enter = fadeIn(animationSpec = tween(200)),
+                exit = fadeOut(animationSpec = tween(180))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(scheme.scrim.copy(alpha = 0.44f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss
+                        )
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(scheme.scrim.copy(alpha = 0.44f * (if (isClosing) p * p else p)))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss
-                    )
-            )
-
-            val hasGeometry = sourceBounds != null &&
-                sourceBounds.width > 1f &&
-                sourceBounds.height > 1f &&
-                rootSize.width > 0 &&
-                rootSize.height > 0 &&
-                cardSize.width > 0 &&
-                cardSize.height > 0
-
-            val startScaleX = if (hasGeometry) {
-                (sourceBounds!!.width / cardSize.width.toFloat()).coerceIn(0.16f, 1.2f)
-            } else {
-                0.86f
-            }
-            val startScaleY = if (hasGeometry) {
-                (sourceBounds!!.height / cardSize.height.toFloat()).coerceIn(0.16f, 1.2f)
-            } else {
-                0.86f
-            }
-            val startTx = if (hasGeometry) {
-                sourceBounds!!.center.x - (rootSize.width / 2f)
-            } else {
-                0f
-            }
-            val startTy = if (hasGeometry) {
-                sourceBounds!!.center.y - (rootSize.height / 2f)
-            } else {
-                0f
-            }
-
-            val cardAlpha = when {
-                cardSize == IntSize.Zero -> 0f
-                isClosing -> {
-                    val t = (p / 0.45f).coerceIn(0f, 1f)
-                    t * t * (3f - 2f * t)
-                }
-                else -> (p / 0.14f).coerceIn(0f, 1f)
-            }
-
-            val rowFillColor = if (useGlass) {
-                scheme.surfaceContainerLow.copy(alpha = 0.56f)
-            } else {
-                scheme.surfaceContainerLow
-            }
-
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(min = 280.dp, max = 352.dp)
-                    .onGloballyPositioned { cardSize = it.size }
-                    .graphicsLayer {
-                        scaleX = lerpFloat(startScaleX, 1f, p)
-                        scaleY = lerpFloat(startScaleY, 1f, p)
-                        translationX = lerpFloat(startTx, 0f, p)
-                        translationY = lerpFloat(startTy, 0f, p)
-                        alpha = cardAlpha
-                    }
-                    .clip(cardShape)
-                    .luminaGlassSurface(
-                        hazeState = appHazeState,
-                        baseColor = animatedContainerColor,
-                        blurSettings = blurSettings,
-                        progress = p
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
+                    .zIndex(1f)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = contentAlpha }
-                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.power_menu_title),
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        PowerActionRow(
-                            index = 0,
-                            count = 3,
-                            icon = Icons.Rounded.Refresh,
-                            title = stringResource(R.string.power_action_reboot),
-                            containerColor = rowFillColor,
-                            onClick = onReboot
+                AnimatedVisibility(
+                    visibleState = transitionState,
+                    enter = if (useSharedBounds) {
+                        fadeIn(animationSpec = tween(180))
+                    } else {
+                        fadeIn(animationSpec = tween(180)) + scaleIn(
+                            initialScale = 0.90f,
+                            animationSpec = tween(200, easing = FastOutSlowInEasing)
                         )
-                        PowerActionRow(
-                            index = 1,
-                            count = 3,
-                            icon = Icons.Rounded.Memory,
-                            title = stringResource(R.string.power_action_recovery),
-                            containerColor = rowFillColor,
-                            onClick = onRecovery
-                        )
-                        PowerActionRow(
-                            index = 2,
-                            count = 3,
-                            icon = Icons.Rounded.PowerSettingsNew,
-                            title = stringResource(R.string.power_action_restart_service),
-                            containerColor = rowFillColor,
-                            onClick = onRestartService
+                    },
+                    exit = if (useSharedBounds) {
+                        fadeOut(animationSpec = tween(150))
+                    } else {
+                        fadeOut(animationSpec = tween(150)) + scaleOut(
+                            targetScale = 0.90f,
+                            animationSpec = tween(160, easing = FastOutSlowInEasing)
                         )
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(
-                                text = homeLocalizedLabel("Tutup", "Close"),
-                                fontWeight = FontWeight.SemiBold
+                ) {
+                    val sharedCardModifier = if (useSharedBounds) {
+                        with(sharedScope) {
+                            Modifier.sharedBounds(
+                                sharedContentState = rememberSharedContentState(key = sharedKey),
+                                animatedVisibilityScope = this@AnimatedVisibility,
+                                enter = fadeIn(animationSpec = tween(180)),
+                                exit = fadeOut(animationSpec = tween(150)),
+                                zIndexInOverlay = if (visible) 2f else 0f,
+                                clipInOverlayDuringTransition = OverlayClip(cardShape)
                             )
+                        }
+                    } else {
+                        Modifier
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .then(sharedCardModifier)
+                            .widthIn(min = 280.dp, max = 352.dp)
+                            .clip(cardShape)
+                            .luminaGlassSurface(
+                                hazeState = appHazeState,
+                                baseColor = scheme.surfaceContainerHigh,
+                                blurSettings = blurSettings
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.power_menu_title),
+                                style = MaterialTheme.typography.titleLargeEmphasized,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                PowerActionRow(
+                                    index = 0,
+                                    count = 3,
+                                    icon = Icons.Rounded.Refresh,
+                                    title = stringResource(R.string.power_action_reboot),
+                                    containerColor = rowFillColor,
+                                    onClick = onReboot
+                                )
+                                PowerActionRow(
+                                    index = 1,
+                                    count = 3,
+                                    icon = Icons.Rounded.Memory,
+                                    title = stringResource(R.string.power_action_recovery),
+                                    containerColor = rowFillColor,
+                                    onClick = onRecovery
+                                )
+                                PowerActionRow(
+                                    index = 2,
+                                    count = 3,
+                                    icon = Icons.Rounded.PowerSettingsNew,
+                                    title = stringResource(R.string.power_action_restart_service),
+                                    containerColor = rowFillColor,
+                                    onClick = onRestartService
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = onDismiss) {
+                                    Text(
+                                        text = homeLocalizedLabel("Tutup", "Close"),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
                 }

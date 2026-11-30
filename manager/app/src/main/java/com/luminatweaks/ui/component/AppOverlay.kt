@@ -1,6 +1,8 @@
 package com.luminatweaks.ui.component
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -14,6 +16,9 @@ import androidx.compose.ui.window.DialogProperties
 import dev.chrisbanes.haze.HazeState
 
 val LocalAppHazeState = compositionLocalOf<HazeState?> { null }
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+val LocalAppSharedTransitionScope = compositionLocalOf<SharedTransitionScope?> { null }
 
 class AppOverlayRegistry {
     val entries = mutableStateMapOf<String, @Composable () -> Unit>()
