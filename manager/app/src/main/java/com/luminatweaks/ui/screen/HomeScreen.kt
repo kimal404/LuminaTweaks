@@ -1059,7 +1059,6 @@ fun HomeDashboardContent(
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0.dp),
-        containerColor = scheme.background,
         topBar = {
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (!hasHeaderArtwork) {
@@ -1162,7 +1161,6 @@ fun HomeDashboardContent(
                                     visible = daemonTileVisible,
                                     sharedKey = "home_shared_power",
                                     shape = daemonTileShape,
-                                    containerColor = scheme.secondaryContainer,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 DaemonStatusBentoTile(
@@ -2467,14 +2465,14 @@ private fun PowerMenuMorphDialog(
                             boundsTransform = luminaDialogBoundsTransform(expanding = visible),
                             enter = fadeIn(
                                 animationSpec = tween(
-                                    durationMillis = 150,
+                                    durationMillis = 120,
                                     easing = FastOutSlowInEasing
                                 )
                             ),
                             exit = fadeOut(
                                 animationSpec = tween(
-                                    durationMillis = 170,
-                                    delayMillis = 45,
+                                    durationMillis = 135,
+                                    delayMillis = 95,
                                     easing = FastOutSlowInEasing
                                 )
                             ),

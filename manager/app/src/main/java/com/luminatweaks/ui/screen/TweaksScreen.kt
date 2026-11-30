@@ -484,7 +484,6 @@ fun TweaksScreen(
         Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             contentWindowInsets = WindowInsets(0.dp),
-            containerColor = scheme.background,
             topBar = {
                 TweaksFlexibleTopBar(
                     title = stringResource(R.string.tweaks_title),
@@ -501,7 +500,6 @@ fun TweaksScreen(
                     Snackbar(
                         snackbarData = data,
                         shape = RoundedCornerShape(18.dp),
-                        containerColor = scheme.errorContainer,
                         contentColor = scheme.onErrorContainer
                     )
                 }
@@ -542,7 +540,6 @@ fun TweaksScreen(
                                     visible = !showRefreshRateDialog,
                                     sharedKey = "tweaks_shared_rr",
                                     shape = tileShape,
-                                    containerColor = scheme.secondaryContainer,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 RefreshRateHeroBentoTile(
@@ -563,7 +560,6 @@ fun TweaksScreen(
                                     visible = !showIoSchedulerDialog,
                                     sharedKey = "tweaks_shared_io",
                                     shape = tileShape,
-                                    containerColor = scheme.surfaceContainerHigh,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 CompactSelectorBentoTile(
@@ -591,7 +587,6 @@ fun TweaksScreen(
                                     visible = !showRenderDialog,
                                     sharedKey = "tweaks_shared_renderer",
                                     shape = tileShape,
-                                    containerColor = scheme.surfaceContainerHigh,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 RendererBentoTile(
@@ -1425,14 +1420,14 @@ private fun <T> TweakMorphOptionDialog(
                             boundsTransform = luminaDialogBoundsTransform(expanding = visible),
                             enter = fadeIn(
                                 animationSpec = tween(
-                                    durationMillis = 150,
+                                    durationMillis = 120,
                                     easing = FastOutSlowInEasing
                                 )
                             ),
                             exit = fadeOut(
                                 animationSpec = tween(
-                                    durationMillis = 170,
-                                    delayMillis = 45,
+                                    durationMillis = 135,
+                                    delayMillis = 95,
                                     easing = FastOutSlowInEasing
                                 )
                             ),
