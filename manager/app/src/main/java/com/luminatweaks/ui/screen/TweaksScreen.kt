@@ -23,12 +23,15 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -50,6 +53,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
@@ -81,6 +85,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberTopAppBarState
@@ -103,9 +108,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -114,8 +122,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.luminatweaks.R
 import com.luminatweaks.ui.theme.LocalHapticConfig
 import com.luminatweaks.ui.theme.LuminaHapticEngine
@@ -287,8 +299,8 @@ fun TweaksScreen(
     var showRefreshRateDialog by rememberSaveable { mutableStateOf(false) }
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
     var showIoSchedulerDialog by rememberSaveable { mutableStateOf(false) }
-    val refreshRateOrigin = rememberDialogOrigin()
-    val rendererOrigin = rememberDialogOrigin()
+    var refreshRateTileBounds by remember { mutableStateOf<Rect?>(null) }
+    var rendererTileBounds by remember { mutableStateOf<Rect?>(null) }
     val ioSchedulerOrigin = rememberDialogOrigin()
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
@@ -387,8 +399,10 @@ fun TweaksScreen(
         )
     }
 
-    TweakOptionSheet(
+    TweakMorphOptionDialog(
         visible = showRefreshRateDialog,
+        sourceBounds = refreshRateTileBounds,
+        sourceContainerColor = MaterialTheme.colorScheme.secondaryContainer,
         onDismiss = { showRefreshRateDialog = false },
         icon = Icons.Rounded.Speed,
         title = stringResource(R.string.tweaks_dialog_select_rr),
@@ -409,8 +423,10 @@ fun TweaksScreen(
         }
     )
 
-    TweakOptionSheet(
+    TweakMorphOptionDialog(
         visible = showRenderDialog,
+        sourceBounds = rendererTileBounds,
+        sourceContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         onDismiss = { showRenderDialog = false },
         icon = Icons.Rounded.DeveloperBoard,
         title = stringResource(R.string.tweaks_dialog_select_renderer),
@@ -517,7 +533,11 @@ fun TweaksScreen(
                             RefreshRateHeroBentoTile(
                                 modifier = Modifier
                                     .weight(0.60f)
-                                    .then(refreshRateOrigin.trackedModifier()),
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            refreshRateTileBounds = coords.boundsInWindow()
+                                        }
+                                    },
                                 label = stringResource(R.string.tweaks_refresh_rate),
                                 hzValue = "$liveRefreshRate Hz",
                                 subtitle = rrModeSubtitle,
@@ -544,7 +564,11 @@ fun TweaksScreen(
                             RendererBentoTile(
                                 modifier = Modifier
                                     .weight(0.50f)
-                                    .then(rendererOrigin.trackedModifier()),
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            rendererTileBounds = coords.boundsInWindow()
+                                        }
+                                    },
                                 label = stringResource(R.string.tweaks_renderer),
                                 value = effectiveRendererText,
                                 locked = isGlobalTextureEnabled,
@@ -1282,6 +1306,278 @@ private fun ExpressiveTweakTile(
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun <T> TweakMorphOptionDialog(
+    visible: Boolean,
+    sourceBounds: Rect?,
+    sourceContainerColor: Color,
+    onDismiss: () -> Unit,
+    icon: ImageVector,
+    title: String,
+    options: List<TweakDialogOption<T>>,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
+    subtitle: String? = null
+) {
+    var composed by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            composed = true
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = 430f
+                )
+            )
+        } else if (composed) {
+            progress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 200,
+                    easing = FastOutSlowInEasing
+                )
+            )
+            composed = false
+        }
+    }
+
+    if (!composed) return
+
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val hapticConfig = LocalHapticConfig.current
+    val scheme = MaterialTheme.colorScheme
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val p = progress.value.coerceIn(0f, 1f)
+    val cardShape = RoundedCornerShape(28.dp)
+    val animatedContainerColor = lerpColor(sourceContainerColor, scheme.surfaceContainerHigh, p)
+    val contentAlpha = ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { rootSize = it.size },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scheme.scrim.copy(alpha = 0.44f * p))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+
+            val hasGeometry = sourceBounds != null &&
+                sourceBounds.width > 1f &&
+                sourceBounds.height > 1f &&
+                rootSize.width > 0 &&
+                rootSize.height > 0 &&
+                cardSize.width > 0 &&
+                cardSize.height > 0
+
+            val startScaleX = if (hasGeometry) {
+                (sourceBounds!!.width / cardSize.width.toFloat()).coerceIn(0.2f, 1.2f)
+            } else {
+                0.86f
+            }
+            val startScaleY = if (hasGeometry) {
+                (sourceBounds!!.height / cardSize.height.toFloat()).coerceIn(0.2f, 1.2f)
+            } else {
+                0.86f
+            }
+            val startTx = if (hasGeometry) {
+                sourceBounds!!.center.x - (rootSize.width / 2f)
+            } else {
+                0f
+            }
+            val startTy = if (hasGeometry) {
+                sourceBounds!!.center.y - (rootSize.height / 2f)
+            } else {
+                0f
+            }
+
+            val cardAlpha = if (cardSize == IntSize.Zero) {
+                0f
+            } else {
+                (p / 0.14f).coerceIn(0f, 1f)
+            }
+
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(min = 280.dp, max = 352.dp)
+                    .onGloballyPositioned { cardSize = it.size }
+                    .graphicsLayer {
+                        scaleX = lerp(startScaleX, 1f, p)
+                        scaleY = lerp(startScaleY, 1f, p)
+                        translationX = lerp(startTx, 0f, p)
+                        translationY = lerp(startTy, 0f, p)
+                        alpha = cardAlpha
+                    }
+                    .clip(cardShape)
+                    .background(animatedContainerColor, cardShape)
+                    .border(
+                        width = 1.dp,
+                        color = scheme.outlineVariant.copy(alpha = 0.28f * p),
+                        shape = cardShape
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = contentAlpha }
+                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(scheme.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleLargeEmphasized,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (options.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = localizedLabel(
+                                    "Belum ada opsi tersedia",
+                                    "No options available yet"
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            options.forEachIndexed { index, option ->
+                                val selected = isSelected(option.value)
+                                val rowShape = connectedContainerShape(
+                                    index = index,
+                                    count = options.size,
+                                    outerRadius = 20.dp,
+                                    innerRadius = 4.dp
+                                )
+                                val fillColor by animateColorAsState(
+                                    targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
+                                    animationSpec = tween(200),
+                                    label = "morphOptionFill"
+                                )
+                                val textColor by animateColorAsState(
+                                    targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                                    animationSpec = tween(200),
+                                    label = "morphOptionText"
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(rowShape)
+                                        .background(fillColor, rowShape)
+                                        .clickable {
+                                            LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Click)
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelect(option.value)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    DialogRadioRing(selected = selected)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(
+                                text = localizedLabel("Tutup", "Close"),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
