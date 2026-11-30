@@ -31,7 +31,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -138,13 +137,11 @@ import com.luminatweaks.gamedeck.GameDeckPrefs
 import com.luminatweaks.gamedeck.GameDeckSettingsScreen
 import com.luminatweaks.service.FloatingFpsService
 import com.luminatweaks.ui.component.ExpressiveInfoTile
-import com.luminatweaks.ui.component.LuminaAnchoredSheet
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.trackSubpageBounds
 import com.luminatweaks.ui.component.OdometerNumber
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
-import com.luminatweaks.ui.component.rememberDialogOrigin
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.util.DeviceUtil
 import dev.chrisbanes.haze.HazeState
@@ -301,7 +298,7 @@ fun TweaksScreen(
     var showIoSchedulerDialog by rememberSaveable { mutableStateOf(false) }
     var refreshRateTileBounds by remember { mutableStateOf<Rect?>(null) }
     var rendererTileBounds by remember { mutableStateOf<Rect?>(null) }
-    val ioSchedulerOrigin = rememberDialogOrigin()
+    var ioSchedulerTileBounds by remember { mutableStateOf<Rect?>(null) }
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
 
@@ -390,23 +387,12 @@ fun TweaksScreen(
             .distinct()
     }
 
-    val rrDialogSubtitle = if (currentRrId == null) {
-        "$liveRefreshRate Hz · $defaultDynamicLabel"
-    } else {
-        localizedLabel(
-            "Layar saat ini: $liveRefreshRate Hz",
-            "Current display: $liveRefreshRate Hz"
-        )
-    }
-
     TweakMorphOptionDialog(
         visible = showRefreshRateDialog,
         sourceBounds = refreshRateTileBounds,
         sourceContainerColor = MaterialTheme.colorScheme.secondaryContainer,
         onDismiss = { showRefreshRateDialog = false },
-        icon = Icons.Rounded.Speed,
         title = stringResource(R.string.tweaks_dialog_select_rr),
-        subtitle = rrDialogSubtitle,
         options = rrModes.map { TweakDialogOption(it.id, "${it.hz} Hz") },
         isSelected = { it == currentRrId },
         onSelect = { id ->
@@ -428,12 +414,7 @@ fun TweaksScreen(
         sourceBounds = rendererTileBounds,
         sourceContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         onDismiss = { showRenderDialog = false },
-        icon = Icons.Rounded.DeveloperBoard,
         title = stringResource(R.string.tweaks_dialog_select_renderer),
-        subtitle = localizedLabel(
-            "Berlaku global saat aplikasi dibuka ulang",
-            "Applies globally on app cold start"
-        ),
         options = rendererOptions,
         isSelected = { it.equals(normalizeRendererId(currentRendererId), ignoreCase = true) },
         onSelect = { rawId ->
@@ -450,10 +431,11 @@ fun TweaksScreen(
         }
     )
 
-    TweakOptionSheet(
+    TweakMorphOptionDialog(
         visible = showIoSchedulerDialog,
+        sourceBounds = ioSchedulerTileBounds,
+        sourceContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         onDismiss = { showIoSchedulerDialog = false },
-        icon = Icons.Rounded.Storage,
         title = stringResource(R.string.dialog_select_io_scheduler),
         options = ioSchedulerOptions.map { TweakDialogOption(it, it) },
         isSelected = { it.equals(currentIoScheduler, ignoreCase = true) },
@@ -547,7 +529,11 @@ fun TweaksScreen(
                             CompactSelectorBentoTile(
                                 modifier = Modifier
                                     .weight(0.40f)
-                                    .then(ioSchedulerOrigin.trackedModifier()),
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            ioSchedulerTileBounds = coords.boundsInWindow()
+                                        }
+                                    },
                                 icon = Icons.Rounded.Storage,
                                 label = stringResource(R.string.tweak_io_scheduler),
                                 value = currentIoScheduler,
@@ -1316,12 +1302,10 @@ private fun <T> TweakMorphOptionDialog(
     sourceBounds: Rect?,
     sourceContainerColor: Color,
     onDismiss: () -> Unit,
-    icon: ImageVector,
     title: String,
     options: List<TweakDialogOption<T>>,
     isSelected: (T) -> Boolean,
-    onSelect: (T) -> Unit,
-    subtitle: String? = null
+    onSelect: (T) -> Unit
 ) {
     var composed by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -1435,11 +1419,6 @@ private fun <T> TweakMorphOptionDialog(
                     }
                     .clip(cardShape)
                     .background(animatedContainerColor, cardShape)
-                    .border(
-                        width = 1.dp,
-                        color = scheme.outlineVariant.copy(alpha = 0.28f * p),
-                        shape = cardShape
-                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1453,44 +1432,13 @@ private fun <T> TweakMorphOptionDialog(
                         .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(scheme.primary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleLargeEmphasized,
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!subtitle.isNullOrBlank()) {
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
 
                     if (options.isEmpty()) {
                         Box(
@@ -1574,149 +1522,6 @@ private fun <T> TweakMorphOptionDialog(
                                 text = localizedLabel("Tutup", "Close"),
                                 fontWeight = FontWeight.SemiBold
                             )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> TweakOptionSheet(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    icon: ImageVector,
-    title: String,
-    options: List<TweakDialogOption<T>>,
-    isSelected: (T) -> Boolean,
-    onSelect: (T) -> Unit,
-    subtitle: String? = null
-) {
-    val haptic = LocalHapticFeedback.current
-    val context = LocalContext.current
-    val hapticConfig = LocalHapticConfig.current
-    val scheme = MaterialTheme.colorScheme
-
-    LuminaAnchoredSheet(
-        visible = visible,
-        step = title,
-        onDismiss = onDismiss
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(scheme.primary.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            if (options.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = localizedLabel(
-                            "Belum ada opsi tersedia",
-                            "No options available yet"
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    options.forEachIndexed { index, option ->
-                        val selected = isSelected(option.value)
-                        val rowShape = connectedContainerShape(
-                            index = index,
-                            count = options.size,
-                            outerRadius = 22.dp,
-                            innerRadius = 4.dp
-                        )
-                        val fillColor by animateColorAsState(
-                            targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
-                            animationSpec = tween(200),
-                            label = "tweakOptionFill"
-                        )
-                        val textColor by animateColorAsState(
-                            targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
-                            animationSpec = tween(200),
-                            label = "tweakOptionText"
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(rowShape)
-                                .background(fillColor, rowShape)
-                                .clickable {
-                                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Click)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(option.value)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            DialogRadioRing(selected = selected)
                         }
                     }
                 }
