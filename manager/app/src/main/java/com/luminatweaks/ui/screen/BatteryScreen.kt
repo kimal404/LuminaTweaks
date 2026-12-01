@@ -64,42 +64,39 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -150,6 +147,10 @@ private const val CHARGE_LIMIT_TARGET_FILE = "$LUMINA_CONFIG_DIR/charge_limit_ta
 private const val CHARGE_SWITCH_FILE = "$LUMINA_CONFIG_DIR/charge_switch"
 private const val CHARGE_PROBE_LOCK_FILE = "$LUMINA_CONFIG_DIR/charge_probe_lock"
 
+private const val SLIDER_MIN_PERCENT = 20f
+private const val SLIDER_MAX_PERCENT = 100f
+private const val SLIDER_STEP_COUNT = 7
+
 private val BatterySlideDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 private val BatterySlideAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
@@ -180,6 +181,18 @@ private data class ChargeSwitchNode(
     }
 }
 
+private enum class ProbeEntryStatus {
+    TESTING,
+    PASSED,
+    IGNORED
+}
+
+private data class ProbeLogEntry(
+    val node: ChargeSwitchNode,
+    val status: ProbeEntryStatus,
+    val detail: String
+)
+
 private data class BatteryLiveSnapshot(
     val percent: Int = 0,
     val isPlugged: Boolean = false,
@@ -194,7 +207,6 @@ private data class BatteryLiveSnapshot(
 }
 
 private object BatteryUiCache {
-    @Volatile var enabled: Boolean? = null
     @Volatile var targetPercent: Int? = null
     @Volatile var activeNode: ChargeSwitchNode? = null
     @Volatile var compatibleNodes: List<ChargeSwitchNode> = emptyList()
@@ -214,6 +226,14 @@ private val CHARGE_SWITCH_CANDIDATES = listOf(
     ChargeSwitchNode("/proc/mtk_battery_cmd/current_cmd", "0 1", "0 0", "MTK Cut-off")
 )
 
+private fun snapChargeTarget(raw: Float): Int {
+    return ((raw / 10f).roundToInt() * 10).coerceIn(20, 100)
+}
+
+private fun computeResumePercent(target: Int): Int {
+    return if (target <= 20) 18 else (target - 5).coerceAtLeast(15)
+}
+
 @Composable
 fun BatteryScreen(
     onBack: () -> Unit
@@ -223,8 +243,7 @@ fun BatteryScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var showCompatibilityPage by remember { mutableStateOf(false) }
-    var isLimitEnabled by remember { mutableStateOf(BatteryUiCache.enabled ?: false) }
-    var targetPercent by remember { mutableFloatStateOf((BatteryUiCache.targetPercent ?: 80).toFloat()) }
+    var targetPercent by remember { mutableFloatStateOf((BatteryUiCache.targetPercent ?: 100).toFloat()) }
     var activeNode by remember { mutableStateOf(BatteryUiCache.activeNode) }
     var compatibleNodes by remember { mutableStateOf(BatteryUiCache.compatibleNodes) }
     var liveSnapshot by remember { mutableStateOf(readBatterySnapshot(context)) }
@@ -244,20 +263,21 @@ fun BatteryScreen(
             val switchRaw = runSuCommand("cat $CHARGE_SWITCH_FILE 2>/dev/null").trim()
 
             val parsedNode = ChargeSwitchNode.parse(switchRaw)
-            val parsedEnabled = enabledRaw == "1" && parsedNode != null
-            val parsedTarget = targetRaw.toIntOrNull()?.coerceIn(70, 95) ?: 80
+            val resolvedTarget = if (enabledRaw == "1" && parsedNode != null) {
+                snapChargeTarget((targetRaw.toIntOrNull() ?: 80).toFloat())
+            } else {
+                100
+            }
 
             BatteryUiCache.activeNode = parsedNode
-            BatteryUiCache.enabled = parsedEnabled
-            BatteryUiCache.targetPercent = parsedTarget
+            BatteryUiCache.targetPercent = resolvedTarget
             if (parsedNode != null && BatteryUiCache.compatibleNodes.none { it.path == parsedNode.path }) {
                 BatteryUiCache.compatibleNodes = listOf(parsedNode) + BatteryUiCache.compatibleNodes
             }
 
             withContext(Dispatchers.Main) {
                 activeNode = parsedNode
-                isLimitEnabled = parsedEnabled
-                targetPercent = parsedTarget.toFloat()
+                targetPercent = resolvedTarget.toFloat()
                 compatibleNodes = BatteryUiCache.compatibleNodes
             }
         }
@@ -287,31 +307,19 @@ fun BatteryScreen(
         BatteryMainContent(
             snapshot = liveSnapshot,
             activeNode = activeNode,
-            isLimitEnabled = isLimitEnabled,
             targetPercent = targetPercent,
-            onToggleLimit = { next ->
-                if (activeNode == null) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    showCompatibilityPage = true
-                } else {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    isLimitEnabled = next
-                    BatteryUiCache.enabled = next
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val flagVal = if (next) "1" else "0"
-                        runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo $flagVal > $CHARGE_LIMIT_ENABLED_FILE")
-                    }
-                }
-            },
             onTargetPercentChange = { draft ->
-                targetPercent = draft
+                targetPercent = snapChargeTarget(draft).toFloat()
             },
             onTargetPercentFinished = {
-                val snapped = targetPercent.roundToInt().coerceIn(70, 95)
+                val snapped = snapChargeTarget(targetPercent)
                 targetPercent = snapped.toFloat()
                 BatteryUiCache.targetPercent = snapped
+                val enabledFlag = if (snapped < 100 && activeNode != null) "1" else "0"
                 coroutineScope.launch(Dispatchers.IO) {
-                    runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo $snapped > $CHARGE_LIMIT_TARGET_FILE")
+                    runSuCommand(
+                        "mkdir -p $LUMINA_CONFIG_DIR && echo $snapped > $CHARGE_LIMIT_TARGET_FILE && echo $enabledFlag > $CHARGE_LIMIT_ENABLED_FILE"
+                    )
                 }
             },
             onOpenCompatibility = {
@@ -382,19 +390,24 @@ fun BatteryScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         activeNode = node
                         BatteryUiCache.activeNode = node
+                        val snapped = snapChargeTarget(targetPercent)
+                        val enabledFlag = if (snapped < 100) "1" else "0"
                         coroutineScope.launch(Dispatchers.IO) {
                             saveChargeSwitchNode(node)
+                            runSuCommand(
+                                "mkdir -p $LUMINA_CONFIG_DIR && echo $snapped > $CHARGE_LIMIT_TARGET_FILE && echo $enabledFlag > $CHARGE_LIMIT_ENABLED_FILE"
+                            )
                         }
                     },
                     onResetNode = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         val prev = activeNode
                         activeNode = null
-                        isLimitEnabled = false
+                        targetPercent = 100f
                         BatteryUiCache.activeNode = null
-                        BatteryUiCache.enabled = false
+                        BatteryUiCache.targetPercent = 100
                         coroutineScope.launch(Dispatchers.IO) {
-                            runSuCommand("echo 0 > $CHARGE_LIMIT_ENABLED_FILE && rm -f $CHARGE_SWITCH_FILE")
+                            runSuCommand("echo 0 > $CHARGE_LIMIT_ENABLED_FILE && echo 100 > $CHARGE_LIMIT_TARGET_FILE && rm -f $CHARGE_SWITCH_FILE")
                             if (prev != null) {
                                 writeSwitchValue(prev.path, prev.resumeVal)
                             }
@@ -411,9 +424,7 @@ fun BatteryScreen(
 private fun BatteryMainContent(
     snapshot: BatteryLiveSnapshot,
     activeNode: ChargeSwitchNode?,
-    isLimitEnabled: Boolean,
     targetPercent: Float,
-    onToggleLimit: (Boolean) -> Unit,
     onTargetPercentChange: (Float) -> Unit,
     onTargetPercentFinished: () -> Unit,
     onOpenCompatibility: () -> Unit,
@@ -428,10 +439,11 @@ private fun BatteryMainContent(
     val hazeState = remember { HazeState() }
     val listState = rememberLazyListState()
     val sliderHaptics = rememberSliderHaptics()
-    val targetInt = targetPercent.roundToInt().coerceIn(70, 95)
-    val resumeInt = (targetInt - 5).coerceAtLeast(20)
+    val targetInt = snapChargeTarget(targetPercent)
+    val resumeInt = computeResumePercent(targetInt)
     val isNodeReady = activeNode != null
-    val isPausedAtLimit = isLimitEnabled && isNodeReady && snapshot.percent >= targetInt && !snapshot.isCharging
+    val isLimitActive = isNodeReady && targetInt < 100
+    val isPausedAtLimit = isLimitActive && snapshot.percent >= targetInt && !snapshot.isCharging
 
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -487,7 +499,7 @@ private fun BatteryMainContent(
                 BatteryTelemetryHeroCard(
                     snapshot = snapshot,
                     targetPercent = targetInt,
-                    isLimitEnabled = isLimitEnabled,
+                    isLimitActive = isLimitActive,
                     isNodeReady = isNodeReady,
                     isPausedAtLimit = isPausedAtLimit
                 )
@@ -554,89 +566,111 @@ private fun BatteryMainContent(
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BatterySwitchRow(
-                            index = 0,
-                            count = 3,
-                            icon = Icons.Rounded.BatterySaver,
-                            title = localizedLabel("Batas Pengisian Otomatis", "Auto Charge Limit"),
-                            subtitle = if (!isNodeReady) {
-                                localizedLabel("Perlu pemeriksaan kompatibilitas terlebih dahulu", "Requires compatibility check first")
-                            } else if (isLimitEnabled) {
-                                localizedLabel(
-                                    "Jeda di $targetInt% • Lanjut otomatis di $resumeInt%",
-                                    "Pause at $targetInt% • Resume at $resumeInt%"
-                                )
-                            } else {
-                                localizedLabel(
-                                    "Hentikan pengisian di batas sehat harian",
-                                    "Stop charging at your daily health target"
-                                )
-                            },
-                            checked = isLimitEnabled,
-                            enabled = isNodeReady,
-                            onCheckedChange = onToggleLimit
-                        )
-
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(connectedContainerShape(index = 1, count = 3))
+                                .clip(connectedContainerShape(index = 0, count = 2))
                                 .background(scheme.surfaceContainerHigh)
                                 .alpha(if (isNodeReady) 1f else 0.55f)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
-                                        text = localizedLabel("Batas Penghentian", "Cut-off Limit"),
+                                        text = localizedLabel("Batas Pengisian", "Charge Limit"),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = scheme.onSurface
                                     )
                                     Text(
-                                        text = localizedLabel(
-                                            "Pengisian lanjut lagi jika turun ke $resumeInt%",
-                                            "Resumes automatically once level drops to $resumeInt%"
-                                        ),
+                                        text = when {
+                                            !isNodeReady -> localizedLabel(
+                                                "Selesaikan pemeriksaan node untuk mengaktifkan",
+                                                "Complete node check to enable"
+                                            )
+                                            targetInt >= 100 -> localizedLabel(
+                                                "Nonaktif • Mengisi normal hingga penuh",
+                                                "Off • Charges normally to full"
+                                            )
+                                            else -> localizedLabel(
+                                                "Jeda di $targetInt% • Lanjut otomatis di $resumeInt%",
+                                                "Pause at $targetInt% • Resume at $resumeInt%"
+                                            )
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
                                 Text(
-                                    text = "$targetInt%",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = if (targetInt >= 100) {
+                                        localizedLabel("100%", "100%")
+                                    } else {
+                                        "$targetInt%"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = scheme.primary
+                                    color = if (isLimitActive) scheme.primary else scheme.onSurfaceVariant
                                 )
                             }
 
                             Slider(
                                 value = targetPercent,
                                 onValueChange = { raw ->
-                                    sliderHaptics(raw, 70f..95f, 0)
-                                    onTargetPercentChange(raw)
+                                    val snapped = snapChargeTarget(raw).toFloat()
+                                    sliderHaptics(snapped, SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT, SLIDER_STEP_COUNT)
+                                    onTargetPercentChange(snapped)
                                 },
                                 onValueChangeFinished = onTargetPercentFinished,
-                                valueRange = 70f..95f,
+                                valueRange = SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT,
+                                steps = SLIDER_STEP_COUNT,
                                 enabled = isNodeReady
                             )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "20%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = localizedLabel("80% (Disarankan)", "80% (Recommended)"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (targetInt == 80 && isNodeReady) scheme.primary else scheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = localizedLabel("100% (Off)", "100% (Off)"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (targetInt == 100) scheme.primary else scheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         BatteryActionRow(
-                            index = 2,
-                            count = 3,
+                            index = 1,
+                            count = 2,
                             icon = if (isNodeReady) Icons.Rounded.Verified else Icons.Rounded.Search,
-                            title = localizedLabel("Pemeriksaan Kompatibilitas", "Compatibility Check"),
+                            title = localizedLabel("Kompatibilitas Node", "Node Compatibility"),
                             subtitle = if (activeNode != null) {
                                 "${activeNode.mode} • ${activeNode.shortName}"
                             } else {
                                 localizedLabel(
-                                    "Pindai & verifikasi node kontrol pengisian",
-                                    "Scan & verify kernel charge switch nodes"
+                                    "Pindai & verifikasi jalur kontrol pengisian",
+                                    "Scan & verify kernel charge switch paths"
                                 )
                             },
                             highlightSubtitle = isNodeReady,
@@ -667,8 +701,8 @@ private fun BatteryMainContent(
                     )
                     Text(
                         text = localizedLabel(
-                            "Membatasi pengisian di kisaran 80% mengurangi tegangan tinggi berkepanjangan pada sel Li-ion. Pengaman batas bawah 20% memastikan pengisian tidak pernah dijeda saat baterai kritis, dan jalur daya otomatis kembali normal jika fitur dimatikan atau perangkat restart.",
-                            "Limiting charge around 80% reduces prolonged high-voltage stress on Li-ion cells. A 20% hard floor ensures charging is never paused when low, and normal charging is always restored when disabled or rebooted."
+                            "Geser slider antara 20% hingga 90% untuk membatasi pengisian secara otomatis, atau kembalikan ke 100% untuk menonaktifkan batas. Batas harian 80% membantu mengurangi tekanan tegangan tinggi pada sel Li-ion, dan pengisian selalu kembali normal saat perangkat restart.",
+                            "Slide between 20% and 90% to automatically limit charging, or set back to 100% to turn the limit off. A daily 80% target reduces high-voltage stress on Li-ion cells, and charging always resets to normal on reboot."
                         ),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                         color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
@@ -683,7 +717,7 @@ private fun BatteryMainContent(
 private fun BatteryTelemetryHeroCard(
     snapshot: BatteryLiveSnapshot,
     targetPercent: Int,
-    isLimitEnabled: Boolean,
+    isLimitActive: Boolean,
     isNodeReady: Boolean,
     isPausedAtLimit: Boolean
 ) {
@@ -794,10 +828,12 @@ private fun BatteryTelemetryHeroCard(
                 }
             ) {
                 Text(
-                    text = if (isNodeReady) {
+                    text = if (isLimitActive) {
+                        localizedLabel("Batas $targetPercent%", "Limit $targetPercent%")
+                    } else if (isNodeReady) {
                         localizedLabel("Node Siap", "Node Ready")
                     } else {
-                        localizedLabel("Perlu Setup", "Need Setup")
+                        localizedLabel("Perlu Setup", "Setup Needed")
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -811,7 +847,6 @@ private fun BatteryTelemetryHeroCard(
             }
         }
 
-        // Progress bar dengan penanda batas pengisian
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -834,8 +869,8 @@ private fun BatteryTelemetryHeroCard(
                 )
             }
 
-            if (isLimitEnabled && isNodeReady) {
-                val targetFrac = (targetPercent / 100f).coerceIn(0.70f, 0.95f)
+            if (isLimitActive) {
+                val targetFrac = (targetPercent / 100f).coerceIn(0.20f, 0.90f)
                 val markerColor = scheme.onSurface
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val x = size.width * targetFrac
@@ -931,9 +966,16 @@ private fun BatteryCompatibilitySubpage(
     val hazeState = remember { HazeState() }
     val listState = rememberLazyListState()
 
+    var detectedCandidateCount by remember { mutableIntStateOf(-1) }
     var isScanning by remember { mutableStateOf(false) }
-    var scanStatusText by remember { mutableStateOf<String?>(null) }
     var hasScannedOnce by remember { mutableStateOf(false) }
+    val probeEntries = remember { mutableStateListOf<ProbeLogEntry>() }
+
+    LaunchedEffect(Unit) {
+        detectedCandidateCount = withContext(Dispatchers.IO) {
+            discoverWritableCandidates().size
+        }
+    }
 
     val canStartScan = snapshot.isPlugged && !isScanning
 
@@ -960,7 +1002,7 @@ private fun BatteryCompatibilitySubpage(
                     },
                     title = {
                         Text(
-                            text = localizedLabel("Pemeriksaan Kompatibilitas", "Compatibility Check"),
+                            text = localizedLabel("Kompatibilitas Node", "Node Compatibility"),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -989,40 +1031,95 @@ private fun BatteryCompatibilitySubpage(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "compat_status") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    BatterySectionHeader(
-                        title = localizedLabel("Status Saat Ini", "Current Status")
+            item(key = "compat_bento_summary") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val chargerAccent = if (snapshot.isPlugged) scheme.primary else scheme.error
+                    val flowSubtitle = if (snapshot.isPlugged) {
+                        if (snapshot.powerWatts >= 1.0f) {
+                            String.format(Locale.US, "%d%% • %.1f W", snapshot.percent, snapshot.powerWatts)
+                        } else {
+                            "${snapshot.percent}% • ${snapshot.currentMa} mA"
+                        }
+                    } else {
+                        localizedLabel("Colokkan pengisi daya", "Plug in charger")
+                    }
+
+                    CompatMiniBentoTile(
+                        icon = if (snapshot.isPlugged) Icons.Rounded.BatteryChargingFull else Icons.Rounded.Bolt,
+                        label = localizedLabel("Sumber Daya", "Power Link"),
+                        value = if (snapshot.isPlugged) {
+                            localizedLabel("Terhubung", "Connected")
+                        } else {
+                            localizedLabel("Terlepas", "Unplugged")
+                        },
+                        sub = flowSubtitle,
+                        accent = chargerAccent,
+                        modifier = Modifier.weight(1f)
                     )
 
+                    CompatMiniBentoTile(
+                        icon = Icons.Rounded.DeveloperBoard,
+                        label = localizedLabel("Jalur Kernel", "Kernel Paths"),
+                        value = when {
+                            detectedCandidateCount < 0 -> "..."
+                            detectedCandidateCount == 0 -> localizedLabel("0 jalur", "0 paths")
+                            else -> localizedLabel("$detectedCandidateCount kandidat", "$detectedCandidateCount found")
+                        },
+                        sub = if (compatibleNodes.isNotEmpty()) {
+                            localizedLabel("${compatibleNodes.size} terverifikasi", "${compatibleNodes.size} verified")
+                        } else {
+                            localizedLabel("Belum diuji", "Not tested yet")
+                        },
+                        accent = scheme.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            item(key = "compat_unified_probe_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(scheme.surfaceContainerHigh)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(13.dp))
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(
                                     if (activeNode != null) {
                                         scheme.primary.copy(alpha = 0.16f)
                                     } else {
-                                        scheme.error.copy(alpha = 0.14f)
+                                        scheme.surfaceContainerHighest
                                     }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (activeNode != null) Icons.Rounded.Verified else Icons.Rounded.Bolt,
-                                contentDescription = null,
-                                tint = if (activeNode != null) scheme.primary else scheme.error,
-                                modifier = Modifier.size(21.dp)
-                            )
+                            if (isScanning) {
+                                CircularWavyProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = scheme.primary,
+                                    trackColor = scheme.primary.copy(alpha = 0.22f)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (activeNode != null) Icons.Rounded.Verified else Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = if (activeNode != null) scheme.primary else scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
 
                         Column(
@@ -1030,139 +1127,113 @@ private fun BatteryCompatibilitySubpage(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = if (activeNode != null) {
-                                    localizedLabel("SIAP • ${activeNode.mode}", "READY • ${activeNode.mode}")
-                                } else {
-                                    "NEED_SETUP"
+                                text = when {
+                                    isScanning -> localizedLabel("Menguji respons kernel...", "Probing kernel switches...")
+                                    activeNode != null -> activeNode.mode
+                                    else -> localizedLabel("Siap Memindai", "Ready to Probe")
                                 },
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = scheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = activeNode?.shortName ?: localizedLabel(
-                                    "Belum ada node kontrol pengisian dipilih",
-                                    "No charge switch node selected yet"
-                                ),
+                                text = when {
+                                    activeNode != null -> activeNode.shortName
+                                    snapshot.isPlugged -> localizedLabel(
+                                        "Uji langsung tiap jalur sysfs untuk memastikan cut-off bekerja.",
+                                        "Live-test each sysfs switch to verify cut-off response."
+                                    )
+                                    else -> localizedLabel(
+                                        "Hubungkan pengisi daya agar pengujian respons arus dapat berjalan.",
+                                        "Connect a charger so current-drop verification can run."
+                                    )
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
+                                color = if (!snapshot.isPlugged && activeNode == null && !isScanning) {
+                                    scheme.error
+                                } else {
+                                    scheme.onSurfaceVariant
+                                },
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        if (activeNode != null && !isScanning) {
-                            TextButton(onClick = onResetNode) {
-                                Text(
-                                    text = localizedLabel("Reset", "Reset"),
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
                     }
-                }
-            }
 
-            item(key = "compat_diagnostic_runner") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    BatterySectionHeader(
-                        title = localizedLabel("Diagnostik", "Diagnostics")
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(scheme.surfaceContainerHigh)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    if (probeEntries.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(scheme.surfaceContainerLow)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(scheme.primary.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isScanning) {
-                                    CircularWavyProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        color = scheme.primary,
-                                        trackColor = scheme.primary.copy(alpha = 0.22f)
+                            probeEntries.forEach { entry ->
+                                val dotColor = when (entry.status) {
+                                    ProbeEntryStatus.TESTING -> scheme.tertiary
+                                    ProbeEntryStatus.PASSED -> scheme.primary
+                                    ProbeEntryStatus.IGNORED -> scheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                    Text(
+                                        text = entry.node.shortName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = entry.detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = dotColor,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = localizedLabel("Pindai & Uji Node Kernel", "Scan & Verify Kernel Nodes"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.onSurface
-                                )
-                                Text(
-                                    text = when {
-                                        isScanning -> scanStatusText ?: localizedLabel("Memindai kandidat node...", "Scanning candidate nodes...")
-                                        snapshot.isPlugged -> localizedLabel(
-                                            "Pengisi daya terdeteksi (${snapshot.percent}%). Siap memulai pengujian.",
-                                            "Charger detected (${snapshot.percent}%). Ready to run probe."
-                                        )
-                                        else -> localizedLabel(
-                                            "Sambungan pengisi daya belum terdeteksi. Colokkan charger untuk menjalankan diagnostik.",
-                                            "No charger detected. Plug in a charger before running diagnostics."
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (!snapshot.isPlugged && !isScanning) {
-                                        scheme.error
-                                    } else {
-                                        scheme.onSurfaceVariant
-                                    }
-                                )
-                            }
                         }
+                    }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Button(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 isScanning = true
                                 hasScannedOnce = true
-                                scanStatusText = localizedLabel(
-                                    "Mencari kandidat node di sysfs...",
-                                    "Discovering sysfs candidate nodes..."
-                                )
+                                probeEntries.clear()
                                 coroutineScope.launch {
                                     val found = runLiveCompatibilityProbe(
-                                        onProgress = { msg -> scanStatusText = msg }
+                                        onEntryUpdate = { updated ->
+                                            val idx = probeEntries.indexOfFirst { it.node.path == updated.node.path }
+                                            if (idx >= 0) {
+                                                probeEntries[idx] = updated
+                                            } else {
+                                                probeEntries.add(updated)
+                                            }
+                                        }
                                     )
+                                    detectedCandidateCount = probeEntries.size.coerceAtLeast(detectedCandidateCount)
                                     onNodesDiscovered(found)
-                                    scanStatusText = if (found.isNotEmpty()) {
-                                        localizedLabel(
-                                            "Selesai • ${found.size} node kompatibel ditemukan",
-                                            "Done • ${found.size} compatible node(s) found"
-                                        )
-                                    } else {
-                                        localizedLabel(
-                                            "Selesai • Tidak ada node yang merespons",
-                                            "Done • No responsive node found"
-                                        )
-                                    }
                                     isScanning = false
                                 }
                             },
@@ -1175,80 +1246,82 @@ private fun BatteryCompatibilitySubpage(
                                 disabledContentColor = scheme.onSurfaceVariant.copy(alpha = 0.6f)
                             ),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
+                                .weight(1f)
+                                .height(46.dp)
                         ) {
                             Icon(
                                 imageVector = if (hasScannedOnce) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = when {
-                                    isScanning -> localizedLabel("Sedang memeriksa...", "Running diagnostics...")
-                                    hasScannedOnce -> localizedLabel("Uji ulang kompatibilitas", "Re-run compatibility check")
-                                    else -> localizedLabel("Mulai pemeriksaan kompatibilitas", "Start compatibility check")
+                                    isScanning -> localizedLabel("Memindai...", "Probing...")
+                                    hasScannedOnce -> localizedLabel("Uji Ulang", "Re-probe")
+                                    else -> localizedLabel("Pindai & Uji Node", "Scan & Test")
                                 },
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+
+                        if (activeNode != null && !isScanning) {
+                            FilledTonalButton(
+                                onClick = onResetNode,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.height(46.dp)
+                            ) {
+                                Text(
+                                    text = localizedLabel("Reset", "Reset"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            item(key = "compat_results_group") {
+            item(key = "compat_verified_list") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     BatterySectionHeader(
                         title = localizedLabel(
-                            "Node Target Tersedia (${compatibleNodes.size})",
-                            "Compatible Target Nodes (${compatibleNodes.size})"
+                            "Jalur Terverifikasi (${compatibleNodes.size})",
+                            "Verified Switches (${compatibleNodes.size})"
                         )
                     )
 
                     if (compatibleNodes.isEmpty()) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(26.dp))
-                                .background(scheme.surfaceContainerHigh)
-                                .padding(horizontal = 16.dp, vertical = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(scheme.surfaceContainerHighest),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Shield,
-                                    contentDescription = null,
-                                    tint = scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = localizedLabel("Belum ada node kompatibel", "No compatible nodes yet"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.onSurface
-                                )
-                                Text(
-                                    text = localizedLabel(
-                                        "Jalankan diagnostik di atas saat charger terhubung untuk memverifikasi node pengisian kernel.",
-                                        "Run diagnostics above while plugged in to verify supported kernel switches."
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = localizedLabel(
+                                    "Belum ada jalur pengisian yang lolos uji.",
+                                    "No verified charging switches yet."
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = localizedLabel(
+                                    "Tekan tombol Pindai & Uji Node di atas saat charger terhubung. Setiap jalur yang merespons akan otomatis kembali ke posisi normal setelah diuji.",
+                                    "Tap Scan & Test above while plugged in. Every tested switch is automatically restored to normal immediately after verification."
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
+                            )
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1318,7 +1391,7 @@ private fun BatteryCompatibilitySubpage(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${node.mode} • stop=${node.stopVal}, resume=${node.resumeVal}",
+                                            text = "${node.mode} • stop=${node.stopVal} / resume=${node.resumeVal}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = subColor,
                                             maxLines = 1,
@@ -1345,6 +1418,78 @@ private fun BatteryCompatibilitySubpage(
 }
 
 @Composable
+private fun CompatMiniBentoTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = sub,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun BatterySectionHeader(title: String) {
     Text(
         text = title,
@@ -1359,101 +1504,6 @@ private fun BatterySectionHeader(title: String) {
             bottom = 8.dp
         )
     )
-}
-
-@Composable
-private fun BatterySwitchRow(
-    index: Int,
-    count: Int,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = connectedContainerShape(index = index, count = count)
-    val interactionSource = remember { MutableInteractionSource() }
-    val scaleMod = pressScale(interactionSource, 0.975f)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(scaleMod)
-            .clip(shape)
-            .background(scheme.surfaceContainerHigh)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null
-            ) { onCheckedChange(!checked) }
-            .alpha(if (enabled) 1f else 0.72f)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(end = 14.dp)
-                .size(36.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(scheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 4.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = scheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Box(
-            modifier = Modifier.padding(start = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                enabled = enabled,
-                interactionSource = interactionSource,
-                thumbContent = {
-                    if (checked) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = scheme.primary,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = null,
-                            tint = scheme.surfaceContainerHighest,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
-                }
-            )
-        }
-    }
 }
 
 @Composable
@@ -1572,25 +1622,28 @@ private fun readBatterySnapshot(context: Context): BatteryLiveSnapshot {
     )
 }
 
+private fun discoverWritableCandidates(): List<ChargeSwitchNode> {
+    return CHARGE_SWITCH_CANDIDATES.filter { node ->
+        runSuCommand("[ -w '${node.path}' ] && echo YES || echo NO").trim() == "YES"
+    }
+}
+
 private suspend fun runLiveCompatibilityProbe(
-    onProgress: (String) -> Unit
+    onEntryUpdate: (ProbeLogEntry) -> Unit
 ): List<ChargeSwitchNode> = withContext(Dispatchers.IO) {
     val compatible = mutableListOf<ChargeSwitchNode>()
     runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo 1 > $CHARGE_PROBE_LOCK_FILE")
 
     try {
-        // Saring kandidat yang benar-benar ada & bisa ditulis di perangkat
-        val existingCandidates = CHARGE_SWITCH_CANDIDATES.filter { node ->
-            runSuCommand("[ -w '${node.path}' ] && echo YES || echo NO").trim() == "YES"
-        }
+        val existingCandidates = discoverWritableCandidates()
 
-        val total = existingCandidates.size
-        existingCandidates.forEachIndexed { idx, node ->
+        existingCandidates.forEach { node ->
             withContext(Dispatchers.Main) {
-                onProgress(
-                    localizedLabel(
-                        "Menguji (${idx + 1}/$total): ${node.shortName}",
-                        "Testing (${idx + 1}/$total): ${node.shortName}"
+                onEntryUpdate(
+                    ProbeLogEntry(
+                        node = node,
+                        status = ProbeEntryStatus.TESTING,
+                        detail = localizedLabel("Menguji...", "Testing...")
                     )
                 )
             }
@@ -1604,7 +1657,6 @@ private suspend fun runLiveCompatibilityProbe(
             val afterStatus = readSysfsBatteryStatus()
             val afterCur = readSysfsCurrentUa()
 
-            // Wajib kembalikan ke normal seketika setelah pembacaan
             writeSwitchValue(node.path, node.resumeVal)
 
             val statusStopped = afterStatus.equals("Not charging", ignoreCase = true) ||
@@ -1619,8 +1671,23 @@ private suspend fun runLiveCompatibilityProbe(
                     afterMag <= (beforeMag * 35L / 100L)
                 )
 
-            if (statusChanged || currentDropped) {
+            val passed = statusChanged || currentDropped
+            if (passed) {
                 compatible.add(node)
+            }
+
+            withContext(Dispatchers.Main) {
+                onEntryUpdate(
+                    ProbeLogEntry(
+                        node = node,
+                        status = if (passed) ProbeEntryStatus.PASSED else ProbeEntryStatus.IGNORED,
+                        detail = if (passed) {
+                            localizedLabel("Lolos", "Passed")
+                        } else {
+                            localizedLabel("Tidak merespons", "No response")
+                        }
+                    )
+                )
             }
 
             delay(750L)
@@ -1634,12 +1701,12 @@ private suspend fun runLiveCompatibilityProbe(
 
 private fun saveChargeSwitchNode(node: ChargeSwitchNode) {
     val payload = node.serialize().replace("'", "")
-    runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && printf '%s\n' '$payload' > $CHARGE_SWITCH_FILE")
+    runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && printf '%s\\n' '$payload' > $CHARGE_SWITCH_FILE")
 }
 
 private fun writeSwitchValue(path: String, value: String) {
     val safeVal = value.replace("'", "")
-    runSuCommand("printf '%s\n' '$safeVal' > '$path' 2>/dev/null")
+    runSuCommand("printf '%s\\n' '$safeVal' > '$path' 2>/dev/null")
 }
 
 private fun readSysfsBatteryStatus(): String {

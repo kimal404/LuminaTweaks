@@ -26,7 +26,7 @@ const PROBE_LOCK_FILE: &str = "/data/adb/.config/lumina/charge_probe_lock";
 const CHECK_INTERVAL: Duration = Duration::from_secs(3);
 const TOGGLE_COOLDOWN: Duration = Duration::from_secs(10);
 const HYSTERESIS_DROP: u32 = 5;
-const HARD_SAFETY_FLOOR: u32 = 20;
+const HARD_SAFETY_FLOOR: u32 = 15;
 
 #[derive(Clone, PartialEq, Eq)]
 struct ChargeSwitch {
@@ -78,7 +78,6 @@ impl BatteryController {
         }
         self.last_check = Instant::now();
 
-        // Jangan mengganggu saat UI sedang menjalankan uji kompatibilitas live
         if Path::new(PROBE_LOCK_FILE).exists() {
             return;
         }
@@ -87,9 +86,14 @@ impl BatteryController {
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
 
+        let target = fs::read_to_string(TARGET_FILE)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .map(|v| v.clamp(20, 100))
+            .unwrap_or(100);
+
         let loaded_switch = ChargeSwitch::load();
 
-        // Jika node berganti, pulihkan node lama terlebih dahulu
         if self.active_switch != loaded_switch {
             if self.paused {
                 if let Some(prev) = &self.active_switch {
@@ -104,29 +108,27 @@ impl BatteryController {
             return;
         };
 
-        if !enabled {
+        if !enabled || target >= 100 {
             if self.paused {
                 if sw.write_value(&sw.resume_val) {
                     self.paused = false;
                     self.last_flip = Instant::now();
-                    log!("[BATTERY] Auto charge limit disabled -> Resumed charging ({})", sw.path);
+                    log!("[BATTERY] Charge limit off -> Resumed charging ({})", sw.path);
                 }
             }
             return;
         }
 
-        let target = fs::read_to_string(TARGET_FILE)
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .map(|v| v.clamp(70, 95))
-            .unwrap_or(80);
-        let resume_at = target.saturating_sub(HYSTERESIS_DROP).max(HARD_SAFETY_FLOOR);
+        let resume_at = if target <= 20 {
+            18
+        } else {
+            target.saturating_sub(HYSTERESIS_DROP).max(HARD_SAFETY_FLOOR)
+        };
 
         let Some(capacity) = Self::read_capacity() else {
             return;
         };
 
-        // Pengaman keras: jangan pernah menjeda pengisian jika baterai < 20%
         if capacity < HARD_SAFETY_FLOOR {
             if self.paused {
                 if sw.write_value(&sw.resume_val) {
@@ -138,7 +140,6 @@ impl BatteryController {
             return;
         }
 
-        // Jika kabel fisik jelas tercabut saat status paused, bersihkan switch ke resume
         if self.paused && Self::is_usb_physically_absent() {
             if sw.write_value(&sw.resume_val) {
                 self.paused = false;
