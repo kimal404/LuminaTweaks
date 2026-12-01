@@ -24,7 +24,6 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -37,29 +36,20 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,8 +59,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Verified
@@ -98,6 +86,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -105,11 +95,11 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,8 +114,12 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -372,13 +366,10 @@ fun BatteryScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "battery_hero_telemetry") {
+            item(key = "battery_reactive_visual") {
                 ExpressiveStaggerBlock(index = 0) {
-                    BatteryTelemetryHeroCard(
+                    ReactiveChargeVisual(
                         snapshot = liveSnapshot,
-                        targetPercent = targetInt,
-                        supportState = supportState,
-                        isLimitActive = isLimitActive,
                         isPausedAtLimit = isPausedAtLimit
                     )
                 }
@@ -625,13 +616,9 @@ fun BatteryScreen(
                 }
             }
 
-            item(key = "battery_plug_visual_card") {
+            item(key = "battery_protection_info") {
                 ExpressiveStaggerBlock(index = 2) {
-                    PhonePlugChargeCard(
-                        snapshot = liveSnapshot,
-                        isPausedAtLimit = isPausedAtLimit,
-                        isLimitActive = isLimitActive
-                    )
+                    BatteryProtectionInfoCard(isLimitActive = isLimitActive)
                 }
             }
         }
@@ -639,10 +626,9 @@ fun BatteryScreen(
 }
 
 @Composable
-private fun PhonePlugChargeCard(
+private fun ReactiveChargeVisual(
     snapshot: BatteryLiveSnapshot,
-    isPausedAtLimit: Boolean,
-    isLimitActive: Boolean
+    isPausedAtLimit: Boolean
 ) {
     val scheme = MaterialTheme.colorScheme
     val isFlowing = snapshot.isCharging && !isPausedAtLimit
@@ -651,22 +637,31 @@ private fun PhonePlugChargeCard(
     val plugEngage by animateFloatAsState(
         targetValue = if (isConnected) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.76f,
+            dampingRatio = 0.74f,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "usbPlugEngage"
     )
 
-    val gateProgress by animateFloatAsState(
+    val switchOpen by animateFloatAsState(
         targetValue = if (isPausedAtLimit) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.75f,
+            dampingRatio = 0.72f,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "inputSuspendGate"
+        label = "inputSuspendSwitch"
     )
 
-    val cableActiveColor by animateColorAsState(
+    val animatedCellRatio by animateFloatAsState(
+        targetValue = (snapshot.percent / 100f).coerceIn(0.06f, 1f),
+        animationSpec = spring(
+            dampingRatio = 0.82f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "reactiveCellFill"
+    )
+
+    val sourceAccent by animateColorAsState(
         targetValue = when {
             isPausedAtLimit -> scheme.tertiary
             isFlowing -> scheme.primary
@@ -674,7 +669,18 @@ private fun PhonePlugChargeCard(
             else -> scheme.outlineVariant
         },
         animationSpec = tween(260),
-        label = "cableActiveColor"
+        label = "sourceAccent"
+    )
+
+    val loadCableColor by animateColorAsState(
+        targetValue = when {
+            isPausedAtLimit -> scheme.outlineVariant.copy(alpha = 0.52f)
+            isFlowing -> scheme.primary
+            isConnected -> scheme.secondary
+            else -> scheme.outlineVariant.copy(alpha = 0.65f)
+        },
+        animationSpec = tween(260),
+        label = "loadCableColor"
     )
 
     val phoneFrameColor by animateColorAsState(
@@ -694,7 +700,7 @@ private fun PhonePlugChargeCard(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1350, easing = LinearEasing),
+                animation = tween(durationMillis = 1550, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "cableEnergyPhase"
@@ -704,13 +710,13 @@ private fun PhonePlugChargeCard(
         0f
     }
 
-    val gateBreath = if (isPausedAtLimit) {
-        val infiniteTransition = rememberInfiniteTransition(label = "cutoffGateBreath")
+    val cutoffBreath = if (isPausedAtLimit) {
+        val infiniteTransition = rememberInfiniteTransition(label = "cutoffSwitchBreath")
         val breath by infiniteTransition.animateFloat(
-            initialValue = 0.2f,
-            targetValue = 0.55f,
+            initialValue = 0.16f,
+            targetValue = 0.48f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 1150, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "cutoffBreathAlpha"
@@ -720,379 +726,549 @@ private fun PhonePlugChargeCard(
         0f
     }
 
-    val statusPillText = when {
-        isPausedAtLimit -> localizedLabel("Daya Diputus", "Power Cut-off")
-        isFlowing -> localizedLabel("Mengisi Daya", "Charging Active")
-        isConnected -> localizedLabel("Tercolok • Siaga", "Plugged • Standby")
-        else -> localizedLabel("Tidak Tercolok", "Unplugged")
+    val bgColor = scheme.background
+    val outlineSubtle = scheme.outlineVariant
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(232.dp)
+            .padding(vertical = 4.dp)
+    ) {
+        val virtualW = 340f
+        val virtualH = 226f
+        val u = minOf(size.width / virtualW, size.height / virtualH)
+        val ox = (size.width - virtualW * u) * 0.5f
+        val oy = (size.height - virtualH * u) * 0.5f
+
+        fun vx(x: Float) = ox + x * u
+        fun vy(y: Float) = oy + y * u
+        fun vs(v: Float) = v * u
+        fun pt(x: Float, y: Float) = Offset(vx(x), vy(y))
+
+        val phoneLeft = 18f
+        val phoneTop = 10f
+        val phoneW = 84f
+        val phoneH = 142f
+        val phoneCx = phoneLeft + phoneW * 0.5f
+        val phoneBottom = phoneTop + phoneH
+
+        val detachGap = (1f - plugEngage) * 12f
+        val plugTop = phoneBottom + detachGap
+        val plugW = 20f
+        val plugH = 18f
+        val plugLeft = phoneCx - plugW * 0.5f
+
+        val collarW = 12f
+        val collarH = 6f
+        val collarLeft = phoneCx - collarW * 0.5f
+        val collarTop = plugTop + plugH
+        val cablePlugY = collarTop + collarH
+
+        val switchLeft = 136f
+        val switchTop = 40f
+        val switchW = 68f
+        val switchH = 50f
+        val switchRight = switchLeft + switchW
+        val switchCy = 68f
+        val leftTermX = 153f
+        val rightTermX = 187f
+
+        val chargerLeft = 248f
+        val chargerTop = 114f
+        val chargerW = 54f
+        val chargerH = 48f
+        val chargerRight = chargerLeft + chargerW
+        val chargerCy = chargerTop + chargerH * 0.5f
+        val bootLeft = chargerLeft - 10f
+
+        val sourcePoints = listOf(
+            pt(bootLeft, chargerCy),
+            pt(222f, chargerCy),
+            pt(222f, switchCy),
+            pt(switchRight, switchCy)
+        )
+        val loadPoints = listOf(
+            pt(switchLeft, switchCy),
+            pt(120f, switchCy),
+            pt(120f, 212f),
+            pt(phoneCx, 212f),
+            pt(phoneCx, cablePlugY)
+        )
+        val fullFlowPoints = listOf(
+            pt(bootLeft, chargerCy),
+            pt(222f, chargerCy),
+            pt(222f, switchCy),
+            pt(120f, switchCy),
+            pt(120f, 212f),
+            pt(phoneCx, 212f),
+            pt(phoneCx, cablePlugY)
+        )
+
+        val cornerRadiusPx = vs(10f)
+        val sourceCablePath = buildRoundedPolyline(sourcePoints, cornerRadiusPx)
+        val loadCablePath = buildRoundedPolyline(loadPoints, cornerRadiusPx)
+        val cableStroke = vs(3.8f)
+
+        drawPath(
+            path = sourceCablePath,
+            color = if (isFlowing) {
+                sourceAccent.copy(alpha = 0.28f)
+            } else if (isPausedAtLimit) {
+                sourceAccent.copy(alpha = 0.58f)
+            } else {
+                sourceAccent.copy(alpha = if (isConnected) 0.72f else 0.52f)
+            },
+            style = Stroke(width = cableStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        drawPath(
+            path = loadCablePath,
+            color = if (isFlowing) {
+                loadCableColor.copy(alpha = 0.28f)
+            } else {
+                loadCableColor.copy(alpha = if (isConnected && !isPausedAtLimit) 0.72f else 0.45f)
+            },
+            style = Stroke(width = cableStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        if (isFlowing) {
+            val fullFlowPath = buildRoundedPolyline(fullFlowPoints, cornerRadiusPx)
+            val pathMeasure = PathMeasure()
+            pathMeasure.setPath(fullFlowPath, false)
+            val totalLen = pathMeasure.length
+            if (totalLen > 1f) {
+                val pulseSpan = totalLen * 0.22f
+                for (idx in 0..2) {
+                    val t = (chargeFlowPhase + idx / 3f) % 1f
+                    val headDist = t * (totalLen + pulseSpan)
+                    val tailDist = (headDist - pulseSpan).coerceAtLeast(0f)
+                    val clampedHead = headDist.coerceAtMost(totalLen)
+                    if (clampedHead > tailDist + 1f) {
+                        val streakPath = Path()
+                        if (pathMeasure.getSegment(tailDist, clampedHead, streakPath, true)) {
+                            drawPath(
+                                path = streakPath,
+                                color = sourceAccent.copy(alpha = 0.24f),
+                                style = Stroke(width = vs(9f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                            drawPath(
+                                path = streakPath,
+                                color = sourceAccent,
+                                style = Stroke(width = cableStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                        }
+                        if (headDist <= totalLen) {
+                            drawCircle(
+                                color = sourceAccent,
+                                radius = vs(3.2f),
+                                center = pathMeasure.getPosition(clampedHead)
+                            )
+                        }
+                    }
+                }
+            }
+
+            drawCircle(
+                color = sourceAccent.copy(alpha = (1f - chargeFlowPhase) * 0.34f),
+                radius = vs(8f + chargeFlowPhase * 15f),
+                center = pt(phoneCx, phoneBottom)
+            )
+        }
+
+        val prongW = vs(20f)
+        val prongH = vs(5.8f)
+        val prongColor = if (isConnected) sourceAccent.copy(alpha = 0.88f) else outlineSubtle.copy(alpha = 0.65f)
+        drawRoundRect(
+            color = prongColor,
+            topLeft = pt(chargerRight - 1f, chargerTop + 9.5f),
+            size = Size(prongW, prongH),
+            cornerRadius = CornerRadius(vs(3f), vs(3f))
+        )
+        drawRoundRect(
+            color = prongColor,
+            topLeft = pt(chargerRight - 1f, chargerTop + chargerH - 15.3f),
+            size = Size(prongW, prongH),
+            cornerRadius = CornerRadius(vs(3f), vs(3f))
+        )
+
+        drawRoundRect(
+            color = bgColor,
+            topLeft = pt(bootLeft, chargerCy - 7f),
+            size = Size(vs(11f), vs(14f)),
+            cornerRadius = CornerRadius(vs(3.5f), vs(3.5f))
+        )
+        drawRoundRect(
+            color = sourceAccent,
+            topLeft = pt(bootLeft, chargerCy - 7f),
+            size = Size(vs(11f), vs(14f)),
+            cornerRadius = CornerRadius(vs(3.5f), vs(3.5f)),
+            style = Stroke(width = vs(2f))
+        )
+
+        drawRoundRect(
+            color = bgColor,
+            topLeft = pt(chargerLeft, chargerTop),
+            size = Size(vs(chargerW), vs(chargerH)),
+            cornerRadius = CornerRadius(vs(12f), vs(12f))
+        )
+        drawRoundRect(
+            color = sourceAccent.copy(alpha = if (isFlowing) 0.11f else 0.05f),
+            topLeft = pt(chargerLeft, chargerTop),
+            size = Size(vs(chargerW), vs(chargerH)),
+            cornerRadius = CornerRadius(vs(12f), vs(12f))
+        )
+        drawRoundRect(
+            color = sourceAccent,
+            topLeft = pt(chargerLeft, chargerTop),
+            size = Size(vs(chargerW), vs(chargerH)),
+            cornerRadius = CornerRadius(vs(12f), vs(12f)),
+            style = Stroke(width = vs(2.6f))
+        )
+
+        for (bar in 0..2) {
+            val gx = chargerLeft + 12f + bar * 6.5f
+            drawLine(
+                color = sourceAccent.copy(alpha = 0.45f),
+                start = pt(gx, chargerTop + 14f),
+                end = pt(gx, chargerTop + chargerH - 14f),
+                strokeWidth = vs(2f),
+                cap = StrokeCap.Round
+            )
+        }
+
+        if (isFlowing) {
+            drawCircle(
+                color = sourceAccent.copy(alpha = 0.28f),
+                radius = vs(7.5f),
+                center = pt(chargerRight - 13f, chargerCy)
+            )
+        }
+        drawCircle(
+            color = if (isFlowing || isPausedAtLimit) sourceAccent else outlineSubtle.copy(alpha = 0.65f),
+            radius = vs(3.4f),
+            center = pt(chargerRight - 13f, chargerCy)
+        )
+
+        val switchOutlineColor = if (isPausedAtLimit || isFlowing || isConnected) sourceAccent else outlineSubtle
+        drawRoundRect(
+            color = bgColor,
+            topLeft = pt(switchLeft, switchTop),
+            size = Size(vs(switchW), vs(switchH)),
+            cornerRadius = CornerRadius(vs(13f), vs(13f))
+        )
+        drawRoundRect(
+            color = switchOutlineColor.copy(alpha = if (isPausedAtLimit) 0.12f else 0.06f),
+            topLeft = pt(switchLeft, switchTop),
+            size = Size(vs(switchW), vs(switchH)),
+            cornerRadius = CornerRadius(vs(13f), vs(13f))
+        )
+        drawRoundRect(
+            color = switchOutlineColor,
+            topLeft = pt(switchLeft, switchTop),
+            size = Size(vs(switchW), vs(switchH)),
+            cornerRadius = CornerRadius(vs(13f), vs(13f)),
+            style = Stroke(width = vs(2.4f))
+        )
+
+        val sliderKnobW = 18f
+        val sliderKnobX = switchLeft + 14f + switchOpen * (switchW - 28f - sliderKnobW)
+        drawRoundRect(
+            color = switchOutlineColor,
+            topLeft = pt(sliderKnobX, switchTop - 4.5f),
+            size = Size(vs(sliderKnobW), vs(5.5f)),
+            cornerRadius = CornerRadius(vs(3f), vs(3f))
+        )
+
+        drawLine(
+            color = sourceAccent,
+            start = pt(switchRight, switchCy),
+            end = pt(rightTermX, switchCy),
+            strokeWidth = vs(2.6f),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = loadCableColor,
+            start = pt(switchLeft, switchCy),
+            end = pt(leftTermX, switchCy),
+            strokeWidth = vs(2.6f),
+            cap = StrokeCap.Round
+        )
+
+        val leverLen = rightTermX - leftTermX
+        val openRad = (switchOpen * 34.0) * (PI / 180.0)
+        val leverTipX = rightTermX - (cos(openRad) * leverLen).toFloat()
+        val leverTipY = switchCy - (sin(openRad) * leverLen).toFloat()
+
+        if (switchOpen > 0.05f) {
+            drawCircle(
+                color = sourceAccent.copy(alpha = cutoffBreath * switchOpen),
+                radius = vs(16f * switchOpen),
+                center = pt((leftTermX + rightTermX) * 0.5f, switchCy - 5f)
+            )
+        }
+
+        drawLine(
+            color = if (isPausedAtLimit) sourceAccent else if (isFlowing) sourceAccent else switchOutlineColor,
+            start = pt(rightTermX, switchCy),
+            end = pt(leverTipX, leverTipY),
+            strokeWidth = vs(3.2f),
+            cap = StrokeCap.Round
+        )
+
+        drawCircle(
+            color = bgColor,
+            radius = vs(4.2f),
+            center = pt(rightTermX, switchCy)
+        )
+        drawCircle(
+            color = sourceAccent,
+            radius = vs(4.2f),
+            center = pt(rightTermX, switchCy),
+            style = Stroke(width = vs(2.2f))
+        )
+
+        drawCircle(
+            color = bgColor,
+            radius = vs(4.2f),
+            center = pt(leftTermX, switchCy)
+        )
+        drawCircle(
+            color = if (isPausedAtLimit) loadCableColor else sourceAccent,
+            radius = vs(4.2f),
+            center = pt(leftTermX, switchCy),
+            style = Stroke(width = vs(2.2f))
+        )
+
+        val tongueW = 11f
+        val tongueH = 6.5f
+        drawRoundRect(
+            color = loadCableColor.copy(alpha = 0.85f),
+            topLeft = pt(phoneCx - tongueW * 0.5f, plugTop - tongueH + 1.5f),
+            size = Size(vs(tongueW), vs(tongueH)),
+            cornerRadius = CornerRadius(vs(2f), vs(2f))
+        )
+
+        drawRoundRect(
+            color = bgColor,
+            topLeft = pt(collarLeft, collarTop - 1f),
+            size = Size(vs(collarW), vs(collarH + 1f)),
+            cornerRadius = CornerRadius(vs(3f), vs(3f))
+        )
+        drawRoundRect(
+            color = loadCableColor,
+            topLeft = pt(collarLeft, collarTop - 1f),
+            size = Size(vs(collarW), vs(collarH + 1f)),
+            cornerRadius = CornerRadius(vs(3f), vs(3f)),
+            style = Stroke(width = vs(2f))
+        )
+
+        drawRoundRect(
+            color = bgColor,
+            topLeft = pt(plugLeft, plugTop),
+            size = Size(vs(plugW), vs(plugH)),
+            cornerRadius = CornerRadius(vs(4.5f), vs(4.5f))
+        )
+        drawRoundRect(
+            color = loadCableColor,
+            topLeft = pt(plugLeft, plugTop),
+            size = Size(vs(plugW), vs(plugH)),
+            cornerRadius = CornerRadius(vs(4.5f), vs(4.5f)),
+            style = Stroke(width = vs(2.2f))
+        )
+        for (grip in 1..2) {
+            val gy = plugTop + plugH * grip / 3f
+            drawLine(
+                color = loadCableColor.copy(alpha = 0.65f),
+                start = pt(plugLeft + 4.5f, gy),
+                end = pt(plugLeft + plugW - 4.5f, gy),
+                strokeWidth = vs(1.5f),
+                cap = StrokeCap.Round
+            )
+        }
+
+        drawRoundRect(
+            color = bgColor,
+            topLeft = pt(phoneLeft, phoneTop),
+            size = Size(vs(phoneW), vs(phoneH)),
+            cornerRadius = CornerRadius(vs(18f), vs(18f))
+        )
+        drawRoundRect(
+            color = phoneFrameColor,
+            topLeft = pt(phoneLeft, phoneTop),
+            size = Size(vs(phoneW), vs(phoneH)),
+            cornerRadius = CornerRadius(vs(18f), vs(18f)),
+            style = Stroke(width = vs(2.8f))
+        )
+
+        drawLine(
+            color = outlineSubtle.copy(alpha = 0.8f),
+            start = pt(phoneCx - 10f, phoneTop + 9f),
+            end = pt(phoneCx + 10f, phoneTop + 9f),
+            strokeWidth = vs(2.6f),
+            cap = StrokeCap.Round
+        )
+
+        val screenLeft = phoneLeft + 7f
+        val screenTop = phoneTop + 18f
+        val screenW = phoneW - 14f
+        val screenH = phoneH - 26f
+        val screenRadius = vs(11f)
+
+        val screenClipPath = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    rect = Rect(
+                        offset = pt(screenLeft, screenTop),
+                        size = Size(vs(screenW), vs(screenH))
+                    ),
+                    cornerRadius = CornerRadius(screenRadius, screenRadius)
+                )
+            )
+        }
+
+        drawPath(
+            path = screenClipPath,
+            color = phoneFrameColor.copy(alpha = 0.08f)
+        )
+
+        clipPath(screenClipPath) {
+            val fillH = screenH * animatedCellRatio
+            val fillTop = screenTop + (screenH - fillH)
+            drawRect(
+                color = phoneFrameColor.copy(alpha = if (isFlowing) 0.25f else 0.16f),
+                topLeft = pt(screenLeft, fillTop),
+                size = Size(vs(screenW), vs(fillH))
+            )
+            drawLine(
+                color = phoneFrameColor.copy(alpha = if (isFlowing) 0.55f else 0.32f),
+                start = pt(screenLeft, fillTop),
+                end = pt(screenLeft + screenW, fillTop),
+                strokeWidth = vs(1.8f)
+            )
+        }
+
+        val iconCy = screenTop + screenH * 0.5f
+        if (isPausedAtLimit) {
+            val barW = 4.5f
+            val barH = 20f
+            val barGap = 4.5f
+            drawRoundRect(
+                color = phoneFrameColor,
+                topLeft = pt(phoneCx - barGap - barW, iconCy - barH * 0.5f),
+                size = Size(vs(barW), vs(barH)),
+                cornerRadius = CornerRadius(vs(2.5f), vs(2.5f))
+            )
+            drawRoundRect(
+                color = phoneFrameColor,
+                topLeft = pt(phoneCx + barGap, iconCy - barH * 0.5f),
+                size = Size(vs(barW), vs(barH)),
+                cornerRadius = CornerRadius(vs(2.5f), vs(2.5f))
+            )
+        } else {
+            val boltPath = Path().apply {
+                moveTo(vx(phoneCx + 3f), vy(iconCy - 17f))
+                lineTo(vx(phoneCx - 9.5f), vy(iconCy + 1.5f))
+                lineTo(vx(phoneCx - 1.5f), vy(iconCy + 1.5f))
+                lineTo(vx(phoneCx - 3.5f), vy(iconCy + 17f))
+                lineTo(vx(phoneCx + 9.5f), vy(iconCy - 1.5f))
+                lineTo(vx(phoneCx + 1.5f), vy(iconCy - 1.5f))
+                close()
+            }
+            drawPath(
+                path = boltPath,
+                color = if (isFlowing) phoneFrameColor else phoneFrameColor.copy(alpha = 0.52f)
+            )
+        }
+
+        val portSlotHalf = 9.5f
+        drawLine(
+            color = if (isConnected && !isPausedAtLimit) loadCableColor else if (isPausedAtLimit) phoneFrameColor else outlineSubtle,
+            start = pt(phoneCx - portSlotHalf, phoneBottom),
+            end = pt(phoneCx + portSlotHalf, phoneBottom),
+            strokeWidth = vs(3.4f),
+            cap = StrokeCap.Round
+        )
     }
+}
 
-    val statusPillBg by animateColorAsState(
-        targetValue = when {
-            isPausedAtLimit -> scheme.tertiary.copy(alpha = 0.16f)
-            isFlowing -> scheme.primary.copy(alpha = 0.16f)
-            else -> scheme.surfaceContainerHighest
-        },
-        animationSpec = tween(240),
-        label = "visualPillBg"
-    )
+private fun buildRoundedPolyline(points: List<Offset>, radius: Float): Path {
+    val path = Path()
+    if (points.isEmpty()) return path
+    path.moveTo(points.first().x, points.first().y)
+    if (points.size == 2) {
+        path.lineTo(points[1].x, points[1].y)
+        return path
+    }
+    for (i in 1 until points.lastIndex) {
+        val prev = points[i - 1]
+        val curr = points[i]
+        val next = points[i + 1]
+        val dx1 = prev.x - curr.x
+        val dy1 = prev.y - curr.y
+        val dx2 = next.x - curr.x
+        val dy2 = next.y - curr.y
+        val len1 = hypot(dx1, dy1)
+        val len2 = hypot(dx2, dy2)
+        if (len1 < 0.001f || len2 < 0.001f) {
+            path.lineTo(curr.x, curr.y)
+            continue
+        }
+        val r = minOf(radius, len1 * 0.45f, len2 * 0.45f)
+        val startX = curr.x + (dx1 / len1) * r
+        val startY = curr.y + (dy1 / len1) * r
+        val endX = curr.x + (dx2 / len2) * r
+        val endY = curr.y + (dy2 / len2) * r
+        path.lineTo(startX, startY)
+        val cp1x = startX + (curr.x - startX) * (2f / 3f)
+        val cp1y = startY + (curr.y - startY) * (2f / 3f)
+        val cp2x = endX + (curr.x - endX) * (2f / 3f)
+        val cp2y = endY + (curr.y - endY) * (2f / 3f)
+        path.cubicTo(cp1x, cp1y, cp2x, cp2y, endX, endY)
+    }
+    path.lineTo(points.last().x, points.last().y)
+    return path
+}
 
-    val statusPillFg by animateColorAsState(
-        targetValue = when {
-            isPausedAtLimit -> scheme.tertiary
-            isFlowing -> scheme.primary
-            else -> scheme.onSurfaceVariant
-        },
-        animationSpec = tween(240),
-        label = "visualPillFg"
-    )
-
+@Composable
+private fun BatteryProtectionInfoCard(
+    isLimitActive: Boolean
+) {
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(scheme.surfaceContainerHigh)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(176.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(scheme.surfaceContainerLow)
-                .border(
-                    width = 1.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.32f),
-                    shape = RoundedCornerShape(20.dp)
-                )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "USB-C • input_suspend",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = scheme.onSurfaceVariant.copy(alpha = 0.72f)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(statusPillBg)
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = statusPillText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = statusPillFg,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            val surfaceLow = scheme.surfaceContainerLow
-            val outlineSubtle = scheme.outlineVariant
-            val cellRatio = (snapshot.percent / 100f).coerceIn(0.08f, 1f)
-
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val cx = w * 0.5f
-
-                val phoneW = 64.dp.toPx()
-                val phoneH = 104.dp.toPx()
-                val phoneLeft = cx - phoneW / 2f
-                val phoneTop = 22.dp.toPx()
-                val phoneBottom = phoneTop + phoneH
-
-                val detachGap = (1f - plugEngage) * 14.dp.toPx()
-                val plugTop = phoneBottom + detachGap
-                val plugW = 20.dp.toPx()
-                val plugH = 18.dp.toPx()
-                val plugLeft = cx - plugW / 2f
-
-                val collarTop = plugTop + plugH
-                val collarW = 12.dp.toPx()
-                val collarH = 6.dp.toPx()
-                val collarLeft = cx - collarW / 2f
-                val cableStartY = collarTop + collarH
-
-                val cablePath = Path().apply {
-                    moveTo(cx, h + 4.dp.toPx())
-                    cubicTo(
-                        cx - 22.dp.toPx(),
-                        h - 8.dp.toPx(),
-                        cx + 16.dp.toPx(),
-                        cableStartY + 12.dp.toPx(),
-                        cx,
-                        cableStartY
-                    )
-                }
-
-                val cableStroke = 4.2.dp.toPx()
-                drawPath(
-                    path = cablePath,
-                    color = if (isFlowing) {
-                        cableActiveColor.copy(alpha = 0.28f)
-                    } else if (isPausedAtLimit) {
-                        cableActiveColor.copy(alpha = 0.36f)
-                    } else {
-                        outlineSubtle.copy(alpha = 0.65f)
-                    },
-                    style = Stroke(width = cableStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-
-                if (isFlowing) {
-                    val pathMeasure = PathMeasure()
-                    pathMeasure.setPath(cablePath, false)
-                    val totalLen = pathMeasure.length
-                    if (totalLen > 1f) {
-                        val pulseSpan = totalLen * 0.34f
-                        for (index in 0..1) {
-                            val t = (chargeFlowPhase + index * 0.5f) % 1f
-                            val headDist = t * (totalLen + pulseSpan)
-                            val tailDist = (headDist - pulseSpan).coerceAtLeast(0f)
-                            val clampedHead = headDist.coerceAtMost(totalLen)
-                            if (clampedHead > tailDist + 1f) {
-                                val streakPath = Path()
-                                if (pathMeasure.getSegment(tailDist, clampedHead, streakPath, true)) {
-                                    drawPath(
-                                        path = streakPath,
-                                        color = cableActiveColor.copy(alpha = 0.26f),
-                                        style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
-                                    )
-                                    drawPath(
-                                        path = streakPath,
-                                        color = cableActiveColor,
-                                        style = Stroke(width = cableStroke, cap = StrokeCap.Round)
-                                    )
-                                }
-                                if (headDist <= totalLen) {
-                                    val headPos = pathMeasure.getPosition(clampedHead)
-                                    drawCircle(
-                                        color = cableActiveColor,
-                                        radius = 3.2.dp.toPx(),
-                                        center = headPos
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    val portPulseRadius = (8.dp.toPx() + chargeFlowPhase * 12.dp.toPx())
-                    val portPulseAlpha = (1f - chargeFlowPhase) * 0.34f
-                    drawCircle(
-                        color = cableActiveColor.copy(alpha = portPulseAlpha),
-                        radius = portPulseRadius,
-                        center = Offset(cx, phoneBottom)
-                    )
-                }
-
-                if (plugEngage > 0.05f) {
-                    val tongueW = 11.dp.toPx()
-                    val tongueH = 5.dp.toPx()
-                    drawRoundRect(
-                        color = cableActiveColor.copy(alpha = 0.85f),
-                        topLeft = Offset(cx - tongueW / 2f, plugTop - tongueH + 1.dp.toPx()),
-                        size = Size(tongueW, tongueH),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                    )
-                }
-
-                drawRoundRect(
-                    color = surfaceLow,
-                    topLeft = Offset(collarLeft, collarTop - 1.dp.toPx()),
-                    size = Size(collarW, collarH + 1.dp.toPx()),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                )
-                drawRoundRect(
-                    color = cableActiveColor,
-                    topLeft = Offset(collarLeft, collarTop - 1.dp.toPx()),
-                    size = Size(collarW, collarH + 1.dp.toPx()),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    style = Stroke(width = 1.8.dp.toPx())
-                )
-
-                drawRoundRect(
-                    color = surfaceLow,
-                    topLeft = Offset(plugLeft, plugTop),
-                    size = Size(plugW, plugH),
-                    cornerRadius = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx())
-                )
-                drawRoundRect(
-                    color = cableActiveColor,
-                    topLeft = Offset(plugLeft, plugTop),
-                    size = Size(plugW, plugH),
-                    cornerRadius = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx()),
-                    style = Stroke(width = 2.dp.toPx())
-                )
-
-                for (grip in 1..2) {
-                    val gy = plugTop + (plugH * grip / 3f)
-                    drawLine(
-                        color = cableActiveColor.copy(alpha = 0.65f),
-                        start = Offset(plugLeft + 4.dp.toPx(), gy),
-                        end = Offset(plugLeft + plugW - 4.dp.toPx(), gy),
-                        strokeWidth = 1.4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                drawRoundRect(
-                    color = surfaceLow,
-                    topLeft = Offset(phoneLeft, phoneTop),
-                    size = Size(phoneW, phoneH),
-                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-                )
-                drawRoundRect(
-                    color = phoneFrameColor,
-                    topLeft = Offset(phoneLeft, phoneTop),
-                    size = Size(phoneW, phoneH),
-                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                    style = Stroke(width = 2.2.dp.toPx())
-                )
-
-                drawLine(
-                    color = outlineSubtle,
-                    start = Offset(cx - 8.dp.toPx(), phoneTop + 7.dp.toPx()),
-                    end = Offset(cx + 8.dp.toPx(), phoneTop + 7.dp.toPx()),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                val screenInset = 6.dp.toPx()
-                val screenLeft = phoneLeft + screenInset
-                val screenTop = phoneTop + 14.dp.toPx()
-                val screenW = phoneW - screenInset * 2f
-                val screenH = phoneH - 21.dp.toPx()
-
-                drawRoundRect(
-                    color = phoneFrameColor.copy(alpha = 0.1f),
-                    topLeft = Offset(screenLeft, screenTop),
-                    size = Size(screenW, screenH),
-                    cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                )
-
-                val fillH = screenH * cellRatio
-                val fillTop = screenTop + (screenH - fillH)
-                drawRoundRect(
-                    color = phoneFrameColor.copy(alpha = if (isFlowing) 0.24f else 0.18f),
-                    topLeft = Offset(screenLeft, fillTop),
-                    size = Size(screenW, fillH),
-                    cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                )
-
-                val iconCenterY = screenTop + screenH * 0.5f
-                if (isPausedAtLimit) {
-                    val barW = 3.2.dp.toPx()
-                    val barH = 14.dp.toPx()
-                    val barGap = 3.5.dp.toPx()
-                    drawRoundRect(
-                        color = phoneFrameColor,
-                        topLeft = Offset(cx - barGap - barW, iconCenterY - barH / 2f),
-                        size = Size(barW, barH),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                    )
-                    drawRoundRect(
-                        color = phoneFrameColor,
-                        topLeft = Offset(cx + barGap, iconCenterY - barH / 2f),
-                        size = Size(barW, barH),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                    )
-                } else {
-                    val boltPath = Path().apply {
-                        moveTo(cx + 2.dp.toPx(), iconCenterY - 12.dp.toPx())
-                        lineTo(cx - 6.5.dp.toPx(), iconCenterY + 1.dp.toPx())
-                        lineTo(cx - 1.dp.toPx(), iconCenterY + 1.dp.toPx())
-                        lineTo(cx - 2.5.dp.toPx(), iconCenterY + 12.dp.toPx())
-                        lineTo(cx + 6.5.dp.toPx(), iconCenterY - 1.dp.toPx())
-                        lineTo(cx + 1.dp.toPx(), iconCenterY - 1.dp.toPx())
-                        close()
-                    }
-                    drawPath(
-                        path = boltPath,
-                        color = if (isFlowing) phoneFrameColor else phoneFrameColor.copy(alpha = 0.55f)
-                    )
-                }
-
-                val portSlotW = 15.dp.toPx()
-                drawLine(
-                    color = if (isConnected) cableActiveColor else outlineSubtle,
-                    start = Offset(cx - portSlotW / 2f, phoneBottom),
-                    end = Offset(cx + portSlotW / 2f, phoneBottom),
-                    strokeWidth = 3.2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                if (gateProgress > 0.02f) {
-                    val gateSpan = 16.dp.toPx() * gateProgress
-                    drawCircle(
-                        color = cableActiveColor.copy(alpha = gateBreath * gateProgress),
-                        radius = 13.dp.toPx() * gateProgress,
-                        center = Offset(cx, phoneBottom)
-                    )
-                    drawLine(
-                        color = surfaceLow,
-                        start = Offset(cx - gateSpan, phoneBottom),
-                        end = Offset(cx + gateSpan, phoneBottom),
-                        strokeWidth = 6.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = cableActiveColor,
-                        start = Offset(cx - gateSpan, phoneBottom),
-                        end = Offset(cx + gateSpan, phoneBottom),
-                        strokeWidth = 3.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = if (isLimitActive) scheme.primary else scheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp)
-                )
-                Text(
-                    text = localizedLabel("Perlindungan Sel Baterai", "Battery Cell Protection"),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface
-                )
-            }
-
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = if (isLimitActive) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp)
+            )
             Text(
-                text = localizedLabel(
-                    "Saat kapasitas menyentuh batas target (20%–90%), jalur input_suspend memutus arus masuk di port USB meski kabel tetap terpasang. Pengisian otomatis pulih saat baterai turun 5% di bawah batas, kabel dicabut, atau perangkat restart.",
-                    "When battery reaches the target limit (20%–90%), input_suspend cuts incoming power at the USB port while the cable stays connected. Charging automatically resumes when capacity drops 5% below target, the cable is unplugged, or on reboot."
-                ),
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                color = scheme.onSurfaceVariant
+                text = localizedLabel("Perlindungan Sel Baterai", "Battery Cell Protection"),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface
             )
         }
+
+        Text(
+            text = localizedLabel(
+                "Saat kapasitas menyentuh batas target (20%–90%), jalur input_suspend memutus arus masuk di port USB meski kabel tetap terpasang. Pengisian otomatis pulih saat baterai turun 5% di bawah batas, kabel dicabut, atau perangkat restart.",
+                "When battery reaches the target limit (20%–90%), input_suspend cuts incoming power at the USB port while the cable stays connected. Charging automatically resumes when capacity drops 5% below target, the cable is unplugged, or on reboot."
+            ),
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+            color = scheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1123,207 +1299,6 @@ private fun ExpressiveStaggerBlock(
             }
     ) {
         content()
-    }
-}
-
-@Composable
-private fun BatteryTelemetryHeroCard(
-    snapshot: BatteryLiveSnapshot,
-    targetPercent: Int,
-    supportState: ChargeSupportState,
-    isLimitActive: Boolean,
-    isPausedAtLimit: Boolean
-) {
-    val scheme = MaterialTheme.colorScheme
-    val animatedFill by animateFloatAsState(
-        targetValue = (snapshot.percent / 100f).coerceIn(0.04f, 1f),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 260f),
-        label = "batteryHeroProgress"
-    )
-    val accent by animateColorAsState(
-        targetValue = when {
-            isPausedAtLimit -> scheme.tertiary
-            snapshot.isCharging -> scheme.primary
-            snapshot.percent <= 20 -> scheme.error
-            else -> scheme.secondary
-        },
-        animationSpec = tween(260),
-        label = "batteryHeroAccent"
-    )
-    val statusText = when {
-        isPausedAtLimit -> localizedLabel("Dijeda di batas", "Paused at limit")
-        snapshot.isFull -> localizedLabel("Terisi penuh", "Full")
-        snapshot.isCharging -> localizedLabel("Mengisi daya", "Charging")
-        snapshot.isPlugged -> localizedLabel("Terhubung • Tidak mengisi", "Plugged • Not charging")
-        else -> localizedLabel("Menggunakan baterai", "Discharging")
-    }
-    val badgeText = when (supportState) {
-        ChargeSupportState.CHECKING -> localizedLabel("Memeriksa...", "Checking...")
-        ChargeSupportState.UNSUPPORTED_DEVICE -> localizedLabel("Khusus Xiaomi", "Xiaomi Only")
-        ChargeSupportState.MISSING_NODE -> localizedLabel("Node Tidak Ada", "Node Missing")
-        ChargeSupportState.SUPPORTED -> if (isLimitActive) {
-            localizedLabel("Batas $targetPercent%", "Limit $targetPercent%")
-        } else {
-            localizedLabel("Batas Nonaktif", "Limit Off")
-        }
-    }
-    val badgeBg by animateColorAsState(
-        targetValue = when {
-            supportState != ChargeSupportState.SUPPORTED -> scheme.errorContainer.copy(alpha = 0.7f)
-            isLimitActive -> scheme.primary.copy(alpha = 0.15f)
-            else -> scheme.surfaceContainerHighest
-        },
-        animationSpec = tween(240),
-        label = "heroBadgeBg"
-    )
-    val badgeFg by animateColorAsState(
-        targetValue = when {
-            supportState != ChargeSupportState.SUPPORTED -> scheme.onErrorContainer
-            isLimitActive -> scheme.primary
-            else -> scheme.onSurfaceVariant
-        },
-        animationSpec = tween(240),
-        label = "heroBadgeFg"
-    )
-    val telemetryLine = remember(snapshot) {
-        buildList {
-            if (snapshot.tempC > 0f) {
-                add(String.format(Locale.US, "%.1f°C", snapshot.tempC))
-            }
-            if (snapshot.voltageV > 0f) {
-                add(String.format(Locale.US, "%.2f V", snapshot.voltageV))
-            }
-            val displayedMa = if (isPausedAtLimit) 0 else snapshot.currentMa
-            if (displayedMa > 0 || isPausedAtLimit) {
-                add("$displayedMa mA")
-            }
-        }.joinToString(" • ")
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.14f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = if (snapshot.isCharging || snapshot.isPlugged) {
-                        Icons.Rounded.BatteryChargingFull
-                    } else {
-                        Icons.Rounded.BatteryStd
-                    },
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(14.dp)
-                )
-                AnimatedContent(
-                    targetState = statusText,
-                    transitionSpec = {
-                        (slideInVertically { it / 2 } + fadeIn(tween(180))) togetherWith
-                            (slideOutVertically { -it / 2 } + fadeOut(tween(140)))
-                    },
-                    label = "heroStatusText"
-                ) { text ->
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accent,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(badgeBg)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = badgeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = badgeFg,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            OdometerNumber(
-                value = "${snapshot.percent}%",
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 42.sp,
-                    lineHeight = 46.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-1.2).sp
-                ),
-                color = scheme.onSurface
-            )
-
-            if (telemetryLine.isNotEmpty()) {
-                Text(
-                    text = telemetryLine,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
-            }
-        }
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(10.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.16f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animatedFill)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(accent)
-            )
-            if (isLimitActive) {
-                val markerX = (maxWidth * (targetPercent / 100f)).coerceIn(4.dp, maxWidth - 6.dp)
-                Box(
-                    modifier = Modifier
-                        .offset(x = markerX)
-                        .width(2.5.dp)
-                        .fillMaxHeight()
-                        .background(scheme.onSurface.copy(alpha = 0.55f))
-                )
-            }
-        }
     }
 }
 
