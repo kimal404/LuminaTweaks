@@ -39,7 +39,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -70,7 +69,6 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -105,9 +103,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -491,7 +487,6 @@ private fun BatteryMainContent(
     val listState = rememberLazyListState()
     val sliderHaptics = rememberSliderHaptics()
     val targetInt = snapChargeTarget(targetPercent)
-    val resumeInt = computeResumePercent(targetInt)
     val isNodeReady = activeNode != null
     val isLimitActive = isNodeReady && targetInt < 100
     val isCurrentNearZero = snapshot.isPlugged && snapshot.currentMa <= 350
@@ -642,26 +637,18 @@ private fun BatteryMainContent(
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = scheme.onSurface
                                     )
-                                    Text(
-                                        text = when {
-                                            !isNodeReady -> localizedLabel(
+                                    if (!isNodeReady) {
+                                        Text(
+                                            text = localizedLabel(
                                                 "Selesaikan pemeriksaan node untuk mengaktifkan",
                                                 "Complete node check to enable"
-                                            )
-                                            targetInt >= 100 -> localizedLabel(
-                                                "Nonaktif • Mengisi normal hingga penuh",
-                                                "Off • Charges normally to full"
-                                            )
-                                            else -> localizedLabel(
-                                                "Jeda di $targetInt% • Lanjut otomatis di $resumeInt%",
-                                                "Pause at $targetInt% • Resume at $resumeInt%"
-                                            )
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -754,8 +741,8 @@ private fun BatteryMainContent(
                     )
                     Text(
                         text = localizedLabel(
-                            "Geser slider antara 20% hingga 90% untuk membatasi pengisian secara otomatis, atau kembalikan ke 100% untuk menonaktifkan batas. Batas harian 80% membantu mengurangi tekanan tegangan tinggi pada sel Li-ion, dan pengisian selalu kembali normal saat perangkat restart.",
-                            "Slide between 20% and 90% to automatically limit charging, or set back to 100% to turn the limit off. A daily 80% target reduces high-voltage stress on Li-ion cells, and charging always resets to normal on reboot."
+                            "Geser slider antara 20% hingga 90% untuk membatasi pengisian secara otomatis, atau kembalikan ke 100% untuk menonaktifkan batas. Batas harian 80% membantu mengurangi tekanan tegangan tinggi pada sel Li-ion, dan pengisian selalu kembali normal saat perangkat restart. Ikon petir pada status bar bisa tetap terlihat meski arus sudah berhenti (0 mA) karena status pengisian kernel tidak berubah.",
+                            "Slide between 20% and 90% to automatically limit charging, or set back to 100% to turn the limit off. A daily 80% target reduces high-voltage stress on Li-ion cells, and charging always resets to normal on reboot. The status bar charging icon may still appear when current drops to 0 mA because the kernel charge state does not change."
                         ),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                         color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
@@ -797,205 +784,89 @@ private fun BatteryTelemetryHeroCard(
         snapshot.isPlugged -> localizedLabel("Terhubung • Tidak mengisi", "Plugged • Not charging")
         else -> localizedLabel("Menggunakan baterai", "Discharging")
     }
-    val currentText = if (snapshot.currentMa > 0) {
-        if (snapshot.powerWatts >= 1.0f) {
-            String.format(Locale.US, "%.1f W", snapshot.powerWatts)
-        } else {
-            "${snapshot.currentMa} mA"
-        }
-    } else {
-        "0 mA"
-    }
-    val voltageText = if (snapshot.voltageV > 0f) {
-        String.format(Locale.US, "%.2f V", snapshot.voltageV)
-    } else {
-        "-- V"
-    }
-    val tempText = if (snapshot.tempC > 0f) {
-        String.format(Locale.US, "%.1f°C", snapshot.tempC)
-    } else {
-        "--°C"
-    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.14f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (snapshot.isCharging || snapshot.isPlugged) {
-                            Icons.Rounded.BatteryChargingFull
-                        } else {
-                            Icons.Rounded.BatteryStd
-                        },
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accent,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                OdometerNumber(
-                    value = "${snapshot.percent}%",
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 36.sp,
-                        lineHeight = 40.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-1.2).sp
-                    ),
-                    color = scheme.onSurface
-                )
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = if (isNodeReady) {
-                    scheme.secondaryContainer
-                } else {
-                    scheme.surfaceContainerHighest
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Text(
-                    text = if (isLimitActive) {
-                        localizedLabel("Batas $targetPercent%", "Limit $targetPercent%")
-                    } else if (isNodeReady) {
-                        localizedLabel("Node Siap", "Node Ready")
+                Icon(
+                    imageVector = if (snapshot.isCharging || snapshot.isPlugged) {
+                        Icons.Rounded.BatteryChargingFull
                     } else {
-                        localizedLabel("Perlu Setup", "Setup Needed")
+                        Icons.Rounded.BatteryStd
                     },
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = statusText,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isNodeReady) {
-                        scheme.onSecondaryContainer
-                    } else {
-                        scheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    color = accent,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
+
+            Text(
+                text = when {
+                    isLimitActive -> localizedLabel("Batas $targetPercent%", "Limit $targetPercent%")
+                    isNodeReady -> localizedLabel("Node Siap", "Node Ready")
+                    else -> localizedLabel("Perlu Setup", "Setup Needed")
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isNodeReady) scheme.primary else scheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
         }
+
+        OdometerNumber(
+            value = "${snapshot.percent}%",
+            style = MaterialTheme.typography.displaySmall.copy(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 40.sp,
+                lineHeight = 44.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-1.2).sp
+            ),
+            color = scheme.onSurface
+        )
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(14.dp),
-            contentAlignment = Alignment.CenterStart
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.16f))
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
+                    .fillMaxWidth(animatedFill)
+                    .fillMaxHeight()
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedFill)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-            }
-
-            if (isLimitActive) {
-                val targetFrac = (targetPercent / 100f).coerceIn(0.20f, 0.90f)
-                val markerColor = scheme.onSurface
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val x = size.width * targetFrac
-                    drawLine(
-                        color = markerColor,
-                        start = Offset(x, 0f),
-                        end = Offset(x, size.height),
-                        strokeWidth = 2.5.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            BatteryMetricChip(
-                label = localizedLabel("Daya / Arus", "Power / Flow"),
-                value = currentText,
-                modifier = Modifier.weight(1f)
-            )
-            BatteryMetricChip(
-                label = localizedLabel("Tegangan", "Voltage"),
-                value = voltageText,
-                modifier = Modifier.weight(1f)
-            )
-            BatteryMetricChip(
-                label = localizedLabel("Suhu", "Temp"),
-                value = tempText,
-                modifier = Modifier.weight(1f)
+                    .background(accent)
             )
         }
-    }
-}
-
-@Composable
-private fun BatteryMetricChip(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = scheme.onSurfaceVariant,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = FontWeight.Bold,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = scheme.onSurface,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -1084,50 +955,41 @@ private fun BatteryCompatibilitySubpage(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "compat_bento_summary") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    val chargerAccent = if (snapshot.isPlugged) scheme.primary else scheme.error
-                    val flowSubtitle = if (snapshot.isPlugged) {
-                        if (snapshot.powerWatts >= 1.0f) {
-                            String.format(Locale.US, "%d%% • %.1f W", snapshot.percent, snapshot.powerWatts)
-                        } else {
-                            "${snapshot.percent}% • ${snapshot.currentMa} mA"
-                        }
-                    } else {
-                        localizedLabel("Colokkan pengisi daya", "Plug in charger")
-                    }
-
-                    CompatMiniBentoTile(
-                        icon = if (snapshot.isPlugged) Icons.Rounded.BatteryChargingFull else Icons.Rounded.Bolt,
-                        label = localizedLabel("Sumber Daya", "Power Link"),
-                        value = if (snapshot.isPlugged) {
-                            localizedLabel("Terhubung", "Connected")
-                        } else {
-                            localizedLabel("Terlepas", "Unplugged")
-                        },
-                        sub = flowSubtitle,
-                        accent = chargerAccent,
-                        modifier = Modifier.weight(1f)
+            item(key = "compat_status_line") {
+                val linkLabel = if (snapshot.isPlugged) {
+                    localizedLabel("Charger terhubung", "Charger connected")
+                } else {
+                    localizedLabel("Charger terlepas", "Charger unplugged")
+                }
+                val pathLabel = when {
+                    detectedCandidateCount < 0 -> "..."
+                    else -> localizedLabel(
+                        "$detectedCandidateCount jalur terdeteksi",
+                        "$detectedCandidateCount paths found"
                     )
+                }
 
-                    CompatMiniBentoTile(
-                        icon = Icons.Rounded.DeveloperBoard,
-                        label = localizedLabel("Jalur Kernel", "Kernel Paths"),
-                        value = when {
-                            detectedCandidateCount < 0 -> "..."
-                            detectedCandidateCount == 0 -> localizedLabel("0 jalur", "0 paths")
-                            else -> localizedLabel("$detectedCandidateCount kandidat", "$detectedCandidateCount found")
-                        },
-                        sub = if (compatibleNodes.isNotEmpty()) {
-                            localizedLabel("${compatibleNodes.size} terverifikasi", "${compatibleNodes.size} verified")
-                        } else {
-                            localizedLabel("Belum diuji", "Not tested yet")
-                        },
-                        accent = scheme.secondary,
-                        modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = linkLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (snapshot.isPlugged) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = pathLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1472,78 +1334,6 @@ private fun BatteryCompatibilitySubpage(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CompatMiniBentoTile(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    sub: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = sub,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
