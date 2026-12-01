@@ -15,19 +15,58 @@
  */
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const ENABLED_FLAG: &str = "/data/adb/.config/lumina/charge_limit_enabled";
 const TARGET_FILE: &str = "/data/adb/.config/lumina/charge_limit_target";
 const SWITCH_FILE: &str = "/data/adb/.config/lumina/charge_switch";
-const PROBE_LOCK_FILE: &str = "/data/adb/.config/lumina/charge_probe_lock";
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3);
-const TOGGLE_COOLDOWN: Duration = Duration::from_secs(10);
+const TOGGLE_COOLDOWN: Duration = Duration::from_secs(6);
 const REASSERT_INTERVAL: Duration = Duration::from_secs(15);
 const HYSTERESIS_DROP: u32 = 5;
 const HARD_SAFETY_FLOOR: u32 = 15;
+
+const INPUT_SUSPEND_CANDIDATES: [&str; 3] = [
+    "/sys/class/power_supply/battery/input_suspend",
+    "/sys/class/power_supply/usb/input_suspend",
+    "/sys/class/qcom-battery/input_suspend",
+];
+
+fn is_xiaomi_device() -> bool {
+    static IS_XIAOMI: OnceLock<bool> = OnceLock::new();
+    *IS_XIAOMI.get_or_init(|| {
+        for prop in [
+            "ro.product.manufacturer",
+            "ro.product.brand",
+            "ro.product.vendor.manufacturer",
+        ] {
+            if let Ok(out) = Command::new("getprop").arg(prop).output() {
+                let val = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+                if val.contains("xiaomi") || val.contains("redmi") || val.contains("poco") {
+                    return true;
+                }
+            }
+        }
+        if let Ok(out) = Command::new("getprop").arg("ro.miui.ui.version.name").output() {
+            let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !val.is_empty() {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+fn resolve_input_suspend_path() -> Option<&'static str> {
+    INPUT_SUSPEND_CANDIDATES
+        .into_iter()
+        .find(|path| Path::new(path).exists())
+}
 
 #[derive(Clone, PartialEq, Eq)]
 struct SwitchTarget {
@@ -43,61 +82,50 @@ struct ChargeSwitch {
 
 impl ChargeSwitch {
     fn load() -> Option<Self> {
-        let raw = fs::read_to_string(SWITCH_FILE).ok()?;
-        let parts: Vec<&str> = raw.trim().split('|').collect();
-        if parts.len() < 3 {
+        if !is_xiaomi_device() {
             return None;
         }
-        let path = parts[0].trim();
-        let stop_val = parts[1].trim();
-        let resume_val = parts[2].trim();
-        if path.is_empty() || stop_val.is_empty() || resume_val.is_empty() {
-            return None;
-        }
-        if !Path::new(path).exists() {
-            return None;
-        }
-        let mut targets = vec![SwitchTarget {
-            path: path.to_string(),
-            stop_val: stop_val.to_string(),
-            resume_val: resume_val.to_string(),
-        }];
-        if let Some(extra) = parts.get(4) {
-            for segment in extra.split(';') {
-                let fields: Vec<&str> = segment.split("::").collect();
-                if fields.len() < 3 {
-                    continue;
+        if let Ok(raw) = fs::read_to_string(SWITCH_FILE) {
+            let parts: Vec<&str> = raw.trim().split('|').collect();
+            if let Some(first) = parts.first() {
+                let path = first.trim();
+                if path.ends_with("input_suspend") && Path::new(path).exists() {
+                    return Some(Self {
+                        targets: vec![SwitchTarget {
+                            path: path.to_string(),
+                            stop_val: "1".to_string(),
+                            resume_val: "0".to_string(),
+                        }],
+                    });
                 }
-                let extra_path = fields[0].trim();
-                let extra_stop = fields[1].trim();
-                let extra_resume = fields[2].trim();
-                if extra_path.is_empty() || extra_stop.is_empty() || extra_resume.is_empty() {
-                    continue;
-                }
-                if !Path::new(extra_path).exists() {
-                    continue;
-                }
-                targets.push(SwitchTarget {
-                    path: extra_path.to_string(),
-                    stop_val: extra_stop.to_string(),
-                    resume_val: extra_resume.to_string(),
-                });
             }
         }
-        Some(Self { targets })
+        let path = resolve_input_suspend_path()?;
+        Some(Self {
+            targets: vec![SwitchTarget {
+                path: path.to_string(),
+                stop_val: "1".to_string(),
+                resume_val: "0".to_string(),
+            }],
+        })
     }
 
-    fn write_target(path: &str, val: &str) -> bool {
+    fn write_target(path: &str, val: &str, lock_after: bool) -> bool {
         if !Path::new(path).exists() {
             return false;
         }
-        fs::write(path, format!("{}\n", val)).is_ok()
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o664));
+        let ok = fs::write(path, format!("{}\n", val)).is_ok();
+        if ok && lock_after && path.ends_with("input_suspend") {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o444));
+        }
+        ok
     }
 
     fn apply_stop(&self) -> bool {
         let mut ok = true;
         for target in &self.targets {
-            if !Self::write_target(&target.path, &target.stop_val) {
+            if !Self::write_target(&target.path, &target.stop_val, true) {
                 ok = false;
             }
         }
@@ -107,11 +135,19 @@ impl ChargeSwitch {
     fn apply_resume(&self) -> bool {
         let mut ok = true;
         for target in &self.targets {
-            if !Self::write_target(&target.path, &target.resume_val) {
+            if !Self::write_target(&target.path, &target.resume_val, false) {
                 ok = false;
             }
         }
         ok
+    }
+
+    fn is_stopped_on_disk(&self) -> bool {
+        self.targets.iter().all(|target| {
+            fs::read_to_string(&target.path)
+                .map(|v| v.trim() == target.stop_val)
+                .unwrap_or(false)
+        })
     }
 
     fn primary_path(&self) -> &str {
@@ -147,10 +183,6 @@ impl BatteryController {
             return;
         }
         self.last_check = Instant::now();
-
-        if Path::new(PROBE_LOCK_FILE).exists() {
-            return;
-        }
 
         let enabled = fs::read_to_string(ENABLED_FLAG)
             .map(|s| s.trim() == "1")
@@ -213,8 +245,8 @@ impl BatteryController {
         if self.paused && Self::is_usb_physically_absent() {
             if sw.apply_resume() {
                 self.paused = false;
-                self.last_flip = Instant::now();
-                log!("[BATTERY] Charger unplugged -> Cleared pause state");
+                self.last_flip = Instant::now() - TOGGLE_COOLDOWN;
+                log!("[BATTERY] Charger unplugged -> Restored input_suspend");
             }
             return;
         }
@@ -226,19 +258,22 @@ impl BatteryController {
                     self.last_flip = Instant::now();
                     log!("[BATTERY] Capacity dropped to {}% (<= {}%) -> Resumed charging", capacity, resume_at);
                 }
-            } else if capacity >= target && self.last_assert.elapsed() >= REASSERT_INTERVAL {
+            } else if capacity >= target
+                && (!sw.is_stopped_on_disk() || self.last_assert.elapsed() >= REASSERT_INTERVAL)
+            {
                 self.last_assert = Instant::now();
                 if sw.apply_stop() {
-                    log!("[BATTERY] Re-asserted charge cut-off at {}% via {}", capacity, sw.primary_path());
+                    log!("[BATTERY] Re-asserted input_suspend at {}% via {}", capacity, sw.primary_path());
                 }
             }
         } else {
-            let plugged = Self::is_plugged_or_charging();
+            let plugged = Self::is_cable_plugged();
             if plugged && capacity >= target && self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
                 if sw.apply_stop() {
                     self.paused = true;
                     self.last_flip = Instant::now();
-                    log!("[BATTERY] Reached target {}% (limit {}%) -> Paused charging via {}", capacity, target, sw.primary_path());
+                    self.last_assert = Instant::now();
+                    log!("[BATTERY] Reached target {}% (limit {}%) -> Suspended input via {}", capacity, target, sw.primary_path());
                 }
             }
         }
@@ -283,10 +318,22 @@ impl BatteryController {
         None
     }
 
-    fn is_plugged_or_charging() -> bool {
+    fn is_cable_plugged() -> bool {
+        if let Ok(mode) = fs::read_to_string("/sys/class/power_supply/usb/typec_mode") {
+            let m = mode.trim();
+            if !m.is_empty() {
+                return !m.eq_ignore_ascii_case("Nothing attached")
+                    && !m.eq_ignore_ascii_case("Unknown");
+            }
+        }
         if let Ok(status) = fs::read_to_string("/sys/class/power_supply/battery/status") {
             let status = status.trim();
             if status.eq_ignore_ascii_case("Charging") || status.eq_ignore_ascii_case("Full") {
+                return true;
+            }
+        }
+        if let Ok(present) = fs::read_to_string("/sys/class/power_supply/usb/present") {
+            if present.trim() == "1" {
                 return true;
             }
         }
@@ -309,9 +356,6 @@ impl BatteryController {
     }
 
     fn is_usb_physically_absent() -> bool {
-        if let Ok(present) = fs::read_to_string("/sys/class/power_supply/usb/present") {
-            return present.trim() == "0";
-        }
-        false
+        !Self::is_cable_plugged()
     }
 }
