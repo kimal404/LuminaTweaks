@@ -2222,7 +2222,7 @@ private fun readSystemTelemetry(context: Context): SystemTelemetrySnapshot {
     )
 }
 
-private fun checkHomeRootAccess(): Boolean {
+private suspend fun checkHomeRootAccess(): Boolean {
     if (runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)) {
         return true
     }
