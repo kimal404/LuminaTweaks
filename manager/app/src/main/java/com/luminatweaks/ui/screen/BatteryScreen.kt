@@ -58,9 +58,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -76,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,8 +91,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -134,6 +138,7 @@ private const val CHARGE_SWITCH_FILE = "$LUMINA_CONFIG_DIR/charge_switch"
 private const val SLIDER_MIN_PERCENT = 20f
 private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
+private const val WATT_HISTORY_CAPACITY = 28
 
 private val ExpressiveDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
@@ -171,6 +176,12 @@ private fun snapChargeTarget(raw: Float): Int {
     return ((raw / 10f).roundToInt() * 10).coerceIn(20, 100)
 }
 
+private fun computeChargingWatts(snapshot: BatteryLiveSnapshot, isPausedAtLimit: Boolean): Float {
+    if (!snapshot.isCharging || isPausedAtLimit) return 0f
+    if (snapshot.voltageV <= 0f || snapshot.currentMa <= 0) return 0f
+    return ((snapshot.voltageV * snapshot.currentMa) / 1000f).coerceAtLeast(0f)
+}
+
 @Composable
 fun BatteryScreen(
     onBack: () -> Unit
@@ -182,6 +193,11 @@ fun BatteryScreen(
     var supportState by remember { mutableStateOf(BatteryUiCache.supportState ?: ChargeSupportState.CHECKING) }
     var nodePath by remember { mutableStateOf(BatteryUiCache.nodePath) }
     var liveSnapshot by remember { mutableStateOf(readBatterySnapshot(context, BatteryUiCache.nodePath)) }
+    val wattHistory = remember {
+        mutableStateListOf<Float>().apply {
+            repeat(WATT_HISTORY_CAPACITY) { add(0f) }
+        }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -240,10 +256,22 @@ fun BatteryScreen(
 
     LaunchedEffect(nodePath) {
         while (isActive) {
-            liveSnapshot = withContext(Dispatchers.IO) {
+            val latest = withContext(Dispatchers.IO) {
                 readBatterySnapshot(context, nodePath)
             }
-            delay(1500L)
+            liveSnapshot = latest
+            val currentTarget = snapChargeTarget(targetPercent)
+            val limitOn = supportState == ChargeSupportState.SUPPORTED && currentTarget < 100
+            val pausedNow = limitOn &&
+                latest.percent >= currentTarget &&
+                !latest.isCharging &&
+                (latest.isSuspended || latest.isPlugged)
+            val watts = computeChargingWatts(latest, pausedNow)
+            if (wattHistory.size >= WATT_HISTORY_CAPACITY) {
+                wattHistory.removeAt(0)
+            }
+            wattHistory.add(watts)
+            delay(1000L)
         }
     }
 
@@ -262,6 +290,7 @@ fun BatteryScreen(
         liveSnapshot.percent >= targetInt &&
         !liveSnapshot.isCharging &&
         (liveSnapshot.isSuspended || liveSnapshot.isPlugged)
+    val liveWatts = computeChargingWatts(liveSnapshot, isPausedAtLimit)
 
     var pillPulse by remember { mutableStateOf(false) }
     LaunchedEffect(targetInt) {
@@ -618,10 +647,299 @@ fun BatteryScreen(
 
             item(key = "battery_protection_info") {
                 ExpressiveStaggerBlock(index = 2) {
-                    BatteryProtectionInfoCard(isLimitActive = isLimitActive)
+                    BatteryProtectionInfoCard()
+                }
+            }
+
+            item(key = "battery_live_wattage_sparkline") {
+                ExpressiveStaggerBlock(index = 3) {
+                    LiveWattageSparklineCard(
+                        snapshot = liveSnapshot,
+                        liveWatts = liveWatts,
+                        wattHistory = wattHistory,
+                        isPausedAtLimit = isPausedAtLimit
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LiveWattageSparklineCard(
+    snapshot: BatteryLiveSnapshot,
+    liveWatts: Float,
+    wattHistory: List<Float>,
+    isPausedAtLimit: Boolean
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isFlowing = snapshot.isCharging && !isPausedAtLimit && liveWatts > 0.05f
+
+    val waveAccent by animateColorAsState(
+        targetValue = when {
+            isPausedAtLimit -> scheme.tertiary
+            isFlowing -> scheme.primary
+            snapshot.isPlugged -> scheme.secondary
+            else -> scheme.outline
+        },
+        animationSpec = tween(260),
+        label = "wattSparklineAccent"
+    )
+
+    val statusText = when {
+        isPausedAtLimit -> localizedLabel("Terputus", "Cut-off")
+        isFlowing -> localizedLabel("Aktif", "Active")
+        snapshot.isPlugged -> localizedLabel("Siaga", "Standby")
+        else -> localizedLabel("Baterai", "Idle")
+    }
+
+    val badgeBg by animateColorAsState(
+        targetValue = when {
+            isPausedAtLimit -> scheme.tertiary.copy(alpha = 0.16f)
+            isFlowing -> scheme.primary.copy(alpha = 0.16f)
+            else -> scheme.surfaceContainerHighest
+        },
+        animationSpec = tween(220),
+        label = "wattBadgeBg"
+    )
+
+    val badgeFg by animateColorAsState(
+        targetValue = when {
+            isPausedAtLimit -> scheme.tertiary
+            isFlowing -> scheme.primary
+            else -> scheme.onSurfaceVariant
+        },
+        animationSpec = tween(220),
+        label = "wattBadgeFg"
+    )
+
+    val displayedWattsText = String.format(Locale.US, "%.1f W", liveWatts)
+    val displayedMa = if (snapshot.isCharging && !isPausedAtLimit) snapshot.currentMa else 0
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(waveAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ShowChart,
+                        contentDescription = null,
+                        tint = waveAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = localizedLabel("Daya Pengisian", "Charging Power"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeFg,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            OdometerNumber(
+                value = displayedWattsText,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp
+                ),
+                color = if (isFlowing || isPausedAtLimit) waveAccent else scheme.onSurface
+            )
+        }
+
+        val gridColor = scheme.outlineVariant.copy(alpha = 0.35f)
+        val samples = wattHistory.toList()
+        val peakSample = (samples.maxOrNull() ?: 0f).coerceAtLeast(10f)
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.surfaceContainerLow)
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val topPad = 4.dp.toPx()
+                val bottomPad = 4.dp.toPx()
+                val usableH = (h - topPad - bottomPad).coerceAtLeast(1f)
+
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
+                for (row in 0..2) {
+                    val gy = topPad + (usableH * row / 2f)
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, gy),
+                        end = Offset(w, gy),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = if (row == 2) null else dashEffect
+                    )
+                }
+
+                if (samples.size >= 2) {
+                    val stepX = w / (samples.size - 1).toFloat()
+                    val points = samples.mapIndexed { idx, value ->
+                        val norm = (value / peakSample).coerceIn(0f, 1f)
+                        val px = idx * stepX
+                        val py = topPad + usableH * (1f - norm)
+                        Offset(px, py)
+                    }
+
+                    val linePath = Path().apply {
+                        moveTo(points.first().x, points.first().y)
+                        for (i in 0 until points.lastIndex) {
+                            val p0 = points[i]
+                            val p1 = points[i + 1]
+                            val midX = (p0.x + p1.x) * 0.5f
+                            cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                        }
+                    }
+
+                    val fillPath = Path().apply {
+                        addPath(linePath)
+                        lineTo(points.last().x, topPad + usableH)
+                        lineTo(points.first().x, topPad + usableH)
+                        close()
+                    }
+
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                waveAccent.copy(alpha = if (isFlowing) 0.26f else 0.14f),
+                                waveAccent.copy(alpha = 0.0f)
+                            ),
+                            startY = topPad,
+                            endY = topPad + usableH
+                        )
+                    )
+
+                    drawPath(
+                        path = linePath,
+                        color = waveAccent,
+                        style = Stroke(
+                            width = 2.4.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+
+                    val tip = points.last()
+                    drawCircle(
+                        color = waveAccent.copy(alpha = 0.24f),
+                        radius = 6.5.dp.toPx(),
+                        center = tip
+                    )
+                    drawCircle(
+                        color = waveAccent,
+                        radius = 3.2.dp.toPx(),
+                        center = tip
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TelemetryMetricPill(
+                label = localizedLabel("Tegangan", "Voltage"),
+                value = if (snapshot.voltageV > 0f) {
+                    String.format(Locale.US, "%.2f V", snapshot.voltageV)
+                } else {
+                    "—"
+                },
+                modifier = Modifier.weight(1f)
+            )
+            TelemetryMetricPill(
+                label = localizedLabel("Arus Masuk", "Input"),
+                value = "$displayedMa mA",
+                modifier = Modifier.weight(1f)
+            )
+            TelemetryMetricPill(
+                label = localizedLabel("Suhu", "Temp"),
+                value = if (snapshot.tempC > 0f) {
+                    String.format(Locale.US, "%.1f°C", snapshot.tempC)
+                } else {
+                    "—"
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryMetricPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"
+            ),
+            color = scheme.onSurface,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -1231,43 +1549,40 @@ private fun buildRoundedPolyline(points: List<Offset>, radius: Float): Path {
 }
 
 @Composable
-private fun BatteryProtectionInfoCard(
-    isLimitActive: Boolean
-) {
+private fun BatteryProtectionInfoCard() {
     val scheme = MaterialTheme.colorScheme
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(scheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Outlined.Info,
+                imageVector = Icons.Rounded.Info,
                 contentDescription = null,
-                tint = if (isLimitActive) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(17.dp)
-            )
-            Text(
-                text = localizedLabel("Perlindungan Sel Baterai", "Battery Cell Protection"),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface
+                tint = scheme.primary,
+                modifier = Modifier.size(22.dp)
             )
         }
 
         Text(
             text = localizedLabel(
-                "Saat kapasitas menyentuh batas target (20%–90%), jalur input_suspend memutus arus masuk di port USB meski kabel tetap terpasang. Pengisian otomatis pulih saat baterai turun 5% di bawah batas, kabel dicabut, atau perangkat restart.",
-                "When battery reaches the target limit (20%–90%), input_suspend cuts incoming power at the USB port while the cable stays connected. Charging automatically resumes when capacity drops 5% below target, the cable is unplugged, or on reboot."
+                "Saat kapasitas menyentuh batas target (20%–90%), jalur input_suspend memutus arus masuk di port USB meski kabel tetap terpasang, lalu otomatis pulih saat turun 5% atau kabel dicabut.",
+                "When capacity hits your target limit (20%–90%), input_suspend cuts incoming USB power while plugged in, then automatically resumes 5% below target or when unplugged."
             ),
-            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-            color = scheme.onSurfaceVariant
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -1370,7 +1685,9 @@ private fun readBatterySnapshot(context: Context, suspendNodePath: String?): Bat
         bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
     }.getOrDefault(0)
     val currentMa = if (rawCurrent == Int.MIN_VALUE || rawCurrent == 0) {
-        0
+        val sysCurrent = runSuCommand("cat /sys/class/power_supply/battery/current_now 2>/dev/null").trim().toLongOrNull() ?: 0L
+        val mag = abs(sysCurrent)
+        if (mag > 20_000L) (mag / 1000L).toInt() else mag.toInt()
     } else {
         val magnitude = abs(rawCurrent)
         if (magnitude > 20_000) magnitude / 1000 else magnitude
