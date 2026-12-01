@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+pub mod battery;
 pub mod devfreq;
 pub mod display;
 pub mod engine;

@@ -15,42 +15,92 @@
  */
 
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use crate::tweaks::battery::BatteryController;
 
 const DOZE_FLAG: &str = "/data/adb/.config/lumina/aggressive_doze";
 const GMS_FLAG: &str = "/data/adb/.config/lumina/gms_limit";
 const SCREEN_CACHE_TTL: Duration = Duration::from_millis(750);
+const SCREEN_OFF_GRACE: Duration = Duration::from_secs(45);
+
+const DOZE_CONSTANTS: &str = "light_after_inactive_to=15000,light_pre_idle_to=15000,light_idle_to=300000,inactive_to=30000,sensing_to=0,locating_to=0,motion_inactive_to=0,idle_after_inactive_to=30000";
+
+const GMS_TELEMETRY_SERVICES: &[&str] = &[
+    "com.google.android.gms/.analytics.AnalyticsService",
+    "com.google.android.gms/.analytics.AnalyticsTaskService",
+    "com.google.android.gms/.measurement.PackageMeasurementService",
+    "com.google.android.gms/.measurement.PackageMeasurementTaskService",
+    "com.google.android.gms/.ads.AdRequestBrokerService",
+    "com.google.android.gms/.ads.social.GcmSchedulerWakeupService",
+    "com.google.android.gms/.stats.PlatformStatsCollectorService",
+    "com.google.android.gms/.tron.CollectionService",
+];
 
 static SCREEN_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 pub struct UtilityController {
     was_screen_on: bool,
-    doze_forced: bool,
+    screen_off_since: Option<Instant>,
+    doze_constants_applied: bool,
+    doze_stepped: bool,
     last_gms_state: Option<bool>,
+    gms_bg_restricted: bool,
     last_doze_check: Instant,
     last_gms_check: Instant,
+    battery_ctrl: BatteryController,
 }
 
 impl UtilityController {
     pub fn new() -> Self {
+        let now = Instant::now();
         Self {
             was_screen_on: true,
-            doze_forced: false,
+            screen_off_since: None,
+            doze_constants_applied: false,
+            doze_stepped: false,
             last_gms_state: None,
-            last_doze_check: Instant::now() - Duration::from_secs(10),
-            last_gms_check: Instant::now() - Duration::from_secs(10),
+            gms_bg_restricted: false,
+            last_doze_check: now - Duration::from_secs(10),
+            last_gms_check: now - Duration::from_secs(10),
+            battery_ctrl: BatteryController::new(),
         }
     }
 
     pub fn tick(&mut self, screen_awake: bool) {
-        if self.last_doze_check.elapsed() >= Duration::from_millis(3000) {
-            self.handle_doze(screen_awake);
+        self.battery_ctrl.tick();
+
+        let woke_up = !self.was_screen_on && screen_awake;
+        self.was_screen_on = screen_awake;
+
+        if screen_awake {
+            self.screen_off_since = None;
+        } else if self.screen_off_since.is_none() {
+            self.screen_off_since = Some(Instant::now());
+        }
+
+        let doze_due = woke_up || self.last_doze_check.elapsed() >= Duration::from_millis(3000);
+        let gms_due = woke_up || self.last_gms_check.elapsed() >= Duration::from_millis(5000);
+        if !doze_due && !gms_due {
+            return;
+        }
+
+        let is_charging = Self::is_charging();
+        let ready_for_idle = !screen_awake
+            && !is_charging
+            && self
+                .screen_off_since
+                .map(|since| since.elapsed() >= SCREEN_OFF_GRACE)
+                .unwrap_or(false);
+
+        if doze_due {
+            self.handle_doze(screen_awake, is_charging, ready_for_idle);
             self.last_doze_check = Instant::now();
         }
-        if self.last_gms_check.elapsed() >= Duration::from_millis(5000) {
-            self.handle_gms();
+        if gms_due {
+            self.handle_gms(screen_awake, is_charging, ready_for_idle);
             self.last_gms_check = Instant::now();
         }
     }
@@ -91,119 +141,245 @@ impl UtilityController {
         true
     }
 
-    fn handle_doze(&mut self, current_screen_on: bool) {
+    fn is_charging() -> bool {
+        let Ok(entries) = fs::read_dir("/sys/class/power_supply") else {
+            return false;
+        };
+
+        let mut battery_charging = false;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let supply_type = fs::read_to_string(path.join("type"))
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+
+            match supply_type.as_str() {
+                "USB" | "Mains" | "Wireless" => {
+                    if fs::read_to_string(path.join("online"))
+                        .map(|v| v.trim() == "1")
+                        .unwrap_or(false)
+                    {
+                        return true;
+                    }
+                }
+                "Battery" => {
+                    let status = fs::read_to_string(path.join("status")).unwrap_or_default();
+                    if matches!(status.trim(), "Charging" | "Full") {
+                        battery_charging = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        battery_charging
+    }
+
+    fn run_cmd(program: &str, args: &[&str]) {
+        let _ = Command::new(program)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    fn step_deep_idle() {
+        for _ in 0..5 {
+            let Ok(out) = Command::new("dumpsys")
+                .args(["deviceidle", "step", "deep"])
+                .stderr(Stdio::null())
+                .output()
+            else {
+                break;
+            };
+            let text = String::from_utf8_lossy(&out.stdout);
+            if text.contains("Stepped to deep: IDLE") || text.contains("Unable to go deep") {
+                break;
+            }
+        }
+    }
+
+    fn handle_doze(&mut self, screen_awake: bool, is_charging: bool, ready_for_idle: bool) {
         let is_doze_enabled = fs::read_to_string(DOZE_FLAG)
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
 
         if !is_doze_enabled {
-            if self.doze_forced {
-                let _ = Command::new("dumpsys")
-                    .args(["deviceidle", "unforce"])
-                    .status();
-                self.doze_forced = false;
-                log!("[DOZE] Aggressive Doze disabled -> Unforced deviceidle");
+            if self.doze_constants_applied || self.doze_stepped {
+                Self::run_cmd("settings", &["delete", "global", "device_idle_constants"]);
+                Self::run_cmd("dumpsys", &["deviceidle", "unforce"]);
+                self.doze_constants_applied = false;
+                self.doze_stepped = false;
+                log!("[DOZE] Aggressive Doze disabled -> Restored default device_idle_constants");
             }
             return;
         }
 
-        if self.was_screen_on && !current_screen_on {
-            let _ = Command::new("dumpsys")
-                .args(["deviceidle", "force-idle"])
-                .status();
-            self.doze_forced = true;
-            log!("[DOZE] Screen turned off -> Forced Deep Sleep (deviceidle force-idle)");
-        } else if !self.was_screen_on && current_screen_on {
-            if self.doze_forced {
-                let _ = Command::new("dumpsys")
-                    .args(["deviceidle", "unforce"])
-                    .status();
-                self.doze_forced = false;
-                log!("[DOZE] Screen turned on -> Restored standard idle state");
-            }
+        if !self.doze_constants_applied {
+            Self::run_cmd(
+                "settings",
+                &["put", "global", "device_idle_constants", DOZE_CONSTANTS],
+            );
+            Self::run_cmd("dumpsys", &["deviceidle", "unforce"]);
+            self.doze_constants_applied = true;
+            log!("[DOZE] Applied fast Deep Doze constants (maintenance windows preserved)");
         }
 
-        self.was_screen_on = current_screen_on;
+        if ready_for_idle && !self.doze_stepped {
+            Self::step_deep_idle();
+            self.doze_stepped = true;
+            log!("[DOZE] Screen idle >= 45s (unplugged) -> Stepped into Deep Doze");
+        } else if (screen_awake || is_charging) && self.doze_stepped {
+            self.doze_stepped = false;
+            log!("[DOZE] Screen active or charging -> Cleared Deep Doze cycle");
+        }
     }
 
-    fn handle_gms(&mut self) {
+    fn set_gms_telemetry_enabled(enabled: bool) {
+        let action = if enabled { "enable" } else { "disable" };
+        for component in GMS_TELEMETRY_SERVICES {
+            Self::run_cmd("pm", &[action, component]);
+        }
+    }
+
+    fn handle_gms(&mut self, screen_awake: bool, is_charging: bool, ready_for_idle: bool) {
         let is_gms_enabled = fs::read_to_string(GMS_FLAG)
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
 
         if self.last_gms_state != Some(is_gms_enabled) {
             if is_gms_enabled {
-                let _ = Command::new("cmd")
-                    .args([
+                Self::run_cmd(
+                    "cmd",
+                    &["appops", "set", "com.google.android.gms", "WAKE_LOCK", "allow"],
+                );
+                Self::run_cmd(
+                    "cmd",
+                    &[
                         "appops",
                         "set",
                         "com.google.android.gms",
                         "RUN_IN_BACKGROUND",
-                        "ignore",
-                    ])
-                    .status();
-                let _ = Command::new("cmd")
-                    .args([
-                        "appops",
-                        "set",
-                        "com.google.android.gms",
-                        "WAKE_LOCK",
-                        "ignore",
-                    ])
-                    .status();
-                log!("[GMS] Restricted Google Play Services background execution & wakelocks");
+                        "allow",
+                    ],
+                );
+                Self::set_gms_telemetry_enabled(false);
+                Self::run_cmd(
+                    "am",
+                    &["set-standby-bucket", "com.google.android.gms", "rare"],
+                );
+                log!("[GMS] Disabled GMS telemetry services & set standby bucket to rare (FCM safe)");
             } else if self.last_gms_state.is_some() {
-                let _ = Command::new("cmd")
-                    .args([
+                Self::set_gms_telemetry_enabled(true);
+                Self::run_cmd(
+                    "cmd",
+                    &[
+                        "appops",
+                        "set",
+                        "com.google.android.gms",
+                        "RUN_ANY_IN_BACKGROUND",
+                        "allow",
+                    ],
+                );
+                Self::run_cmd(
+                    "cmd",
+                    &[
                         "appops",
                         "set",
                         "com.google.android.gms",
                         "RUN_IN_BACKGROUND",
                         "allow",
-                    ])
-                    .status();
-                let _ = Command::new("cmd")
-                    .args([
-                        "appops",
-                        "set",
-                        "com.google.android.gms",
-                        "WAKE_LOCK",
-                        "allow",
-                    ])
-                    .status();
-                log!("[GMS] Restored Google Play Services background execution & wakelocks");
+                    ],
+                );
+                Self::run_cmd(
+                    "cmd",
+                    &["appops", "set", "com.google.android.gms", "WAKE_LOCK", "allow"],
+                );
+                Self::run_cmd(
+                    "am",
+                    &["set-standby-bucket", "com.google.android.gms", "active"],
+                );
+                self.gms_bg_restricted = false;
+                log!("[GMS] Restored GMS telemetry services, appops & active bucket");
             }
             self.last_gms_state = Some(is_gms_enabled);
+        }
+
+        if !is_gms_enabled {
+            return;
+        }
+
+        if ready_for_idle && !self.gms_bg_restricted {
+            Self::run_cmd(
+                "cmd",
+                &[
+                    "appops",
+                    "set",
+                    "com.google.android.gms",
+                    "RUN_ANY_IN_BACKGROUND",
+                    "ignore",
+                ],
+            );
+            self.gms_bg_restricted = true;
+            log!("[GMS] Screen idle >= 45s -> Clamped GMS RUN_ANY_IN_BACKGROUND (WAKE_LOCK/FCM active)");
+        } else if (screen_awake || is_charging) && self.gms_bg_restricted {
+            Self::run_cmd(
+                "cmd",
+                &[
+                    "appops",
+                    "set",
+                    "com.google.android.gms",
+                    "RUN_ANY_IN_BACKGROUND",
+                    "allow",
+                ],
+            );
+            self.gms_bg_restricted = false;
+            log!("[GMS] Screen active or charging -> Restored GMS RUN_ANY_IN_BACKGROUND");
         }
     }
 
     pub fn restore(&mut self) {
-        if self.doze_forced {
-            let _ = Command::new("dumpsys")
-                .args(["deviceidle", "unforce"])
-                .status();
-            self.doze_forced = false;
+        self.battery_ctrl.restore();
+
+        if self.doze_constants_applied || self.doze_stepped {
+            Self::run_cmd("settings", &["delete", "global", "device_idle_constants"]);
+            Self::run_cmd("dumpsys", &["deviceidle", "unforce"]);
+            self.doze_constants_applied = false;
+            self.doze_stepped = false;
         }
 
-        if self.last_gms_state == Some(true) {
-            let _ = Command::new("cmd")
-                .args([
+        if self.last_gms_state == Some(true) || self.gms_bg_restricted {
+            Self::set_gms_telemetry_enabled(true);
+            Self::run_cmd(
+                "cmd",
+                &[
+                    "appops",
+                    "set",
+                    "com.google.android.gms",
+                    "RUN_ANY_IN_BACKGROUND",
+                    "allow",
+                ],
+            );
+            Self::run_cmd(
+                "cmd",
+                &[
                     "appops",
                     "set",
                     "com.google.android.gms",
                     "RUN_IN_BACKGROUND",
                     "allow",
-                ])
-                .status();
-            let _ = Command::new("cmd")
-                .args([
-                    "appops",
-                    "set",
-                    "com.google.android.gms",
-                    "WAKE_LOCK",
-                    "allow",
-                ])
-                .status();
+                ],
+            );
+            Self::run_cmd(
+                "cmd",
+                &["appops", "set", "com.google.android.gms", "WAKE_LOCK", "allow"],
+            );
+            Self::run_cmd(
+                "am",
+                &["set-standby-bucket", "com.google.android.gms", "active"],
+            );
+            self.gms_bg_restricted = false;
             self.last_gms_state = Some(false);
         }
     }

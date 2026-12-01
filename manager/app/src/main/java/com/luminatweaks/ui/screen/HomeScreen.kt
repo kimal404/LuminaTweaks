@@ -750,6 +750,9 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
                             onBack = { activeTweaksSubpage = null }
                         )
+                        TweaksSubpage.BATTERY -> BatteryScreen(
+                            onBack = { activeTweaksSubpage = null }
+                        )
                         TweaksSubpage.UTILITY -> UtilityScreen(
                             onBack = { activeTweaksSubpage = null }
                         )

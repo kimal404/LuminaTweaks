@@ -77,6 +77,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Lock
@@ -184,6 +185,7 @@ enum class TweaksSubpage(val key: String) {
     GAME_BAR("tweaks_game_bar"),
     MEMORY_ZRAM("tweaks_memory_zram"),
     HARDWARE("tweaks_hardware"),
+    BATTERY("tweaks_battery"),
     UTILITY("tweaks_utility")
 }
 
@@ -689,7 +691,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 0,
-                            count = 3,
+                            count = 4,
                             icon = Icons.Rounded.Memory,
                             title = stringResource(R.string.tweak_memory_zram),
                             subtitle = stringResource(R.string.tweak_memory_zram_desc),
@@ -703,7 +705,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 1,
-                            count = 3,
+                            count = 4,
                             icon = Icons.Rounded.DeveloperBoard,
                             title = stringResource(R.string.hardware_diag_title),
                             subtitle = stringResource(R.string.hardware_diag_desc),
@@ -712,12 +714,29 @@ fun TweaksScreen(
 
                         ConnectedTweakActionRow(
                             modifier = if (onRegisterSubpageBounds != null) {
-                                Modifier.trackSubpageBounds(TweaksSubpage.UTILITY, onRegisterSubpageBounds)
+                                Modifier.trackSubpageBounds(TweaksSubpage.BATTERY, onRegisterSubpageBounds)
                             } else {
                                 Modifier
                             },
                             index = 2,
-                            count = 3,
+                            count = 4,
+                            icon = Icons.Rounded.BatteryChargingFull,
+                            title = localizedLabel("Baterai", "Battery"),
+                            subtitle = localizedLabel(
+                                "Batas pengisian otomatis & kontrol node",
+                                "Auto charge limit & switch diagnostics"
+                            ),
+                            onClick = { openSubpage(TweaksSubpage.BATTERY) }
+                        )
+
+                        ConnectedTweakActionRow(
+                            modifier = if (onRegisterSubpageBounds != null) {
+                                Modifier.trackSubpageBounds(TweaksSubpage.UTILITY, onRegisterSubpageBounds)
+                            } else {
+                                Modifier
+                            },
+                            index = 3,
+                            count = 4,
                             icon = Icons.Rounded.Widgets,
                             title = stringResource(R.string.utility_screen_title),
                             subtitle = stringResource(R.string.utility_screen_desc),
@@ -755,6 +774,9 @@ fun TweaksScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
+                    onBack = { fallbackSubpage = null }
+                )
+                TweaksSubpage.BATTERY -> BatteryScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.UTILITY -> UtilityScreen(

@@ -70,6 +70,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private object UtilityUiCache {
+    @Volatile var aggressiveDoze: Boolean? = null
+    @Volatile var gmsLimit: Boolean? = null
+}
+
 @Composable
 fun UtilityScreen(
     onBack: () -> Unit
@@ -79,8 +84,8 @@ fun UtilityScreen(
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val isFloating = LocalFloatingNavBar.current
-    var isDozeActive by remember { mutableStateOf(false) }
-    var isGmsLimitActive by remember { mutableStateOf(false) }
+    var isDozeActive by remember { mutableStateOf(UtilityUiCache.aggressiveDoze ?: false) }
+    var isGmsLimitActive by remember { mutableStateOf(UtilityUiCache.gmsLimit ?: false) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -94,9 +99,13 @@ fun UtilityScreen(
                 proc.inputStream.bufferedReader().use { it.readText().trim() }
             }.getOrDefault("0")
 
+            val dozeEnabled = dozeVal == "1"
+            val gmsEnabled = gmsVal == "1"
+            UtilityUiCache.aggressiveDoze = dozeEnabled
+            UtilityUiCache.gmsLimit = gmsEnabled
             withContext(Dispatchers.Main) {
-                isDozeActive = dozeVal == "1"
-                isGmsLimitActive = gmsVal == "1"
+                isDozeActive = dozeEnabled
+                isGmsLimitActive = gmsEnabled
             }
         }
     }
@@ -147,14 +156,17 @@ fun UtilityScreen(
                             onCheckedChange = { newState ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 isDozeActive = newState
+                                UtilityUiCache.aggressiveDoze = newState
                                 coroutineScope.launch(Dispatchers.IO) {
-                                    val dozeCmd = if (newState) {
-                                        "echo 1 > /data/adb/.config/lumina/aggressive_doze && dumpsys deviceidle force-idle 2>/dev/null"
-                                    } else {
-                                        "echo 0 > /data/adb/.config/lumina/aggressive_doze && dumpsys deviceidle unforce 2>/dev/null"
-                                    }
+                                    val flagVal = if (newState) "1" else "0"
                                     runCatching {
-                                        Runtime.getRuntime().exec(arrayOf("su", "-c", dozeCmd))
+                                        Runtime.getRuntime().exec(
+                                            arrayOf(
+                                                "su",
+                                                "-c",
+                                                "mkdir -p /data/adb/.config/lumina && echo $flagVal > /data/adb/.config/lumina/aggressive_doze"
+                                            )
+                                        )
                                     }
                                 }
                             }
@@ -170,14 +182,17 @@ fun UtilityScreen(
                             onCheckedChange = { newState ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 isGmsLimitActive = newState
+                                UtilityUiCache.gmsLimit = newState
                                 coroutineScope.launch(Dispatchers.IO) {
-                                    val gmsCmd = if (newState) {
-                                        "echo 1 > /data/adb/.config/lumina/gms_limit && cmd appops set com.google.android.gms RUN_IN_BACKGROUND ignore && cmd appops set com.google.android.gms WAKE_LOCK ignore"
-                                    } else {
-                                        "echo 0 > /data/adb/.config/lumina/gms_limit && cmd appops set com.google.android.gms RUN_IN_BACKGROUND allow && cmd appops set com.google.android.gms WAKE_LOCK allow"
-                                    }
+                                    val flagVal = if (newState) "1" else "0"
                                     runCatching {
-                                        Runtime.getRuntime().exec(arrayOf("su", "-c", gmsCmd))
+                                        Runtime.getRuntime().exec(
+                                            arrayOf(
+                                                "su",
+                                                "-c",
+                                                "mkdir -p /data/adb/.config/lumina && echo $flagVal > /data/adb/.config/lumina/gms_limit"
+                                            )
+                                        )
                                     }
                                 }
                             }
