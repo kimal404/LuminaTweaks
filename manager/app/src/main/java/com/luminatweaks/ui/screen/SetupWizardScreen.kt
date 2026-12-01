@@ -276,6 +276,7 @@ fun SetupWizardScreen(
             WizardTopBar(
                 page = currentPage,
                 canGoBack = currentPage > 0,
+                canSkip = currentPage < PAGE_COUNT - 1 && isRootGranted,
                 onBack = {
                     if (currentPage > 0) {
                         currentPage -= 1
@@ -287,6 +288,7 @@ fun SetupWizardScreen(
         bottomBar = {
             WizardFooter(
                 page = currentPage,
+                enabled = isRootGranted,
                 onNext = goNext
             )
         }
@@ -344,6 +346,7 @@ fun SetupWizardScreen(
 private fun WizardTopBar(
     page: Int,
     canGoBack: Boolean,
+    canSkip: Boolean,
     onBack: () -> Unit,
     onSkip: () -> Unit
 ) {
@@ -398,7 +401,7 @@ private fun WizardTopBar(
             contentAlignment = Alignment.CenterEnd
         ) {
             WizardSkipButton(
-                visible = page < PAGE_COUNT - 1,
+                visible = canSkip,
                 onClick = onSkip
             )
         }
@@ -464,6 +467,7 @@ private fun WizardSkipButton(
 @Composable
 private fun WizardFooter(
     page: Int,
+    enabled: Boolean,
     onNext: () -> Unit
 ) {
     Column(
@@ -498,6 +502,7 @@ private fun WizardFooter(
 
         Button(
             onClick = onNext,
+            enabled = enabled,
             shape = CircleShape,
             contentPadding = PaddingValues(horizontal = 24.dp),
             modifier = Modifier

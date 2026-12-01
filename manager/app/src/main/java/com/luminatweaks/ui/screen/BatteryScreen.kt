@@ -153,9 +153,10 @@ private const val PROBE_RESUME_CURRENT_UA = 250_000L
 private const val PROBE_SAMPLE_INTERVAL_MS = 350L
 private const val PROBE_PERSIST_DELAY_MS = 700L
 private const val PROBE_BASELINE_DELAY_MS = 900L
-private const val PROBE_STOP_TIMEOUT_MS = 5_000L
-private const val PROBE_RESUME_TIMEOUT_MS = 6_000L
-private const val PROBE_STABLE_SAMPLES = 3
+private const val PROBE_BASELINE_SAMPLES = 5
+private const val PROBE_SETTLE_TIMEOUT_MS = 4_000L
+private const val PROBE_STOP_TIMEOUT_MS = 6_500L
+private const val PROBE_RESUME_TIMEOUT_MS = 8_000L
 
 private val BatterySlideDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 private val BatterySlideAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
@@ -245,16 +246,31 @@ private data class ProbeOutcome(
     val persistent: Boolean,
     val stopped: Boolean,
     val resumed: Boolean,
-    val weakCurrent: Boolean
+    val weakCurrent: Boolean,
+    val unstableCurrent: Boolean,
+    val baselineMa: Int = 0,
+    val lowestMa: Int = 0
 ) {
     val passed: Boolean
         get() = startedCharging && persistent && stopped && resumed
 }
 
+private data class StopProbeResult(
+    val stopped: Boolean,
+    val lowestUa: Long
+)
+
 private data class ChargeTelemetry(
     val status: String,
     val currentUa: Long,
     val voltageUv: Long
+)
+
+private data class BaselineSample(
+    val signedUa: Long,
+    val magnitudeUa: Long,
+    val stable: Boolean,
+    val charging: Boolean
 )
 
 private data class BatteryLiveSnapshot(
@@ -277,6 +293,18 @@ private object BatteryUiCache {
 }
 
 private val CHARGE_SWITCH_CANDIDATES = listOf(
+    ChargeSwitchNode("/sys/class/power_supply/battery/constant_charge_current", "0", "0", "Current Limit", dynamicResume = true),
+    ChargeSwitchNode("/sys/class/power_supply/battery/input_current_limit", "0", "0", "Input Limit", dynamicResume = true),
+    ChargeSwitchNode("/sys/class/power_supply/usb/input_current_limit", "0", "0", "USB Input Limit", dynamicResume = true),
+    ChargeSwitchNode("/sys/class/power_supply/battery/charge_control_limit", "0", "0", "Charge Control", dynamicResume = true),
+    ChargeSwitchNode("/sys/class/power_supply/battery/charge_control_limit_max", "0", "0", "Charge Control Max", dynamicResume = true),
+    ChargeSwitchNode(
+        targets = listOf(
+            SwitchTarget("/sys/class/power_supply/battery/charge_control_limit", "0", "0", dynamicResume = true),
+            SwitchTarget("/sys/class/power_supply/battery/charge_control_limit_max", "0", "0", dynamicResume = true)
+        ),
+        mode = "Charge Control Pair"
+    ),
     ChargeSwitchNode("/sys/class/power_supply/battery/charging_enabled", "0", "1", "Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/battery/battery_charging_enabled", "0", "1", "Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/battery/charging_enable", "0", "1", "Bypass"),
@@ -284,28 +312,16 @@ private val CHARGE_SWITCH_CANDIDATES = listOf(
     ChargeSwitchNode("/sys/class/power_supply/battery/mmi_charging_enable", "0", "1", "Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/battery/chg_enable", "0", "1", "Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/mtk-master-charger/charging_enabled", "0", "1", "Bypass"),
-    ChargeSwitchNode("/sys/class/power_supply/battery/batt_slate_mode", "1", "0", "Bypass"),
-    ChargeSwitchNode("/sys/class/power_supply/battery/charge_disable", "1", "0", "Cut-off"),
-    ChargeSwitchNode("/sys/class/power_supply/battery/stop_charging_enable", "1", "0", "Cut-off"),
     ChargeSwitchNode("/sys/class/power_supply/battery/charge_enabled", "0", "1", "Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/charger/charging_enabled", "0", "1", "Charger Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/bms/charging_enabled", "0", "1", "BMS Bypass"),
+    ChargeSwitchNode("/sys/class/power_supply/battery/batt_slate_mode", "1", "0", "Bypass"),
+    ChargeSwitchNode("/sys/class/power_supply/battery/charge_disable", "1", "0", "Cut-off"),
+    ChargeSwitchNode("/sys/class/power_supply/battery/stop_charging_enable", "1", "0", "Cut-off"),
     ChargeSwitchNode("/sys/class/power_supply/battery/input_suspend", "1", "0", "Cut-off"),
     ChargeSwitchNode("/sys/class/power_supply/usb/input_suspend", "1", "0", "Cut-off"),
     ChargeSwitchNode("/sys/class/power_supply/bms/input_suspend", "1", "0", "BMS Cut-off"),
-    ChargeSwitchNode("/sys/class/power_supply/battery/constant_charge_current", "0", "0", "Current Limit", dynamicResume = true),
-    ChargeSwitchNode("/sys/class/power_supply/battery/input_current_limit", "0", "0", "Input Limit", dynamicResume = true),
-    ChargeSwitchNode("/sys/class/power_supply/usb/input_current_limit", "0", "0", "USB Input Limit", dynamicResume = true),
-    ChargeSwitchNode("/sys/class/power_supply/battery/charge_control_limit", "0", "0", "Charge Control", dynamicResume = true),
-    ChargeSwitchNode("/sys/class/power_supply/battery/charge_control_limit_max", "0", "0", "Charge Control Max", dynamicResume = true),
-    ChargeSwitchNode("/proc/mtk_battery_cmd/current_cmd", "0 1", "0 0", "MTK Cut-off"),
-    ChargeSwitchNode(
-        targets = listOf(
-            SwitchTarget("/sys/class/power_supply/battery/charge_control_limit", "0", "0", dynamicResume = true),
-            SwitchTarget("/sys/class/power_supply/battery/charge_control_limit_max", "0", "0", dynamicResume = true)
-        ),
-        mode = "Charge Control Pair"
-    )
+    ChargeSwitchNode("/proc/mtk_battery_cmd/current_cmd", "0 1", "0 0", "MTK Cut-off")
 )
 
 private fun snapChargeTarget(raw: Float): Int {
@@ -1613,11 +1629,19 @@ private suspend fun runLiveCompatibilityProbe(
                 else -> ProbeEntryStatus.IGNORED
             }
             val detail = when {
-                outcome.passed -> localizedLabel("Lolos", "Passed")
+                outcome.passed -> localizedLabel(
+                    "Lolos (${outcome.baselineMa}→${outcome.lowestMa}mA)",
+                    "Passed (${outcome.baselineMa}→${outcome.lowestMa}mA)"
+                )
                 !outcome.startedCharging -> localizedLabel("Perlu charger", "Needs charger")
                 !outcome.persistent -> localizedLabel("Nilai tidak menetap", "Value resets")
                 outcome.weakCurrent -> localizedLabel("Arus terlalu rendah", "Current too low")
+                outcome.unstableCurrent -> localizedLabel("Arus belum stabil", "Current unstable")
                 outcome.stopped && !outcome.resumed -> localizedLabel("Gagal pulih", "No resume")
+                outcome.lowestMa < (outcome.baselineMa * 85) / 100 -> localizedLabel(
+                    "Turun tipis (${outcome.baselineMa}→${outcome.lowestMa}mA)",
+                    "Weak drop (${outcome.baselineMa}→${outcome.lowestMa}mA)"
+                )
                 else -> localizedLabel("Tidak merespons", "No response")
             }
 
@@ -1628,6 +1652,8 @@ private suspend fun runLiveCompatibilityProbe(
             delay(600L)
         }
     } finally {
+        if (activeNode != null) activeNode.applyResume()
+        if (compatible.isNotEmpty()) compatible.first().applyResume()
         runSuCommand("rm -f $CHARGE_PROBE_LOCK_FILE")
     }
 
@@ -1638,79 +1664,143 @@ private suspend fun probeChargeSwitch(node: ChargeSwitchNode): ProbeOutcome {
     node.applyResume()
     delay(PROBE_BASELINE_DELAY_MS)
 
-    val baseline = readChargeTelemetry()
-    val startedCharging = isChargingStatus(baseline.status)
-    val baselineMag = abs(baseline.currentUa)
+    val baseline = sampleBaselineCurrent()
+    val baselineMa = (baseline.magnitudeUa / 1000L).toInt()
     var persistent = false
-    var stopped = false
+    var stopResult = StopProbeResult(stopped = false, lowestUa = baseline.magnitudeUa)
     var resumed = true
 
     try {
         node.applyStop()
         delay(PROBE_PERSIST_DELAY_MS)
 
-        persistent = node.targets.all { target ->
-            val readback = readNodeValue(target.path)
-            readback.isEmpty() ||
-                normalizeNodeValue(readback) == normalizeNodeValue(target.stopVal)
-        }
+        persistent = node.targets.all { target -> awaitNodeStable(target) }
 
         if (persistent) {
-            stopped = awaitChargeStopped(baselineMag)
+            stopResult = awaitChargeStopped(baseline)
         }
     } finally {
         node.applyResume()
     }
 
-    if (startedCharging && persistent && stopped) {
-        resumed = awaitChargeResumed(baseline.currentUa)
+    if (baseline.charging && persistent && stopResult.stopped) {
+        resumed = awaitChargeResumed(baseline)
     }
 
     return ProbeOutcome(
-        startedCharging = startedCharging,
+        startedCharging = baseline.charging,
         persistent = persistent,
-        stopped = stopped,
+        stopped = stopResult.stopped,
         resumed = resumed,
-        weakCurrent = baselineMag < PROBE_MIN_CURRENT_UA
+        weakCurrent = baseline.magnitudeUa < PROBE_MIN_CURRENT_UA,
+        unstableCurrent = !baseline.stable,
+        baselineMa = baselineMa,
+        lowestMa = (stopResult.lowestUa / 1000L).toInt()
     )
 }
 
-private suspend fun awaitChargeStopped(baselineCurrentUa: Long): Boolean {
-    val hasBaseline = baselineCurrentUa >= PROBE_MIN_CURRENT_UA
-    val threshold = minOf(PROBE_STOPPED_CURRENT_UA, maxOf(50_000L, baselineCurrentUa * 20L / 100L))
+private suspend fun sampleBaselineCurrent(): BaselineSample {
+    val samples = mutableListOf<Long>()
+    var lastStatus = ""
+    val deadline = System.currentTimeMillis() + PROBE_SETTLE_TIMEOUT_MS
+    while (System.currentTimeMillis() < deadline && samples.size < PROBE_BASELINE_SAMPLES) {
+        val telemetry = readChargeTelemetry()
+        lastStatus = telemetry.status
+        if (isChargingStatus(telemetry.status) &&
+            abs(telemetry.currentUa) >= PROBE_MIN_CURRENT_UA
+        ) {
+            samples.add(telemetry.currentUa)
+        } else if (samples.isEmpty() && !isChargingStatus(telemetry.status)) {
+            break
+        }
+        if (samples.size < PROBE_BASELINE_SAMPLES) {
+            delay(PROBE_SAMPLE_INTERVAL_MS)
+        }
+    }
+    if (samples.isEmpty()) {
+        val telemetry = readChargeTelemetry()
+        return BaselineSample(
+            signedUa = telemetry.currentUa,
+            magnitudeUa = abs(telemetry.currentUa),
+            stable = false,
+            charging = isChargingStatus(telemetry.status)
+        )
+    }
+    val negatives = samples.count { it < 0L }
+    val positives = samples.count { it > 0L }
+    val dominantNegative = negatives >= positives
+    val dominant = samples.filter { if (dominantNegative) it < 0L else it > 0L }
+    val magnitudes = dominant.map { abs(it) }.sorted()
+    val magnitude = magnitudes.getOrNull(magnitudes.size / 2) ?: abs(samples.first())
+    val signed = if (dominantNegative) -magnitude else magnitude
+    return BaselineSample(
+        signedUa = signed,
+        magnitudeUa = magnitude,
+        stable = dominant.size >= 3,
+        charging = isChargingStatus(lastStatus)
+    )
+}
+
+private suspend fun awaitNodeStable(target: SwitchTarget): Boolean {
+    repeat(3) {
+        delay(PROBE_SAMPLE_INTERVAL_MS)
+        val readback = readNodeValue(target.path)
+        if (readback.isNotEmpty() &&
+            normalizeNodeValue(readback) != normalizeNodeValue(target.stopVal)
+        ) {
+            return false
+        }
+    }
+    return true
+}
+
+private suspend fun awaitChargeStopped(baseline: BaselineSample): StopProbeResult {
+    if (!baseline.stable || baseline.magnitudeUa < PROBE_MIN_CURRENT_UA) {
+        return StopProbeResult(stopped = false, lowestUa = baseline.magnitudeUa)
+    }
+    val relativeCeiling = maxOf(150_000L, minOf(350_000L, baseline.magnitudeUa * 45L / 100L))
     val deadline = System.currentTimeMillis() + PROBE_STOP_TIMEOUT_MS
     var lowStreak = 0
+    var lowestUa = baseline.magnitudeUa
     while (System.currentTimeMillis() < deadline) {
         delay(PROBE_SAMPLE_INTERVAL_MS)
         val telemetry = readChargeTelemetry()
-        val currentMag = abs(telemetry.currentUa)
         if (isStoppedStatus(telemetry.status)) {
-            return true
+            return StopProbeResult(stopped = true, lowestUa = 0L)
         }
-        val low = hasBaseline && currentMag <= threshold
-        if (low) {
+        val currentMag = abs(telemetry.currentUa)
+        if (currentMag < lowestUa) {
+            lowestUa = currentMag
+        }
+        val signFlipped = telemetry.currentUa != 0L &&
+            baseline.signedUa != 0L &&
+            (telemetry.currentUa > 0L) != (baseline.signedUa > 0L) &&
+            currentMag >= PROBE_MIN_CURRENT_UA
+        val droppedEnough = currentMag <= 150_000L ||
+            (baseline.magnitudeUa >= 500_000L && currentMag <= relativeCeiling)
+        if (signFlipped || droppedEnough) {
             lowStreak += 1
-            if (lowStreak >= PROBE_STABLE_SAMPLES) {
-                return true
+            if (lowStreak >= 2) {
+                return StopProbeResult(stopped = true, lowestUa = lowestUa)
             }
         } else {
             lowStreak = 0
         }
     }
-    return false
+    return StopProbeResult(stopped = false, lowestUa = lowestUa)
 }
 
-private suspend fun awaitChargeResumed(baselineCurrentUa: Long): Boolean {
-    val baselineMag = abs(baselineCurrentUa)
-    val target = maxOf(PROBE_RESUME_CURRENT_UA, baselineMag * 40L / 100L)
+private suspend fun awaitChargeResumed(baseline: BaselineSample): Boolean {
+    val target = maxOf(PROBE_RESUME_CURRENT_UA, baseline.magnitudeUa * 40L / 100L)
     val deadline = System.currentTimeMillis() + PROBE_RESUME_TIMEOUT_MS
     var highStreak = 0
     while (System.currentTimeMillis() < deadline) {
         delay(PROBE_SAMPLE_INTERVAL_MS)
         val telemetry = readChargeTelemetry()
         val currentMag = abs(telemetry.currentUa)
-        val signOk = baselineCurrentUa == 0L ||
-            (telemetry.currentUa != 0L && (baselineCurrentUa > 0L) == (telemetry.currentUa > 0L))
+        val signOk = baseline.signedUa == 0L ||
+            (telemetry.currentUa != 0L &&
+                (telemetry.currentUa > 0L) == (baseline.signedUa > 0L))
         if (signOk && currentMag >= target) {
             highStreak += 1
             if (highStreak >= 2) {

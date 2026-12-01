@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.luminatweaks
 
 import android.content.Context
@@ -14,17 +16,29 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.luminatweaks.data.LuminaBridge
+import com.luminatweaks.gamedeck.GameDeckPrefs
+import com.luminatweaks.gamedeck.GameDeckService
 import com.luminatweaks.ui.screen.HomeScreen
 import com.luminatweaks.ui.screen.SetupWizardScreen
 import com.luminatweaks.ui.theme.HapticSettings
@@ -32,10 +46,12 @@ import com.luminatweaks.ui.theme.LocalHapticConfig
 import com.luminatweaks.ui.theme.LuminaHapticFeedback
 import com.luminatweaks.ui.theme.LuminaTheme
 import com.luminatweaks.ui.theme.ThemeController
+import com.luminatweaks.util.RootUtil
 import java.io.DataOutputStream
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -43,15 +59,15 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SETUP_WIZARD_V2_COMPLETED = "setup_wizard_v2_completed"
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+    private var rootServicesStarted = false
 
+    private fun ensureRootServicesStarted() {
+        if (rootServicesStarted) return
+        rootServicesStarted = true
         LuminaBridge.start(applicationContext)
-        if (com.luminatweaks.gamedeck.GameDeckPrefs.load(this).enabled) {
-            com.luminatweaks.gamedeck.GameDeckService.sync(this)
+        if (GameDeckPrefs.load(this).enabled) {
+            GameDeckService.sync(this)
         }
-
         lifecycleScope.launch(Dispatchers.IO) {
             val pkg = packageName
             val cmds = arrayOf(
@@ -74,8 +90,28 @@ class MainActivity : ComponentActivity() {
                 if (!p.waitFor(15, TimeUnit.SECONDS)) p.destroyForcibly()
             } catch (_: Exception) {}
         }
+    }
+
+    private suspend fun verifyRootPrivilege(): Boolean = withContext(Dispatchers.IO) {
+        if (runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)) {
+            return@withContext true
+        }
+        runCatching {
+            val process = ProcessBuilder("su", "-c", "id")
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            val exitCode = process.waitFor()
+            exitCode == 0 && output.contains("uid=0")
+        }.getOrDefault(false)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val initialSetupCompleted = prefs.getBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, false)
 
         setContent {
             val context = this@MainActivity
@@ -89,7 +125,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             DisposableEffect(context) {
-                val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                val settingsPrefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
                     if (key == "haptic_feedback_enabled" || key == "haptic_feedback_intensity") {
                         hapticSettings = HapticSettings(
@@ -104,8 +140,8 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
-                prefs.registerOnSharedPreferenceChangeListener(listener)
-                onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+                settingsPrefs.registerOnSharedPreferenceChangeListener(listener)
+                onDispose { settingsPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
             }
             val systemHaptic = LocalHapticFeedback.current
             val hapticFeedback = remember(hapticSettings, systemHaptic) {
@@ -115,34 +151,75 @@ class MainActivity : ComponentActivity() {
                 LocalHapticConfig provides hapticSettings,
                 LocalHapticFeedback provides hapticFeedback
             ) {
-            LuminaTheme {
-                var isSetupFinished by remember {
-                    mutableStateOf(prefs.getBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, false))
-                }
+                LuminaTheme {
+                    var isSetupFinished by remember { mutableStateOf(initialSetupCompleted) }
+                    var isRootGranted by remember { mutableStateOf(false) }
+                    var isCheckingStartup by remember { mutableStateOf(initialSetupCompleted) }
+                    var resumeCheckTick by remember { mutableIntStateOf(0) }
 
-                AnimatedContent(
-                    targetState = isSetupFinished,
-                    transitionSpec = {
-                        (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
-                            scaleIn(initialScale = 0.95f, animationSpec = tween(340, easing = FastOutSlowInEasing))) togetherWith
-                            (fadeOut(tween(200, easing = FastOutSlowInEasing)) +
-                                scaleOut(targetScale = 1.03f, animationSpec = tween(200, easing = FastOutSlowInEasing)))
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    label = "setupToHome"
-                ) { finished ->
-                    if (!finished) {
-                        SetupWizardScreen(
-                            onComplete = {
-                                prefs.edit().putBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, true).apply()
-                                isSetupFinished = true
+                    DisposableEffect(context) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                resumeCheckTick += 1
                             }
-                        )
+                        }
+                        lifecycle.addObserver(observer)
+                        onDispose { lifecycle.removeObserver(observer) }
+                    }
+
+                    LaunchedEffect(resumeCheckTick) {
+                        val granted = verifyRootPrivilege()
+                        isRootGranted = granted
+                        if (granted) {
+                            ensureRootServicesStarted()
+                        }
+                        isCheckingStartup = false
+                    }
+
+                    if (isCheckingStartup) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularWavyProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     } else {
-                        HomeScreen(onOpenSetupWizard = { isSetupFinished = false })
+                        val canEnterHome = isSetupFinished && isRootGranted
+                        AnimatedContent(
+                            targetState = canEnterHome,
+                            transitionSpec = {
+                                (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
+                                    scaleIn(initialScale = 0.95f, animationSpec = tween(340, easing = FastOutSlowInEasing))) togetherWith
+                                    (fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 1.03f, animationSpec = tween(200, easing = FastOutSlowInEasing)))
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            label = "setupToHome"
+                        ) { ready ->
+                            if (!ready) {
+                                SetupWizardScreen(
+                                    onComplete = {
+                                        prefs.edit().putBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, true).apply()
+                                        isSetupFinished = true
+                                        isRootGranted = true
+                                        ensureRootServicesStarted()
+                                    }
+                                )
+                            } else {
+                                HomeScreen(
+                                    onOpenSetupWizard = {
+                                        prefs.edit().putBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, false).apply()
+                                        isSetupFinished = false
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
-            }
             }
         }
     }

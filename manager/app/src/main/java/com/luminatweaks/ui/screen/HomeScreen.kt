@@ -295,6 +295,7 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     var batteryTemp by remember { mutableStateOf(DeviceUtil.getBatteryTemperature(context)) }
     var isChecking by remember { mutableStateOf(true) }
     var daemonPid by remember { mutableStateOf<String?>(null) }
+    var isRootGranted by remember { mutableStateOf(true) }
     var isModuleInstalled by remember { mutableStateOf(true) }
     var isRebootRequired by remember { mutableStateOf(false) }
     var currentProfile by remember {
@@ -331,25 +332,32 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     }
 
     LaunchedEffect(Unit) {
-        val needsReboot = DaemonManager.isRebootRequired()
-        val moduleInstalled = DaemonManager.isModuleInstalled()
-        isRebootRequired = needsReboot
-        isModuleInstalled = moduleInstalled
+        val rootOk = withContext(Dispatchers.IO) {
+            checkHomeRootAccess()
+        }
+        isRootGranted = rootOk
 
-        if (needsReboot) {
-            showRebootDialog = true
-        } else if (moduleInstalled) {
-            DaemonManager.startDaemon(context)
+        if (rootOk) {
+            val needsReboot = DaemonManager.isRebootRequired()
+            val moduleInstalled = DaemonManager.isModuleInstalled()
+            isRebootRequired = needsReboot
+            isModuleInstalled = moduleInstalled
+
+            if (needsReboot) {
+                showRebootDialog = true
+            } else if (moduleInstalled) {
+                DaemonManager.startDaemon(context)
+            }
         }
 
         withContext(Dispatchers.IO) {
             val initialTemp = DeviceUtil.getBatteryTemperature(context)
-            val initialStatus = DaemonManager.getStatus()
+            val initialStatus = if (rootOk) DaemonManager.getStatus() else null
 
             withContext(Dispatchers.Main) {
                 batteryTemp = initialTemp
-                daemonPid = initialStatus.pid
-                if (initialStatus.pid != null) {
+                daemonPid = initialStatus?.pid
+                if (initialStatus?.pid != null) {
                     currentProfile = initialStatus.profile
                 }
                 isChecking = false
@@ -384,23 +392,27 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
             var fallbackChecks = 0
             while (isActive) {
                 val currentTemp = DeviceUtil.getBatteryTemperature(context)
-                val status = DaemonManager.getStatus()
-                val checkFallback = status.pid == null && fallbackChecks % 4 == 0
+                val rootOk = checkHomeRootAccess()
+                val status = if (rootOk) DaemonManager.getStatus() else null
+                val checkFallback = rootOk && status?.pid == null && fallbackChecks % 4 == 0
                 fallbackChecks++
                 val rebootNeeded = when {
+                    !rootOk -> false
                     checkFallback -> DaemonManager.isRebootRequired()
-                    status.pid == null -> isRebootRequired
+                    status?.pid == null -> isRebootRequired
                     else -> false
                 }
                 val installed = when {
+                    !rootOk -> true
                     checkFallback -> DaemonManager.isModuleInstalled()
-                    status.pid == null -> isModuleInstalled
+                    status?.pid == null -> isModuleInstalled
                     else -> true
                 }
 
                 withContext(Dispatchers.Main) {
+                    isRootGranted = rootOk
                     batteryTemp = currentTemp
-                    daemonPid = status.pid
+                    daemonPid = status?.pid
                     isRebootRequired = rebootNeeded
                     isModuleInstalled = installed
                 }
@@ -546,6 +558,8 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                             currentProfile = currentProfile,
                             kernelVersion = kernelVersion,
                             deviceModel = deviceModel,
+                            isRootGranted = isRootGranted,
+                            onOpenSetupWizard = onOpenSetupWizard,
                             onRequestRebootDialog = { showRebootDialog = true },
                             onRestartDaemon = restartAction
                         )
@@ -623,6 +637,8 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                             currentProfile = currentProfile,
                             kernelVersion = kernelVersion,
                             deviceModel = deviceModel,
+                            isRootGranted = isRootGranted,
+                            onOpenSetupWizard = onOpenSetupWizard,
                             onRequestRebootDialog = { showRebootDialog = true },
                             onRestartDaemon = restartAction
                         )
@@ -975,8 +991,9 @@ fun HomeDashboardContent(
     currentProfile: String,
     kernelVersion: String,
     deviceModel: String,
-    isRootGranted: Boolean = false,
+    isRootGranted: Boolean = true,
     selinuxStatus: String = "",
+    onOpenSetupWizard: () -> Unit = {},
     onRequestRebootDialog: () -> Unit,
     onRestartDaemon: suspend () -> Unit,
     onNavigateToPersonalisasi: () -> Unit = {}
@@ -1178,12 +1195,14 @@ fun HomeDashboardContent(
                                     isChecking = isChecking,
                                     isRestarting = isRestarting,
                                     isRunning = isRunning,
+                                    isRootGranted = isRootGranted,
                                     isModuleInstalled = isModuleInstalled,
                                     isRebootRequired = isRebootRequired,
                                     daemonPid = daemonPid,
                                     onClick = {
                                         when {
                                             isChecking || isRestarting -> Unit
+                                            !isRootGranted -> onOpenSetupWizard()
                                             isRunning -> {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 activePowerSharedKey = "home_shared_power"
@@ -1349,6 +1368,7 @@ private fun DaemonStatusBentoTile(
     isChecking: Boolean,
     isRestarting: Boolean,
     isRunning: Boolean,
+    isRootGranted: Boolean,
     isModuleInstalled: Boolean,
     isRebootRequired: Boolean,
     daemonPid: String?,
@@ -1356,12 +1376,13 @@ private fun DaemonStatusBentoTile(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isAlive = isRunning && !isRestarting
+    val isAlive = isRunning && !isRestarting && isRootGranted
     val interactionSource = remember { MutableInteractionSource() }
     val scaleModifier = pressScale(interactionSource, 0.965f)
     val containerColor by animateColorAsState(
         targetValue = when {
             isChecking || isRestarting -> scheme.surfaceContainerHighest
+            !isRootGranted -> scheme.errorContainer
             isAlive -> scheme.secondaryContainer
             isRebootRequired -> scheme.tertiaryContainer
             else -> scheme.errorContainer
@@ -1372,6 +1393,7 @@ private fun DaemonStatusBentoTile(
     val contentColor by animateColorAsState(
         targetValue = when {
             isChecking || isRestarting -> scheme.onSurfaceVariant
+            !isRootGranted -> scheme.onErrorContainer
             isAlive -> scheme.onSecondaryContainer
             isRebootRequired -> scheme.onTertiaryContainer
             else -> scheme.onErrorContainer
@@ -1382,6 +1404,7 @@ private fun DaemonStatusBentoTile(
     val statusText = when {
         isChecking -> "CHECKING"
         isRestarting -> "STARTING"
+        !isRootGranted -> homeLocalizedLabel("Butuh Akses Root", "Root Required")
         isAlive -> "ALIVE"
         isRebootRequired -> stringResource(R.string.dialog_reboot_required_title)
         !isModuleInstalled -> stringResource(R.string.home_core_module_inactive)
@@ -1424,7 +1447,7 @@ private fun DaemonStatusBentoTile(
                     tint = contentColor,
                     modifier = Modifier.size(30.dp)
                 )
-                !isModuleInstalled -> Icon(
+                !isRootGranted || !isModuleInstalled -> Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = null,
                     tint = contentColor,
@@ -1452,10 +1475,10 @@ private fun DaemonStatusBentoTile(
                 )
 
                 Text(
-                    text = if (isAlive && cleanPid != null) {
-                        "PID: $cleanPid"
-                    } else {
-                        homeLocalizedLabel("Ketuk untuk kelola", "Tap to manage")
+                    text = when {
+                        !isRootGranted -> homeLocalizedLabel("Ketuk untuk beri izin root", "Tap to grant root access")
+                        isAlive && cleanPid != null -> "PID: $cleanPid"
+                        else -> homeLocalizedLabel("Ketuk untuk kelola", "Tap to manage")
                     },
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Medium,
@@ -2197,6 +2220,20 @@ private fun readSystemTelemetry(context: Context): SystemTelemetrySnapshot {
         batteryVoltageV = batteryVoltageV,
         isCharging = isCharging
     )
+}
+
+private fun checkHomeRootAccess(): Boolean {
+    if (runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)) {
+        return true
+    }
+    return runCatching {
+        val process = ProcessBuilder("su", "-c", "id")
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val exitCode = process.waitFor()
+        exitCode == 0 && output.contains("uid=0")
+    }.getOrDefault(false)
 }
 
 private fun formatHomeUptime(): String {
