@@ -20,7 +20,7 @@ package com.luminatweaks.ui.screen
 
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,17 +50,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.rounded.DeveloperBoard
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -70,10 +65,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,25 +78,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.R
 import com.luminatweaks.ui.component.LuminaBackButton
+import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.component.rememberSliderHaptics
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -227,44 +219,33 @@ private fun FpsViewportStage(
     config: FloatingFpsConfig,
     telemetry: SimulatedFpsTelemetry
 ) {
-    val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clipToBounds()
-            .padding(10.dp)
+            .height(84.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clipToBounds(),
+        contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 18.dp.toPx()
-            var x = step
-            while (x < size.width) {
-                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                x += step
-            }
-            var y = step
-            while (y < size.height) {
-                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                y += step
-            }
-        }
-
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
+                .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .graphicsLayer {
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier.graphicsLayer {
                     scaleX = config.scale
                     scaleY = config.scale
                 }
-        ) {
-            FpsOverlayPreviewBadge(
-                config = config,
-                telemetry = telemetry
-            )
+            ) {
+                FpsOverlayPreviewBadge(
+                    config = config,
+                    telemetry = telemetry
+                )
+            }
         }
     }
 }
@@ -300,40 +281,40 @@ private fun FpsOverlayPreviewBadge(
     Surface(
         shape = CircleShape,
         color = containerColor,
-        shadowElevation = 3.dp
+        shadowElevation = 2.dp
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             if (config.showFps) {
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(statusColor.copy(alpha = 0.16f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .padding(horizontal = 7.dp, vertical = 2.5.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(statusColor)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "${telemetry.fps}",
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = statusColor,
                             maxLines = 1,
                             softWrap = false
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
+                        Spacer(modifier = Modifier.width(2.5.dp))
                         Text(
                             text = "FPS",
-                            fontSize = 9.sp,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = statusColor.copy(alpha = 0.85f),
                             maxLines = 1,
@@ -349,7 +330,7 @@ private fun FpsOverlayPreviewBadge(
                         modifier = Modifier
                             .width(1.dp)
                             .height(10.dp)
-                            .background(textColor.copy(alpha = 0.22f))
+                            .background(textColor.copy(alpha = 0.2f))
                     )
                 }
                 Text(
@@ -381,13 +362,17 @@ internal fun TelemetryOverlayScreen(
     )
     var scaleDraft by remember(config.scale) { mutableFloatStateOf(config.scale) }
     var alphaDraft by remember(config.bgAlpha) { mutableFloatStateOf(config.bgAlpha) }
+    val previewConfig = remember(config, scaleDraft, alphaDraft) {
+        config.copy(scale = scaleDraft, bgAlpha = alphaDraft)
+    }
 
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listState = rememberLazyListState()
     val hazeState = remember { HazeState() }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0.dp),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -398,7 +383,7 @@ internal fun TelemetryOverlayScreen(
                     overlappedFraction = scrollBehavior.state.overlappedFraction
                 )
             ) {
-                TopAppBar(
+                LargeFlexibleTopAppBar(
                     navigationIcon = {
                         LuminaBackButton(
                             onBack = onBack,
@@ -418,7 +403,7 @@ internal fun TelemetryOverlayScreen(
                         scrolledContainerColor = Color.Transparent
                     ),
                     scrollBehavior = scrollBehavior,
-                    windowInsets = WindowInsets(0, 0, 0, 0)
+                    windowInsets = TopAppBarDefaults.windowInsets
                 )
             }
         }
@@ -427,33 +412,26 @@ internal fun TelemetryOverlayScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = hazeState)
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 4.dp,
+                top = innerPadding.calculateTopPadding() + 6.dp,
                 bottom = 28.dp + navInset,
                 start = 16.dp,
                 end = 16.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "group_main") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(connectedContainerShape(index = 0, count = 2))
-                            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
-                            .padding(12.dp)
-                    ) {
-                        FpsViewportStage(
-                            config = config,
-                            telemetry = telemetry
-                        )
-                    }
+            item(key = "preview_stage") {
+                FpsViewportStage(
+                    config = previewConfig,
+                    telemetry = telemetry
+                )
+            }
 
+            item(key = "group_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     HudSwitchRow(
-                        index = 1,
+                        index = 0,
                         count = 2,
                         icon = Icons.Rounded.Speed,
                         title = localizedLabel("Aktifkan Floating HUD", "Enable Floating HUD"),
@@ -468,219 +446,153 @@ internal fun TelemetryOverlayScreen(
                             onConfigChange(config.copy(enabled = enabled))
                         }
                     )
+
+                    HudSwitchRow(
+                        index = 1,
+                        count = 2,
+                        icon = Icons.Rounded.SportsEsports,
+                        title = localizedLabel("Deteksi Game Otomatis", "Auto Game Detection"),
+                        subtitle = localizedLabel(
+                            "Tampil otomatis saat membuka game",
+                            "Show automatically when launching games"
+                        ),
+                        checked = config.autoGame,
+                        onCheckedChange = { autoGame ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onConfigChange(config.copy(autoGame = autoGame))
+                        }
+                    )
                 }
             }
 
-            item(key = "group_behavior") {
-                HudSwitchRow(
-                    index = 0,
-                    count = 1,
-                    icon = Icons.Rounded.SportsEsports,
-                    title = localizedLabel("Deteksi Game Otomatis", "Automatic Game Detection"),
-                    subtitle = localizedLabel(
-                        "Muncul otomatis saat membuka game di daftar Lumina",
-                        "Show automatically when launching games in Lumina list"
-                    ),
-                    checked = config.autoGame,
-                    onCheckedChange = { autoGame ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onConfigChange(config.copy(autoGame = autoGame))
-                    }
-                )
-            }
-
-            item(key = "group_metrics") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(connectedContainerShape(index = 0, count = 4))
-                            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            HudSquircleIcon(icon = Icons.Rounded.Palette)
-                            Spacer(modifier = Modifier.width(14.dp))
+            item(key = "group_appearance") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HudSectionHeader(title = localizedLabel("Tampilan", "Appearance"))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(connectedContainerShape(index = 0, count = 4))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Text(
                                 text = localizedLabel("Metrik Tampil", "Visible Metrics"),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val toggleMetric: (Boolean, () -> FloatingFpsConfig) -> Unit = { current, updater ->
+                                    if (!current || config.activeModuleCount > 1) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onConfigChange(updater())
+                                    }
+                                }
+                                HudMetricPill(
+                                    label = "FPS",
+                                    selected = config.showFps,
+                                    onClick = { toggleMetric(config.showFps) { config.copy(showFps = !config.showFps) } }
+                                )
+                                HudMetricPill(
+                                    label = "Frametime",
+                                    selected = config.showFrametime,
+                                    onClick = { toggleMetric(config.showFrametime) { config.copy(showFrametime = !config.showFrametime) } }
+                                )
+                                HudMetricPill(
+                                    label = "CPU",
+                                    selected = config.showCpuCluster,
+                                    onClick = { toggleMetric(config.showCpuCluster) { config.copy(showCpuCluster = !config.showCpuCluster) } }
+                                )
+                                HudMetricPill(
+                                    label = localizedLabel("Suhu", "Temp"),
+                                    selected = config.showTemp,
+                                    onClick = { toggleMetric(config.showTemp) { config.copy(showTemp = !config.showTemp) } }
+                                )
+                                HudMetricPill(
+                                    label = "RAM",
+                                    selected = config.showRam,
+                                    onClick = { toggleMetric(config.showRam) { config.copy(showRam = !config.showRam) } }
+                                )
+                                HudMetricPill(
+                                    label = localizedLabel("Profil", "Profile"),
+                                    selected = config.showProfile,
+                                    onClick = { toggleMetric(config.showProfile) { config.copy(showProfile = !config.showProfile) } }
+                                )
+                            }
                         }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = config.showFps,
-                                onClick = {
-                                    if (!config.showFps || config.activeModuleCount > 1) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfigChange(config.copy(showFps = !config.showFps))
-                                    }
-                                },
-                                label = { Text("FPS") }
-                            )
-                            FilterChip(
-                                selected = config.showFrametime,
-                                onClick = {
-                                    if (!config.showFrametime || config.activeModuleCount > 1) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfigChange(config.copy(showFrametime = !config.showFrametime))
-                                    }
-                                },
-                                label = { Text("Frametime") }
-                            )
-                            FilterChip(
-                                selected = config.showCpuCluster,
-                                onClick = {
-                                    if (!config.showCpuCluster || config.activeModuleCount > 1) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfigChange(config.copy(showCpuCluster = !config.showCpuCluster))
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeveloperBoard,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("CPU") }
-                            )
-                            FilterChip(
-                                selected = config.showTemp,
-                                onClick = {
-                                    if (!config.showTemp || config.activeModuleCount > 1) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfigChange(config.copy(showTemp = !config.showTemp))
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Thermostat,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(localizedLabel("Suhu", "Temp")) }
-                            )
-                            FilterChip(
-                                selected = config.showRam,
-                                onClick = {
-                                    if (!config.showRam || config.activeModuleCount > 1) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfigChange(config.copy(showRam = !config.showRam))
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Memory,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("RAM") }
-                            )
-                            FilterChip(
-                                selected = config.showProfile,
-                                onClick = {
-                                    if (!config.showProfile || config.activeModuleCount > 1) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfigChange(config.copy(showProfile = !config.showProfile))
-                                    }
-                                },
-                                label = { Text(localizedLabel("Profil", "Profile")) }
-                            )
-                        }
-                    }
 
-                    HudSliderRow(
-                        index = 1,
-                        count = 4,
-                        label = localizedLabel("Skala HUD", "HUD Scale"),
-                        valueText = "${(scaleDraft * 100).roundToInt()}%",
-                        value = scaleDraft,
-                        valueRange = 0.8f..1.3f,
-                        onValueChange = { scaleDraft = it },
-                        onValueChangeFinished = {
-                            onConfigChange(config.copy(scale = scaleDraft))
-                        }
-                    )
+                        HudSliderRow(
+                            index = 1,
+                            count = 4,
+                            label = localizedLabel("Skala HUD", "HUD Scale"),
+                            valueText = "${(scaleDraft * 100).roundToInt()}%",
+                            value = scaleDraft,
+                            valueRange = 0.8f..1.3f,
+                            onValueChange = { scaleDraft = it },
+                            onValueChangeFinished = {
+                                onConfigChange(config.copy(scale = scaleDraft))
+                            }
+                        )
 
-                    HudSliderRow(
-                        index = 2,
-                        count = 4,
-                        label = localizedLabel("Opasitas Latar", "Background Opacity"),
-                        valueText = "${(alphaDraft * 100).roundToInt()}%",
-                        value = alphaDraft,
-                        valueRange = 0.25f..1.0f,
-                        onValueChange = { alphaDraft = it },
-                        onValueChangeFinished = {
-                            onConfigChange(config.copy(bgAlpha = alphaDraft))
-                        }
-                    )
+                        HudSliderRow(
+                            index = 2,
+                            count = 4,
+                            label = localizedLabel("Opasitas Latar", "Background Opacity"),
+                            valueText = "${(alphaDraft * 100).roundToInt()}%",
+                            value = alphaDraft,
+                            valueRange = 0.25f..1.0f,
+                            onValueChange = { alphaDraft = it },
+                            onValueChangeFinished = {
+                                onConfigChange(config.copy(bgAlpha = alphaDraft))
+                            }
+                        )
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(connectedContainerShape(index = 3, count = 4))
-                            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(connectedContainerShape(index = 3, count = 4))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
                                 text = localizedLabel("Interval Sampling", "Sampling Interval"),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(10.dp)
+                            val intervals = listOf(250, 500, 1000)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "${config.intervalMs} ms",
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                        val intervals = listOf(250, 500, 1000)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            intervals.forEachIndexed { index, ms ->
-                                val shapes = when (index) {
-                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                    intervals.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                                }
-                                ToggleButton(
-                                    checked = config.intervalMs == ms,
-                                    onCheckedChange = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onConfigChange(config.copy(intervalMs = ms))
-                                    },
-                                    shapes = shapes,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = "$ms ms",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                intervals.forEachIndexed { index, ms ->
+                                    val shapes = when (index) {
+                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        intervals.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    }
+                                    ToggleButton(
+                                        checked = config.intervalMs == ms,
+                                        onCheckedChange = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onConfigChange(config.copy(intervalMs = ms))
+                                        },
+                                        shapes = shapes,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "$ms ms",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -692,19 +604,81 @@ internal fun TelemetryOverlayScreen(
 }
 
 @Composable
+private fun HudSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(
+            start = 12.dp,
+            end = 12.dp,
+            top = 4.dp,
+            bottom = 8.dp
+        )
+    )
+}
+
+@Composable
+private fun HudMetricPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHighest,
+        animationSpec = tween(180),
+        label = "hudMetricPillBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "hudMetricPillFg"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScaleMod = pressScale(interactionSource, 0.95f)
+
+    Box(
+        modifier = Modifier
+            .then(pressScaleMod)
+            .clip(CircleShape)
+            .background(containerColor)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
 private fun HudSquircleIcon(icon: ImageVector) {
     Box(
         modifier = Modifier
             .size(36.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
     }
 }
@@ -728,7 +702,7 @@ private fun HudSwitchRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -756,7 +730,9 @@ private fun HudSwitchRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Box(
@@ -807,9 +783,9 @@ private fun HudSliderRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -821,18 +797,12 @@ private fun HudSliderRow(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text(
-                    text = valueText,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
         Slider(
             value = value,

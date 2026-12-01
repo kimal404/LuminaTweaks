@@ -130,6 +130,39 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val KEY_CACHED_TOAST_NOTIF = "cached_toast_notifications"
+private const val KEY_CACHED_PROFILE_NOTIF = "cached_profile_notifications"
+
+private object SettingsUiCache {
+    @Volatile var wallpaperBitmap: ImageBitmap? = null
+    @Volatile var lastWallpaperFetchMs: Long = 0L
+    @Volatile var toastNotifications: Boolean? = null
+    @Volatile var profileNotifications: Boolean? = null
+}
+
+internal suspend fun preloadSettingsScreenState(context: Context) {
+    withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val toast = runCatching { ConfigRepository.getToastNotifications() }.getOrNull()
+        val profile = runCatching { ConfigRepository.getProfileNotifications() }.getOrNull()
+        if (toast != null) {
+            SettingsUiCache.toastNotifications = toast
+            prefs.edit().putBoolean(KEY_CACHED_TOAST_NOTIF, toast).apply()
+        }
+        if (profile != null) {
+            SettingsUiCache.profileNotifications = profile
+            prefs.edit().putBoolean(KEY_CACHED_PROFILE_NOTIF, profile).apply()
+        }
+        if (SettingsUiCache.wallpaperBitmap == null) {
+            val bmp = loadSystemWallpaperBitmap(context)
+            if (bmp != null) {
+                SettingsUiCache.wallpaperBitmap = bmp
+                SettingsUiCache.lastWallpaperFetchMs = SystemClock.elapsedRealtime()
+            }
+        }
+    }
+}
+
 private data class SettingsSheetOption<T>(
     val value: T,
     val label: String,
@@ -169,7 +202,8 @@ fun SettingsScreen(
         "${BuildConfig.VERSION_NAME.removeSuffix(".0")} (${BuildConfig.VERSION_CODE})"
     }
 
-    var systemWallpaperBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    val settingsPrefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    var systemWallpaperBitmap by remember { mutableStateOf(SettingsUiCache.wallpaperBitmap) }
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showLogBottomSheet by remember { mutableStateOf(false) }
     var isGeneratingLog by remember { mutableStateOf(false) }
@@ -178,8 +212,20 @@ fun SettingsScreen(
     var showCompatibilityScreen by remember { mutableStateOf(false) }
     var showTweaksScreen by remember { mutableStateOf(false) }
     var showUninstallDialog by remember { mutableStateOf(false) }
-    var isToastNotifications by remember { mutableStateOf(true) }
-    var isProfileNotifications by remember { mutableStateOf(true) }
+    var isToastNotifications by remember {
+        mutableStateOf(
+            SettingsUiCache.toastNotifications
+                ?: settingsPrefs.getBoolean(KEY_CACHED_TOAST_NOTIF, true)
+        )
+    }
+    var isProfileNotifications by remember {
+        mutableStateOf(
+            SettingsUiCache.profileNotifications
+                ?: settingsPrefs.getBoolean(KEY_CACHED_PROFILE_NOTIF, true)
+        )
+    }
+    var toastTouchedByUser by remember { mutableStateOf(false) }
+    var profileTouchedByUser by remember { mutableStateOf(false) }
     var isUninstalling by remember { mutableStateOf(false) }
     var uninstallOriginPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     val uninstallOrigin = rememberDialogOrigin()
@@ -190,9 +236,31 @@ fun SettingsScreen(
         (showTweaksScreen && onNavigateToTweaks == null)
 
     LaunchedEffect(Unit) {
-        isToastNotifications = ConfigRepository.getToastNotifications()
-        isProfileNotifications = ConfigRepository.getProfileNotifications()
-        systemWallpaperBitmap = loadSystemWallpaperBitmap(context)
+        val fetchedToast = ConfigRepository.getToastNotifications()
+        if (!toastTouchedByUser) {
+            isToastNotifications = fetchedToast
+            SettingsUiCache.toastNotifications = fetchedToast
+            settingsPrefs.edit().putBoolean(KEY_CACHED_TOAST_NOTIF, fetchedToast).apply()
+        }
+
+        val fetchedProfile = ConfigRepository.getProfileNotifications()
+        if (!profileTouchedByUser) {
+            isProfileNotifications = fetchedProfile
+            SettingsUiCache.profileNotifications = fetchedProfile
+            settingsPrefs.edit().putBoolean(KEY_CACHED_PROFILE_NOTIF, fetchedProfile).apply()
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        val needsWallpaper = SettingsUiCache.wallpaperBitmap == null ||
+            (now - SettingsUiCache.lastWallpaperFetchMs) > 30_000L
+        if (needsWallpaper) {
+            val bmp = loadSystemWallpaperBitmap(context)
+            if (bmp != null) {
+                SettingsUiCache.wallpaperBitmap = bmp
+                SettingsUiCache.lastWallpaperFetchMs = SystemClock.elapsedRealtime()
+                systemWallpaperBitmap = bmp
+            }
+        }
     }
 
     if (hasInlineSubscreen) {
@@ -380,7 +448,10 @@ fun SettingsScreen(
                         ),
                         checked = isToastNotifications,
                         onCheckedChange = { enabled ->
+                            toastTouchedByUser = true
                             isToastNotifications = enabled
+                            SettingsUiCache.toastNotifications = enabled
+                            settingsPrefs.edit().putBoolean(KEY_CACHED_TOAST_NOTIF, enabled).apply()
                             coroutineScope.launch {
                                 ConfigRepository.setToastNotifications(enabled)
                             }
@@ -401,7 +472,10 @@ fun SettingsScreen(
                         ),
                         checked = isProfileNotifications,
                         onCheckedChange = { enabled ->
+                            profileTouchedByUser = true
                             isProfileNotifications = enabled
+                            SettingsUiCache.profileNotifications = enabled
+                            settingsPrefs.edit().putBoolean(KEY_CACHED_PROFILE_NOTIF, enabled).apply()
                             coroutineScope.launch {
                                 ConfigRepository.setProfileNotifications(enabled)
                             }

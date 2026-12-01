@@ -89,6 +89,10 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HourglassEmpty
@@ -132,7 +136,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -324,6 +327,10 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     }
 
     LaunchedEffect(Unit) {
+        preloadSettingsScreenState(context)
+    }
+
+    LaunchedEffect(Unit) {
         val needsReboot = DaemonManager.isRebootRequired()
         val moduleInstalled = DaemonManager.isModuleInstalled()
         isRebootRequired = needsReboot
@@ -484,30 +491,16 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     var overlayConfig by remember { mutableStateOf(FloatingFpsPrefs.load(context)) }
     val homeScope = rememberCoroutineScope()
 
-    val subpageBounds = remember { mutableStateMapOf<TweaksSubpage, Rect>() }
-    var displayedTweaksSubpage by remember { mutableStateOf<TweaksSubpage?>(null) }
-    val expandProgress = remember { Animatable(0f) }
-    var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
-
-    LaunchedEffect(activeTweaksSubpage) {
-        if (activeTweaksSubpage != null) {
-            displayedTweaksSubpage = activeTweaksSubpage
-            expandProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f)
-            )
-        } else if (displayedTweaksSubpage != null) {
-            expandProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 430f)
-            )
-            displayedTweaksSubpage = null
-        }
-    }
-
-    val p = expandProgress.value.coerceIn(0f, 1f)
-    val containerDepthScale = 1f - 0.045f * p
-    val containerScrimAlpha = 0.36f * p
+    val depthProgress by animateFloatAsState(
+        targetValue = if (activeTweaksSubpage != null) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (activeTweaksSubpage != null) 340 else 250,
+            easing = if (activeTweaksSubpage != null) TabEmphasizedDecelerate else TabEmphasizedAccelerate
+        ),
+        label = "tweaksSubpageDepth"
+    )
+    val containerDepthScale = 1f - 0.04f * depthProgress
+    val containerScrimAlpha = 0.28f * depthProgress
 
     BackHandler(enabled = activeTweaksSubpage != null) {
         activeTweaksSubpage = null
@@ -526,7 +519,6 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .onSizeChanged { rootSizePx = it }
     ) {
         val pagerScaleModifier = Modifier.graphicsLayer {
             scaleX = containerDepthScale
@@ -559,9 +551,6 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         )
                         1 -> AppsScreen()
                         2 -> TweaksScreen(
-                            onRegisterSubpageBounds = { subpage, rect ->
-                                subpageBounds[subpage] = rect
-                            },
                             onOpenSubpage = { subpage, hz ->
                                 if (subpage == TweaksSubpage.FLOATING_HUD) {
                                     overlayConfig = FloatingFpsPrefs.load(context)
@@ -639,9 +628,6 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         )
                         1 -> AppsScreen()
                         2 -> TweaksScreen(
-                            onRegisterSubpageBounds = { subpage, rect ->
-                                subpageBounds[subpage] = rect
-                            },
                             onOpenSubpage = { subpage, hz ->
                                 if (subpage == TweaksSubpage.FLOATING_HUD) {
                                     overlayConfig = FloatingFpsPrefs.load(context)
@@ -671,43 +657,64 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
             )
         }
 
-        val currentSubpage = displayedTweaksSubpage
-        if (currentSubpage != null && rootSizePx.width > 0 && rootSizePx.height > 0) {
-            val density = LocalDensity.current
-            val fullW = rootSizePx.width.toFloat()
-            val fullH = rootSizePx.height.toFloat()
-            val startRect = subpageBounds[currentSubpage] ?: Rect(
-                left = fullW * 0.06f,
-                top = fullH * 0.36f,
-                right = fullW * 0.94f,
-                bottom = fullH * 0.52f
-            )
-            val curLeft = lerpFloat(startRect.left, 0f, p)
-            val curTop = lerpFloat(startRect.top, 0f, p)
-            val curRight = lerpFloat(startRect.right, fullW, p)
-            val curBottom = lerpFloat(startRect.bottom, fullH, p)
-            val curWidthDp = with(density) { (curRight - curLeft).coerceAtLeast(1f).toDp() }
-            val curHeightDp = with(density) { (curBottom - curTop).coerceAtLeast(1f).toDp() }
-            val cornerDp = lerp(26.dp, 0.dp, p)
-            val morphBg = lerpGraphicsColor(
-                MaterialTheme.colorScheme.surfaceContainerHigh,
-                MaterialTheme.colorScheme.background,
-                p
-            )
-            val contentAlpha = ((p - 0.14f) / 0.46f).coerceIn(0f, 1f)
-
-            Box(
-                modifier = Modifier
-                    .zIndex(2f)
-                    .offset { IntOffset(curLeft.roundToInt(), curTop.roundToInt()) }
-                    .size(width = curWidthDp, height = curHeightDp)
-                    .clip(RoundedCornerShape(cornerDp))
-                    .background(morphBg)
-            ) {
+        AnimatedContent(
+            targetState = activeTweaksSubpage,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2f),
+            transitionSpec = {
+                if (targetState != null) {
+                    val enter = slideInHorizontally(
+                        animationSpec = tween(
+                            durationMillis = 360,
+                            easing = TabEmphasizedDecelerate
+                        )
+                    ) { (it * 0.24f).toInt() } +
+                        fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 220,
+                                easing = TabEmphasizedDecelerate
+                            )
+                        ) +
+                        scaleIn(
+                            initialScale = 0.965f,
+                            animationSpec = tween(
+                                durationMillis = 360,
+                                easing = TabEmphasizedDecelerate
+                            )
+                        )
+                    (enter togetherWith ExitTransition.None).using(SizeTransform(clip = false))
+                } else {
+                    val exit = slideOutHorizontally(
+                        animationSpec = tween(
+                            durationMillis = 250,
+                            easing = TabEmphasizedAccelerate
+                        )
+                    ) { (it * 0.28f).toInt() } +
+                        fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = TabEmphasizedAccelerate
+                            )
+                        ) +
+                        scaleOut(
+                            targetScale = 0.965f,
+                            animationSpec = tween(
+                                durationMillis = 250,
+                                easing = TabEmphasizedAccelerate
+                            )
+                        )
+                    (EnterTransition.None togetherWith exit).using(SizeTransform(clip = false))
+                }
+            },
+            contentKey = { it?.key ?: "no_tweaks_subpage" },
+            label = "tweaksSubpageParallaxTransition"
+        ) { currentSubpage ->
+            if (currentSubpage != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = contentAlpha }
+                        .background(MaterialTheme.colorScheme.background)
                 ) {
                     when (currentSubpage) {
                         TweaksSubpage.FLOATING_HUD -> TelemetryOverlayScreen(
@@ -2051,186 +2058,6 @@ private fun ExpressiveWavyThermalBar(
 }
 
 @Composable
-private fun DevicePhoneSvgIcon(
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.5.dp.toPx()
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(w * 0.24f, h * 0.10f),
-            size = Size(w * 0.52f, h * 0.80f),
-            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-            style = Stroke(width = stroke)
-        )
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.43f, h * 0.20f),
-            end = Offset(w * 0.57f, h * 0.20f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.40f, h * 0.80f),
-            end = Offset(w * 0.60f, h * 0.80f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-@Composable
-private fun SocChipSvgIcon(
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val stroke = 1.5.dp.toPx()
-        val pad = w * 0.22f
-        val bodySize = w - pad * 2f
-
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(pad, pad),
-            size = Size(bodySize, bodySize),
-            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
-            style = Stroke(width = stroke)
-        )
-
-        val innerPad = w * 0.36f
-        val innerSize = w - innerPad * 2f
-        drawRoundRect(
-            color = tint.copy(alpha = 0.32f),
-            topLeft = Offset(innerPad, innerPad),
-            size = Size(innerSize, innerSize),
-            cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx())
-        )
-
-        val pinPositions = listOf(0.35f, 0.50f, 0.65f)
-        val pinLen = pad * 0.65f
-        pinPositions.forEach { frac ->
-            val pos = w * frac
-            drawLine(
-                color = tint,
-                start = Offset(pos, pad - pinLen),
-                end = Offset(pos, pad),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = tint,
-                start = Offset(pos, pad + bodySize),
-                end = Offset(pos, pad + bodySize + pinLen),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = tint,
-                start = Offset(pad - pinLen, pos),
-                end = Offset(pad, pos),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = tint,
-                start = Offset(pad + bodySize, pos),
-                end = Offset(pad + bodySize + pinLen, pos),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-        }
-    }
-}
-
-@Composable
-private fun KernelTerminalSvgIcon(
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.5.dp.toPx()
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(w * 0.14f, h * 0.18f),
-            size = Size(w * 0.72f, h * 0.64f),
-            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-            style = Stroke(width = stroke)
-        )
-        val promptPath = Path().apply {
-            moveTo(w * 0.30f, h * 0.38f)
-            lineTo(w * 0.44f, h * 0.50f)
-            lineTo(w * 0.30f, h * 0.62f)
-        }
-        drawPath(
-            path = promptPath,
-            color = tint,
-            style = Stroke(
-                width = stroke,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-        )
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.50f, h * 0.62f),
-            end = Offset(w * 0.68f, h * 0.62f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-@Composable
-private fun ManagerShieldSvgIcon(
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.5.dp.toPx()
-        val shieldPath = Path().apply {
-            moveTo(w * 0.50f, h * 0.12f)
-            lineTo(w * 0.82f, h * 0.24f)
-            lineTo(w * 0.82f, h * 0.50f)
-            quadraticTo(w * 0.82f, h * 0.74f, w * 0.50f, h * 0.88f)
-            quadraticTo(w * 0.18f, h * 0.74f, w * 0.18f, h * 0.50f)
-            lineTo(w * 0.18f, h * 0.24f)
-            close()
-        }
-        drawPath(
-            path = shieldPath,
-            color = tint,
-            style = Stroke(
-                width = stroke,
-                join = StrokeJoin.Round
-            )
-        )
-        val checkPath = Path().apply {
-            moveTo(w * 0.36f, h * 0.50f)
-            lineTo(w * 0.46f, h * 0.60f)
-            lineTo(w * 0.65f, h * 0.40f)
-        }
-        drawPath(
-            path = checkPath,
-            color = tint,
-            style = Stroke(
-                width = stroke,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-        )
-    }
-}
-
-@Composable
 private fun DeviceSpecsBentoCard(
     deviceLabel: String,
     deviceValue: String,
@@ -2251,34 +2078,34 @@ private fun DeviceSpecsBentoCard(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        HomeSvgSpecRow(
+        HomeSpecRow(
             label = deviceLabel,
             value = deviceValue,
-            icon = { DevicePhoneSvgIcon(tint = scheme.primary, modifier = Modifier.size(18.dp)) }
+            icon = Icons.Rounded.Devices
         )
-        HomeSvgSpecRow(
+        HomeSpecRow(
             label = socLabel,
             value = socValue,
-            icon = { SocChipSvgIcon(tint = scheme.primary, modifier = Modifier.size(18.dp)) }
+            icon = Icons.Rounded.Hub
         )
-        HomeSvgSpecRow(
+        HomeSpecRow(
             label = kernelLabel,
             value = kernelValue,
-            icon = { KernelTerminalSvgIcon(tint = scheme.primary, modifier = Modifier.size(18.dp)) }
+            icon = Icons.Rounded.Layers
         )
-        HomeSvgSpecRow(
+        HomeSpecRow(
             label = managerLabel,
             value = managerValue,
-            icon = { ManagerShieldSvgIcon(tint = scheme.primary, modifier = Modifier.size(18.dp)) }
+            icon = Icons.Rounded.Verified
         )
     }
 }
 
 @Composable
-private fun HomeSvgSpecRow(
+private fun HomeSpecRow(
     label: String,
     value: String,
-    icon: @Composable () -> Unit
+    icon: ImageVector
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
@@ -2293,7 +2120,12 @@ private fun HomeSvgSpecRow(
                 .background(scheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
-            icon()
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(19.dp)
+            )
         }
 
         Column(
