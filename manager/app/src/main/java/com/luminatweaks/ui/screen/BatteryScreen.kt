@@ -151,6 +151,11 @@ private const val SLIDER_MIN_PERCENT = 20f
 private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
 
+private const val PROBE_MIN_CURRENT_UA = 100_000L
+private const val PROBE_SAMPLE_INTERVAL_MS = 350L
+private const val PROBE_STOP_TIMEOUT_MS = 4_000L
+private const val PROBE_RESUME_TIMEOUT_MS = 5_000L
+
 private val BatterySlideDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 private val BatterySlideAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
@@ -184,13 +189,29 @@ private data class ChargeSwitchNode(
 private enum class ProbeEntryStatus {
     TESTING,
     PASSED,
-    IGNORED
+    IGNORED,
+    UNSAFE
 }
 
 private data class ProbeLogEntry(
     val node: ChargeSwitchNode,
     val status: ProbeEntryStatus,
     val detail: String
+)
+
+private data class ProbeOutcome(
+    val startedCharging: Boolean,
+    val stopped: Boolean,
+    val resumed: Boolean
+) {
+    val passed: Boolean
+        get() = startedCharging && stopped && resumed
+}
+
+private data class ChargeTelemetry(
+    val status: String,
+    val currentUa: Long,
+    val voltageUv: Long
 )
 
 private data class BatteryLiveSnapshot(
@@ -375,10 +396,13 @@ fun BatteryScreen(
                     activeNode = activeNode,
                     compatibleNodes = compatibleNodes,
                     onNodesDiscovered = { nodes ->
-                        compatibleNodes = nodes
-                        BatteryUiCache.compatibleNodes = nodes
-                        if (activeNode == null && nodes.isNotEmpty()) {
-                            val first = nodes.first()
+                        val merged = nodes + compatibleNodes.filterNot { old ->
+                            nodes.any { it.path == old.path }
+                        }
+                        compatibleNodes = merged
+                        BatteryUiCache.compatibleNodes = merged
+                        if (activeNode == null && merged.isNotEmpty()) {
+                            val first = merged.first()
                             activeNode = first
                             BatteryUiCache.activeNode = first
                             coroutineScope.launch(Dispatchers.IO) {
@@ -977,7 +1001,7 @@ private fun BatteryCompatibilitySubpage(
         }
     }
 
-    val canStartScan = snapshot.isPlugged && !isScanning
+    val canStartScan = snapshot.isPlugged && !snapshot.isFull && !isScanning
 
     Scaffold(
         modifier = Modifier
@@ -1141,17 +1165,21 @@ private fun BatteryCompatibilitySubpage(
                             Text(
                                 text = when {
                                     activeNode != null -> activeNode.shortName
+                                    snapshot.isFull -> localizedLabel(
+                                        "Baterai penuh. Turunkan level sedikit agar uji jeda & pulih bisa dijalankan.",
+                                        "Battery is full. Lower the level a bit so stop & resume verification can run."
+                                    )
                                     snapshot.isPlugged -> localizedLabel(
-                                        "Uji langsung tiap jalur sysfs untuk memastikan cut-off bekerja.",
-                                        "Live-test each sysfs switch to verify cut-off response."
+                                        "Uji tiap jalur: hentikan arus, lalu pastikan arus pulih kembali otomatis.",
+                                        "Each switch is tested: cut the current, then verify it recovers automatically."
                                     )
                                     else -> localizedLabel(
-                                        "Hubungkan pengisi daya agar pengujian respons arus dapat berjalan.",
-                                        "Connect a charger so current-drop verification can run."
+                                        "Hubungkan pengisi daya agar pengujian henti & pulih arus dapat berjalan.",
+                                        "Connect a charger so stop & resume verification can run."
                                     )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (!snapshot.isPlugged && activeNode == null && !isScanning) {
+                                color = if ((!snapshot.isPlugged || snapshot.isFull) && activeNode == null && !isScanning) {
                                     scheme.error
                                 } else {
                                     scheme.onSurfaceVariant
@@ -1175,6 +1203,7 @@ private fun BatteryCompatibilitySubpage(
                                 val dotColor = when (entry.status) {
                                     ProbeEntryStatus.TESTING -> scheme.tertiary
                                     ProbeEntryStatus.PASSED -> scheme.primary
+                                    ProbeEntryStatus.UNSAFE -> scheme.error
                                     ProbeEntryStatus.IGNORED -> scheme.onSurfaceVariant.copy(alpha = 0.45f)
                                 }
                                 Row(
@@ -1316,8 +1345,8 @@ private fun BatteryCompatibilitySubpage(
                             )
                             Text(
                                 text = localizedLabel(
-                                    "Tekan tombol Pindai & Uji Node di atas saat charger terhubung. Setiap jalur yang merespons akan otomatis kembali ke posisi normal setelah diuji.",
-                                    "Tap Scan & Test above while plugged in. Every tested switch is automatically restored to normal immediately after verification."
+                                    "Tekan Pindai & Uji Node saat charger terhubung. Sebuah jalur hanya dianggap kompatibel bila berhasil menghentikan arus DAN memulihkannya kembali. Jalur yang tidak pulih akan ditandai merah dan tidak dipakai.",
+                                    "Tap Scan & Test while plugged in. A switch is compatible only if it both stops the current AND restores it. A switch that fails to recover is flagged red and never used."
                                 ),
                                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                                 color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
@@ -1622,17 +1651,29 @@ private fun readBatterySnapshot(context: Context): BatteryLiveSnapshot {
     )
 }
 
+private fun shellSingleQuote(value: String): String =
+    "'" + value.replace("'", "'\\''") + "'"
+
 private fun discoverWritableCandidates(): List<ChargeSwitchNode> {
-    return CHARGE_SWITCH_CANDIDATES.filter { node ->
-        runSuCommand("[ -w '${node.path}' ] && echo YES || echo NO").trim() == "YES"
+    if (CHARGE_SWITCH_CANDIDATES.isEmpty()) return emptyList()
+    val script = buildString {
+        append("for p in")
+        CHARGE_SWITCH_CANDIDATES.forEach { append(' ').append(shellSingleQuote(it.path)) }
+        append("; do [ -f \"\$p\" ] && echo \"\$p\"; done")
     }
+    val present = runSuCommand(script)
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+    return CHARGE_SWITCH_CANDIDATES.filter { it.path in present }
 }
 
 private suspend fun runLiveCompatibilityProbe(
     onEntryUpdate: (ProbeLogEntry) -> Unit
 ): List<ChargeSwitchNode> = withContext(Dispatchers.IO) {
     val compatible = mutableListOf<ChargeSwitchNode>()
-    runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo 1 > $CHARGE_PROBE_LOCK_FILE")
+    runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && printf '1\\n' > $CHARGE_PROBE_LOCK_FILE")
 
     try {
         val existingCandidates = discoverWritableCandidates()
@@ -1648,49 +1689,32 @@ private suspend fun runLiveCompatibilityProbe(
                 )
             }
 
-            val beforeStatus = readSysfsBatteryStatus()
-            val beforeCur = readSysfsCurrentUa()
-
-            writeSwitchValue(node.path, node.stopVal)
-            delay(1800L)
-
-            val afterStatus = readSysfsBatteryStatus()
-            val afterCur = readSysfsCurrentUa()
-
-            writeSwitchValue(node.path, node.resumeVal)
-
-            val statusStopped = afterStatus.equals("Not charging", ignoreCase = true) ||
-                afterStatus.equals("Discharging", ignoreCase = true)
-            val statusChanged = beforeStatus.equals("Charging", ignoreCase = true) && statusStopped
-
-            val beforeMag = abs(beforeCur)
-            val afterMag = abs(afterCur)
-            val currentDropped = beforeMag >= 100_000L && (
-                afterMag <= 50_000L ||
-                    (beforeCur != 0L && afterCur != 0L && ((beforeCur > 0L) != (afterCur > 0L))) ||
-                    afterMag <= (beforeMag * 35L / 100L)
-                )
-
-            val passed = statusChanged || currentDropped
-            if (passed) {
+            val outcome = probeChargeSwitch(node)
+            if (outcome.passed) {
                 compatible.add(node)
             }
 
-            withContext(Dispatchers.Main) {
-                onEntryUpdate(
-                    ProbeLogEntry(
-                        node = node,
-                        status = if (passed) ProbeEntryStatus.PASSED else ProbeEntryStatus.IGNORED,
-                        detail = if (passed) {
-                            localizedLabel("Lolos", "Passed")
-                        } else {
-                            localizedLabel("Tidak merespons", "No response")
-                        }
-                    )
-                )
+            val status = when {
+                outcome.passed -> ProbeEntryStatus.PASSED
+                outcome.stopped && !outcome.resumed -> ProbeEntryStatus.UNSAFE
+                else -> ProbeEntryStatus.IGNORED
+            }
+            val detail = when (status) {
+                ProbeEntryStatus.PASSED -> localizedLabel("Lolos", "Passed")
+                ProbeEntryStatus.UNSAFE -> localizedLabel("Gagal pulih", "No resume")
+                ProbeEntryStatus.IGNORED -> if (!outcome.startedCharging) {
+                    localizedLabel("Perlu charger", "Needs charger")
+                } else {
+                    localizedLabel("Tidak merespons", "No response")
+                }
+                ProbeEntryStatus.TESTING -> localizedLabel("Menguji...", "Testing...")
             }
 
-            delay(750L)
+            withContext(Dispatchers.Main) {
+                onEntryUpdate(ProbeLogEntry(node = node, status = status, detail = detail))
+            }
+
+            delay(600L)
         }
     } finally {
         runSuCommand("rm -f $CHARGE_PROBE_LOCK_FILE")
@@ -1699,25 +1723,105 @@ private suspend fun runLiveCompatibilityProbe(
     compatible
 }
 
+private suspend fun probeChargeSwitch(node: ChargeSwitchNode): ProbeOutcome {
+    val baseline = readChargeTelemetry()
+    val startedCharging = isChargingStatus(baseline.status)
+    val baselineMag = abs(baseline.currentUa)
+    var stopped = false
+    var resumed = true
+
+    try {
+        writeSwitchValue(node.path, node.stopVal)
+        stopped = awaitChargeTransition(
+            baselineCurrentUa = baselineMag,
+            wantStopped = true,
+            timeoutMs = PROBE_STOP_TIMEOUT_MS
+        )
+    } finally {
+        writeSwitchValue(node.path, node.resumeVal)
+    }
+
+    if (stopped && startedCharging) {
+        resumed = awaitChargeTransition(
+            baselineCurrentUa = baselineMag,
+            wantStopped = false,
+            timeoutMs = PROBE_RESUME_TIMEOUT_MS
+        )
+    }
+
+    return ProbeOutcome(
+        startedCharging = startedCharging,
+        stopped = stopped,
+        resumed = resumed
+    )
+}
+
+private suspend fun awaitChargeTransition(
+    baselineCurrentUa: Long,
+    wantStopped: Boolean,
+    timeoutMs: Long
+): Boolean {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (System.currentTimeMillis() < deadline) {
+        delay(PROBE_SAMPLE_INTERVAL_MS)
+        val telemetry = readChargeTelemetry()
+        val currentMag = abs(telemetry.currentUa)
+        if (wantStopped) {
+            val hasBaseline = baselineCurrentUa >= PROBE_MIN_CURRENT_UA
+            val reversed = hasBaseline && telemetry.currentUa != 0L &&
+                (baselineCurrentUa > 0L) != (telemetry.currentUa > 0L)
+            val dropped = hasBaseline &&
+                currentMag <= maxOf(PROBE_MIN_CURRENT_UA / 2, baselineCurrentUa * 35L / 100L)
+            if (isStoppedStatus(telemetry.status) || dropped || reversed) {
+                return true
+            }
+        } else if (isChargingStatus(telemetry.status)) {
+            return true
+        }
+    }
+    return false
+}
+
+private fun readChargeTelemetry(): ChargeTelemetry {
+    val out = runSuCommand(
+        "cat /sys/class/power_supply/battery/status 2>/dev/null; printf '\\n--LUMINA--\\n'; " +
+            "cat /sys/class/power_supply/battery/current_now 2>/dev/null || " +
+            "cat /sys/class/power_supply/bms/current_now 2>/dev/null; printf '\\n--LUMINA--\\n'; " +
+            "cat /sys/class/power_supply/battery/voltage_now 2>/dev/null || " +
+            "cat /sys/class/power_supply/bms/voltage_now 2>/dev/null"
+    )
+    val parts = out.split("--LUMINA--")
+    val status = parts.getOrNull(0)?.trim().orEmpty()
+    val currentRaw = parts.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
+    val voltageRaw = parts.getOrNull(2)?.trim()?.toLongOrNull() ?: 0L
+    return ChargeTelemetry(
+        status = status,
+        currentUa = normalizeCurrentUa(currentRaw),
+        voltageUv = normalizeVoltageUv(voltageRaw)
+    )
+}
+
+private fun normalizeCurrentUa(raw: Long): Long =
+    if (abs(raw) in 1L..20_000L) raw * 1000L else raw
+
+private fun normalizeVoltageUv(raw: Long): Long =
+    if (abs(raw) in 1L..100_000L) raw * 1000L else raw
+
+private fun isChargingStatus(status: String): Boolean =
+    status.equals("Charging", ignoreCase = true) || status.equals("Full", ignoreCase = true)
+
+private fun isStoppedStatus(status: String): Boolean =
+    status.equals("Not charging", ignoreCase = true) || status.equals("Discharging", ignoreCase = true)
+
 private fun saveChargeSwitchNode(node: ChargeSwitchNode) {
     val payload = node.serialize().replace("'", "")
     runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && printf '%s\\n' '$payload' > $CHARGE_SWITCH_FILE")
 }
 
 private fun writeSwitchValue(path: String, value: String) {
-    val safeVal = value.replace("'", "")
-    runSuCommand("printf '%s\\n' '$safeVal' > '$path' 2>/dev/null")
-}
-
-private fun readSysfsBatteryStatus(): String {
-    return runSuCommand("cat /sys/class/power_supply/battery/status 2>/dev/null").trim()
-}
-
-private fun readSysfsCurrentUa(): Long {
-    val raw = runSuCommand(
-        "cat /sys/class/power_supply/battery/current_now 2>/dev/null || cat /sys/class/power_supply/bms/current_now 2>/dev/null"
-    ).trim().toLongOrNull() ?: 0L
-    return if (abs(raw) in 1L..20_000L) raw * 1000L else raw
+    val safePath = shellSingleQuote(path)
+    val safeVal = shellSingleQuote(value.replace("'", ""))
+    runSuCommand("printf '%s\\n' $safeVal > $safePath 2>/dev/null")
 }
 
 private fun runSuCommand(cmd: String): String {

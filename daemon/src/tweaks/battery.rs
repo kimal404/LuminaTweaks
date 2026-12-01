@@ -25,6 +25,7 @@ const PROBE_LOCK_FILE: &str = "/data/adb/.config/lumina/charge_probe_lock";
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3);
 const TOGGLE_COOLDOWN: Duration = Duration::from_secs(10);
+const REASSERT_INTERVAL: Duration = Duration::from_secs(15);
 const HYSTERESIS_DROP: u32 = 5;
 const HARD_SAFETY_FLOOR: u32 = 15;
 
@@ -39,17 +40,29 @@ impl ChargeSwitch {
     fn load() -> Option<Self> {
         let raw = fs::read_to_string(SWITCH_FILE).ok()?;
         let parts: Vec<&str> = raw.trim().split('|').collect();
-        if parts.len() < 3 || parts[0].trim().is_empty() {
+        if parts.len() < 3 {
+            return None;
+        }
+        let path = parts[0].trim();
+        let stop_val = parts[1].trim();
+        let resume_val = parts[2].trim();
+        if path.is_empty() || stop_val.is_empty() || resume_val.is_empty() {
+            return None;
+        }
+        if !Path::new(path).exists() {
             return None;
         }
         Some(Self {
-            path: parts[0].trim().to_string(),
-            stop_val: parts[1].trim().to_string(),
-            resume_val: parts[2].trim().to_string(),
+            path: path.to_string(),
+            stop_val: stop_val.to_string(),
+            resume_val: resume_val.to_string(),
         })
     }
 
     fn write_value(&self, val: &str) -> bool {
+        if !Path::new(&self.path).exists() {
+            return false;
+        }
         fs::write(&self.path, format!("{}\n", val)).is_ok()
     }
 }
@@ -59,6 +72,7 @@ pub struct BatteryController {
     active_switch: Option<ChargeSwitch>,
     last_check: Instant,
     last_flip: Instant,
+    last_assert: Instant,
 }
 
 impl BatteryController {
@@ -69,6 +83,7 @@ impl BatteryController {
             active_switch: None,
             last_check: now - CHECK_INTERVAL,
             last_flip: now - TOGGLE_COOLDOWN,
+            last_assert: now - REASSERT_INTERVAL,
         }
     }
 
@@ -156,6 +171,11 @@ impl BatteryController {
                     self.last_flip = Instant::now();
                     log!("[BATTERY] Capacity dropped to {}% (<= {}%) -> Resumed charging", capacity, resume_at);
                 }
+            } else if capacity >= target && self.last_assert.elapsed() >= REASSERT_INTERVAL {
+                self.last_assert = Instant::now();
+                if sw.write_value(&sw.stop_val) {
+                    log!("[BATTERY] Re-asserted charge cut-off at {}% via {}", capacity, sw.path);
+                }
             }
         } else {
             let plugged = Self::is_plugged_or_charging();
@@ -179,15 +199,30 @@ impl BatteryController {
         }
     }
 
+    fn read_u32(path: &Path) -> Option<u32> {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    }
+
     fn read_capacity() -> Option<u32> {
+        if let Ok(entries) = fs::read_dir("/sys/class/power_supply") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let supply_type = fs::read_to_string(path.join("type")).unwrap_or_default();
+                if supply_type.trim().eq_ignore_ascii_case("Battery") {
+                    if let Some(cap) = Self::read_u32(&path.join("capacity")) {
+                        return Some(cap.min(100));
+                    }
+                }
+            }
+        }
         for path in [
             "/sys/class/power_supply/battery/capacity",
             "/sys/class/power_supply/bms/capacity",
         ] {
-            if let Ok(val) = fs::read_to_string(path) {
-                if let Ok(cap) = val.trim().parse::<u32>() {
-                    return Some(cap.min(100));
-                }
+            if let Some(cap) = Self::read_u32(Path::new(path)) {
+                return Some(cap.min(100));
             }
         }
         None
@@ -195,7 +230,8 @@ impl BatteryController {
 
     fn is_plugged_or_charging() -> bool {
         if let Ok(status) = fs::read_to_string("/sys/class/power_supply/battery/status") {
-            if matches!(status.trim(), "Charging" | "Full") {
+            let status = status.trim();
+            if status.eq_ignore_ascii_case("Charging") || status.eq_ignore_ascii_case("Full") {
                 return true;
             }
         }
