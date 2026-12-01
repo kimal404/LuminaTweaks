@@ -24,13 +24,22 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +51,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +63,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +89,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -112,6 +124,8 @@ private const val CHARGE_SWITCH_FILE = "$LUMINA_CONFIG_DIR/charge_switch"
 private const val SLIDER_MIN_PERCENT = 20f
 private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
+
+private val ExpressiveDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
 private val INPUT_SUSPEND_PATHS = listOf(
     "/sys/class/power_supply/battery/input_suspend",
@@ -239,6 +253,57 @@ fun BatteryScreen(
         !liveSnapshot.isCharging &&
         (liveSnapshot.isSuspended || liveSnapshot.isPlugged)
 
+    var pillPulse by remember { mutableStateOf(false) }
+    LaunchedEffect(targetInt) {
+        pillPulse = true
+        delay(110L)
+        pillPulse = false
+    }
+    val pillScale by animateFloatAsState(
+        targetValue = if (pillPulse) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "limitPillScale"
+    )
+    val pillContainerColor by animateColorAsState(
+        targetValue = if (isLimitActive) {
+            scheme.primaryContainer
+        } else {
+            scheme.surfaceContainerHighest
+        },
+        animationSpec = tween(220),
+        label = "limitPillBg"
+    )
+    val pillContentColor by animateColorAsState(
+        targetValue = if (isLimitActive) {
+            scheme.onPrimaryContainer
+        } else {
+            scheme.onSurfaceVariant
+        },
+        animationSpec = tween(220),
+        label = "limitPillText"
+    )
+    val limitIconBg by animateColorAsState(
+        targetValue = if (isLimitActive) {
+            scheme.primary.copy(alpha = 0.16f)
+        } else {
+            scheme.surfaceContainerHighest
+        },
+        animationSpec = tween(220),
+        label = "limitIconBg"
+    )
+    val limitIconTint by animateColorAsState(
+        targetValue = if (isLimitActive) {
+            scheme.primary
+        } else {
+            scheme.onSurfaceVariant
+        },
+        animationSpec = tween(220),
+        label = "limitIconTint"
+    )
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -292,231 +357,252 @@ fun BatteryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "battery_hero_telemetry") {
-                BatteryTelemetryHeroCard(
-                    snapshot = liveSnapshot,
-                    targetPercent = targetInt,
-                    supportState = supportState,
-                    isLimitActive = isLimitActive,
-                    isPausedAtLimit = isPausedAtLimit
-                )
+                ExpressiveStaggerBlock(index = 0) {
+                    BatteryTelemetryHeroCard(
+                        snapshot = liveSnapshot,
+                        targetPercent = targetInt,
+                        supportState = supportState,
+                        isLimitActive = isLimitActive,
+                        isPausedAtLimit = isPausedAtLimit
+                    )
+                }
             }
 
             if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE ||
                 supportState == ChargeSupportState.MISSING_NODE
             ) {
                 item(key = "unsupported_callout") {
-                    val titleText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
-                        localizedLabel("Khusus perangkat Xiaomi", "Xiaomi devices only")
-                    } else {
-                        localizedLabel("Node input_suspend tidak ditemukan", "input_suspend node not found")
-                    }
-                    val descText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
-                        localizedLabel(
-                            "Batas pengisian otomatis hanya didukung pada perangkat Xiaomi, Redmi, dan POCO.",
-                            "Automatic charge cut-off is exclusively supported on Xiaomi, Redmi, and POCO devices."
-                        )
-                    } else {
-                        localizedLabel(
-                            "Kernel perangkat ini tidak menyediakan jalur sysfs input_suspend.",
-                            "This device kernel does not expose an input_suspend sysfs node."
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(scheme.errorContainer.copy(alpha = 0.78f))
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(scheme.onErrorContainer.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = scheme.onErrorContainer,
-                                modifier = Modifier.size(19.dp)
-                            )
+                    ExpressiveStaggerBlock(index = 1) {
+                        val titleText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
+                            localizedLabel("Khusus perangkat Xiaomi", "Xiaomi devices only")
+                        } else {
+                            localizedLabel("Node input_suspend tidak ditemukan", "input_suspend node not found")
                         }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = titleText,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onErrorContainer
+                        val descText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
+                            localizedLabel(
+                                "Batas pengisian otomatis hanya didukung pada perangkat Xiaomi, Redmi, dan POCO.",
+                                "Automatic charge cut-off is exclusively supported on Xiaomi, Redmi, and POCO devices."
                             )
-                            Text(
-                                text = descText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onErrorContainer.copy(alpha = 0.88f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "smart_charge_controls") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    BatterySectionHeader(
-                        title = localizedLabel("Kontrol Pengisian", "Charge Control")
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(connectedContainerShape(index = 0, count = 2))
-                                .background(scheme.surfaceContainerHigh)
-                                .alpha(if (isSupported) 1f else 0.52f)
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = localizedLabel("Batas Pengisian", "Charge Limit"),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = scheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Text(
-                                    text = if (targetInt >= 100) "100% (Off)" else "$targetInt%",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isLimitActive) scheme.primary else scheme.onSurfaceVariant
-                                )
-                            }
-
-                            Slider(
-                                value = targetPercent,
-                                onValueChange = { raw ->
-                                    val snapped = snapChargeTarget(raw).toFloat()
-                                    sliderHaptics(snapped, SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT, SLIDER_STEP_COUNT)
-                                    targetPercent = snapped
-                                },
-                                onValueChangeFinished = {
-                                    val snapped = snapChargeTarget(targetPercent)
-                                    targetPercent = snapped.toFloat()
-                                    BatteryUiCache.targetPercent = snapped
-                                    val enabledFlag = if (snapped < 100 && isSupported) "1" else "0"
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        runSuCommand(
-                                            "mkdir -p $LUMINA_CONFIG_DIR && echo $snapped > $CHARGE_LIMIT_TARGET_FILE && echo $enabledFlag > $CHARGE_LIMIT_ENABLED_FILE"
-                                        )
-                                    }
-                                },
-                                valueRange = SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT,
-                                steps = SLIDER_STEP_COUNT,
-                                enabled = isSupported
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "20%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = scheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = localizedLabel("80% (Disarankan)", "80% (Recommended)"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (targetInt == 80 && isSupported) scheme.primary else scheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = localizedLabel("100% (Off)", "100% (Off)"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (targetInt == 100) scheme.primary else scheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        val shortNode = nodePath
-                            ?.removePrefix("/sys/class/power_supply/")
-                            ?.removePrefix("/sys/class/")
-                        val nodeSubtitle = when (supportState) {
-                            ChargeSupportState.CHECKING -> localizedLabel(
-                                "Memeriksa perangkat & node input_suspend...",
-                                "Checking device & input_suspend node..."
-                            )
-                            ChargeSupportState.SUPPORTED -> localizedLabel(
-                                "Xiaomi • $shortNode",
-                                "Xiaomi • $shortNode"
-                            )
-                            ChargeSupportState.UNSUPPORTED_DEVICE -> localizedLabel(
-                                "Tidak tersedia (Bukan perangkat Xiaomi)",
-                                "Unavailable (Non-Xiaomi device)"
-                            )
-                            ChargeSupportState.MISSING_NODE -> localizedLabel(
-                                "Jalur input_suspend tidak ada di kernel",
-                                "input_suspend path missing in kernel"
+                        } else {
+                            localizedLabel(
+                                "Kernel perangkat ini tidak menyediakan jalur sysfs input_suspend.",
+                                "This device kernel does not expose an input_suspend sysfs node."
                             )
                         }
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(connectedContainerShape(index = 1, count = 2))
-                                .background(scheme.surfaceContainerHigh)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(scheme.errorContainer.copy(alpha = 0.78f))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .padding(end = 14.dp)
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isSupported) {
-                                            scheme.primary.copy(alpha = 0.14f)
-                                        } else {
-                                            scheme.error.copy(alpha = 0.14f)
-                                        }
-                                    ),
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(scheme.onErrorContainer.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = if (isSupported) {
-                                        Icons.Rounded.Verified
-                                    } else {
-                                        Icons.Rounded.ErrorOutline
-                                    },
+                                    imageVector = Icons.Rounded.ErrorOutline,
                                     contentDescription = null,
-                                    tint = if (isSupported) scheme.primary else scheme.error,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = scheme.onErrorContainer,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
-                                    text = localizedLabel("Node Input Suspend", "Input Suspend Node"),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = scheme.onSurface
+                                    text = titleText,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onErrorContainer
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = nodeSubtitle,
+                                    text = descText,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSupported) scheme.primary else scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = scheme.onErrorContainer.copy(alpha = 0.88f)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "smart_charge_controls") {
+                ExpressiveStaggerBlock(index = 1) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        BatterySectionHeader(
+                            title = localizedLabel("Kontrol Pengisian", "Charge Control")
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(connectedContainerShape(index = 0, count = 2))
+                                    .background(scheme.surfaceContainerHigh)
+                                    .alpha(if (isSupported) 1f else 0.52f)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(limitIconBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Bolt,
+                                                contentDescription = null,
+                                                tint = limitIconTint,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+
+                                        Text(
+                                            text = localizedLabel("Batas Pengisian", "Charge Limit"),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    Box(
+                                        modifier = Modifier
+                                            .graphicsLayer {
+                                                scaleX = pillScale
+                                                scaleY = pillScale
+                                            }
+                                            .clip(CircleShape)
+                                            .background(pillContainerColor)
+                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        OdometerNumber(
+                                            value = "$targetInt%",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = pillContentColor
+                                        )
+                                    }
+                                }
+
+                                Slider(
+                                    value = targetPercent,
+                                    onValueChange = { raw ->
+                                        val snapped = snapChargeTarget(raw).toFloat()
+                                        sliderHaptics(snapped, SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT, SLIDER_STEP_COUNT)
+                                        targetPercent = snapped
+                                    },
+                                    onValueChangeFinished = {
+                                        val snapped = snapChargeTarget(targetPercent)
+                                        targetPercent = snapped.toFloat()
+                                        BatteryUiCache.targetPercent = snapped
+                                        val enabledFlag = if (snapped < 100 && isSupported) "1" else "0"
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            runSuCommand(
+                                                "mkdir -p $LUMINA_CONFIG_DIR && echo $snapped > $CHARGE_LIMIT_TARGET_FILE && echo $enabledFlag > $CHARGE_LIMIT_ENABLED_FILE"
+                                            )
+                                        }
+                                    },
+                                    valueRange = SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT,
+                                    steps = SLIDER_STEP_COUNT,
+                                    enabled = isSupported
+                                )
+                            }
+
+                            val shortNode = nodePath
+                                ?.removePrefix("/sys/class/power_supply/")
+                                ?.removePrefix("/sys/class/")
+                            val nodeSubtitle = when (supportState) {
+                                ChargeSupportState.CHECKING -> localizedLabel(
+                                    "Memeriksa perangkat & node input_suspend...",
+                                    "Checking device & input_suspend node..."
+                                )
+                                ChargeSupportState.SUPPORTED -> localizedLabel(
+                                    "Xiaomi • $shortNode",
+                                    "Xiaomi • $shortNode"
+                                )
+                                ChargeSupportState.UNSUPPORTED_DEVICE -> localizedLabel(
+                                    "Tidak tersedia (Bukan perangkat Xiaomi)",
+                                    "Unavailable (Non-Xiaomi device)"
+                                )
+                                ChargeSupportState.MISSING_NODE -> localizedLabel(
+                                    "Jalur input_suspend tidak ada di kernel",
+                                    "input_suspend path missing in kernel"
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(connectedContainerShape(index = 1, count = 2))
+                                    .background(scheme.surfaceContainerHigh)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 14.dp)
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSupported) {
+                                                scheme.primary.copy(alpha = 0.14f)
+                                            } else {
+                                                scheme.error.copy(alpha = 0.14f)
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSupported) {
+                                            Icons.Rounded.Verified
+                                        } else {
+                                            Icons.Rounded.ErrorOutline
+                                        },
+                                        contentDescription = null,
+                                        tint = if (isSupported) scheme.primary else scheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = localizedLabel("Node Input Suspend", "Input Suspend Node"),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = scheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = nodeSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSupported) scheme.primary else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -524,35 +610,67 @@ fun BatteryScreen(
             }
 
             item(key = "battery_borderless_footer") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = localizedLabel("Perlindungan Sel Baterai", "Battery Cell Protection"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = localizedLabel(
-                            "Saat kapasitas mencapai batas yang dipilih (20%–90%), suplai daya USB dihentikan melalui input_suspend sehingga baterai berhenti mengisi hingga kapasitas turun 5% di bawah batas atau kabel dicabut. Kembalikan slider ke 100% untuk menonaktifkan batas, dan pengisian selalu kembali normal saat perangkat restart.",
-                            "When battery level reaches the selected limit (20%–90%), USB charging input is suspended via input_suspend until capacity drops 5% below the limit or the cable is unplugged. Slide back to 100% to disable the limit, and charging always resets to normal on reboot."
-                        ),
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
-                    )
+                ExpressiveStaggerBlock(index = 2) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = localizedLabel("Perlindungan Sel Baterai", "Battery Cell Protection"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = localizedLabel(
+                                "Saat kapasitas mencapai batas yang dipilih (20%–90%), suplai daya USB dihentikan melalui input_suspend sehingga baterai berhenti mengisi hingga kapasitas turun 5% di bawah batas atau kabel dicabut. Kembalikan slider ke 100% untuk menonaktifkan batas, dan pengisian selalu kembali normal saat perangkat restart.",
+                                "When battery level reaches the selected limit (20%–90%), USB charging input is suspended via input_suspend until capacity drops 5% below the limit or the cable is unplugged. Slide back to 100% to disable the limit, and charging always resets to normal on reboot."
+                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExpressiveStaggerBlock(
+    index: Int,
+    content: @Composable () -> Unit
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(index * 32L)
+        visible = true
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = 360,
+            easing = ExpressiveDecelerateEasing
+        ),
+        label = "batteryStagger_$index"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = progress
+                translationY = (1f - progress) * 20.dp.toPx()
+            }
+    ) {
+        content()
     }
 }
 
@@ -567,7 +685,7 @@ private fun BatteryTelemetryHeroCard(
     val scheme = MaterialTheme.colorScheme
     val animatedFill by animateFloatAsState(
         targetValue = (snapshot.percent / 100f).coerceIn(0.04f, 1f),
-        animationSpec = spring(stiffness = 300f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 260f),
         label = "batteryHeroProgress"
     )
     val accent by animateColorAsState(
@@ -577,7 +695,7 @@ private fun BatteryTelemetryHeroCard(
             snapshot.percent <= 20 -> scheme.error
             else -> scheme.secondary
         },
-        animationSpec = tween(220),
+        animationSpec = tween(260),
         label = "batteryHeroAccent"
     )
     val statusText = when {
@@ -594,8 +712,40 @@ private fun BatteryTelemetryHeroCard(
         ChargeSupportState.SUPPORTED -> if (isLimitActive) {
             localizedLabel("Batas $targetPercent%", "Limit $targetPercent%")
         } else {
-            localizedLabel("Input Suspend Siap", "Input Suspend Ready")
+            localizedLabel("Batas Nonaktif", "Limit Off")
         }
+    }
+    val badgeBg by animateColorAsState(
+        targetValue = when {
+            supportState != ChargeSupportState.SUPPORTED -> scheme.errorContainer.copy(alpha = 0.7f)
+            isLimitActive -> scheme.primary.copy(alpha = 0.15f)
+            else -> scheme.surfaceContainerHighest
+        },
+        animationSpec = tween(240),
+        label = "heroBadgeBg"
+    )
+    val badgeFg by animateColorAsState(
+        targetValue = when {
+            supportState != ChargeSupportState.SUPPORTED -> scheme.onErrorContainer
+            isLimitActive -> scheme.primary
+            else -> scheme.onSurfaceVariant
+        },
+        animationSpec = tween(240),
+        label = "heroBadgeFg"
+    )
+    val telemetryLine = remember(snapshot) {
+        buildList {
+            if (snapshot.tempC > 0f) {
+                add(String.format(Locale.US, "%.1f°C", snapshot.tempC))
+            }
+            if (snapshot.voltageV > 0f) {
+                add(String.format(Locale.US, "%.2f V", snapshot.voltageV))
+            }
+            val displayedMa = if (isPausedAtLimit) 0 else snapshot.currentMa
+            if (displayedMa > 0 || isPausedAtLimit) {
+                add("$displayedMa mA")
+            }
+        }.joinToString(" • ")
     }
 
     Column(
@@ -629,42 +779,78 @@ private fun BatteryTelemetryHeroCard(
                     tint = accent,
                     modifier = Modifier.size(14.dp)
                 )
+                AnimatedContent(
+                    targetState = statusText,
+                    transitionSpec = {
+                        (slideInVertically { it / 2 } + fadeIn(tween(180))) togetherWith
+                            (slideOutVertically { -it / 2 } + fadeOut(tween(140)))
+                    },
+                    label = "heroStatusText"
+                ) { text ->
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(badgeBg)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = statusText,
+                    text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = accent,
+                    color = badgeFg,
                     maxLines = 1,
                     softWrap = false
                 )
             }
-
-            Text(
-                text = badgeText,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (supportState == ChargeSupportState.SUPPORTED) scheme.primary else scheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false
-            )
         }
 
-        OdometerNumber(
-            value = "${snapshot.percent}%",
-            style = MaterialTheme.typography.displaySmall.copy(
-                fontFamily = FontFamily.SansSerif,
-                fontSize = 40.sp,
-                lineHeight = 44.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-1.2).sp
-            ),
-            color = scheme.onSurface
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            OdometerNumber(
+                value = "${snapshot.percent}%",
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 42.sp,
+                    lineHeight = 46.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-1.2).sp
+                ),
+                color = scheme.onSurface
+            )
 
-        Box(
+            if (telemetryLine.isNotEmpty()) {
+                Text(
+                    text = telemetryLine,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+            }
+        }
+
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp)
+                .height(10.dp)
                 .clip(CircleShape)
                 .background(accent.copy(alpha = 0.16f))
         ) {
@@ -675,6 +861,16 @@ private fun BatteryTelemetryHeroCard(
                     .clip(CircleShape)
                     .background(accent)
             )
+            if (isLimitActive) {
+                val markerX = (maxWidth * (targetPercent / 100f)).coerceIn(4.dp, maxWidth - 6.dp)
+                Box(
+                    modifier = Modifier
+                        .offset(x = markerX)
+                        .width(2.5.dp)
+                        .fillMaxHeight()
+                        .background(scheme.onSurface.copy(alpha = 0.55f))
+                )
+            }
         }
     }
 }
@@ -772,7 +968,7 @@ private fun readBatterySnapshot(context: Context, suspendNodePath: String?): Bat
 }
 
 private fun shellSingleQuote(value: String): String =
-    "'" + value.replace("'", "'\''") + "'"
+    "'" + value.replace("'", "'\\''") + "'"
 
 private fun runSuCommand(cmd: String): String {
     return runCatching {
