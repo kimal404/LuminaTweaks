@@ -704,17 +704,20 @@ private fun isXiaomiDevice(): Boolean {
         return true
     }
     val props = runSuCommand(
-        "printf '%s %s %s' "$(getprop ro.product.manufacturer)" "$(getprop ro.product.vendor.manufacturer)" "$(getprop ro.miui.ui.version.name)""
+        "getprop ro.product.manufacturer; getprop ro.product.vendor.manufacturer"
     ).trim().lowercase(Locale.ROOT)
-    return props.contains("xiaomi") || props.contains("redmi") || props.contains("poco") || props.contains("v")
+    if (props.contains("xiaomi") || props.contains("redmi") || props.contains("poco")) {
+        return true
+    }
+    return runSuCommand("getprop ro.miui.ui.version.name").trim().isNotEmpty()
 }
 
 private fun detectInputSuspendNode(): String? {
-    val quoted = INPUT_SUSPEND_PATHS.joinToString(" ") { shellSingleQuote(it) }
-    val found = runSuCommand(
-        "for p in $quoted; do [ -f "\$p" ] && { echo "\$p"; break; }; done"
-    ).trim()
-    return found.takeIf { it.isNotEmpty() }
+    for (path in INPUT_SUSPEND_PATHS) {
+        val exists = runSuCommand("[ -f ${shellSingleQuote(path)} ] && echo 1").trim()
+        if (exists == "1") return path
+    }
+    return null
 }
 
 private fun readBatterySnapshot(context: Context, suspendNodePath: String?): BatteryLiveSnapshot {
