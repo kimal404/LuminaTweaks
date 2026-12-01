@@ -160,32 +160,71 @@ private const val PROBE_STABLE_SAMPLES = 3
 private val BatterySlideDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 private val BatterySlideAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
-private data class ChargeSwitchNode(
+private data class SwitchTarget(
     val path: String,
     val stopVal: String,
     val resumeVal: String,
-    val mode: String,
     val dynamicResume: Boolean = false
+)
+
+private data class ChargeSwitchNode(
+    val targets: List<SwitchTarget>,
+    val mode: String
 ) {
+    constructor(
+        path: String,
+        stopVal: String,
+        resumeVal: String,
+        mode: String,
+        dynamicResume: Boolean = false
+    ) : this(listOf(SwitchTarget(path, stopVal, resumeVal, dynamicResume)), mode)
+
+    val path: String get() = targets.first().path
+    val stopVal: String get() = targets.first().stopVal
+    val resumeVal: String get() = targets.first().resumeVal
+    val dynamicResume: Boolean get() = targets.any { it.dynamicResume }
+    val id: String get() = targets.joinToString(";") { it.path }
+
     val shortName: String
         get() = path
             .removePrefix("/sys/class/power_supply/")
             .removePrefix("/proc/")
 
-    fun serialize(): String = "$path|$stopVal|$resumeVal|$mode"
+    fun serialize(): String {
+        val primary = targets.first()
+        val base = "${primary.path}|${primary.stopVal}|${primary.resumeVal}|$mode"
+        if (targets.size <= 1) return base
+        val extra = targets.drop(1).joinToString(";") { "${it.path}::${it.stopVal}::${it.resumeVal}" }
+        return "$base|$extra"
+    }
 
     companion object {
         fun parse(raw: String): ChargeSwitchNode? {
             val parts = raw.trim().split("|")
             if (parts.size < 3 || parts[0].isBlank()) return null
+            val targets = mutableListOf(
+                SwitchTarget(parts[0].trim(), parts[1].trim(), parts[2].trim())
+            )
+            parts.getOrNull(4)?.split(";")?.forEach { segment ->
+                val fields = segment.split("::")
+                if (fields.size >= 3 && fields[0].isNotBlank()) {
+                    targets.add(SwitchTarget(fields[0].trim(), fields[1].trim(), fields[2].trim()))
+                }
+            }
             return ChargeSwitchNode(
-                path = parts[0].trim(),
-                stopVal = parts[1].trim(),
-                resumeVal = parts[2].trim(),
+                targets = targets,
                 mode = parts.getOrNull(3)?.trim().takeUnless { it.isNullOrBlank() } ?: "Cut-off"
             )
         }
     }
+}
+
+private fun ChargeSwitchNode.applyStop() {
+    targets.forEach { writeSwitchValue(it.path, it.stopVal) }
+}
+
+private fun ChargeSwitchNode.applyResume() {
+    targets.forEach { writeSwitchValue(it.path, it.resumeVal) }
 }
 
 private enum class ProbeEntryStatus {
@@ -248,12 +287,25 @@ private val CHARGE_SWITCH_CANDIDATES = listOf(
     ChargeSwitchNode("/sys/class/power_supply/battery/batt_slate_mode", "1", "0", "Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/battery/charge_disable", "1", "0", "Cut-off"),
     ChargeSwitchNode("/sys/class/power_supply/battery/stop_charging_enable", "1", "0", "Cut-off"),
+    ChargeSwitchNode("/sys/class/power_supply/battery/charge_enabled", "0", "1", "Bypass"),
+    ChargeSwitchNode("/sys/class/power_supply/charger/charging_enabled", "0", "1", "Charger Bypass"),
+    ChargeSwitchNode("/sys/class/power_supply/bms/charging_enabled", "0", "1", "BMS Bypass"),
     ChargeSwitchNode("/sys/class/power_supply/battery/input_suspend", "1", "0", "Cut-off"),
     ChargeSwitchNode("/sys/class/power_supply/usb/input_suspend", "1", "0", "Cut-off"),
+    ChargeSwitchNode("/sys/class/power_supply/bms/input_suspend", "1", "0", "BMS Cut-off"),
     ChargeSwitchNode("/sys/class/power_supply/battery/constant_charge_current", "0", "0", "Current Limit", dynamicResume = true),
     ChargeSwitchNode("/sys/class/power_supply/battery/input_current_limit", "0", "0", "Input Limit", dynamicResume = true),
     ChargeSwitchNode("/sys/class/power_supply/usb/input_current_limit", "0", "0", "USB Input Limit", dynamicResume = true),
-    ChargeSwitchNode("/proc/mtk_battery_cmd/current_cmd", "0 1", "0 0", "MTK Cut-off")
+    ChargeSwitchNode("/sys/class/power_supply/battery/charge_control_limit", "0", "0", "Charge Control", dynamicResume = true),
+    ChargeSwitchNode("/sys/class/power_supply/battery/charge_control_limit_max", "0", "0", "Charge Control Max", dynamicResume = true),
+    ChargeSwitchNode("/proc/mtk_battery_cmd/current_cmd", "0 1", "0 0", "MTK Cut-off"),
+    ChargeSwitchNode(
+        targets = listOf(
+            SwitchTarget("/sys/class/power_supply/battery/charge_control_limit", "0", "0", dynamicResume = true),
+            SwitchTarget("/sys/class/power_supply/battery/charge_control_limit_max", "0", "0", dynamicResume = true)
+        ),
+        mode = "Charge Control Pair"
+    )
 )
 
 private fun snapChargeTarget(raw: Float): Int {
@@ -301,7 +353,7 @@ fun BatteryScreen(
 
             BatteryUiCache.activeNode = parsedNode
             BatteryUiCache.targetPercent = resolvedTarget
-            if (parsedNode != null && BatteryUiCache.compatibleNodes.none { it.path == parsedNode.path }) {
+            if (parsedNode != null && BatteryUiCache.compatibleNodes.none { it.id == parsedNode.id }) {
                 BatteryUiCache.compatibleNodes = listOf(parsedNode) + BatteryUiCache.compatibleNodes
             }
 
@@ -408,7 +460,7 @@ fun BatteryScreen(
                         compatibleNodes = nodes
                         BatteryUiCache.compatibleNodes = nodes
                         val current = activeNode
-                        val stillValid = current != null && nodes.any { it.path == current.path }
+                        val stillValid = current != null && nodes.any { it.id == current.id }
                         if (!stillValid) {
                             val replacement = nodes.firstOrNull()
                             activeNode = replacement
@@ -428,7 +480,7 @@ fun BatteryScreen(
                                     "mkdir -p $LUMINA_CONFIG_DIR && echo $newTarget > $CHARGE_LIMIT_TARGET_FILE && echo $enabledFlag > $CHARGE_LIMIT_ENABLED_FILE"
                                 )
                                 if (current != null) {
-                                    writeSwitchValue(current.path, current.resumeVal)
+                                    current.applyResume()
                                 }
                             }
                         }
@@ -456,7 +508,7 @@ fun BatteryScreen(
                         coroutineScope.launch(Dispatchers.IO) {
                             runSuCommand("echo 0 > $CHARGE_LIMIT_ENABLED_FILE && echo 100 > $CHARGE_LIMIT_TARGET_FILE && rm -f $CHARGE_SWITCH_FILE")
                             if (prev != null) {
-                                writeSwitchValue(prev.path, prev.resumeVal)
+                                prev.applyResume()
                             }
                         }
                     },
@@ -1145,7 +1197,7 @@ private fun BatteryCompatibilitySubpage(
                                     val found = runLiveCompatibilityProbe(
                                         activeNode = activeNode,
                                         onEntryUpdate = { updated ->
-                                            val idx = probeEntries.indexOfFirst { it.node.path == updated.node.path }
+                                            val idx = probeEntries.indexOfFirst { it.node.id == updated.node.id }
                                             if (idx >= 0) {
                                                 probeEntries[idx] = updated
                                             } else {
@@ -1247,7 +1299,7 @@ private fun BatteryCompatibilitySubpage(
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             compatibleNodes.forEachIndexed { idx, node ->
-                                val selected = activeNode?.path == node.path
+                                val selected = activeNode?.id == node.id
                                 val shape = connectedContainerShape(index = idx, count = compatibleNodes.size)
                                 val interactionSource = remember { MutableInteractionSource() }
                                 val scaleMod = pressScale(interactionSource, 0.975f)
@@ -1312,7 +1364,11 @@ private fun BatteryCompatibilitySubpage(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${node.mode} • stop=${node.stopVal} / resume=${node.resumeVal}",
+                                            text = if (node.targets.size > 1) {
+                                                "${node.mode} • ${node.targets.size} node"
+                                            } else {
+                                                "${node.mode} • stop=${node.stopVal} / resume=${node.resumeVal}"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = subColor,
                                             maxLines = 1,
@@ -1476,9 +1532,10 @@ private fun shellSingleQuote(value: String): String =
 
 private fun discoverWritableCandidates(): List<ChargeSwitchNode> {
     if (CHARGE_SWITCH_CANDIDATES.isEmpty()) return emptyList()
+    val allPaths = CHARGE_SWITCH_CANDIDATES.flatMap { it.targets }.map { it.path }.distinct()
     val script = buildString {
         append("for p in")
-        CHARGE_SWITCH_CANDIDATES.forEach { append(' ').append(shellSingleQuote(it.path)) }
+        allPaths.forEach { append(' ').append(shellSingleQuote(it)) }
         append("; do [ -f \"\$p\" ] && echo \"\$p\"; done")
     }
     val present = runSuCommand(script)
@@ -1486,7 +1543,7 @@ private fun discoverWritableCandidates(): List<ChargeSwitchNode> {
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .toSet()
-    return CHARGE_SWITCH_CANDIDATES.filter { it.path in present }
+    return CHARGE_SWITCH_CANDIDATES.filter { node -> node.targets.all { it.path in present } }
 }
 
 private suspend fun runLiveCompatibilityProbe(
@@ -1498,33 +1555,42 @@ private suspend fun runLiveCompatibilityProbe(
 
     try {
         if (activeNode != null) {
-            writeSwitchValue(activeNode.path, activeNode.resumeVal)
+            activeNode.applyResume()
             delay(PROBE_BASELINE_DELAY_MS)
         }
         val existingCandidates = discoverWritableCandidates()
 
         existingCandidates.forEach { candidate ->
-            val effective = if (candidate.dynamicResume) {
-                val original = readNodeValue(candidate.path)
-                if (original.isEmpty() ||
-                    normalizeNodeValue(original) == normalizeNodeValue(candidate.stopVal)
-                ) {
-                    withContext(Dispatchers.Main) {
-                        onEntryUpdate(
-                            ProbeLogEntry(
-                                node = candidate,
-                                status = ProbeEntryStatus.IGNORED,
-                                detail = localizedLabel("Nilai awal tak terbaca", "No baseline value")
-                            )
-                        )
+            var missingOriginal = false
+            val resolvedTargets = candidate.targets.map { target ->
+                if (!target.dynamicResume) {
+                    target
+                } else {
+                    val original = readNodeValue(target.path)
+                    if (original.isEmpty() ||
+                        normalizeNodeValue(original) == normalizeNodeValue(target.stopVal)
+                    ) {
+                        missingOriginal = true
+                        target
+                    } else {
+                        target.copy(resumeVal = original, dynamicResume = false)
                     }
-                    delay(300L)
-                    return@forEach
                 }
-                candidate.copy(resumeVal = original, dynamicResume = false)
-            } else {
-                candidate
             }
+            if (missingOriginal) {
+                withContext(Dispatchers.Main) {
+                    onEntryUpdate(
+                        ProbeLogEntry(
+                            node = candidate,
+                            status = ProbeEntryStatus.IGNORED,
+                            detail = localizedLabel("Nilai awal tak terbaca", "No baseline value")
+                        )
+                    )
+                }
+                delay(300L)
+                return@forEach
+            }
+            val effective = candidate.copy(targets = resolvedTargets)
 
             withContext(Dispatchers.Main) {
                 onEntryUpdate(
@@ -1569,7 +1635,7 @@ private suspend fun runLiveCompatibilityProbe(
 }
 
 private suspend fun probeChargeSwitch(node: ChargeSwitchNode): ProbeOutcome {
-    writeSwitchValue(node.path, node.resumeVal)
+    node.applyResume()
     delay(PROBE_BASELINE_DELAY_MS)
 
     val baseline = readChargeTelemetry()
@@ -1580,21 +1646,20 @@ private suspend fun probeChargeSwitch(node: ChargeSwitchNode): ProbeOutcome {
     var resumed = true
 
     try {
-        writeSwitchValue(node.path, node.stopVal)
+        node.applyStop()
         delay(PROBE_PERSIST_DELAY_MS)
 
-        val readback = readNodeValue(node.path)
-        persistent = if (readback.isEmpty()) {
-            true
-        } else {
-            normalizeNodeValue(readback) == normalizeNodeValue(node.stopVal)
+        persistent = node.targets.all { target ->
+            val readback = readNodeValue(target.path)
+            readback.isEmpty() ||
+                normalizeNodeValue(readback) == normalizeNodeValue(target.stopVal)
         }
 
         if (persistent) {
             stopped = awaitChargeStopped(baselineMag)
         }
     } finally {
-        writeSwitchValue(node.path, node.resumeVal)
+        node.applyResume()
     }
 
     if (startedCharging && persistent && stopped) {

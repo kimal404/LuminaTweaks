@@ -30,10 +30,15 @@ const HYSTERESIS_DROP: u32 = 5;
 const HARD_SAFETY_FLOOR: u32 = 15;
 
 #[derive(Clone, PartialEq, Eq)]
-struct ChargeSwitch {
+struct SwitchTarget {
     path: String,
     stop_val: String,
     resume_val: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ChargeSwitch {
+    targets: Vec<SwitchTarget>,
 }
 
 impl ChargeSwitch {
@@ -52,18 +57,68 @@ impl ChargeSwitch {
         if !Path::new(path).exists() {
             return None;
         }
-        Some(Self {
+        let mut targets = vec![SwitchTarget {
             path: path.to_string(),
             stop_val: stop_val.to_string(),
             resume_val: resume_val.to_string(),
-        })
+        }];
+        if let Some(extra) = parts.get(4) {
+            for segment in extra.split(';') {
+                let fields: Vec<&str> = segment.split("::").collect();
+                if fields.len() < 3 {
+                    continue;
+                }
+                let extra_path = fields[0].trim();
+                let extra_stop = fields[1].trim();
+                let extra_resume = fields[2].trim();
+                if extra_path.is_empty() || extra_stop.is_empty() || extra_resume.is_empty() {
+                    continue;
+                }
+                if !Path::new(extra_path).exists() {
+                    continue;
+                }
+                targets.push(SwitchTarget {
+                    path: extra_path.to_string(),
+                    stop_val: extra_stop.to_string(),
+                    resume_val: extra_resume.to_string(),
+                });
+            }
+        }
+        Some(Self { targets })
     }
 
-    fn write_value(&self, val: &str) -> bool {
-        if !Path::new(&self.path).exists() {
+    fn write_target(path: &str, val: &str) -> bool {
+        if !Path::new(path).exists() {
             return false;
         }
-        fs::write(&self.path, format!("{}\n", val)).is_ok()
+        fs::write(path, format!("{}\n", val)).is_ok()
+    }
+
+    fn apply_stop(&self) -> bool {
+        let mut ok = true;
+        for target in &self.targets {
+            if !Self::write_target(&target.path, &target.stop_val) {
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    fn apply_resume(&self) -> bool {
+        let mut ok = true;
+        for target in &self.targets {
+            if !Self::write_target(&target.path, &target.resume_val) {
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    fn primary_path(&self) -> &str {
+        self.targets
+            .first()
+            .map(|target| target.path.as_str())
+            .unwrap_or("")
     }
 }
 
@@ -112,7 +167,7 @@ impl BatteryController {
         if self.active_switch != loaded_switch {
             if self.paused {
                 if let Some(prev) = &self.active_switch {
-                    let _ = prev.write_value(&prev.resume_val);
+                    let _ = prev.apply_resume();
                 }
                 self.paused = false;
             }
@@ -125,10 +180,10 @@ impl BatteryController {
 
         if !enabled || target >= 100 {
             if self.paused {
-                if sw.write_value(&sw.resume_val) {
+                if sw.apply_resume() {
                     self.paused = false;
                     self.last_flip = Instant::now();
-                    log!("[BATTERY] Charge limit off -> Resumed charging ({})", sw.path);
+                    log!("[BATTERY] Charge limit off -> Resumed charging ({})", sw.primary_path());
                 }
             }
             return;
@@ -146,7 +201,7 @@ impl BatteryController {
 
         if capacity < HARD_SAFETY_FLOOR {
             if self.paused {
-                if sw.write_value(&sw.resume_val) {
+                if sw.apply_resume() {
                     self.paused = false;
                     self.last_flip = Instant::now();
                     log!("[BATTERY] Safety floor hit ({}% < {}%) -> Resumed charging", capacity, HARD_SAFETY_FLOOR);
@@ -156,7 +211,7 @@ impl BatteryController {
         }
 
         if self.paused && Self::is_usb_physically_absent() {
-            if sw.write_value(&sw.resume_val) {
+            if sw.apply_resume() {
                 self.paused = false;
                 self.last_flip = Instant::now();
                 log!("[BATTERY] Charger unplugged -> Cleared pause state");
@@ -166,24 +221,24 @@ impl BatteryController {
 
         if self.paused {
             if capacity <= resume_at && self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
-                if sw.write_value(&sw.resume_val) {
+                if sw.apply_resume() {
                     self.paused = false;
                     self.last_flip = Instant::now();
                     log!("[BATTERY] Capacity dropped to {}% (<= {}%) -> Resumed charging", capacity, resume_at);
                 }
             } else if capacity >= target && self.last_assert.elapsed() >= REASSERT_INTERVAL {
                 self.last_assert = Instant::now();
-                if sw.write_value(&sw.stop_val) {
-                    log!("[BATTERY] Re-asserted charge cut-off at {}% via {}", capacity, sw.path);
+                if sw.apply_stop() {
+                    log!("[BATTERY] Re-asserted charge cut-off at {}% via {}", capacity, sw.primary_path());
                 }
             }
         } else {
             let plugged = Self::is_plugged_or_charging();
             if plugged && capacity >= target && self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
-                if sw.write_value(&sw.stop_val) {
+                if sw.apply_stop() {
                     self.paused = true;
                     self.last_flip = Instant::now();
-                    log!("[BATTERY] Reached target {}% (limit {}%) -> Paused charging via {}", capacity, target, sw.path);
+                    log!("[BATTERY] Reached target {}% (limit {}%) -> Paused charging via {}", capacity, target, sw.primary_path());
                 }
             }
         }
@@ -192,8 +247,8 @@ impl BatteryController {
     pub fn restore(&mut self) {
         if self.paused {
             if let Some(sw) = &self.active_switch {
-                let _ = sw.write_value(&sw.resume_val);
-                log!("[BATTERY] Daemon restore -> Resumed charging ({})", sw.path);
+                let _ = sw.apply_resume();
+                log!("[BATTERY] Daemon restore -> Resumed charging ({})", sw.primary_path());
             }
             self.paused = false;
         }
