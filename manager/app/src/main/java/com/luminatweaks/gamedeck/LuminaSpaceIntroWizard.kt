@@ -33,10 +33,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,9 +61,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -256,6 +264,7 @@ private fun SpaceRocketWelcomeIntro(
     onFinished: (SpacePreloadData) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val accent = palette.primary
     val onAccent = if (accent.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
 
@@ -298,11 +307,65 @@ private fun SpaceRocketWelcomeIntro(
     }
 
     val t = timeline.value
+    val rocketSizeDp = 62.dp
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
+        val w = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val h = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val rocketPx = with(density) { rocketSizeDp.toPx() }
+        val u = (h * 0.25f).coerceIn(with(density) { 74.dp.toPx() }, with(density) { 112.dp.toPx() })
+        val cx = w * 0.5f
+        val baseY = h * 0.62f
+        val padY = baseY + rocketPx * 0.48f
+
+        val entryAlpha = (t / 0.09f).coerceIn(0f, 1f)
+        val ign = ((t - 0.08f) / 0.35f).coerceIn(0f, 1f)
+        val lift = ((t - 0.43f) / 0.45f).coerceIn(0f, 1f)
+        val settle = ((t - 0.84f) / 0.16f).coerceIn(0f, 1f)
+
+        val anticipation = when {
+            t in 0.26f..0.43f -> sin(((t - 0.26f) / 0.17f) * PI.toFloat() * 0.5f)
+            lift in 0f..0.12f -> 1f - (lift / 0.12f)
+            else -> 0f
+        }
+        val anticipationPx = anticipation * with(density) { 8.dp.toPx() }
+
+        val heavyTravel = 0.06f * lift + 0.94f * lift.pow(3.2f)
+        val totalAscent = baseY + rocketPx * 1.85f
+        val rocketBaseY = baseY + anticipationPx - heavyTravel * totalAscent
+
+        val rumbleStrength = when {
+            t < 0.08f -> 0f
+            t < 0.43f -> ign * ign * with(density) { 3.2.dp.toPx() }
+            else -> (1f - lift * 0.72f).coerceAtLeast(0f) * with(density) { 4.2.dp.toPx() }
+        }
+        val camShake = if (lift in 0.01f..0.62f) {
+            sin(lift * PI.toFloat() / 0.62f) * with(density) { 3.0.dp.toPx() }
+        } else {
+            0f
+        }
+        val camOffsetX = sin(t * 215f) * camShake
+        val camOffsetY = cos(t * 175f) * camShake * 0.55f
+
+        val rocketX = cx + camOffsetX + sin(t * 290f) * rumbleStrength
+        val rocketY = rocketBaseY + camOffsetY + cos(t * 240f) * rumbleStrength * 0.35f
+        val nozzleY = rocketY + rocketPx * 0.28f
+
+        val padGlowIntensity = when {
+            t < 0.08f -> 0f
+            t < 0.43f -> ign.pow(1.25f)
+            else -> (1f - lift * 1.25f).coerceIn(0f, 1f)
+        }
+
+        val streakVelocity = when {
+            lift <= 0.02f -> 0f
+            lift < 1f -> lift.pow(1.65f)
+            else -> (1f - settle).coerceAtLeast(0f)
+        }
+
         LuminaSpaceBackdrop(
             warpProvider = { 0f },
             accentColor = accent,
@@ -310,45 +373,6 @@ private fun SpaceRocketWelcomeIntro(
         )
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            if (w <= 0f || h <= 0f) return@Canvas
-
-            val u = (h * 0.25f).coerceIn(74.dp.toPx(), 114.dp.toPx())
-            val cx = w * 0.5f
-            val baseY = h * 0.63f
-            val padY = baseY + u * 0.55f
-
-            val entryAlpha = (t / 0.08f).coerceIn(0f, 1f)
-            val ign = ((t - 0.08f) / 0.35f).coerceIn(0f, 1f)
-            val lift = ((t - 0.43f) / 0.45f).coerceIn(0f, 1f)
-            val settle = ((t - 0.84f) / 0.16f).coerceIn(0f, 1f)
-
-            val heavyTravel = 0.06f * lift + 0.94f * lift.pow(3.2f)
-            val totalAscent = baseY + u * 1.45f
-            val rocketBaseY = baseY - heavyTravel * totalAscent
-
-            val rumbleStrength = when {
-                t < 0.08f -> 0f
-                t < 0.43f -> ign * ign * 3.4.dp.toPx()
-                else -> (1f - lift * 0.72f).coerceAtLeast(0f) * 4.4.dp.toPx()
-            }
-            val camShake = if (lift in 0.01f..0.62f) {
-                sin(lift * PI.toFloat() / 0.62f) * 3.2.dp.toPx()
-            } else {
-                0f
-            }
-            val camOffsetX = sin(t * 215f) * camShake
-            val camOffsetY = cos(t * 175f) * camShake * 0.55f
-
-            val rocketX = cx + camOffsetX + sin(t * 290f) * rumbleStrength
-            val rocketY = rocketBaseY + camOffsetY + cos(t * 240f) * rumbleStrength * 0.35f
-
-            val streakVelocity = when {
-                lift <= 0.02f -> 0f
-                lift < 1f -> lift.pow(1.65f)
-                else -> (1f - settle).coerceAtLeast(0f)
-            }
             if (streakVelocity > 0.01f) {
                 drawVerticalStarStreaks(
                     streaks = starStreaks,
@@ -357,11 +381,6 @@ private fun SpaceRocketWelcomeIntro(
                 )
             }
 
-            val padGlowIntensity = when {
-                t < 0.08f -> 0f
-                t < 0.43f -> ign.pow(1.25f)
-                else -> (1f - lift * 1.25f).coerceIn(0f, 1f)
-            }
             if (padGlowIntensity > 0.005f) {
                 drawLaunchpadGlow(
                     cx = cx + camOffsetX,
@@ -377,7 +396,7 @@ private fun SpaceRocketWelcomeIntro(
                     puffs = contrail,
                     cx = cx + camOffsetX,
                     padY = padY + camOffsetY,
-                    rocketNozzleY = rocketY + u * 0.50f,
+                    rocketNozzleY = nozzleY,
                     lift = lift,
                     settle = settle,
                     u = u
@@ -385,35 +404,84 @@ private fun SpaceRocketWelcomeIntro(
             }
 
             if (t >= 0.08f && lift < 0.98f) {
-                val nozzleX = rocketX
-                val nozzleY = rocketY + u * 0.50f
                 val power = when {
-                    t < 0.43f -> 0.18f + ign * 0.58f
-                    else -> 0.76f + (1f - (1f - lift).pow(2f)) * 0.74f
+                    t < 0.43f -> 0.16f + ign * 0.56f
+                    else -> 0.72f + (1f - (1f - lift).pow(2f)) * 0.76f
                 }
                 val flicker = 1f + 0.07f * sin(t * 260f) + 0.045f * cos(t * 410f)
                 drawThrusterPlume(
-                    nozzleX = nozzleX,
+                    nozzleX = rocketX,
                     nozzleY = nozzleY,
-                    u = u,
+                    rocketPx = rocketPx,
                     power = power,
                     flicker = flicker,
                     machStrength = (ign * 0.45f + lift * 0.85f).coerceIn(0f, 1f)
                 )
             }
 
-            if (entryAlpha > 0.01f && rocketY > -u * 1.25f) {
-                val underGlow = (ign * 0.65f + (if (lift > 0f) 0.35f else 0f)).coerceIn(0f, 1f)
-                drawCustomRocket(
-                    rx = rocketX,
-                    ry = rocketY,
-                    u = u,
-                    accent = accent,
-                    alpha = entryAlpha,
-                    underGlow = underGlow
+            if (entryAlpha > 0.01f && rocketY > -rocketPx * 1.4f) {
+                val auraStrength = (0.28f + ign * 0.42f + (if (lift > 0f) 0.30f else 0f)).coerceIn(0f, 1f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFFC978).copy(alpha = 0.24f * auraStrength * entryAlpha),
+                            accent.copy(alpha = 0.14f * auraStrength * entryAlpha),
+                            Color.Transparent
+                        ),
+                        center = Offset(rocketX, rocketY + rocketPx * 0.12f),
+                        radius = rocketPx * 1.15f
+                    ),
+                    radius = rocketPx * 1.15f,
+                    center = Offset(rocketX, rocketY + rocketPx * 0.12f)
                 )
             }
 
+            if (showWelcome) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.22f),
+                            accent.copy(alpha = 0.06f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, h * 0.5f),
+                        radius = minOf(w, h) * 0.62f
+                    ),
+                    radius = minOf(w, h) * 0.62f,
+                    center = Offset(cx, h * 0.5f)
+                )
+            }
+        }
+
+        if (entryAlpha > 0.01f && rocketY > -rocketPx * 1.4f) {
+            val warmTint = lerp(
+                Color.White,
+                Color(0xFFFFF3DC),
+                (ign * 0.45f + lift * 0.35f).coerceIn(0f, 0.65f)
+            )
+            val iconScaleX = (0.86f + entryAlpha * 0.14f) * (1f + anticipation * 0.05f - lift * 0.04f)
+            val iconScaleY = (0.86f + entryAlpha * 0.14f) * (1f - anticipation * 0.05f + lift * 0.15f)
+            val iconAlpha = entryAlpha * (1f - ((lift - 0.85f) / 0.15f).coerceIn(0f, 1f))
+
+            Icon(
+                imageVector = Icons.Rounded.RocketLaunch,
+                contentDescription = null,
+                tint = warmTint,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .size(rocketSizeDp)
+                    .graphicsLayer {
+                        translationX = rocketX - rocketPx * 0.5f
+                        translationY = rocketY - rocketPx * 0.5f
+                        scaleX = iconScaleX
+                        scaleY = iconScaleY
+                        rotationZ = -45f
+                        alpha = iconAlpha
+                    }
+            )
+        }
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
             if (t >= 0.10f && settle < 0.98f) {
                 drawPadSmokeClouds(
                     puffs = padSmoke,
@@ -436,22 +504,6 @@ private fun SpaceRocketWelcomeIntro(
                     t = t,
                     intensity = padGlowIntensity,
                     u = u
-                )
-            }
-
-            if (showWelcome) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.22f),
-                            accent.copy(alpha = 0.06f),
-                            Color.Transparent
-                        ),
-                        center = Offset(cx, h * 0.5f),
-                        radius = minOf(w, h) * 0.62f
-                    ),
-                    radius = minOf(w, h) * 0.62f,
-                    center = Offset(cx, h * 0.5f)
                 )
             }
         }
@@ -508,226 +560,17 @@ private fun SpaceRocketWelcomeIntro(
     }
 }
 
-private fun DrawScope.drawCustomRocket(
-    rx: Float,
-    ry: Float,
-    u: Float,
-    accent: Color,
-    alpha: Float,
-    underGlow: Float
-) {
-    val rw = u * 0.22f
-    val tipY = ry - u * 0.58f
-    val bodyBottomY = ry + u * 0.37f
-    val nozzleTopY = ry + u * 0.35f
-    val nozzleBottomY = ry + u * 0.50f
-
-    val leftFin = Path().apply {
-        moveTo(rx - rw * 0.90f, ry + u * 0.06f)
-        cubicTo(
-            rx - rw * 1.85f, ry + u * 0.20f,
-            rx - rw * 2.25f, ry + u * 0.34f,
-            rx - rw * 2.15f, ry + u * 0.48f
-        )
-        lineTo(rx - rw * 0.98f, ry + u * 0.34f)
-        close()
-    }
-    val rightFin = Path().apply {
-        moveTo(rx + rw * 0.90f, ry + u * 0.06f)
-        cubicTo(
-            rx + rw * 1.85f, ry + u * 0.20f,
-            rx + rw * 2.25f, ry + u * 0.34f,
-            rx + rw * 2.15f, ry + u * 0.48f
-        )
-        lineTo(rx + rw * 0.98f, ry + u * 0.34f)
-        close()
-    }
-
-    drawPath(
-        path = leftFin,
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF4B5568).copy(alpha = alpha),
-                Color(0xFF28303E).copy(alpha = alpha)
-            ),
-            start = Offset(rx - rw * 2.2f, ry + u * 0.1f),
-            end = Offset(rx - rw * 0.8f, ry + u * 0.48f)
-        )
-    )
-    drawPath(
-        path = rightFin,
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF353E4E).copy(alpha = alpha),
-                Color(0xFF1A202B).copy(alpha = alpha)
-            ),
-            start = Offset(rx + rw * 0.8f, ry + u * 0.1f),
-            end = Offset(rx + rw * 2.2f, ry + u * 0.48f)
-        )
-    )
-
-    val nozzlePath = Path().apply {
-        moveTo(rx - rw * 0.56f, nozzleTopY)
-        lineTo(rx + rw * 0.56f, nozzleTopY)
-        lineTo(rx + rw * 0.78f, nozzleBottomY)
-        lineTo(rx - rw * 0.78f, nozzleBottomY)
-        close()
-    }
-    drawPath(
-        path = nozzlePath,
-        brush = Brush.horizontalGradient(
-            colors = listOf(
-                Color(0xFF566074).copy(alpha = alpha),
-                Color(0xFF2B3240).copy(alpha = alpha),
-                Color(0xFF181D26).copy(alpha = alpha)
-            ),
-            startX = rx - rw * 0.8f,
-            endX = rx + rw * 0.8f
-        )
-    )
-
-    if (underGlow > 0.02f) {
-        drawOval(
-            color = Color(0xFFFFE082).copy(alpha = (underGlow * 0.95f * alpha).coerceIn(0f, 1f)),
-            topLeft = Offset(rx - rw * 0.64f, nozzleBottomY - u * 0.03f),
-            size = Size(rw * 1.28f, u * 0.06f)
-        )
-    }
-
-    val bodyPath = Path().apply {
-        moveTo(rx, tipY)
-        cubicTo(
-            rx + rw * 0.78f, ry - u * 0.40f,
-            rx + rw * 1.04f, ry - u * 0.12f,
-            rx + rw, ry + u * 0.14f
-        )
-        lineTo(rx + rw * 0.84f, bodyBottomY)
-        lineTo(rx - rw * 0.84f, bodyBottomY)
-        lineTo(rx - rw, ry + u * 0.14f)
-        cubicTo(
-            rx - rw * 1.04f, ry - u * 0.12f,
-            rx - rw * 0.78f, ry - u * 0.40f,
-            rx, tipY
-        )
-        close()
-    }
-    drawPath(
-        path = bodyPath,
-        brush = Brush.horizontalGradient(
-            colors = listOf(
-                Color(0xFFF6F8FC).copy(alpha = alpha),
-                Color(0xFFDCE3EF).copy(alpha = alpha),
-                Color(0xFF9AA5BA).copy(alpha = alpha)
-            ),
-            startX = rx - rw,
-            endX = rx + rw
-        )
-    )
-
-    val noseCapPath = Path().apply {
-        moveTo(rx, tipY)
-        cubicTo(
-            rx + rw * 0.56f, ry - u * 0.44f,
-            rx + rw * 0.76f, ry - u * 0.34f,
-            rx + rw * 0.80f, ry - u * 0.27f
-        )
-        lineTo(rx - rw * 0.80f, ry - u * 0.27f)
-        cubicTo(
-            rx - rw * 0.76f, ry - u * 0.34f,
-            rx - rw * 0.56f, ry - u * 0.44f,
-            rx, tipY
-        )
-        close()
-    }
-    drawPath(
-        path = noseCapPath,
-        brush = Brush.horizontalGradient(
-            colors = listOf(
-                accent.copy(alpha = alpha),
-                accent.copy(alpha = alpha * 0.72f)
-            ),
-            startX = rx - rw * 0.8f,
-            endX = rx + rw * 0.8f
-        )
-    )
-
-    val bandTop = ry + u * 0.24f
-    val bandBottom = ry + u * 0.32f
-    val lowerBand = Path().apply {
-        moveTo(rx - rw * 0.94f, bandTop)
-        lineTo(rx + rw * 0.94f, bandTop)
-        lineTo(rx + rw * 0.88f, bandBottom)
-        lineTo(rx - rw * 0.88f, bandBottom)
-        close()
-    }
-    drawPath(
-        path = lowerBand,
-        color = accent.copy(alpha = 0.86f * alpha)
-    )
-
-    val winCy = ry - u * 0.07f
-    val winR = rw * 0.44f
-    drawCircle(
-        color = Color(0xFF394457).copy(alpha = alpha),
-        radius = winR * 1.24f,
-        center = Offset(rx, winCy)
-    )
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFF4788FF).copy(alpha = alpha),
-                Color(0xFF0E1D38).copy(alpha = alpha)
-            ),
-            center = Offset(rx - winR * 0.25f, winCy - winR * 0.25f),
-            radius = winR * 1.25f
-        ),
-        radius = winR,
-        center = Offset(rx, winCy)
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.78f * alpha),
-        radius = winR * 0.26f,
-        center = Offset(rx - winR * 0.32f, winCy - winR * 0.32f)
-    )
-
-    val centerKeel = Path().apply {
-        moveTo(rx, ry + u * 0.16f)
-        lineTo(rx + rw * 0.14f, ry + u * 0.45f)
-        lineTo(rx - rw * 0.14f, ry + u * 0.45f)
-        close()
-    }
-    drawPath(
-        path = centerKeel,
-        color = Color(0xFF2D3647).copy(alpha = alpha)
-    )
-
-    if (underGlow > 0.05f) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0xFFFFB74D).copy(alpha = 0.38f * underGlow * alpha),
-                    Color.Transparent
-                ),
-                center = Offset(rx, bodyBottomY + u * 0.05f),
-                radius = rw * 2.1f
-            ),
-            radius = rw * 2.1f,
-            center = Offset(rx, bodyBottomY + u * 0.05f)
-        )
-    }
-}
-
 private fun DrawScope.drawThrusterPlume(
     nozzleX: Float,
     nozzleY: Float,
-    u: Float,
+    rocketPx: Float,
     power: Float,
     flicker: Float,
     machStrength: Float
 ) {
-    val rw = u * 0.22f
-    val plumeLen = u * (0.45f + power * 1.75f) * flicker
-    val outerW = rw * (0.85f + power * 0.42f) * (0.94f + (flicker - 1f) * 0.6f)
+    val rw = rocketPx * 0.24f
+    val plumeLen = rocketPx * (0.55f + power * 2.25f) * flicker
+    val outerW = rw * (0.90f + power * 0.45f) * (0.94f + (flicker - 1f) * 0.6f)
 
     drawCircle(
         brush = Brush.radialGradient(
@@ -744,7 +587,7 @@ private fun DrawScope.drawThrusterPlume(
     )
 
     val outerPath = Path().apply {
-        moveTo(nozzleX - rw * 0.66f, nozzleY)
+        moveTo(nozzleX - rw * 0.68f, nozzleY)
         cubicTo(
             nozzleX - outerW * 1.25f, nozzleY + plumeLen * 0.28f,
             nozzleX - outerW * 0.62f, nozzleY + plumeLen * 0.72f,
@@ -753,7 +596,7 @@ private fun DrawScope.drawThrusterPlume(
         cubicTo(
             nozzleX + outerW * 0.62f, nozzleY + plumeLen * 0.72f,
             nozzleX + outerW * 1.25f, nozzleY + plumeLen * 0.28f,
-            nozzleX + rw * 0.66f, nozzleY
+            nozzleX + rw * 0.68f, nozzleY
         )
         close()
     }
@@ -833,7 +676,7 @@ private fun DrawScope.drawThrusterPlume(
         for (i in 1..3) {
             val dy = nozzleY + plumeLen * (0.14f * i)
             val mw = rw * (0.34f - i * 0.055f)
-            val mh = u * (0.075f - i * 0.012f)
+            val mh = rocketPx * (0.095f - i * 0.015f)
             drawOval(
                 color = Color.White.copy(alpha = (0.58f - i * 0.13f) * machStrength),
                 topLeft = Offset(nozzleX - mw, dy - mh),
@@ -967,7 +810,7 @@ private fun DrawScope.drawRocketContrail(
         ),
         start = Offset(cx, rocketNozzleY.coerceAtLeast(0f)),
         end = Offset(cx, padY),
-        strokeWidth = (u * 0.28f) * (1f + settle * 0.65f),
+        strokeWidth = (u * 0.25f) * (1f + settle * 0.65f),
         cap = StrokeCap.Round
     )
 
