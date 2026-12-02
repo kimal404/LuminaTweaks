@@ -1272,7 +1272,7 @@ fun HomeDashboardContent(
                     TelegramChannelBentoCard(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            uriHandler.openUri("https://t.me/MallArchiven")
+                            uriHandler.openUri("https://t.me/LuminaArchID")
                         }
                     )
                 }

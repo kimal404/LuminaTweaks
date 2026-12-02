@@ -70,6 +70,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -86,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -102,8 +104,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -180,6 +186,20 @@ private fun computeChargingWatts(snapshot: BatteryLiveSnapshot, isPausedAtLimit:
     if (!snapshot.isCharging || isPausedAtLimit) return 0f
     if (snapshot.voltageV <= 0f || snapshot.currentMa <= 0) return 0f
     return ((snapshot.voltageV * snapshot.currentMa) / 1000f).coerceAtLeast(0f)
+}
+
+private fun Modifier.blockInteractionWhenDisabled(enabled: Boolean): Modifier {
+    if (enabled) return this
+    return this
+        .semantics(mergeDescendants = true) { disabled() }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                }
+            }
+        }
 }
 
 @Composable
@@ -305,6 +325,25 @@ fun BatteryScreen(
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "limitPillScale"
+    )
+    val controlCardBg by animateColorAsState(
+        targetValue = if (isSupported) {
+            scheme.surfaceContainerHigh
+        } else {
+            scheme.surfaceContainerLowest
+        },
+        animationSpec = tween(240),
+        label = "controlCardBg"
+    )
+    val controlContentAlpha by animateFloatAsState(
+        targetValue = if (isSupported) 1f else 0.38f,
+        animationSpec = tween(240),
+        label = "controlContentAlpha"
+    )
+    val disabledScrimAlpha by animateFloatAsState(
+        targetValue = if (isSupported) 0f else 0.28f,
+        animationSpec = tween(240),
+        label = "disabledScrimAlpha"
     )
     val pillContainerColor by animateColorAsState(
         targetValue = if (isLimitActive) {
@@ -477,13 +516,24 @@ fun BatteryScreen(
                             title = localizedLabel("Kontrol Pengisian", "Charge Control")
                         )
 
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .blockInteractionWhenDisabled(enabled = isSupported),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(connectedContainerShape(index = 0, count = 2))
-                                    .background(scheme.surfaceContainerHigh)
-                                    .alpha(if (isSupported) 1f else 0.52f)
+                                    .background(controlCardBg)
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (disabledScrimAlpha > 0f) {
+                                            drawRect(Color.Black.copy(alpha = disabledScrimAlpha))
+                                        }
+                                    }
+                                    .alpha(controlContentAlpha)
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -548,15 +598,17 @@ fun BatteryScreen(
                                 Slider(
                                     value = targetPercent,
                                     onValueChange = { raw ->
+                                        if (!isSupported) return@Slider
                                         val snapped = snapChargeTarget(raw).toFloat()
                                         sliderHaptics(snapped, SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT, SLIDER_STEP_COUNT)
                                         targetPercent = snapped
                                     },
                                     onValueChangeFinished = {
+                                        if (!isSupported) return@Slider
                                         val snapped = snapChargeTarget(targetPercent)
                                         targetPercent = snapped.toFloat()
                                         BatteryUiCache.targetPercent = snapped
-                                        val enabledFlag = if (snapped < 100 && isSupported) "1" else "0"
+                                        val enabledFlag = if (snapped < 100) "1" else "0"
                                         coroutineScope.launch(Dispatchers.IO) {
                                             runSuCommand(
                                                 "mkdir -p $LUMINA_CONFIG_DIR && echo $snapped > $CHARGE_LIMIT_TARGET_FILE && echo $enabledFlag > $CHARGE_LIMIT_ENABLED_FILE"
@@ -565,7 +617,14 @@ fun BatteryScreen(
                                     },
                                     valueRange = SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT,
                                     steps = SLIDER_STEP_COUNT,
-                                    enabled = isSupported
+                                    enabled = isSupported,
+                                    colors = SliderDefaults.colors(
+                                        disabledThumbColor = scheme.onSurface.copy(alpha = 0.28f),
+                                        disabledActiveTrackColor = scheme.onSurface.copy(alpha = 0.22f),
+                                        disabledInactiveTrackColor = scheme.onSurface.copy(alpha = 0.12f),
+                                        disabledActiveTickColor = Color.Transparent,
+                                        disabledInactiveTickColor = Color.Transparent
+                                    )
                                 )
                             }
 
@@ -595,7 +654,14 @@ fun BatteryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(connectedContainerShape(index = 1, count = 2))
-                                    .background(scheme.surfaceContainerHigh)
+                                    .background(controlCardBg)
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (disabledScrimAlpha > 0f) {
+                                            drawRect(Color.Black.copy(alpha = disabledScrimAlpha))
+                                        }
+                                    }
+                                    .alpha(controlContentAlpha)
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -608,7 +674,7 @@ fun BatteryScreen(
                                             if (isSupported) {
                                                 scheme.primary.copy(alpha = 0.14f)
                                             } else {
-                                                scheme.error.copy(alpha = 0.14f)
+                                                scheme.onSurface.copy(alpha = 0.08f)
                                             }
                                         ),
                                     contentAlignment = Alignment.Center
@@ -620,7 +686,7 @@ fun BatteryScreen(
                                             Icons.Rounded.ErrorOutline
                                         },
                                         contentDescription = null,
-                                        tint = if (isSupported) scheme.primary else scheme.error,
+                                        tint = if (isSupported) scheme.primary else scheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -647,7 +713,7 @@ fun BatteryScreen(
 
             item(key = "battery_protection_info") {
                 ExpressiveStaggerBlock(index = 2) {
-                    BatteryProtectionInfoCard()
+                    BatteryProtectionInfoCard(isSupported = isSupported)
                 }
             }
 
@@ -1549,13 +1615,27 @@ private fun buildRoundedPolyline(points: List<Offset>, radius: Float): Path {
 }
 
 @Composable
-private fun BatteryProtectionInfoCard() {
+private fun BatteryProtectionInfoCard(
+    isSupported: Boolean
+) {
     val scheme = MaterialTheme.colorScheme
+    val cardBg by animateColorAsState(
+        targetValue = if (isSupported) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest,
+        animationSpec = tween(240),
+        label = "infoCardBg"
+    )
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (isSupported) 1f else 0.42f,
+        animationSpec = tween(240),
+        label = "infoContentAlpha"
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .background(scheme.surfaceContainerHigh)
+            .background(cardBg)
+            .alpha(contentAlpha)
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -1564,13 +1644,19 @@ private fun BatteryProtectionInfoCard() {
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(scheme.primary.copy(alpha = 0.14f)),
+                .background(
+                    if (isSupported) {
+                        scheme.primary.copy(alpha = 0.14f)
+                    } else {
+                        scheme.onSurface.copy(alpha = 0.08f)
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.Info,
                 contentDescription = null,
-                tint = scheme.primary,
+                tint = if (isSupported) scheme.primary else scheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )
         }

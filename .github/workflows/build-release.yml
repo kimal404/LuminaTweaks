@@ -2,10 +2,14 @@ name: Build & Sign Release
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, Astaroth ]
     tags:
       - 'v*'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -24,9 +28,18 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Cache Rust Dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+
       - name: Setup Rust & Compile luminad
         run: |
-          export LUMINA_BUILD_ID="ci${{ github.run_number }}-$(git rev-parse --short HEAD)"
+          BRANCH_TAG=""
+          if [ "${{ github.ref_name }}" = "Astaroth" ]; then
+            BRANCH_TAG="-Astaroth"
+          fi
+          export LUMINA_BUILD_ID="ci${{ github.run_number }}${BRANCH_TAG}-$(git rev-parse --short HEAD)"
           rustup target add aarch64-linux-android
           NDK_BIN=$(ls -d $ANDROID_HOME/ndk/* | tail -n 1)/toolchains/llvm/prebuilt/linux-x86_64/bin
           export PATH="$NDK_BIN:$PATH"
@@ -55,7 +68,12 @@ jobs:
 
       - name: Compile Release APK
         working-directory: manager
-        run: ./gradlew clean assembleRelease
+        run: |
+          if [ "${{ github.ref_name }}" = "Astaroth" ]; then
+            ./gradlew assembleRelease --parallel --build-cache
+          else
+            ./gradlew clean assembleRelease
+          fi
 
       - name: Sign & Align APK
         env:
@@ -96,12 +114,21 @@ jobs:
             *) MOD_VER="v${MOD_VER}" ;;
           esac
 
+          if [ "${{ github.ref_name }}" = "Astaroth" ]; then
+            MOD_VER="${MOD_VER}-Astaroth"
+          fi
+
           ZIP_NAME="LuminaTweaks-${MOD_VER}-ci${{ github.run_number }}-${SHORT_SHA}.zip"
           ZIP_TARGET="${GITHUB_WORKSPACE}/dist/${ZIP_NAME}"
 
           mkdir -p build_module
           if [ -d "module" ]; then
             cp -r module/* build_module/
+          fi
+
+          if [ "${{ github.ref_name }}" = "Astaroth" ]; then
+            sed -i 's/^name=.*/& (Astaroth)/' build_module/module.prop
+            sed -i "s/^version=.*/version=${MOD_VER}/" build_module/module.prop
           fi
 
           mkdir -p build_module/docs
@@ -127,7 +154,7 @@ jobs:
           cp "$APK_FILE" build_module/manager.apk
 
           cd build_module
-          zip -r9 "$ZIP_TARGET" ./*
+          zip -r6 "$ZIP_TARGET" ./*
           cd ..
 
           echo "ZIP_PATH=dist/${ZIP_NAME}" >> $GITHUB_ENV
@@ -153,7 +180,12 @@ jobs:
           WORKFLOW_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
           SAFE_MSG=$(echo "$COMMIT_RAW_MSG" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
 
-          CAPTION="<b>LuminaTweaks</b>
+          TITLE="LuminaTweaks"
+          if [ "${{ github.ref_name }}" = "Astaroth" ]; then
+            TITLE="LuminaTweaks (Astaroth)"
+          fi
+
+          CAPTION="<b>${TITLE}</b>
           #ci_${RUN_NUM}
 
           <pre>${SAFE_MSG}</pre>
