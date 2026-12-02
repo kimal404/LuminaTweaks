@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
@@ -500,7 +501,7 @@ private fun AboutActionRow(
     subtitle: String,
     leadingIcon: ImageVector,
     trailingIcon: ImageVector,
-    shape: RoundedCornerShape,
+    shape: Shape,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
