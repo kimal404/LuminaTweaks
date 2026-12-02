@@ -432,4 +432,10 @@ Features on this page are only active when the system is in the Performance prof
     <string name="compatibility_status_unknown">Unknown</string>
     <string name="compatibility_status_read_only">Read-only</string>
     <string name="compatibility_status_write_only">Write-only</string>
+    <string name="space_boot_step_daemon">Linking to luminad...</string>
+    <string name="space_boot_step_games">Scanning game deck...</string>
+    <string name="space_boot_step_profile">Syncing performance profile...</string>
+    <string name="space_boot_step_ready">Ready for liftoff</string>
+    <string name="space_welcome_title">Welcome</string>
+    <string name="space_welcome_subtitle">Console deck ready to play</string>
 </resources>

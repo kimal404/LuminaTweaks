@@ -18,16 +18,21 @@ package com.luminatweaks.gamedeck
 
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,11 +40,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,11 +58,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -61,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -69,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +92,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import com.luminatweaks.R
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -86,12 +101,26 @@ import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class SpaceEntryPhase {
     INTRO,
     READY
+}
+
+private enum class SpaceBootStep(@StringRes val labelRes: Int) {
+    DAEMON(R.string.space_boot_step_daemon),
+    GAMES(R.string.space_boot_step_games),
+    PROFILE(R.string.space_boot_step_profile),
+    READY(R.string.space_boot_step_ready)
+}
+
+private enum class BurstParticleKind {
+    SPARKLE,
+    CLOVER,
+    DOT
 }
 
 private data class PadSmokePuff(
@@ -125,6 +154,23 @@ private data class VerticalStarStreak(
     val lengthDp: Float,
     val widthDp: Float,
     val alpha: Float
+)
+
+private data class SuctionMote(
+    val angleRad: Float,
+    val startDistFrac: Float,
+    val radiusDp: Float,
+    val phaseOffset: Float
+)
+
+private data class CosmicBurstParticle(
+    val kind: BurstParticleKind,
+    val angleRad: Float,
+    val distFrac: Float,
+    val sizeDp: Float,
+    val spinDeg: Float,
+    val useAccent: Boolean,
+    val delayFrac: Float
 )
 
 @Composable
@@ -268,45 +314,89 @@ private fun SpaceRocketWelcomeIntro(
     val accent = palette.primary
     val onAccent = if (accent.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
 
-    val timeline = remember { Animatable(0f) }
+    val entryAnim = remember { Animatable(0f) }
+    val ignAnim = remember { Animatable(0f) }
+    val liftAnim = remember { Animatable(0f) }
+    val settleAnim = remember { Animatable(0f) }
+    val burstAnim = remember { Animatable(0f) }
+
+    var bootStep by remember { mutableStateOf(SpaceBootStep.DAEMON) }
     var showWelcome by remember { mutableStateOf(false) }
+    var fxClockSec by remember { mutableFloatStateOf(0f) }
 
     val padSmoke = remember { buildPadSmokePuffs() }
     val sparks = remember { buildIgnitionSparks() }
     val contrail = remember { buildContrailPuffs() }
     val starStreaks = remember { buildVerticalStarStreaks() }
+    val suctionMotes = remember { buildSuctionMotes() }
+    val burstParticles = remember { buildCosmicBurstParticles() }
+    val sparklePath = remember { buildFourPointSparklePath() }
+    val cloverPath = remember { buildMiniCloverPath() }
+
+    LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val delta = ((frameNanos - lastNanos) / 1_000_000_000.0).coerceIn(0.0, 0.08)
+                    fxClockSec += delta.toFloat()
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         soundEngine.setBgmFadeFactor(0f)
-        delay(90L)
+        delay(70L)
 
         launch {
-            delay(170L)
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            soundEngine.play(SpaceSfx.ROCKET_CHARGE)
+            entryAnim.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
         }
-        launch {
-            delay(960L)
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            soundEngine.play(SpaceSfx.ROCKET_WHOOSH)
+
+        bootStep = SpaceBootStep.DAEMON
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        soundEngine.play(SpaceSfx.ROCKET_CHARGE)
+        ignAnim.animateTo(0.36f, tween(380, easing = LinearEasing))
+
+        bootStep = SpaceBootStep.GAMES
+        val gamesAnimJob = launch {
+            ignAnim.animateTo(0.72f, tween(390, easing = LinearEasing))
         }
+        val loaded = preloadDeferred.await()
+        gamesAnimJob.join()
+
+        bootStep = SpaceBootStep.PROFILE
+        ignAnim.animateTo(1f, tween(360, easing = LinearEasing))
+
+        bootStep = SpaceBootStep.READY
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        delay(170L)
+
+        soundEngine.play(SpaceSfx.ROCKET_WHOOSH)
         launch {
-            delay(2020L)
+            delay(560L)
             showWelcome = true
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            launch {
+                burstAnim.animateTo(1f, tween(920, easing = FastOutSlowInEasing))
+            }
+            launch {
+                settleAnim.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+            }
         }
 
-        timeline.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 2320, easing = LinearEasing)
-        )
+        liftAnim.animateTo(1f, tween(780, easing = LinearEasing))
 
-        delay(1080L)
-        val loaded = preloadDeferred.await()
+        delay(860L)
         onFinished(loaded)
     }
 
-    val t = timeline.value
+    val entryAlpha = entryAnim.value
+    val ign = ignAnim.value
+    val lift = liftAnim.value
+    val settle = settleAnim.value
+    val burst = burstAnim.value
     val rocketSizeDp = 62.dp
 
     BoxWithConstraints(
@@ -318,52 +408,54 @@ private fun SpaceRocketWelcomeIntro(
         val rocketPx = with(density) { rocketSizeDp.toPx() }
         val u = (h * 0.25f).coerceIn(with(density) { 74.dp.toPx() }, with(density) { 112.dp.toPx() })
         val cx = w * 0.5f
-        val baseY = h * 0.62f
+        val baseY = h * 0.56f
         val padY = baseY + rocketPx * 0.48f
 
-        val entryAlpha = (t / 0.09f).coerceIn(0f, 1f)
-        val ign = ((t - 0.08f) / 0.35f).coerceIn(0f, 1f)
-        val lift = ((t - 0.43f) / 0.45f).coerceIn(0f, 1f)
-        val settle = ((t - 0.84f) / 0.16f).coerceIn(0f, 1f)
-
         val anticipation = when {
-            t in 0.26f..0.43f -> sin(((t - 0.26f) / 0.17f) * PI.toFloat() * 0.5f)
-            lift in 0f..0.12f -> 1f - (lift / 0.12f)
+            bootStep == SpaceBootStep.READY && lift <= 0.01f -> 1f
+            ign > 0.72f && lift <= 0.01f -> ((ign - 0.72f) / 0.28f).coerceIn(0f, 1f)
+            lift in 0.01f..0.14f -> 1f - (lift / 0.14f)
             else -> 0f
         }
-        val anticipationPx = anticipation * with(density) { 8.dp.toPx() }
+        val anticipationPx = anticipation * with(density) { 9.dp.toPx() }
 
-        val heavyTravel = 0.06f * lift + 0.94f * lift.pow(3.2f)
-        val totalAscent = baseY + rocketPx * 1.85f
+        val heavyTravel = 0.08f * lift + 0.92f * lift.pow(2.85f)
+        val totalAscent = baseY + rocketPx * 1.95f
         val rocketBaseY = baseY + anticipationPx - heavyTravel * totalAscent
 
         val rumbleStrength = when {
-            t < 0.08f -> 0f
-            t < 0.43f -> ign * ign * with(density) { 3.2.dp.toPx() }
-            else -> (1f - lift * 0.72f).coerceAtLeast(0f) * with(density) { 4.2.dp.toPx() }
+            ign <= 0.01f -> 0f
+            lift <= 0.01f -> ign * ign * with(density) { 3.4.dp.toPx() }
+            else -> (1f - lift * 0.75f).coerceAtLeast(0f) * with(density) { 4.6.dp.toPx() }
         }
-        val camShake = if (lift in 0.01f..0.62f) {
-            sin(lift * PI.toFloat() / 0.62f) * with(density) { 3.0.dp.toPx() }
+        val camShake = if (lift in 0.01f..0.68f) {
+            sin(lift * PI.toFloat() / 0.68f) * with(density) { 3.4.dp.toPx() }
         } else {
             0f
         }
-        val camOffsetX = sin(t * 215f) * camShake
-        val camOffsetY = cos(t * 175f) * camShake * 0.55f
+        val camOffsetX = sin(fxClockSec * 92f) * camShake
+        val camOffsetY = cos(fxClockSec * 76f) * camShake * 0.55f
 
-        val rocketX = cx + camOffsetX + sin(t * 290f) * rumbleStrength
-        val rocketY = rocketBaseY + camOffsetY + cos(t * 240f) * rumbleStrength * 0.35f
+        val rocketX = cx + camOffsetX + sin(fxClockSec * 124f) * rumbleStrength
+        val rocketY = rocketBaseY + camOffsetY + cos(fxClockSec * 102f) * rumbleStrength * 0.35f
         val nozzleY = rocketY + rocketPx * 0.28f
 
         val padGlowIntensity = when {
-            t < 0.08f -> 0f
-            t < 0.43f -> ign.pow(1.25f)
-            else -> (1f - lift * 1.25f).coerceIn(0f, 1f)
+            ign <= 0.01f -> 0f
+            lift <= 0.01f -> ign.pow(1.2f)
+            else -> (1f - lift * 1.3f).coerceIn(0f, 1f)
         }
 
         val streakVelocity = when {
-            lift <= 0.02f -> 0f
-            lift < 1f -> lift.pow(1.65f)
+            lift <= 0.01f -> 0f
+            settle <= 0.01f -> lift.pow(1.45f)
             else -> (1f - settle).coerceAtLeast(0f)
+        }
+
+        val speedFlashAlpha = if (lift in 0.56f..0.96f) {
+            sin(((lift - 0.56f) / 0.40f) * PI.toFloat()).coerceIn(0f, 1f) * 0.24f
+        } else {
+            0f
         }
 
         LuminaSpaceBackdrop(
@@ -373,11 +465,24 @@ private fun SpaceRocketWelcomeIntro(
         )
 
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (ign > 0.05f && lift < 0.22f) {
+                drawIgnitionSuctionMotes(
+                    motes = suctionMotes,
+                    cx = rocketX,
+                    cy = nozzleY + rocketPx * 0.14f,
+                    clockSec = fxClockSec,
+                    intensity = ign * (1f - (lift / 0.22f).coerceIn(0f, 1f)),
+                    accent = accent,
+                    u = u
+                )
+            }
+
             if (streakVelocity > 0.01f) {
                 drawVerticalStarStreaks(
                     streaks = starStreaks,
-                    timeNorm = t,
-                    velocity = streakVelocity
+                    clockSec = fxClockSec,
+                    velocity = streakVelocity,
+                    accent = accent
                 )
             }
 
@@ -403,24 +508,25 @@ private fun SpaceRocketWelcomeIntro(
                 )
             }
 
-            if (t >= 0.08f && lift < 0.98f) {
-                val power = when {
-                    t < 0.43f -> 0.16f + ign * 0.56f
-                    else -> 0.72f + (1f - (1f - lift).pow(2f)) * 0.76f
+            if (ign > 0.04f && lift < 0.98f) {
+                val power = if (lift <= 0.01f) {
+                    0.18f + ign * 0.60f
+                } else {
+                    0.78f + (1f - (1f - lift).pow(2f)) * 0.80f
                 }
-                val flicker = 1f + 0.07f * sin(t * 260f) + 0.045f * cos(t * 410f)
+                val flicker = 1f + 0.075f * sin(fxClockSec * 110f) + 0.045f * cos(fxClockSec * 172f)
                 drawThrusterPlume(
                     nozzleX = rocketX,
                     nozzleY = nozzleY,
                     rocketPx = rocketPx,
                     power = power,
                     flicker = flicker,
-                    machStrength = (ign * 0.45f + lift * 0.85f).coerceIn(0f, 1f)
+                    machStrength = (ign * 0.45f + lift * 0.90f).coerceIn(0f, 1f)
                 )
             }
 
             if (entryAlpha > 0.01f && rocketY > -rocketPx * 1.4f) {
-                val auraStrength = (0.28f + ign * 0.42f + (if (lift > 0f) 0.30f else 0f)).coerceIn(0f, 1f)
+                val auraStrength = (0.28f + ign * 0.44f + (if (lift > 0f) 0.30f else 0f)).coerceIn(0f, 1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -429,10 +535,24 @@ private fun SpaceRocketWelcomeIntro(
                             Color.Transparent
                         ),
                         center = Offset(rocketX, rocketY + rocketPx * 0.12f),
-                        radius = rocketPx * 1.15f
+                        radius = rocketPx * 1.18f
                     ),
-                    radius = rocketPx * 1.15f,
+                    radius = rocketPx * 1.18f,
                     center = Offset(rocketX, rocketY + rocketPx * 0.12f)
+                )
+            }
+
+            if (speedFlashAlpha > 0.005f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            accent.copy(alpha = speedFlashAlpha),
+                            Color.White.copy(alpha = speedFlashAlpha * 0.35f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = h * 0.58f
+                    )
                 )
             }
 
@@ -440,16 +560,28 @@ private fun SpaceRocketWelcomeIntro(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.22f),
-                            accent.copy(alpha = 0.06f),
+                            accent.copy(alpha = 0.24f),
+                            accent.copy(alpha = 0.07f),
                             Color.Transparent
                         ),
                         center = Offset(cx, h * 0.5f),
-                        radius = minOf(w, h) * 0.62f
+                        radius = minOf(w, h) * 0.65f
                     ),
-                    radius = minOf(w, h) * 0.62f,
+                    radius = minOf(w, h) * 0.65f,
                     center = Offset(cx, h * 0.5f)
                 )
+
+                if (burst > 0.005f && burst < 0.995f) {
+                    drawCosmicWelcomeBurst(
+                        particles = burstParticles,
+                        cx = cx,
+                        cy = h * 0.5f,
+                        progress = burst,
+                        accent = accent,
+                        sparklePath = sparklePath,
+                        cloverPath = cloverPath
+                    )
+                }
             }
         }
 
@@ -460,7 +592,7 @@ private fun SpaceRocketWelcomeIntro(
                 (ign * 0.45f + lift * 0.35f).coerceIn(0f, 0.65f)
             )
             val iconScaleX = (0.86f + entryAlpha * 0.14f) * (1f + anticipation * 0.05f - lift * 0.04f)
-            val iconScaleY = (0.86f + entryAlpha * 0.14f) * (1f - anticipation * 0.05f + lift * 0.15f)
+            val iconScaleY = (0.86f + entryAlpha * 0.14f) * (1f - anticipation * 0.05f + lift * 0.16f)
             val iconAlpha = entryAlpha * (1f - ((lift - 0.85f) / 0.15f).coerceIn(0f, 1f))
 
             Icon(
@@ -482,12 +614,12 @@ private fun SpaceRocketWelcomeIntro(
         }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            if (t >= 0.10f && settle < 0.98f) {
+            if (ign > 0.06f && settle < 0.98f) {
                 drawPadSmokeClouds(
                     puffs = padSmoke,
                     cx = cx + camOffsetX,
                     padY = padY + camOffsetY,
-                    t = t,
+                    clockSec = fxClockSec,
                     ign = ign,
                     lift = lift,
                     settle = settle,
@@ -496,12 +628,12 @@ private fun SpaceRocketWelcomeIntro(
                 )
             }
 
-            if (t in 0.12f..0.72f) {
+            if (ign > 0.08f && lift < 0.70f) {
                 drawPadSparks(
                     sparks = sparks,
                     cx = cx + camOffsetX,
                     padY = padY + camOffsetY,
-                    t = t,
+                    clockSec = fxClockSec,
                     intensity = padGlowIntensity,
                     u = u
                 )
@@ -509,14 +641,29 @@ private fun SpaceRocketWelcomeIntro(
         }
 
         AnimatedVisibility(
+            visible = !showWelcome && lift < 0.55f,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 26.dp),
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(180))
+        ) {
+            SpaceBootStatusFooter(
+                step = bootStep,
+                accent = accent,
+                palette = palette
+            )
+        }
+
+        AnimatedVisibility(
             visible = showWelcome,
-            enter = fadeIn(tween(340)) +
+            enter = fadeIn(tween(320)) +
                 scaleIn(
                     initialScale = 0.86f,
-                    animationSpec = spring(dampingRatio = 0.54f, stiffness = 310f)
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 320f)
                 ) +
                 slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 310f)
+                    animationSpec = spring(dampingRatio = 0.54f, stiffness = 320f)
                 ) { it / 5 },
             exit = fadeOut(tween(180))
         ) {
@@ -540,7 +687,7 @@ private fun SpaceRocketWelcomeIntro(
                 }
 
                 Text(
-                    text = "Selamat Datang",
+                    text = stringResource(R.string.space_welcome_title),
                     style = MaterialTheme.typography.displaySmall.copy(
                         fontSize = 42.sp,
                         lineHeight = 46.sp,
@@ -551,10 +698,182 @@ private fun SpaceRocketWelcomeIntro(
                 )
 
                 Text(
-                    text = "Ruang konsol siap dimainkan",
+                    text = stringResource(R.string.space_welcome_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpaceBootStatusFooter(
+    step: SpaceBootStep,
+    accent: Color,
+    palette: SpacePalette
+) {
+    val isReady = step == SpaceBootStep.READY
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        AnimatedContent(
+            targetState = step,
+            transitionSpec = {
+                val enter = fadeIn(tween(190)) + slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.64f, stiffness = 420f)
+                ) { it / 2 }
+                val exit = fadeOut(tween(130)) + slideOutVertically(tween(140)) { -it / 2 }
+                enter togetherWith exit
+            },
+            label = "spaceBootStepLabel"
+        ) { current ->
+            val currentReady = current == SpaceBootStep.READY
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (currentReady) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.24f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(current.labelRes),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        letterSpacing = 0.2.sp
+                    ),
+                    fontWeight = if (currentReady) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    color = if (currentReady) accent else palette.onSurface.copy(alpha = 0.88f)
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SpaceBootStep.entries.forEach { entry ->
+                val isActive = entry == step
+                val isCompleted = entry.ordinal < step.ordinal || isReady
+                val dotWidth by animateDpAsState(
+                    targetValue = if (isActive) 22.dp else 6.dp,
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
+                    label = "bootDotWidth"
+                )
+                val dotColor by animateColorAsState(
+                    targetValue = when {
+                        isActive -> accent
+                        isCompleted -> accent.copy(alpha = 0.58f)
+                        else -> palette.onSurface.copy(alpha = 0.22f)
+                    },
+                    animationSpec = tween(220),
+                    label = "bootDotColor"
+                )
+                Box(
+                    modifier = Modifier
+                        .width(dotWidth)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawIgnitionSuctionMotes(
+    motes: List<SuctionMote>,
+    cx: Float,
+    cy: Float,
+    clockSec: Float,
+    intensity: Float,
+    accent: Color,
+    u: Float
+) {
+    if (intensity <= 0.02f) return
+    motes.forEach { m ->
+        val age = (clockSec * 1.15f + m.phaseOffset) % 1f
+        val dist = (1f - age).pow(1.4f) * u * 1.55f * m.startDistFrac + 10.dp.toPx()
+        val px = cx + cos(m.angleRad) * dist
+        val py = cy + sin(m.angleRad) * dist * 0.72f
+        val fadeIn = (age / 0.20f).coerceIn(0f, 1f)
+        val fadeOut = (1f - age).coerceIn(0f, 1f)
+        val alpha = fadeIn * fadeOut * intensity * 0.72f
+        if (alpha <= 0.01f) return@forEach
+
+        drawCircle(
+            color = if (m.phaseOffset > 0.5f) Color.White.copy(alpha = alpha) else accent.copy(alpha = alpha),
+            radius = m.radiusDp.dp.toPx() * (0.6f + fadeOut * 0.5f),
+            center = Offset(px, py)
+        )
+    }
+}
+
+private fun DrawScope.drawCosmicWelcomeBurst(
+    particles: List<CosmicBurstParticle>,
+    cx: Float,
+    cy: Float,
+    progress: Float,
+    accent: Color,
+    sparklePath: Path,
+    cloverPath: Path
+) {
+    val maxSpan = minOf(size.width, size.height) * 0.68f
+    particles.forEach { p ->
+        val local = ((progress - p.delayFrac) / (1f - p.delayFrac)).coerceIn(0f, 1f)
+        if (local <= 0.005f || local >= 0.995f) return@forEach
+
+        val eased = 1f - (1f - local).pow(2.4f)
+        val dist = eased * maxSpan * p.distFrac
+        val px = cx + cos(p.angleRad) * dist * 1.32f
+        val py = cy + sin(p.angleRad) * dist * 0.92f
+        val fadeIn = (local / 0.14f).coerceIn(0f, 1f)
+        val fadeOut = (1f - local).pow(1.55f)
+        val alpha = fadeIn * fadeOut * 0.85f
+        if (alpha <= 0.01f) return@forEach
+
+        val color = if (p.useAccent) accent.copy(alpha = alpha) else Color.White.copy(alpha = alpha)
+        val radiusPx = p.sizeDp.dp.toPx() * (0.55f + 0.55f * fadeIn) * (1f - local * 0.25f)
+
+        when (p.kind) {
+            BurstParticleKind.DOT -> {
+                drawCircle(
+                    color = color,
+                    radius = radiusPx,
+                    center = Offset(px, py)
+                )
+            }
+            BurstParticleKind.SPARKLE -> {
+                withTransform({
+                    translate(left = px, top = py)
+                    rotate(degrees = p.spinDeg * eased, pivot = Offset.Zero)
+                    scale(scaleX = radiusPx, scaleY = radiusPx, pivot = Offset.Zero)
+                }) {
+                    drawPath(path = sparklePath, color = color)
+                }
+            }
+            BurstParticleKind.CLOVER -> {
+                withTransform({
+                    translate(left = px, top = py)
+                    rotate(degrees = p.spinDeg * eased, pivot = Offset.Zero)
+                    scale(scaleX = radiusPx, scaleY = radiusPx, pivot = Offset.Zero)
+                }) {
+                    drawPath(path = cloverPath, color = color)
+                }
             }
         }
     }
@@ -569,7 +888,7 @@ private fun DrawScope.drawThrusterPlume(
     machStrength: Float
 ) {
     val rw = rocketPx * 0.24f
-    val plumeLen = rocketPx * (0.55f + power * 2.25f) * flicker
+    val plumeLen = rocketPx * (0.55f + power * 2.35f) * flicker
     val outerW = rw * (0.90f + power * 0.45f) * (0.94f + (flicker - 1f) * 0.6f)
 
     drawCircle(
@@ -732,22 +1051,22 @@ private fun DrawScope.drawPadSmokeClouds(
     puffs: List<PadSmokePuff>,
     cx: Float,
     padY: Float,
-    t: Float,
+    clockSec: Float,
     ign: Float,
     lift: Float,
     settle: Float,
     padGlow: Float,
     u: Float
 ) {
-    val activeEnvelope = when {
-        t < 0.10f -> 0f
-        t < 0.43f -> ((t - 0.10f) / 0.18f).coerceIn(0f, 1f)
-        else -> (1f - settle) * (1f - ((lift - 0.55f) / 0.45f).coerceIn(0f, 0.72f))
+    val activeEnvelope = if (lift <= 0.01f) {
+        (ign / 0.28f).coerceIn(0f, 1f)
+    } else {
+        (1f - settle) * (1f - ((lift - 0.45f) / 0.55f).coerceIn(0f, 0.78f))
     }.coerceIn(0f, 1f)
     if (activeEnvelope <= 0.005f) return
 
-    val smokeClock = (t - 0.10f).coerceAtLeast(0f) * 2.15f
-    val spreadBoost = 0.65f + ign * 0.45f + lift * 0.75f
+    val smokeClock = clockSec * 0.95f
+    val spreadBoost = 0.65f + ign * 0.48f + lift * 0.80f
 
     puffs.forEach { puff ->
         val age = (smokeClock + puff.phaseOffset) % 1f
@@ -848,12 +1167,12 @@ private fun DrawScope.drawPadSparks(
     sparks: List<IgnitionSpark>,
     cx: Float,
     padY: Float,
-    t: Float,
+    clockSec: Float,
     intensity: Float,
     u: Float
 ) {
     if (intensity <= 0.05f) return
-    val clock = (t - 0.12f).coerceAtLeast(0f) * 3.4f
+    val clock = clockSec * 1.65f
     sparks.forEach { sp ->
         val age = (clock + sp.phaseOffset) % 1f
         val dx = sp.side * age * u * 1.95f * sp.speedX
@@ -873,24 +1192,26 @@ private fun DrawScope.drawPadSparks(
 
 private fun DrawScope.drawVerticalStarStreaks(
     streaks: List<VerticalStarStreak>,
-    timeNorm: Float,
-    velocity: Float
+    clockSec: Float,
+    velocity: Float,
+    accent: Color
 ) {
     val w = size.width
     val h = size.height
-    streaks.forEach { st ->
-        val rawY = (st.startYFrac + timeNorm * 3.8f * st.speed * (0.35f + velocity * 0.95f)) % 1.25f
-        val y = (rawY - 0.12f) * h
+    streaks.forEachIndexed { idx, st ->
+        val rawY = (st.startYFrac + clockSec * 1.95f * st.speed * (0.45f + velocity * 1.15f)) % 1.28f
+        val y = (rawY - 0.14f) * h
         val x = st.xFrac * w
-        val len = st.lengthDp.dp.toPx() * (0.35f + velocity * 1.45f)
-        val alpha = (st.alpha * velocity).coerceIn(0f, 0.78f)
+        val len = st.lengthDp.dp.toPx() * (0.45f + velocity * 1.65f)
+        val alpha = (st.alpha * velocity).coerceIn(0f, 0.85f)
         if (alpha <= 0.01f) return@forEach
 
+        val tint = if (idx % 4 == 0) accent.copy(alpha = alpha) else Color.White.copy(alpha = alpha)
         drawLine(
             brush = Brush.verticalGradient(
                 colors = listOf(
                     Color.Transparent,
-                    Color.White.copy(alpha = alpha)
+                    tint
                 ),
                 startY = y - len,
                 endY = y
@@ -901,6 +1222,33 @@ private fun DrawScope.drawVerticalStarStreaks(
             cap = StrokeCap.Round
         )
     }
+}
+
+private fun buildFourPointSparklePath(): Path {
+    val inner = 0.24f
+    return Path().apply {
+        moveTo(0f, -1f)
+        quadraticTo(inner * 0.4f, -inner * 0.4f, 1f, 0f)
+        quadraticTo(inner * 0.4f, inner * 0.4f, 0f, 1f)
+        quadraticTo(-inner * 0.4f, inner * 0.4f, -1f, 0f)
+        quadraticTo(-inner * 0.4f, -inner * 0.4f, 0f, -1f)
+        close()
+    }
+}
+
+private fun buildMiniCloverPath(): Path {
+    val steps = 48
+    val path = Path()
+    val twoPi = (PI * 2.0).toFloat()
+    for (i in 0 until steps) {
+        val theta = twoPi * i / steps.toFloat()
+        val r = 0.82f + 0.22f * cos(4f * theta)
+        val x = r * cos(theta)
+        val y = r * sin(theta)
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    return path
 }
 
 private fun buildPadSmokePuffs(): List<PadSmokePuff> {
@@ -945,14 +1293,52 @@ private fun buildContrailPuffs(): List<ContrailPuff> {
 
 private fun buildVerticalStarStreaks(): List<VerticalStarStreak> {
     val rng = Random(9911203)
-    return List(30) {
+    return List(46) {
         VerticalStarStreak(
-            xFrac = 0.03f + rng.nextFloat() * 0.94f,
+            xFrac = 0.02f + rng.nextFloat() * 0.96f,
             startYFrac = rng.nextFloat(),
-            speed = 0.55f + rng.nextFloat() * 0.95f,
-            lengthDp = 18f + rng.nextFloat() * 34f,
-            widthDp = 0.9f + rng.nextFloat() * 1.1f,
-            alpha = 0.24f + rng.nextFloat() * 0.48f
+            speed = 0.65f + rng.nextFloat() * 1.05f,
+            lengthDp = 22f + rng.nextFloat() * 42f,
+            widthDp = 0.9f + rng.nextFloat() * 1.3f,
+            alpha = 0.28f + rng.nextFloat() * 0.54f
+        )
+    }
+}
+
+private fun buildSuctionMotes(): List<SuctionMote> {
+    val rng = Random(5121203)
+    return List(24) {
+        SuctionMote(
+            angleRad = rng.nextFloat() * (PI * 2.0).toFloat(),
+            startDistFrac = 0.55f + rng.nextFloat() * 0.70f,
+            radiusDp = 1.1f + rng.nextFloat() * 1.5f,
+            phaseOffset = rng.nextFloat()
+        )
+    }
+}
+
+private fun buildCosmicBurstParticles(): List<CosmicBurstParticle> {
+    val rng = Random(8081203)
+    return List(28) { idx ->
+        val baseAngle = (idx.toFloat() / 28f) * (PI * 2.0).toFloat()
+        val jitter = (rng.nextFloat() - 0.5f) * 0.22f
+        val kind = when {
+            idx % 5 == 0 -> BurstParticleKind.CLOVER
+            idx % 2 == 0 -> BurstParticleKind.SPARKLE
+            else -> BurstParticleKind.DOT
+        }
+        CosmicBurstParticle(
+            kind = kind,
+            angleRad = baseAngle + jitter,
+            distFrac = 0.42f + rng.nextFloat() * 0.68f,
+            sizeDp = when (kind) {
+                BurstParticleKind.CLOVER -> 5.5f + rng.nextFloat() * 4.5f
+                BurstParticleKind.SPARKLE -> 4.2f + rng.nextFloat() * 4.2f
+                BurstParticleKind.DOT -> 1.8f + rng.nextFloat() * 2.2f
+            },
+            spinDeg = (rng.nextFloat() - 0.5f) * 140f,
+            useAccent = idx % 3 != 0,
+            delayFrac = rng.nextFloat() * 0.14f
         )
     }
 }

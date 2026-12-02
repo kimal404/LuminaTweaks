@@ -433,4 +433,10 @@ Fitur di halaman ini hanya aktif ketika sistem berada pada profil Performance. P
     <string name="compatibility_status_unknown">Tidak diketahui</string>
     <string name="compatibility_status_read_only">Hanya baca</string>
     <string name="compatibility_status_write_only">Hanya tulis</string>
+    <string name="space_boot_step_daemon">Menghubungkan ke luminad...</string>
+    <string name="space_boot_step_games">Memindai daftar game...</string>
+    <string name="space_boot_step_profile">Menyiapkan profil performa...</string>
+    <string name="space_boot_step_ready">Siap meluncur</string>
+    <string name="space_welcome_title">Selamat Datang</string>
+    <string name="space_welcome_subtitle">Ruang konsol siap dimainkan</string>
 </resources>
