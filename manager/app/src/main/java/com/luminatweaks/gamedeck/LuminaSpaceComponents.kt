@@ -1,6 +1,10 @@
 package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -93,9 +98,9 @@ internal fun SpaceTopBar(
         Text(
             text = "Lumina Space",
             style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 21.sp,
-                lineHeight = 25.sp,
-                letterSpacing = (-0.4).sp
+                fontSize = 22.sp,
+                lineHeight = 26.sp,
+                letterSpacing = (-0.5).sp
             ),
             fontWeight = FontWeight.Black,
             color = palette.onSurface,
@@ -104,11 +109,14 @@ internal fun SpaceTopBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AnimatedVisibility(
                 visible = hasMedia,
-                enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.92f),
+                enter = fadeIn(tween(220)) + scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f)
+                ),
                 exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f)
             ) {
                 SpaceFloatingMediaPill(
@@ -120,94 +128,141 @@ internal fun SpaceTopBar(
                 )
             }
 
-            SpaceTonalIconButton(
-                icon = Icons.Rounded.Apps,
-                contentDescription = "Library",
-                containerColor = palette.panel,
-                contentColor = palette.onSurface,
-                size = 32.dp,
-                iconSize = 16.dp,
-                onClick = onOpenLibrary
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                SpaceConnectedIconButton(
+                    icon = Icons.Rounded.Apps,
+                    contentDescription = "Library",
+                    shape = spaceConnectedShape(0, 3, outerRadius = 17.dp, innerRadius = 6.dp),
+                    containerColor = palette.panelHigh,
+                    contentColor = palette.onSurface,
+                    onClick = onOpenLibrary
+                )
+                SpaceConnectedIconButton(
+                    icon = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                    contentDescription = "Suara UI",
+                    shape = spaceConnectedShape(1, 3, outerRadius = 17.dp, innerRadius = 6.dp),
+                    containerColor = if (soundEnabled) accentColor.copy(alpha = 0.22f) else palette.panelHigh,
+                    contentColor = if (soundEnabled) accentColor else palette.onSurfaceVariant,
+                    onClick = onToggleSound
+                )
+                SpaceConnectedIconButton(
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = "Keluar",
+                    shape = spaceConnectedShape(2, 3, outerRadius = 17.dp, innerRadius = 6.dp),
+                    containerColor = palette.panelHigh,
+                    contentColor = palette.onSurfaceVariant,
+                    onClick = onExit
+                )
+            }
 
-            SpaceTonalIconButton(
-                icon = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                contentDescription = "Suara UI",
-                containerColor = palette.panel,
-                contentColor = if (soundEnabled) accentColor else palette.onSurfaceVariant,
-                size = 32.dp,
-                iconSize = 16.dp,
-                onClick = onToggleSound
-            )
-
-            SpaceTonalIconButton(
-                icon = Icons.Rounded.PowerSettingsNew,
-                contentDescription = "Keluar",
-                containerColor = palette.panel,
-                contentColor = palette.onSurfaceVariant,
-                size = 32.dp,
-                iconSize = 16.dp,
-                onClick = onExit
-            )
-
-            Row(
-                modifier = Modifier.padding(start = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = CircleShape,
+                color = palette.panel
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BatteryStd,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryStd,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${telemetry.batteryPct}%",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = palette.onSurface,
+                            maxLines = 1
+                        )
+                    }
+
+                    if (telemetry.tempC > 0f) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeviceThermostat,
+                                contentDescription = null,
+                                tint = palette.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.0f°C", telemetry.tempC),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = palette.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "${telemetry.batteryPct}%",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
+                        text = telemetry.timeText,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum"
                         ),
                         color = palette.onSurface,
                         maxLines = 1
                     )
                 }
-
-                if (telemetry.tempC > 0f) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeviceThermostat,
-                            contentDescription = null,
-                            tint = palette.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.0f°C", telemetry.tempC),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = palette.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Text(
-                    text = telemetry.timeText,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = palette.onSurface,
-                    maxLines = 1
-                )
             }
+        }
+    }
+}
+
+@Composable
+private fun SpaceConnectedIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    shape: Shape,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = tween(220),
+        label = "connectedIconBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = contentColor,
+        animationSpec = tween(220),
+        label = "connectedIconFg"
+    )
+
+    Surface(
+        modifier = Modifier
+            .size(width = 36.dp, height = 34.dp)
+            .then(pressScale(interactionSource, 0.90f))
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        shape = shape,
+        color = bg
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = fg,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -244,21 +299,21 @@ internal fun SpaceFloatingMediaPill(
     }
 
     Surface(
-        modifier = Modifier.widthIn(min = 148.dp, max = 212.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = palette.panel
+        modifier = Modifier.widthIn(min = 152.dp, max = 218.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = palette.panelHigh
     ) {
         Column {
             Row(
-                modifier = Modifier.padding(start = 5.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                modifier = Modifier.padding(start = 6.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(palette.panelHigh),
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.panel),
                     contentAlignment = Alignment.Center
                 ) {
                     if (artBitmap != null) {
@@ -273,7 +328,7 @@ internal fun SpaceFloatingMediaPill(
                             imageVector = Icons.Rounded.MusicNote,
                             contentDescription = null,
                             tint = accentColor,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -291,10 +346,10 @@ internal fun SpaceFloatingMediaPill(
                 SpaceTonalIconButton(
                     icon = if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = "Putar atau Jeda",
-                    containerColor = accentColor.copy(alpha = 0.22f),
+                    containerColor = accentColor.copy(alpha = 0.24f),
                     contentColor = accentColor,
-                    size = 24.dp,
-                    iconSize = 14.dp,
+                    size = 26.dp,
+                    iconSize = 15.dp,
                     onClick = onPlayPause
                 )
 
@@ -303,8 +358,8 @@ internal fun SpaceFloatingMediaPill(
                     contentDescription = "Berikutnya",
                     containerColor = Color.Transparent,
                     contentColor = palette.onSurfaceVariant,
-                    size = 22.dp,
-                    iconSize = 14.dp,
+                    size = 24.dp,
+                    iconSize = 15.dp,
                     onClick = onNext
                 )
             }
@@ -313,8 +368,8 @@ internal fun SpaceFloatingMediaPill(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.8.dp)
-                        .background(palette.panelHigh)
+                        .height(2.dp)
+                        .background(palette.panel)
                 ) {
                     Box(
                         modifier = Modifier
@@ -333,20 +388,45 @@ internal fun SpaceStatusChip(
     text: String,
     accentColor: Color,
     highlighted: Boolean,
-    palette: SpacePalette
+    palette: SpacePalette,
+    icon: ImageVector? = null
 ) {
+    val bg by animateColorAsState(
+        targetValue = if (highlighted) accentColor.copy(alpha = 0.22f) else palette.panelHigh,
+        animationSpec = tween(220),
+        label = "chipBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (highlighted) accentColor else palette.onSurfaceVariant,
+        animationSpec = tween(220),
+        label = "chipFg"
+    )
+
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (highlighted) accentColor.copy(alpha = 0.22f) else Color(0x7A101622)
+        shape = CircleShape,
+        color = bg
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-            fontWeight = FontWeight.SemiBold,
-            color = if (highlighted) accentColor else palette.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                fontWeight = FontWeight.Bold,
+                color = fg,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -361,19 +441,28 @@ internal fun SpaceTonalIconButton(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val buttonScale = pressScale(interactionSource, 0.9f)
+    val pressed by interactionSource.collectIsPressedAsState()
+    val morphCorner by animateDpAsState(
+        targetValue = if (pressed) size * 0.30f else size * 0.50f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = 520f
+        ),
+        label = "tonalBtnMorph"
+    )
+    val buttonScale = pressScale(interactionSource, 0.90f)
 
     Surface(
         modifier = Modifier
             .size(size)
             .then(buttonScale)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(morphCorner))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             ),
-        shape = CircleShape,
+        shape = RoundedCornerShape(morphCorner),
         color = containerColor
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -411,6 +500,30 @@ internal fun spaceConnectedShape(
     }
 }
 
+internal fun spaceVerticalConnectedShape(
+    index: Int,
+    count: Int,
+    outerRadius: Dp,
+    innerRadius: Dp
+): Shape {
+    return when {
+        count <= 1 -> RoundedCornerShape(outerRadius)
+        index <= 0 -> RoundedCornerShape(
+            topStart = outerRadius,
+            topEnd = outerRadius,
+            bottomStart = innerRadius,
+            bottomEnd = innerRadius
+        )
+        index >= count - 1 -> RoundedCornerShape(
+            topStart = innerRadius,
+            topEnd = innerRadius,
+            bottomStart = outerRadius,
+            bottomEnd = outerRadius
+        )
+        else -> RoundedCornerShape(innerRadius)
+    }
+}
+
 @Composable
 internal fun SpaceWavyThermalBar(
     progress: Float,
@@ -419,14 +532,14 @@ internal fun SpaceWavyThermalBar(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        val strokeWidth = 2.2.dp.toPx()
+        val strokeWidth = 2.4.dp.toPx()
         val halfStroke = strokeWidth / 2f
         val centerY = size.height / 2f
         val usableWidth = (size.width - strokeWidth).coerceAtLeast(1f)
         val clamped = progress.coerceIn(0f, 1f)
         val activeEnd = halfStroke + usableWidth * clamped
         val waveLength = 10.dp.toPx()
-        val amplitude = 1.6.dp.toPx()
+        val amplitude = 1.7.dp.toPx()
 
         if (activeEnd < size.width - halfStroke) {
             val trackStart = (activeEnd + 3.dp.toPx()).coerceAtMost(size.width - halfStroke)

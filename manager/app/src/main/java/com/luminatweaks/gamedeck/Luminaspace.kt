@@ -6,6 +6,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -16,7 +17,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -154,12 +154,28 @@ fun LuminaSpaceScreen(
             val resolvedConfigs = resolvedGames.associate {
                 it.packageName to SpaceAppConfigStore.load(context, it.packageName)
             }
+            val resolvedAccents = resolvedGames.associate { app ->
+                app.packageName to extractDominantAccent(app.icon, palette.primary)
+            }
             withContext(Dispatchers.Main) {
                 allApps = installed
                 games = resolvedGames
                 appConfigs = resolvedConfigs
+                accentCache = resolvedAccents
                 selectedIndex = 0
             }
+        }
+    }
+
+    LaunchedEffect(games) {
+        val missing = games.filter { !accentCache.containsKey(it.packageName) }
+        if (missing.isNotEmpty()) {
+            val extracted = withContext(Dispatchers.IO) {
+                missing.associate { app ->
+                    app.packageName to extractDominantAccent(app.icon, palette.primary)
+                }
+            }
+            accentCache = accentCache + extracted
         }
     }
 
@@ -225,21 +241,18 @@ fun LuminaSpaceScreen(
     val rawAccent = focusedApp?.let { accentCache[it.packageName] } ?: palette.primary
     val stageAccent by animateColorAsState(
         targetValue = rawAccent,
-        animationSpec = tween(400),
+        animationSpec = tween(360),
         label = "spaceAdaptiveAccent"
     )
 
-    val smoothParallax by animateFloatAsState(
-        targetValue = safeIndex.toFloat() * 0.65f,
+    val smoothParallaxState = animateFloatAsState(
+        targetValue = safeIndex.toFloat() * 0.72f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessLow
         ),
         label = "spaceShelfParallax"
     )
-
-    val warpProgress = warpAnim.value
-    val hudAlpha = (1f - warpProgress * 2.2f).coerceIn(0f, 1f)
 
     fun setAppTweaksEnabled(app: SpaceGameItem, enable: Boolean) {
         val currentList = games.map { it.packageName }.toMutableList()
@@ -333,19 +346,25 @@ fun LuminaSpaceScreen(
             .background(Color(0xFF04060C))
     ) {
         LuminaSpaceBackdrop(
-            parallaxOffset = smoothParallax,
-            warpProgress = warpProgress,
-            accentColor = stageAccent
+            parallaxProvider = { smoothParallaxState.value },
+            warpProvider = { warpAnim.value },
+            accentColor = rawAccent
         )
 
         AnimatedContent(
             targetState = viewMode,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = hudAlpha },
+                .graphicsLayer {
+                    alpha = (1f - warpAnim.value * 2.2f).coerceIn(0f, 1f)
+                },
             transitionSpec = {
-                (fadeIn(tween(220)) + scaleIn(initialScale = 0.985f, animationSpec = tween(220))) togetherWith
-                    (fadeOut(tween(150)) + scaleOut(targetScale = 1.01f, animationSpec = tween(150)))
+                val enter = fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.975f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
+                )
+                val exit = fadeOut(tween(90))
+                (enter togetherWith exit).using(SizeTransform(clip = false))
             },
             contentKey = { mode ->
                 when (mode) {

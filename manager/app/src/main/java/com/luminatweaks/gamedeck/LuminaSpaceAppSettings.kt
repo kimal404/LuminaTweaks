@@ -1,29 +1,16 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 package com.luminatweaks.gamedeck
 
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,8 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -172,28 +157,16 @@ internal fun LuminaSpaceAppSettingsScreen(
         label = "manualProfileAlpha"
     )
     val tweaksCardBg by animateColorAsState(
-        targetValue = if (tweaksEnabled) accentColor.copy(alpha = 0.20f) else palette.panelHigh,
+        targetValue = if (tweaksEnabled) accentColor.copy(alpha = 0.22f) else palette.panelHigh,
         animationSpec = tween(220),
         label = "tweaksToggleBg"
-    )
-    val tweaksCardBorder by animateColorAsState(
-        targetValue = if (tweaksEnabled) accentColor.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.06f),
-        animationSpec = tween(220),
-        label = "tweaksToggleBorder"
     )
     val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xD605070E))
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(accentColor.copy(alpha = 0.16f), Color.Transparent),
-                    center = Offset(180f, 120f),
-                    radius = 760f
-                )
-            )
+            .background(Color(0xA6050810))
             .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -207,7 +180,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                     contentDescription = "Kembali",
                     containerColor = palette.panelHigh,
                     contentColor = palette.onSurface,
-                    size = 36.dp,
+                    size = 38.dp,
                     iconSize = 19.dp,
                     onClick = onBack
                 )
@@ -216,7 +189,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                     Text(
                         text = "Pengaturan Per-App",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Black,
                         color = palette.onSurface,
                         maxLines = 1
                     )
@@ -231,10 +204,10 @@ internal fun LuminaSpaceAppSettingsScreen(
 
                 Surface(
                     shape = CircleShape,
-                    color = if (tweaksEnabled) accentColor.copy(alpha = 0.18f) else palette.panelHigh
+                    color = if (tweaksEnabled) accentColor.copy(alpha = 0.20f) else palette.panelHigh
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -247,7 +220,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                         Text(
                             text = if (tweaksEnabled) "Aktif di Game Deck" else "Belum Aktif",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = if (tweaksEnabled) accentColor else palette.onSurfaceVariant,
                             maxLines = 1
                         )
@@ -265,19 +238,16 @@ internal fun LuminaSpaceAppSettingsScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .width(248.dp)
+                        .width(250.dp)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val topLeftShape = spaceVerticalConnectedShape(0, 2, outerRadius = 24.dp, innerRadius = 8.dp)
+                    val bottomLeftShape = spaceVerticalConnectedShape(1, 2, outerRadius = 24.dp, innerRadius = 8.dp)
+
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.06f),
-                                shape = RoundedCornerShape(22.dp)
-                            ),
-                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = topLeftShape,
                         color = palette.panelHigh
                     ) {
                         Row(
@@ -290,7 +260,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                                 contentDescription = app.label,
                                 modifier = Modifier
                                     .size(52.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
+                                    .clip(RoundedCornerShape(15.dp)),
                                 contentScale = ContentScale.Crop
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -314,17 +284,17 @@ internal fun LuminaSpaceAppSettingsScreen(
                         }
                     }
 
+                    val tweaksSource = remember { MutableInteractionSource() }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .border(
-                                width = 1.dp,
-                                color = tweaksCardBorder,
-                                shape = RoundedCornerShape(22.dp)
-                            )
-                            .clickable { onToggleTweaks(!tweaksEnabled) },
-                        shape = RoundedCornerShape(22.dp),
+                            .then(pressScale(tweaksSource, 0.97f))
+                            .clip(bottomLeftShape)
+                            .clickable(
+                                interactionSource = tweaksSource,
+                                indication = null
+                            ) { onToggleTweaks(!tweaksEnabled) },
+                        shape = bottomLeftShape,
                         color = tweaksCardBg
                     ) {
                         Row(
@@ -345,7 +315,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = if (tweaksEnabled) {
-                                        "Terdaftar di rail Game Deck"
+                                        "Terdaftar di Game Deck"
                                     } else {
                                         "Nyalakan untuk tambah ke Deck"
                                     },
@@ -370,19 +340,25 @@ internal fun LuminaSpaceAppSettingsScreen(
                     Spacer(modifier = Modifier.weight(1f))
 
                     val launchSource = remember { MutableInteractionSource() }
+                    val launchPressed by launchSource.collectIsPressedAsState()
+                    val launchCorner by animateDpAsState(
+                        targetValue = if (launchPressed) 14.dp else 23.dp,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 520f),
+                        label = "launchBtnCorner"
+                    )
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
-                            .then(pressScale(launchSource, 0.96f, !isLaunching))
-                            .clip(RoundedCornerShape(15.dp))
+                            .height(46.dp)
+                            .then(pressScale(launchSource, 0.95f, !isLaunching))
+                            .clip(RoundedCornerShape(launchCorner))
                             .clickable(
                                 interactionSource = launchSource,
                                 indication = null,
                                 enabled = !isLaunching,
                                 onClick = onLaunchApp
                             ),
-                        shape = RoundedCornerShape(15.dp),
+                        shape = RoundedCornerShape(launchCorner),
                         color = accentColor
                     ) {
                         Row(
@@ -394,13 +370,13 @@ internal fun LuminaSpaceAppSettingsScreen(
                                 imageVector = Icons.Rounded.RocketLaunch,
                                 contentDescription = null,
                                 tint = onAccent,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(7.dp))
                             Text(
                                 text = "Mulai Sekarang",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 color = onAccent,
                                 maxLines = 1
                             )
@@ -460,17 +436,11 @@ internal fun LuminaSpaceAppSettingsScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(
-                                        width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.06f),
-                                        shape = RoundedCornerShape(22.dp)
-                                    ),
-                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = spaceVerticalConnectedShape(0, 2, outerRadius = 24.dp, innerRadius = 8.dp),
                                 color = palette.panelHigh
                             ) {
                                 Column(
@@ -492,10 +462,10 @@ internal fun LuminaSpaceAppSettingsScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .size(36.dp)
-                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .clip(RoundedCornerShape(12.dp))
                                                     .background(
                                                         if (config.isManualProfile) {
-                                                            accentColor.copy(alpha = 0.20f)
+                                                            accentColor.copy(alpha = 0.22f)
                                                         } else {
                                                             palette.panel
                                                         }
@@ -544,7 +514,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                                             } else {
                                                 palette.panel
                                             },
-                                            animationSpec = tween(180),
+                                            animationSpec = tween(200),
                                             label = "manualPillBg"
                                         )
                                         val manualPillFg by animateColorAsState(
@@ -553,26 +523,32 @@ internal fun LuminaSpaceAppSettingsScreen(
                                             } else {
                                                 palette.onSurfaceVariant
                                             },
-                                            animationSpec = tween(180),
+                                            animationSpec = tween(200),
                                             label = "manualPillFg"
                                         )
+                                        val manualSource = remember { MutableInteractionSource() }
 
                                         Box(
                                             modifier = Modifier
+                                                .then(pressScale(manualSource, 0.92f, tweaksEnabled))
                                                 .clip(CircleShape)
                                                 .background(manualPillBg)
-                                                .clickable(enabled = tweaksEnabled) {
+                                                .clickable(
+                                                    interactionSource = manualSource,
+                                                    indication = null,
+                                                    enabled = tweaksEnabled
+                                                ) {
                                                     onUpdateConfig(
                                                         config.copy(isManualProfile = !config.isManualProfile)
                                                     )
                                                 }
-                                                .padding(horizontal = 13.dp, vertical = 6.dp),
+                                                .padding(horizontal = 14.dp, vertical = 7.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = if (config.isManualProfile) "Manual" else "Otomatis",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
+                                                fontWeight = FontWeight.ExtraBold,
                                                 color = manualPillFg,
                                                 maxLines = 1
                                             )
@@ -583,20 +559,20 @@ internal fun LuminaSpaceAppSettingsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .alpha(manualOptionsAlpha)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(16.dp))
                                             .background(palette.panel)
-                                            .padding(3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            .padding(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         SpaceManualProfile.entries.forEachIndexed { idx, item ->
                                             val selected = config.isManualProfile && config.manualProfile == item
                                             val itemBg by animateColorAsState(
                                                 targetValue = if (selected) {
-                                                    accentColor.copy(alpha = 0.24f)
+                                                    accentColor.copy(alpha = 0.26f)
                                                 } else {
                                                     Color.Transparent
                                                 },
-                                                animationSpec = tween(180),
+                                                animationSpec = tween(190),
                                                 label = "manualOptionBg"
                                             )
                                             val itemFg by animateColorAsState(
@@ -605,15 +581,19 @@ internal fun LuminaSpaceAppSettingsScreen(
                                                 } else {
                                                     palette.onSurfaceVariant
                                                 },
-                                                animationSpec = tween(180),
+                                                animationSpec = tween(190),
                                                 label = "manualOptionFg"
                                             )
-                                            val shape = spaceConnectedShape(
-                                                index = idx,
-                                                count = SpaceManualProfile.entries.size,
-                                                outerRadius = 11.dp,
-                                                innerRadius = 7.dp
-                                            )
+                                            val shape = if (selected) {
+                                                RoundedCornerShape(12.dp)
+                                            } else {
+                                                spaceConnectedShape(
+                                                    index = idx,
+                                                    count = SpaceManualProfile.entries.size,
+                                                    outerRadius = 12.dp,
+                                                    innerRadius = 7.dp
+                                                )
+                                            }
                                             Row(
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -638,7 +618,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                                                 Text(
                                                     text = item.label,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                                     color = itemFg,
                                                     maxLines = 1
                                                 )
@@ -649,14 +629,8 @@ internal fun LuminaSpaceAppSettingsScreen(
                             }
 
                             Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(
-                                        width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.06f),
-                                        shape = RoundedCornerShape(22.dp)
-                                    ),
-                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = spaceVerticalConnectedShape(1, 2, outerRadius = 24.dp, innerRadius = 8.dp),
                                 color = palette.panelHigh
                             ) {
                                 Column(
@@ -672,10 +646,10 @@ internal fun LuminaSpaceAppSettingsScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(36.dp)
-                                                .clip(RoundedCornerShape(11.dp))
+                                                .clip(RoundedCornerShape(12.dp))
                                                 .background(
                                                     if (config.refreshRate != SpaceRefreshRate.AUTO) {
-                                                        accentColor.copy(alpha = 0.20f)
+                                                        accentColor.copy(alpha = 0.22f)
                                                     } else {
                                                         palette.panel
                                                     }
@@ -716,20 +690,20 @@ internal fun LuminaSpaceAppSettingsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(16.dp))
                                             .background(palette.panel)
-                                            .padding(3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            .padding(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         SpaceRefreshRate.entries.forEachIndexed { idx, rr ->
                                             val selected = config.refreshRate == rr
                                             val rrBg by animateColorAsState(
                                                 targetValue = if (selected) {
-                                                    accentColor.copy(alpha = 0.24f)
+                                                    accentColor.copy(alpha = 0.26f)
                                                 } else {
                                                     Color.Transparent
                                                 },
-                                                animationSpec = tween(180),
+                                                animationSpec = tween(190),
                                                 label = "rrOptionBg"
                                             )
                                             val rrFg by animateColorAsState(
@@ -738,15 +712,19 @@ internal fun LuminaSpaceAppSettingsScreen(
                                                 } else {
                                                     palette.onSurfaceVariant
                                                 },
-                                                animationSpec = tween(180),
+                                                animationSpec = tween(190),
                                                 label = "rrOptionFg"
                                             )
-                                            val shape = spaceConnectedShape(
-                                                index = idx,
-                                                count = SpaceRefreshRate.entries.size,
-                                                outerRadius = 11.dp,
-                                                innerRadius = 7.dp
-                                            )
+                                            val shape = if (selected) {
+                                                RoundedCornerShape(12.dp)
+                                            } else {
+                                                spaceConnectedShape(
+                                                    index = idx,
+                                                    count = SpaceRefreshRate.entries.size,
+                                                    outerRadius = 12.dp,
+                                                    innerRadius = 7.dp
+                                                )
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -761,7 +739,7 @@ internal fun LuminaSpaceAppSettingsScreen(
                                                 Text(
                                                     text = rr.label,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                                     color = rrFg,
                                                     maxLines = 1
                                                 )

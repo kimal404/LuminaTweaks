@@ -1,11 +1,14 @@
 package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +92,7 @@ internal fun SpaceFullScreenLibrary(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xD605070E))
+            .background(Color(0x9C050810))
             .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
         Column(
@@ -106,7 +109,7 @@ internal fun SpaceFullScreenLibrary(
                     contentDescription = "Kembali",
                     containerColor = palette.panelHigh,
                     contentColor = palette.onSurface,
-                    size = 36.dp,
+                    size = 38.dp,
                     iconSize = 19.dp,
                     onClick = onBack
                 )
@@ -115,7 +118,7 @@ internal fun SpaceFullScreenLibrary(
                     Text(
                         text = "Library",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Black,
                         color = palette.onSurface,
                         maxLines = 1
                     )
@@ -134,32 +137,37 @@ internal fun SpaceFullScreenLibrary(
                         .clip(CircleShape)
                         .background(palette.panelHigh)
                         .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    SpaceLibraryFilter.entries.forEach { tab ->
+                    SpaceLibraryFilter.entries.forEachIndexed { idx, tab ->
                         val selected = tab == filter
                         val bg by animateColorAsState(
-                            targetValue = if (selected) accentColor.copy(alpha = 0.24f) else Color.Transparent,
-                            animationSpec = tween(180),
+                            targetValue = if (selected) accentColor.copy(alpha = 0.26f) else Color.Transparent,
+                            animationSpec = tween(200),
                             label = "libFilterBg"
                         )
                         val fg by animateColorAsState(
                             targetValue = if (selected) accentColor else palette.onSurfaceVariant,
-                            animationSpec = tween(180),
+                            animationSpec = tween(200),
                             label = "libFilterFg"
                         )
+                        val tabShape = if (selected) {
+                            CircleShape
+                        } else {
+                            spaceConnectedShape(idx, SpaceLibraryFilter.entries.size, 16.dp, 8.dp)
+                        }
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(tabShape)
                                 .background(bg)
                                 .clickable { filter = tab }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 13.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                 color = fg,
                                 maxLines = 1
                             )
@@ -175,7 +183,7 @@ internal fun SpaceFullScreenLibrary(
                     color = palette.panelHigh
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
@@ -243,7 +251,11 @@ internal fun SpaceFullScreenLibrary(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
-                    items(filtered, key = { it.packageName }) { app ->
+                    items(
+                        items = filtered,
+                        key = { it.packageName },
+                        contentType = { "lib_card" }
+                    ) { app ->
                         val inDeck = activePackages.contains(app.packageName)
                         val cfg = appConfigs[app.packageName]
                         SpaceLibraryGridCard(
@@ -271,8 +283,21 @@ private fun SpaceLibraryGridCard(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor = if (inDeck) accentColor.copy(alpha = 0.14f) else palette.panelHigh
-    val borderColor = if (inDeck) accentColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.05f)
+    val pressed by interactionSource.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = when {
+            pressed -> 14.dp
+            inDeck -> 24.dp
+            else -> 20.dp
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 500f),
+        label = "libCardCorner"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (inDeck) accentColor.copy(alpha = 0.20f) else palette.panelHigh,
+        animationSpec = tween(220),
+        label = "libCardBg"
+    )
     val subtitle = if (inDeck) {
         val prof = config?.profileSummary ?: "Otomatis"
         val rr = config?.rrSummary ?: "RR Default"
@@ -284,21 +309,20 @@ private fun SpaceLibraryGridCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .then(pressScale(interactionSource, 0.96f))
-            .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+            .then(pressScale(interactionSource, 0.95f))
+            .clip(RoundedCornerShape(corner))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(corner),
         color = bgColor
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 11.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -307,7 +331,7 @@ private fun SpaceLibraryGridCard(
                 contentDescription = app.label,
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp)),
+                    .clip(RoundedCornerShape(13.dp)),
                 contentScale = ContentScale.Crop
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -331,16 +355,16 @@ private fun SpaceLibraryGridCard(
             if (inDeck) {
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.24f)),
+                        .background(accentColor.copy(alpha = 0.26f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
