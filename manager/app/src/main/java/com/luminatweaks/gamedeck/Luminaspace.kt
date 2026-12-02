@@ -242,7 +242,7 @@ fun LuminaSpaceScreen(
 
     var allApps by remember { mutableStateOf<List<SpaceGameItem>>(emptyList()) }
     var games by remember { mutableStateOf<List<SpaceGameItem>>(emptyList()) }
-    var profiles by remember { mutableStateOf>(emptyMap()) }
+    var profiles: Map<String, SpaceProfile> by remember { mutableStateOf(emptyMap()) }
     var telemetry by remember { mutableStateOf(readSpaceTelemetry(context)) }
     var showPicker by remember { mutableStateOf(false) }
     var isLaunching by remember { mutableStateOf(false) }
