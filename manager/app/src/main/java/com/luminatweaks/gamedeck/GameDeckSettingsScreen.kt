@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +106,12 @@ fun GameDeckSettingsScreen(
     val listState = rememberLazyListState()
     val hazeState = remember { HazeState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+
+    var showLuminaSpace by rememberSaveable { mutableStateOf(false) }
+    if (showLuminaSpace) {
+        LuminaSpaceScreen(onBack = { showLuminaSpace = false })
+        return
+    }
 
     var config by remember { mutableStateOf(GameDeckPrefs.load(context)) }
     var busy by remember { mutableStateOf(false) }
@@ -243,6 +250,7 @@ fun GameDeckSettingsScreen(
                     LuminaSpaceEntryCard(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showLuminaSpace = true
                             onOpenLuminaSpace()
                         }
                     )
