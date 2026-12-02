@@ -731,3 +731,60 @@ private fun DeckConnectedOpacityRow(
         )
     }
 }
+
+@Composable
+private fun DeckConnectedSpaceThemeRow(
+    index: Int,
+    count: Int,
+    volume: Float,
+    onVolumeChange: (Float) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val shape = deckConnectedShape(index = index, count = count)
+    var sliderVal by remember(volume) { mutableFloatStateOf(volume.coerceIn(0f, 1f)) }
+    val pct = (sliderVal * 100f).roundToInt()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeckSquircleIcon(icon = Icons.Rounded.MusicNote)
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = "Tema Audio Space",
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (pct == 0) "Mati" else "$pct%",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = scheme.primary
+            )
+        }
+
+        Slider(
+            value = sliderVal,
+            onValueChange = { raw ->
+                val nextPct = (raw * 100f).roundToInt()
+                if (nextPct != pct && nextPct % 10 == 0) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                sliderVal = raw
+                onVolumeChange(raw)
+            },
+            valueRange = 0f..1f,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
