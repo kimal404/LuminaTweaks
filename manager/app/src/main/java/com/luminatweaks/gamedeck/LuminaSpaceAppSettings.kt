@@ -21,6 +21,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -40,10 +41,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +61,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.luminatweaks.ui.component.pressScale
 
 private const val APP_SETTINGS_PREFS = "lumina_space_prefs"
 private const val KEY_MANUAL_PROFILE_PREFIX = "app_manual_profile_"
@@ -108,7 +115,7 @@ internal data class SpaceAppConfig(
     val refreshRate: SpaceRefreshRate = SpaceRefreshRate.AUTO
 ) {
     val profileSummary: String
-        get() = if (isManualProfile) "Manual • ${manualProfile.label}" else "Otomatis"
+        get() = if (isManualProfile) manualProfile.label else "Otomatis"
 
     val rrSummary: String
         get() = if (refreshRate == SpaceRefreshRate.AUTO) "RR Default" else refreshRate.label
@@ -142,191 +149,311 @@ internal object SpaceAppConfigStore {
 }
 
 @Composable
-internal fun LuminaSpaceAppSettingsOverlay(
+internal fun LuminaSpaceAppSettingsScreen(
     app: SpaceGameItem,
     tweaksEnabled: Boolean,
     config: SpaceAppConfig,
+    accentColor: Color,
+    isLaunching: Boolean,
     palette: SpacePalette,
     onToggleTweaks: (Boolean) -> Unit,
     onUpdateConfig: (SpaceAppConfig) -> Unit,
-    onDismiss: () -> Unit
+    onLaunchApp: () -> Unit,
+    onBack: () -> Unit
 ) {
     val rightPaneAlpha by animateFloatAsState(
-        targetValue = if (tweaksEnabled) 1f else 0.34f,
+        targetValue = if (tweaksEnabled) 1f else 0.30f,
         animationSpec = tween(220),
         label = "perAppRightAlpha"
     )
     val manualOptionsAlpha by animateFloatAsState(
-        targetValue = if (config.isManualProfile) 1f else 0.45f,
+        targetValue = if (config.isManualProfile) 1f else 0.42f,
         animationSpec = tween(200),
         label = "manualProfileAlpha"
     )
     val tweaksCardBg by animateColorAsState(
-        targetValue = if (tweaksEnabled) palette.primaryContainer.copy(alpha = 0.42f) else palette.panelHigh,
+        targetValue = if (tweaksEnabled) accentColor.copy(alpha = 0.20f) else palette.panelHigh,
         animationSpec = tween(220),
         label = "tweaksToggleBg"
     )
+    val tweaksCardBorder by animateColorAsState(
+        targetValue = if (tweaksEnabled) accentColor.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.06f),
+        animationSpec = tween(220),
+        label = "tweaksToggleBorder"
+    )
+    val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA804060C))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            ),
-        contentAlignment = Alignment.Center
+            .background(Color(0xD605070E))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(accentColor.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(180f, 120f),
+                    radius = 760f
+                )
+            )
+            .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.88f)
-                .fillMaxHeight(0.86f)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                ),
-            shape = RoundedCornerShape(28.dp),
-            color = palette.panelHighest
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                SpaceTonalIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Kembali",
+                    containerColor = palette.panelHigh,
+                    contentColor = palette.onSurface,
+                    size = 36.dp,
+                    iconSize = 19.dp,
+                    onClick = onBack
+                )
+
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PENGATURAN PER-APP",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                        text = "Pengaturan Per-App",
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = palette.primary,
+                        color = palette.onSurface,
                         maxLines = 1
                     )
-                    Spacer(modifier = Modifier.weight(1f))
-                    SpaceTonalIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = "Tutup",
-                        containerColor = palette.panelHigh,
-                        contentColor = palette.onSurface,
-                        size = 34.dp,
-                        iconSize = 18.dp,
-                        onClick = onDismiss
+                    Text(
+                        text = app.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = if (tweaksEnabled) accentColor.copy(alpha = 0.18f) else palette.panelHigh
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .width(232.dp)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(22.dp),
-                            color = palette.panelHigh
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    AsyncImage(
-                                        model = app.icon,
-                                        contentDescription = app.label,
-                                        modifier = Modifier
-                                            .size(50.dp)
-                                            .clip(RoundedCornerShape(14.dp)),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = app.label,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = palette.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = app.packageName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Surface(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable { onToggleTweaks(!tweaksEnabled) },
-                            shape = RoundedCornerShape(22.dp),
-                            color = tweaksCardBg
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (tweaksEnabled) accentColor else palette.onSurfaceVariant)
+                        )
+                        Text(
+                            text = if (tweaksEnabled) "Aktif di Game Deck" else "Belum Aktif",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (tweaksEnabled) accentColor else palette.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(248.dp)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.06f),
+                                shape = RoundedCornerShape(22.dp)
+                            ),
+                        shape = RoundedCornerShape(22.dp),
+                        color = palette.panelHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
+                            AsyncImage(
+                                model = app.icon,
+                                contentDescription = app.label,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Aktifkan Tweaks",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = palette.onSurface,
-                                        maxLines = 1
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = if (tweaksEnabled) {
-                                            "Masuk ke Game Deck"
-                                        } else {
-                                            "Aktifkan untuk tambah ke Deck"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (tweaksEnabled) palette.primary else palette.onSurfaceVariant,
-                                        maxLines = 2
-                                    )
-                                }
-                                Switch(
-                                    checked = tweaksEnabled,
-                                    onCheckedChange = onToggleTweaks,
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = palette.onPrimary,
-                                        checkedTrackColor = palette.primary,
-                                        uncheckedThumbColor = palette.onSurfaceVariant,
-                                        uncheckedTrackColor = palette.panel
-                                    )
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = app.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = app.packageName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
 
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .border(
+                                width = 1.dp,
+                                color = tweaksCardBorder,
+                                shape = RoundedCornerShape(22.dp)
+                            )
+                            .clickable { onToggleTweaks(!tweaksEnabled) },
+                        shape = RoundedCornerShape(22.dp),
+                        color = tweaksCardBg
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Aktifkan Tweaks",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.onSurface,
+                                    maxLines = 1
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (tweaksEnabled) {
+                                        "Terdaftar di rail Game Deck"
+                                    } else {
+                                        "Nyalakan untuk tambah ke Deck"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (tweaksEnabled) accentColor else palette.onSurfaceVariant,
+                                    maxLines = 2
+                                )
+                            }
+                            Switch(
+                                checked = tweaksEnabled,
+                                onCheckedChange = onToggleTweaks,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = onAccent,
+                                    checkedTrackColor = accentColor,
+                                    uncheckedThumbColor = palette.onSurfaceVariant,
+                                    uncheckedTrackColor = palette.panel
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    val launchSource = remember { MutableInteractionSource() }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .then(pressScale(launchSource, 0.96f, !isLaunching))
+                            .clip(RoundedCornerShape(15.dp))
+                            .clickable(
+                                interactionSource = launchSource,
+                                indication = null,
+                                enabled = !isLaunching,
+                                onClick = onLaunchApp
+                            ),
+                        shape = RoundedCornerShape(15.dp),
+                        color = accentColor
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RocketLaunch,
+                                contentDescription = null,
+                                tint = onAccent,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(7.dp))
+                            Text(
+                                text = "Mulai Sekarang",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = onAccent,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "KONFIGURASI TWEAKS",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = if (tweaksEnabled) accentColor else palette.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        if (!tweaksEnabled) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = palette.onSurfaceVariant,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Nyalakan Tweaks untuk mengatur",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     Box(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .weight(1f)
-                            .fillMaxHeight()
                             .alpha(rightPaneAlpha)
                     ) {
                         Column(
@@ -336,7 +463,13 @@ internal fun LuminaSpaceAppSettingsOverlay(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Surface(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.06f),
+                                        shape = RoundedCornerShape(22.dp)
+                                    ),
                                 shape = RoundedCornerShape(22.dp),
                                 color = palette.panelHigh
                             ) {
@@ -358,11 +491,11 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(34.dp)
+                                                    .size(36.dp)
                                                     .clip(RoundedCornerShape(11.dp))
                                                     .background(
                                                         if (config.isManualProfile) {
-                                                            palette.primaryContainer
+                                                            accentColor.copy(alpha = 0.20f)
                                                         } else {
                                                             palette.panel
                                                         }
@@ -373,7 +506,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                     imageVector = Icons.Rounded.Tune,
                                                     contentDescription = null,
                                                     tint = if (config.isManualProfile) {
-                                                        palette.onPrimaryContainer
+                                                        accentColor
                                                     } else {
                                                         palette.onSurfaceVariant
                                                     },
@@ -395,7 +528,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                     },
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (config.isManualProfile) {
-                                                        palette.primary
+                                                        accentColor
                                                     } else {
                                                         palette.onSurfaceVariant
                                                     },
@@ -407,7 +540,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
 
                                         val manualPillBg by animateColorAsState(
                                             targetValue = if (config.isManualProfile) {
-                                                palette.primary
+                                                accentColor
                                             } else {
                                                 palette.panel
                                             },
@@ -416,7 +549,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                         )
                                         val manualPillFg by animateColorAsState(
                                             targetValue = if (config.isManualProfile) {
-                                                palette.onPrimary
+                                                onAccent
                                             } else {
                                                 palette.onSurfaceVariant
                                             },
@@ -433,7 +566,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                         config.copy(isManualProfile = !config.isManualProfile)
                                                     )
                                                 }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                .padding(horizontal = 13.dp, vertical = 6.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -459,7 +592,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                             val selected = config.isManualProfile && config.manualProfile == item
                                             val itemBg by animateColorAsState(
                                                 targetValue = if (selected) {
-                                                    palette.primaryContainer
+                                                    accentColor.copy(alpha = 0.24f)
                                                 } else {
                                                     Color.Transparent
                                                 },
@@ -468,7 +601,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                             )
                                             val itemFg by animateColorAsState(
                                                 targetValue = if (selected) {
-                                                    palette.onPrimaryContainer
+                                                    accentColor
                                                 } else {
                                                     palette.onSurfaceVariant
                                                 },
@@ -491,7 +624,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                     ) {
                                                         onUpdateConfig(config.copy(manualProfile = item))
                                                     }
-                                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                                    .padding(vertical = 9.dp, horizontal = 6.dp),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -501,7 +634,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                     tint = itemFg,
                                                     modifier = Modifier.size(14.dp)
                                                 )
-                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Spacer(modifier = Modifier.width(5.dp))
                                                 Text(
                                                     text = item.label,
                                                     style = MaterialTheme.typography.labelSmall,
@@ -516,7 +649,13 @@ internal fun LuminaSpaceAppSettingsOverlay(
                             }
 
                             Surface(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.06f),
+                                        shape = RoundedCornerShape(22.dp)
+                                    ),
                                 shape = RoundedCornerShape(22.dp),
                                 color = palette.panelHigh
                             ) {
@@ -532,11 +671,11 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(36.dp)
                                                 .clip(RoundedCornerShape(11.dp))
                                                 .background(
                                                     if (config.refreshRate != SpaceRefreshRate.AUTO) {
-                                                        palette.primaryContainer
+                                                        accentColor.copy(alpha = 0.20f)
                                                     } else {
                                                         palette.panel
                                                     }
@@ -547,7 +686,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                 imageVector = Icons.Rounded.Refresh,
                                                 contentDescription = null,
                                                 tint = if (config.refreshRate != SpaceRefreshRate.AUTO) {
-                                                    palette.onPrimaryContainer
+                                                    accentColor
                                                 } else {
                                                     palette.onSurfaceVariant
                                                 },
@@ -562,9 +701,13 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                 color = palette.onSurface
                                             )
                                             Text(
-                                                text = "Placeholder per-app • ${config.refreshRate.label}",
+                                                text = "Target layar per-app • ${config.refreshRate.label}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = palette.onSurfaceVariant,
+                                                color = if (config.refreshRate != SpaceRefreshRate.AUTO) {
+                                                    accentColor
+                                                } else {
+                                                    palette.onSurfaceVariant
+                                                },
                                                 maxLines = 1
                                             )
                                         }
@@ -582,7 +725,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                             val selected = config.refreshRate == rr
                                             val rrBg by animateColorAsState(
                                                 targetValue = if (selected) {
-                                                    palette.primaryContainer
+                                                    accentColor.copy(alpha = 0.24f)
                                                 } else {
                                                     Color.Transparent
                                                 },
@@ -591,7 +734,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                             )
                                             val rrFg by animateColorAsState(
                                                 targetValue = if (selected) {
-                                                    palette.onPrimaryContainer
+                                                    accentColor
                                                 } else {
                                                     palette.onSurfaceVariant
                                                 },
@@ -612,7 +755,7 @@ internal fun LuminaSpaceAppSettingsOverlay(
                                                     .clickable(enabled = tweaksEnabled) {
                                                         onUpdateConfig(config.copy(refreshRate = rr))
                                                     }
-                                                    .padding(vertical = 8.dp),
+                                                    .padding(vertical = 9.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
