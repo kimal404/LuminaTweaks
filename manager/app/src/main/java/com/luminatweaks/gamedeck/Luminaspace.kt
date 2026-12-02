@@ -29,6 +29,7 @@ import android.os.BatteryManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -39,8 +40,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -54,9 +56,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -163,10 +167,11 @@ private data class SpaceTelemetry(
 
 private data class SpacePalette(
     val surface: Color,
+    val surfaceLow: Color,
     val surfaceHigh: Color,
+    val surfaceHighest: Color,
     val onSurface: Color,
     val onSurfaceVariant: Color,
-    val outline: Color,
     val primary: Color,
     val onPrimary: Color,
     val primaryContainer: Color,
@@ -180,11 +185,12 @@ private fun rememberSpacePalette(): SpacePalette {
     return remember(scheme, isDark) {
         if (isDark) {
             SpacePalette(
-                surface = scheme.surfaceContainer.copy(alpha = 0.78f),
-                surfaceHigh = scheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                surface = scheme.surfaceContainer.copy(alpha = 0.62f),
+                surfaceLow = scheme.surfaceContainerLow.copy(alpha = 0.54f),
+                surfaceHigh = scheme.surfaceContainerHigh.copy(alpha = 0.76f),
+                surfaceHighest = scheme.surfaceContainerHighest.copy(alpha = 0.9f),
                 onSurface = scheme.onSurface,
                 onSurfaceVariant = scheme.onSurfaceVariant,
-                outline = scheme.outlineVariant.copy(alpha = 0.42f),
                 primary = scheme.primary,
                 onPrimary = scheme.onPrimary,
                 primaryContainer = scheme.primaryContainer,
@@ -192,15 +198,16 @@ private fun rememberSpacePalette(): SpacePalette {
             )
         } else {
             SpacePalette(
-                surface = Color(0xCC121620),
-                surfaceHigh = Color(0xDD1A202E),
+                surface = Color(0xA6141924),
+                surfaceLow = Color(0x8C0F141D),
+                surfaceHigh = Color(0xC21A202E),
+                surfaceHighest = Color(0xE0242C3D),
                 onSurface = Color(0xFFF1F4FA),
                 onSurfaceVariant = Color(0xFFB4BDCB),
-                outline = Color(0x38FFFFFF),
                 primary = scheme.primary,
                 onPrimary = scheme.onPrimary,
-                primaryContainer = scheme.primary.copy(alpha = 0.24f),
-                onPrimaryContainer = Color(0xFFF4F7FF)
+                primaryContainer = scheme.primaryContainer,
+                onPrimaryContainer = scheme.onPrimaryContainer
             )
         }
     }
@@ -386,12 +393,12 @@ fun LuminaSpaceScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(120.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x8804060C),
+                            Color(0x6604060C),
                             Color.Transparent
                         )
                     )
@@ -401,14 +408,14 @@ fun LuminaSpaceScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.48f)
+                .fillMaxHeight(0.42f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0xB804060C),
-                            Color(0xE604060C)
+                            Color(0x9904060C),
+                            Color(0xDD04060C)
                         )
                     )
                 )
@@ -418,10 +425,9 @@ fun LuminaSpaceScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = hudAlpha }
-                .padding(horizontal = 28.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 30.dp, vertical = 18.dp)
         ) {
-            SpaceTopBar(
+            SpaceTopHud(
                 gameCount = games.size,
                 telemetry = telemetry,
                 palette = palette,
@@ -434,7 +440,7 @@ fun LuminaSpaceScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                SpaceCenterGameRail(
+                SpaceGameRail(
                     games = games,
                     selectedIndex = safeIndex,
                     palette = palette,
@@ -449,7 +455,7 @@ fun LuminaSpaceScreen(
                 )
             }
 
-            SpaceBottomBar(
+            SpaceLowerDeck(
                 activeGame = activeGame,
                 activeProfile = activeProfile,
                 deviceLabel = deviceLabel,
@@ -495,7 +501,7 @@ fun LuminaSpaceScreen(
 }
 
 @Composable
-private fun SpaceTopBar(
+private fun SpaceTopHud(
     gameCount: Int,
     telemetry: SpaceTelemetry,
     palette: SpacePalette,
@@ -506,53 +512,59 @@ private fun SpaceTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = palette.primaryContainer,
-                border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.35f))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(palette.primary)
+                )
                 Text(
                     text = "Lumina Space",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = palette.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    color = palette.onSurface,
+                    maxLines = 1
                 )
+                Surface(
+                    shape = CircleShape,
+                    color = palette.primaryContainer
+                ) {
+                    Text(
+                        text = "$gameCount GAME",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onPrimaryContainer,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
-
-            Surface(
-                shape = CircleShape,
-                color = palette.surface,
-                border = BorderStroke(1.dp, palette.outline)
-            ) {
-                Text(
-                    text = "$gameCount Game",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = palette.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                )
-            }
+            Text(
+                text = "Pilih game, atur profil, lalu mulai.",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = palette.surface,
-                border = BorderStroke(1.dp, palette.outline)
+                color = palette.surface
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
                     Text(
                         text = telemetry.timeText,
@@ -565,13 +577,13 @@ private fun SpaceTopBar(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.BatteryStd,
                             contentDescription = null,
                             tint = palette.primary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = "${telemetry.batteryPct}%",
@@ -585,13 +597,13 @@ private fun SpaceTopBar(
                     if (telemetry.tempC > 0f) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeviceThermostat,
                                 contentDescription = null,
                                 tint = palette.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = String.format(Locale.US, "%.0f°C", telemetry.tempC),
@@ -609,7 +621,7 @@ private fun SpaceTopBar(
             val exitScale = pressScale(exitSource, 0.9f)
             Surface(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(40.dp)
                     .then(exitScale)
                     .clip(CircleShape)
                     .clickable(
@@ -618,15 +630,14 @@ private fun SpaceTopBar(
                         onClick = onExit
                     ),
                 shape = CircleShape,
-                color = palette.surface,
-                border = BorderStroke(1.dp, palette.outline)
+                color = palette.surface
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.PowerSettingsNew,
                         contentDescription = "Keluar",
                         tint = palette.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -635,7 +646,7 @@ private fun SpaceTopBar(
 }
 
 @Composable
-private fun SpaceCenterGameRail(
+private fun SpaceGameRail(
     games: List<SpaceGameItem>,
     selectedIndex: Int,
     palette: SpacePalette,
@@ -647,36 +658,40 @@ private fun SpaceCenterGameRail(
         val addScale = pressScale(addSource, 0.94f)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 modifier = Modifier
-                    .size(84.dp)
+                    .size(92.dp)
                     .then(addScale)
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(30.dp))
                     .clickable(
                         interactionSource = addSource,
                         indication = null,
                         onClick = onAddClick
                     ),
-                shape = RoundedCornerShape(26.dp),
-                color = palette.surfaceHigh,
-                border = BorderStroke(1.5.dp, palette.primary.copy(alpha = 0.55f))
+                shape = RoundedCornerShape(30.dp),
+                color = palette.surfaceHigh
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Tambah Game",
                         tint = palette.primary,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(36.dp)
                     )
                 }
             }
             Text(
-                text = "Tambah Game",
-                style = MaterialTheme.typography.labelLarge,
+                text = "Tambahkan game pertamamu",
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.onSurface
+            )
+            Text(
+                text = "Game yang terpasang terdeteksi otomatis",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.onSurfaceVariant
             )
         }
         return
@@ -684,14 +699,14 @@ private fun SpaceCenterGameRail(
 
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
-        contentPadding = PaddingValues(horizontal = 12.dp)
+        contentPadding = PaddingValues(horizontal = 24.dp)
     ) {
         itemsIndexed(games, key = { _, item -> item.packageName }) { index, game ->
             val selected = index == selectedIndex
             val tileSize by animateDpAsState(
-                targetValue = if (selected) 84.dp else 66.dp,
+                targetValue = if (selected) 94.dp else 66.dp,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
                     stiffness = Spring.StiffnessMediumLow
@@ -699,52 +714,84 @@ private fun SpaceCenterGameRail(
                 label = "gameTileSize"
             )
             val corner by animateDpAsState(
-                targetValue = if (selected) 26.dp else 20.dp,
-                animationSpec = tween(200),
+                targetValue = if (selected) 31.dp else 21.dp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
                 label = "gameTileCorner"
             )
-            val borderColor by animateColorAsState(
-                targetValue = if (selected) palette.primary else palette.outline,
+            val lift by animateDpAsState(
+                targetValue = if (selected) (-6).dp else 0.dp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "gameTileLift"
+            )
+            val tileAlpha by animateFloatAsState(
+                targetValue = if (selected) 1f else 0.58f,
                 animationSpec = tween(220),
-                label = "gameTileBorder"
+                label = "gameTileAlpha"
+            )
+            val indicatorWidth by animateDpAsState(
+                targetValue = if (selected) 30.dp else 8.dp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "gameIndicatorWidth"
+            )
+            val indicatorColor by animateColorAsState(
+                targetValue = if (selected) palette.primary else palette.onSurfaceVariant.copy(alpha = 0.35f),
+                animationSpec = tween(220),
+                label = "gameIndicatorColor"
             )
             val itemSource = remember { MutableInteractionSource() }
             val itemScale = pressScale(itemSource, 0.93f)
 
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.graphicsLayer { alpha = tileAlpha },
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Surface(
+                Box(
                     modifier = Modifier
-                        .size(tileSize)
-                        .then(itemScale)
-                        .clip(RoundedCornerShape(corner))
-                        .clickable(
-                            interactionSource = itemSource,
-                            indication = null
-                        ) { onSelectGame(index) },
-                    shape = RoundedCornerShape(corner),
-                    color = palette.surfaceHigh,
-                    border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor)
+                        .height(112.dp)
+                        .offset(y = lift),
+                    contentAlignment = Alignment.Center
                 ) {
-                    AsyncImage(
-                        model = game.icon,
-                        contentDescription = game.label,
+                    Surface(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(if (selected) 4.dp else 2.dp)
-                            .clip(RoundedCornerShape((corner - 4.dp).coerceAtLeast(14.dp))),
-                        contentScale = ContentScale.Crop
-                    )
+                            .size(tileSize)
+                            .then(itemScale)
+                            .clip(RoundedCornerShape(corner))
+                            .clickable(
+                                interactionSource = itemSource,
+                                indication = null
+                            ) { onSelectGame(index) },
+                        shape = RoundedCornerShape(corner),
+                        color = if (selected) palette.surfaceHighest else palette.surfaceLow
+                    ) {
+                        AsyncImage(
+                            model = game.icon,
+                            contentDescription = game.label,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(if (selected) 5.dp else 3.dp)
+                                .clip(RoundedCornerShape((corner - 6.dp).coerceAtLeast(15.dp))),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
                 }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Box(
                     modifier = Modifier
-                        .width(if (selected) 22.dp else 0.dp)
-                        .height(3.dp)
+                        .width(indicatorWidth)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(palette.primary)
+                        .background(indicatorColor)
                 )
             }
         }
@@ -752,42 +799,43 @@ private fun SpaceCenterGameRail(
         item(key = "add_game_tile") {
             val addSource = remember { MutableInteractionSource() }
             val addScale = pressScale(addSource, 0.93f)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .size(66.dp)
-                        .then(addScale)
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable(
-                            interactionSource = addSource,
-                            indication = null,
-                            onClick = onAddClick
-                        ),
-                    shape = RoundedCornerShape(20.dp),
-                    color = palette.surfaceHigh,
-                    border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.45f))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier.height(112.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Tambah Game",
-                            tint = palette.primary,
-                            modifier = Modifier.size(28.dp)
-                        )
+                    Surface(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .then(addScale)
+                            .clip(RoundedCornerShape(21.dp))
+                            .clickable(
+                                interactionSource = addSource,
+                                indication = null,
+                                onClick = onAddClick
+                            ),
+                        shape = RoundedCornerShape(21.dp),
+                        color = palette.surfaceLow
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Tambah Game",
+                                tint = palette.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SpaceBottomBar(
+private fun SpaceLowerDeck(
     activeGame: SpaceGameItem?,
     activeProfile: SpaceProfile,
     deviceLabel: String,
@@ -803,62 +851,103 @@ private fun SpaceBottomBar(
         verticalAlignment = Alignment.Bottom
     ) {
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AnimatedContent(
                 targetState = activeGame,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                label = "spaceGameTitleAnim"
+                transitionSpec = {
+                    (slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) { height -> height / 3 } + fadeIn(tween(220))) togetherWith
+                        (slideOutVertically(tween(180)) { height -> -height / 4 } + fadeOut(tween(160)))
+                },
+                label = "spaceGameDetails"
             ) { game ->
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = game?.label ?: "Lumina Space",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Text(
-                            text = game?.label ?: "Lumina Space",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
                         Surface(
                             shape = CircleShape,
                             color = palette.primaryContainer
                         ) {
-                            Text(
-                                text = if (game != null) activeProfile.label.uppercase(Locale.ROOT) else "GAME SPACE",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (game != null) activeProfile.icon else Icons.Rounded.SportsEsports,
+                                    contentDescription = null,
+                                    tint = palette.onPrimaryContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (game != null) {
+                                        activeProfile.label.uppercase(Locale.ROOT)
+                                    } else {
+                                        "GAME SPACE"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                    }
 
-                    Text(
-                        text = if (game != null) "$deviceLabel • ${game.packageName}" else "$deviceLabel • Pilih atau tambah game",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        Text(
+                            text = if (game != null) {
+                                "$deviceLabel • ${game.packageName}"
+                            } else {
+                                "$deviceLabel • Belum ada game dipilih"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
-            if (activeGame != null) {
+            AnimatedVisibility(
+                visible = activeGame != null,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(140))
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 430.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(palette.surfaceHigh)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
                         SpaceProfile.entries.forEachIndexed { idx, profile ->
                             val selected = profile == activeProfile
                             val bg by animateColorAsState(
-                                targetValue = if (selected) palette.primaryContainer else palette.surfaceHigh,
+                                targetValue = if (selected) palette.primaryContainer else Color.Transparent,
                                 animationSpec = tween(200),
                                 label = "profileChipBg"
                             )
@@ -869,7 +958,9 @@ private fun SpaceBottomBar(
                             )
                             val shape = spaceConnectedHorizontalShape(
                                 index = idx,
-                                count = SpaceProfile.entries.size
+                                count = SpaceProfile.entries.size,
+                                outerRadius = 15.dp,
+                                innerRadius = 11.dp
                             )
 
                             Row(
@@ -884,7 +975,7 @@ private fun SpaceBottomBar(
                                 Icon(
                                     imageVector = profile.icon,
                                     contentDescription = null,
-                                    tint = if (selected) palette.onPrimaryContainer else palette.primary,
+                                    tint = if (selected) palette.onPrimaryContainer else palette.primary.copy(alpha = 0.82f),
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -902,24 +993,23 @@ private fun SpaceBottomBar(
                     val removeScale = pressScale(removeSource, 0.9f)
                     Surface(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(40.dp)
                             .then(removeScale)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(
                                 interactionSource = removeSource,
                                 indication = null,
                                 onClick = onRemoveGame
                             ),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.surfaceHigh,
-                        border = BorderStroke(1.dp, palette.outline)
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.surfaceHigh
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Hapus Game",
                                 tint = palette.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -927,39 +1017,45 @@ private fun SpaceBottomBar(
             }
         }
 
-        Spacer(modifier = Modifier.width(18.dp))
-
         val startSource = remember { MutableInteractionSource() }
         val startScale = pressScale(startSource, 0.94f, !isLaunching)
 
         Surface(
             modifier = Modifier
-                .height(54.dp)
+                .height(62.dp)
                 .then(startScale)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .clickable(
                     interactionSource = startSource,
                     indication = null,
                     enabled = !isLaunching,
                     onClick = onStartClick
                 ),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = palette.primary
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 24.dp),
+                modifier = Modifier.padding(horizontal = 26.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = if (activeGame != null) Icons.Rounded.PlayArrow else Icons.Rounded.Add,
-                    contentDescription = null,
-                    tint = palette.onPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(palette.onPrimary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (activeGame != null) Icons.Rounded.PlayArrow else Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = palette.onPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 Text(
                     text = if (activeGame != null) "Start Game" else "Tambah Game",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = palette.onPrimary,
                     maxLines = 1
@@ -1012,153 +1108,211 @@ private fun SpaceGamePickerDialog(
             }
         }
     }
+    val scheme = MaterialTheme.colorScheme
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.64f)
-                .fillMaxHeight(0.84f),
-            shape = RoundedCornerShape(28.dp),
-            color = palette.surfaceHigh,
-            border = BorderStroke(1.dp, palette.outline)
+                .fillMaxSize()
+                .background(scheme.scrim.copy(alpha = 0.52f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxWidth(0.66f)
+                    .fillMaxHeight(0.86f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(30.dp),
+                color = palette.surfaceHighest
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Tambah Game",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.onSurface
-                    )
-                    Surface(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onDismiss),
-                        shape = CircleShape,
-                        color = palette.surface
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Tutup",
-                                tint = palette.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = palette.surface,
-                    border = BorderStroke(1.dp, palette.outline)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 22.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = palette.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    text = "Cari game atau aplikasi...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.onSurfaceVariant
-                                )
-                            }
-                            BasicTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = palette.onSurface,
-                                    fontSize = 14.sp
-                                ),
-                                cursorBrush = SolidColor(palette.primary),
-                                modifier = Modifier.fillMaxWidth()
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Tambahkan Game",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.onSurface
+                            )
+                            Text(
+                                text = "${selectedPackages.size} game aktif di Lumina Space",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onSurfaceVariant
                             )
                         }
-                    }
-                }
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    items(filtered, key = { it.packageName }) { app ->
-                        val checked = selectedPackages.contains(app.packageName)
+                        val closeSource = remember { MutableInteractionSource() }
+                        val closeScale = pressScale(closeSource, 0.9f)
+                        Surface(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .then(closeScale)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = closeSource,
+                                    indication = null,
+                                    onClick = onDismiss
+                                ),
+                            shape = CircleShape,
+                            color = palette.surfaceLow
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Tutup",
+                                    tint = palette.onSurface,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = palette.surfaceLow
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    if (checked) palette.primaryContainer.copy(alpha = 0.65f) else palette.surface
-                                )
-                                .clickable { onToggle(app.packageName) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            AsyncImage(
-                                model = app.icon,
-                                contentDescription = app.label,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                contentScale = ContentScale.Crop
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = palette.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = app.packageName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = "Cari game atau aplikasi...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.onSurfaceVariant
+                                    )
+                                }
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = palette.onSurface,
+                                        fontSize = 14.sp
+                                    ),
+                                    cursorBrush = SolidColor(palette.primary),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(if (checked) palette.primary else palette.outline),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (checked) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = palette.onPrimary,
-                                        modifier = Modifier.size(16.dp)
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        contentPadding = PaddingValues(bottom = 6.dp)
+                    ) {
+                        if (filtered.isEmpty()) {
+                            item(key = "empty_result") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Game tidak ditemukan",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.onSurfaceVariant
                                     )
+                                }
+                            }
+                        } else {
+                            items(filtered, key = { it.packageName }) { app ->
+                                val checked = selectedPackages.contains(app.packageName)
+                                val rowBg by animateColorAsState(
+                                    targetValue = if (checked) {
+                                        palette.primaryContainer.copy(alpha = 0.72f)
+                                    } else {
+                                        palette.surfaceLow
+                                    },
+                                    animationSpec = tween(180),
+                                    label = "pickerRowBg"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(rowBg)
+                                        .clickable { onToggle(app.packageName) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = app.icon,
+                                        contentDescription = app.label,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = app.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = app.packageName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(27.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (checked) palette.primary else palette.surfaceHighest
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (checked) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = palette.onPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
