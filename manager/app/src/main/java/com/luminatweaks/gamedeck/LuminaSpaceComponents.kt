@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.MusicNote
@@ -79,16 +78,18 @@ import kotlinx.coroutines.isActive
 internal fun SpaceTopBar(
     telemetry: SpaceTelemetry,
     mediaInfo: LiveMediaInfo,
+    mediaPopupOpen: Boolean,
     accentColor: Color,
     soundEnabled: Boolean,
     palette: SpacePalette,
-    onOpenLibrary: () -> Unit,
-    onMediaPlayPause: () -> Unit,
-    onMediaNext: () -> Unit,
+    onToggleMediaPopup: () -> Unit,
     onToggleSound: () -> Unit,
     onExit: () -> Unit
 ) {
     val hasMedia = mediaInfo.title.isNotEmpty() || mediaInfo.isPlaying
+    val artBitmap = remember(mediaInfo.albumArt) {
+        mediaInfo.albumArt?.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -111,36 +112,11 @@ internal fun SpaceTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AnimatedVisibility(
-                visible = hasMedia,
-                enter = fadeIn(tween(220)) + scaleIn(
-                    initialScale = 0.90f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f)
-                ),
-                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f)
-            ) {
-                SpaceFloatingMediaPill(
-                    media = mediaInfo,
-                    accentColor = accentColor,
-                    palette = palette,
-                    onPlayPause = onMediaPlayPause,
-                    onNext = onMediaNext
-                )
-            }
-
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                SpaceConnectedIconButton(
-                    icon = Icons.Rounded.Apps,
-                    contentDescription = "Library",
-                    shape = spaceConnectedShape(0, 3, outerRadius = 17.dp, innerRadius = 6.dp),
-                    containerColor = palette.panelHigh,
-                    contentColor = palette.onSurface,
-                    onClick = onOpenLibrary
-                )
                 SpaceConnectedIconButton(
                     icon = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
                     contentDescription = "Suara UI",
-                    shape = spaceConnectedShape(1, 3, outerRadius = 17.dp, innerRadius = 6.dp),
+                    shape = spaceConnectedShape(0, 2, outerRadius = 17.dp, innerRadius = 6.dp),
                     containerColor = if (soundEnabled) accentColor.copy(alpha = 0.22f) else palette.panelHigh,
                     contentColor = if (soundEnabled) accentColor else palette.onSurfaceVariant,
                     onClick = onToggleSound
@@ -148,7 +124,7 @@ internal fun SpaceTopBar(
                 SpaceConnectedIconButton(
                     icon = Icons.Rounded.PowerSettingsNew,
                     contentDescription = "Keluar",
-                    shape = spaceConnectedShape(2, 3, outerRadius = 17.dp, innerRadius = 6.dp),
+                    shape = spaceConnectedShape(1, 2, outerRadius = 17.dp, innerRadius = 6.dp),
                     containerColor = palette.panelHigh,
                     contentColor = palette.onSurfaceVariant,
                     onClick = onExit
@@ -162,11 +138,21 @@ internal fun SpaceTopBar(
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
+                    Text(
+                        text = telemetry.timeText,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = palette.onSurface,
+                        maxLines = 1
+                    )
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.BatteryStd,
@@ -206,16 +192,67 @@ internal fun SpaceTopBar(
                             )
                         }
                     }
+                }
+            }
 
-                    Text(
-                        text = telemetry.timeText,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
+            AnimatedVisibility(
+                visible = hasMedia,
+                enter = fadeIn(tween(180)) + scaleIn(
+                    initialScale = 0.85f,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f)
+                ),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f)
+            ) {
+                val mediaSource = remember { MutableInteractionSource() }
+                val pressed by mediaSource.collectIsPressedAsState()
+                val corner by animateDpAsState(
+                    targetValue = if (pressed || mediaPopupOpen) 11.dp else 17.dp,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 520f),
+                    label = "mediaToggleCorner"
+                )
+                val bg by animateColorAsState(
+                    targetValue = if (mediaPopupOpen || mediaInfo.isPlaying) {
+                        accentColor.copy(alpha = 0.28f)
+                    } else {
+                        palette.panelHigh
+                    },
+                    animationSpec = tween(200),
+                    label = "mediaToggleBg"
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .then(pressScale(mediaSource, 0.90f))
+                        .clip(RoundedCornerShape(corner))
+                        .clickable(
+                            interactionSource = mediaSource,
+                            indication = null,
+                            onClick = onToggleMediaPopup
                         ),
-                        color = palette.onSurface,
-                        maxLines = 1
-                    )
+                    shape = RoundedCornerShape(corner),
+                    color = bg
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (artBitmap != null && !mediaPopupOpen) {
+                            Image(
+                                bitmap = artBitmap,
+                                contentDescription = mediaInfo.title,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp)
+                                    .clip(RoundedCornerShape((corner - 2.dp).coerceAtLeast(8.dp))),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = "Media",
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -273,7 +310,8 @@ internal fun SpaceFloatingMediaPill(
     accentColor: Color,
     palette: SpacePalette,
     onPlayPause: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var displayedPosMs by remember(media.positionMs, media.title) {
         mutableLongStateOf(media.positionMs)
@@ -299,20 +337,20 @@ internal fun SpaceFloatingMediaPill(
     }
 
     Surface(
-        modifier = Modifier.widthIn(min = 152.dp, max = 218.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = palette.panelHigh
+        modifier = modifier.widthIn(min = 210.dp, max = 276.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = palette.panelHighest
     ) {
         Column {
             Row(
-                modifier = Modifier.padding(start = 6.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(palette.panel),
                     contentAlignment = Alignment.Center
                 ) {
@@ -328,38 +366,48 @@ internal fun SpaceFloatingMediaPill(
                             imageVector = Icons.Rounded.MusicNote,
                             contentDescription = null,
                             tint = accentColor,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
-                Text(
-                    text = media.title.ifEmpty { "Media" },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = media.title.ifEmpty { "Media" },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (media.artist.isNotEmpty()) {
+                        Text(
+                            text = media.artist,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
                 SpaceTonalIconButton(
                     icon = if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = "Putar atau Jeda",
                     containerColor = accentColor.copy(alpha = 0.24f),
                     contentColor = accentColor,
-                    size = 26.dp,
-                    iconSize = 15.dp,
+                    size = 30.dp,
+                    iconSize = 17.dp,
                     onClick = onPlayPause
                 )
 
                 SpaceTonalIconButton(
                     icon = Icons.Rounded.SkipNext,
                     contentDescription = "Berikutnya",
-                    containerColor = Color.Transparent,
+                    containerColor = palette.panel,
                     contentColor = palette.onSurfaceVariant,
-                    size = 24.dp,
-                    iconSize = 15.dp,
+                    size = 28.dp,
+                    iconSize = 16.dp,
                     onClick = onNext
                 )
             }
@@ -368,7 +416,7 @@ internal fun SpaceFloatingMediaPill(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.dp)
+                        .height(2.5.dp)
                         .background(palette.panel)
                 ) {
                     Box(
@@ -379,53 +427,6 @@ internal fun SpaceFloatingMediaPill(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun SpaceStatusChip(
-    text: String,
-    accentColor: Color,
-    highlighted: Boolean,
-    palette: SpacePalette,
-    icon: ImageVector? = null
-) {
-    val bg by animateColorAsState(
-        targetValue = if (highlighted) accentColor.copy(alpha = 0.22f) else palette.panelHigh,
-        animationSpec = tween(220),
-        label = "chipBg"
-    )
-    val fg by animateColorAsState(
-        targetValue = if (highlighted) accentColor else palette.onSurfaceVariant,
-        animationSpec = tween(220),
-        label = "chipFg"
-    )
-
-    Surface(
-        shape = CircleShape,
-        color = bg
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = fg,
-                    modifier = Modifier.size(12.dp)
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                fontWeight = FontWeight.Bold,
-                color = fg,
-                maxLines = 1
-            )
         }
     }
 }

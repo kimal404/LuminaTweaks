@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,18 +32,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +62,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,77 +77,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
-internal fun SpaceDeviceGlassCard(
-    deviceModel: String,
-    socModel: String,
-    kernelVersion: String,
-    managerVersion: String,
-    accentColor: Color,
-    palette: SpacePalette,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .width(236.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(palette.panel)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(accentColor.copy(alpha = 0.20f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Devices,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            Text(
-                text = "Perangkat",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = palette.onSurface,
-                maxLines = 1
-            )
-        }
-
-        Text(
-            text = "$deviceModel • $socModel",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.onSurface.copy(alpha = 0.90f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = kernelVersion,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-            color = palette.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "Lumina Manager $managerVersion",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-            color = accentColor.copy(alpha = 0.88f),
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
 internal fun SpaceTelemetryStrip(
     moduleState: SpaceHomeModuleState,
     isRestartingDaemon: Boolean,
@@ -144,63 +84,697 @@ internal fun SpaceTelemetryStrip(
     accentColor: Color,
     palette: SpacePalette,
     onDaemonClick: () -> Unit,
+    onExpandDashboard: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(76.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        SpaceStripDaemonTile(
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            shape = spaceConnectedShape(0, 4, outerRadius = 22.dp, innerRadius = 8.dp),
-            state = moduleState,
-            isRestarting = isRestartingDaemon,
-            accentColor = accentColor,
-            palette = palette,
-            onClick = onDaemonClick
+                .width(42.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(palette.onSurface.copy(alpha = 0.28f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onExpandDashboard
+                )
         )
 
-        SpaceStripThermalTile(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            shape = spaceConnectedShape(1, 4, outerRadius = 22.dp, innerRadius = 8.dp),
-            batteryTempText = moduleState.batteryTempText,
-            tempC = telemetry.tempC,
-            accentColor = accentColor,
-            palette = palette
+                .fillMaxWidth()
+                .height(74.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SpaceStripDaemonTile(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                state = moduleState,
+                isRestarting = isRestartingDaemon,
+                accentColor = accentColor,
+                palette = palette,
+                onClick = onDaemonClick
+            )
+
+            SpaceStripThermalTile(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = spaceConnectedShape(1, 4, outerRadius = 22.dp, innerRadius = 8.dp),
+                batteryTempText = moduleState.batteryTempText,
+                tempC = telemetry.tempC,
+                accentColor = accentColor,
+                palette = palette,
+                onClick = onExpandDashboard
+            )
+
+            SpaceStripProfileTile(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = spaceConnectedShape(2, 4, outerRadius = 22.dp, innerRadius = 8.dp),
+                profileName = moduleState.currentProfile,
+                accentColor = accentColor,
+                palette = palette,
+                onClick = onExpandDashboard
+            )
+
+            SpaceStripMemoryBatteryTile(
+                modifier = Modifier
+                    .weight(1.16f)
+                    .fillMaxHeight(),
+                shape = spaceConnectedShape(3, 4, outerRadius = 22.dp, innerRadius = 8.dp),
+                telemetry = telemetry,
+                accentColor = accentColor,
+                palette = palette,
+                onClick = onExpandDashboard
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SpaceSystemDashboardSheet(
+    moduleState: SpaceHomeModuleState,
+    isRestartingDaemon: Boolean,
+    telemetry: SpaceTelemetry,
+    deviceModel: String,
+    socModel: String,
+    kernelVersion: String,
+    managerVersion: String,
+    activeAppsCount: Int,
+    totalAppsCount: Int,
+    accentColor: Color,
+    palette: SpacePalette,
+    progressProvider: () -> Float,
+    onDaemonClick: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onCollapse: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var uptimeText by remember { mutableStateOf(formatSpaceUptime()) }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            uptimeText = formatSpaceUptime()
+            delay(1000L)
+        }
+    }
+
+    val isAlive = moduleState.daemonPid != null && !isRestartingDaemon && moduleState.isRootGranted
+    val scheme = MaterialTheme.colorScheme
+    val daemonStatusColor by animateColorAsState(
+        targetValue = when {
+            moduleState.isChecking || isRestartingDaemon -> palette.onSurfaceVariant
+            !moduleState.isRootGranted || !moduleState.isModuleInstalled -> scheme.error
+            isAlive -> accentColor
+            moduleState.isRebootRequired -> scheme.tertiary
+            else -> scheme.error
+        },
+        animationSpec = tween(220),
+        label = "sheetDaemonColor"
+    )
+    val daemonStatusText = when {
+        moduleState.isChecking -> "CHECKING"
+        isRestartingDaemon -> "STARTING"
+        !moduleState.isRootGranted -> "NO ROOT"
+        isAlive -> "ALIVE"
+        moduleState.isRebootRequired -> "REBOOT"
+        !moduleState.isModuleInstalled -> "INACTIVE"
+        else -> "SLEEP"
+    }
+    val cleanPid = moduleState.daemonPid?.takeIf { it.all(Char::isDigit) }
+
+    val resolvedCelsius = remember(moduleState.batteryTempText, telemetry.tempC) {
+        val normalized = moduleState.batteryTempText.replace(',', '.')
+        Regex("""-?\d+(\.\d+)?""").find(normalized)?.value?.toFloatOrNull()
+            ?: if (telemetry.tempC > 0f) telemetry.tempC else 35f
+    }
+    val thermalProgress by animateFloatAsState(
+        targetValue = ((resolvedCelsius - 25f) / 25f).coerceIn(0.08f, 1f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
+        label = "sheetThermalProgress"
+    )
+    val thermalColor by animateColorAsState(
+        targetValue = when {
+            resolvedCelsius >= 44f -> scheme.error
+            resolvedCelsius >= 40f -> scheme.tertiary
+            else -> accentColor
+        },
+        label = "sheetThermalColor"
+    )
+    val thermalStateLabel = when {
+        resolvedCelsius >= 44f -> "Tinggi"
+        resolvedCelsius >= 40f -> "Hangat"
+        else -> "Normal"
+    }
+
+    val ramText = remember(telemetry.ramUsedGb, telemetry.ramTotalGb) {
+        String.format(Locale.US, "%.1f / %.1f GB", telemetry.ramUsedGb, telemetry.ramTotalGb)
+    }
+    val batteryText = remember(telemetry.batteryPct, telemetry.batteryVoltageV) {
+        if (telemetry.batteryVoltageV > 0f) {
+            String.format(Locale.US, "%d%% • %.2f V", telemetry.batteryPct, telemetry.batteryVoltageV)
+        } else {
+            "${telemetry.batteryPct}%"
+        }
+    }
+    val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
+
+    Column(
+        modifier = modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(46.dp)
+                .height(4.5.dp)
+                .clip(CircleShape)
+                .background(palette.onSurface.copy(alpha = 0.34f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onCollapse
+                )
         )
 
-        SpaceStripProfileTile(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            shape = spaceConnectedShape(2, 4, outerRadius = 22.dp, innerRadius = 8.dp),
-            profileName = moduleState.currentProfile,
-            accentColor = accentColor,
-            palette = palette
-        )
+                .fillMaxWidth()
+                .weight(0.49f)
+                .graphicsLayer {
+                    val p = progressProvider()
+                    val overshoot = (p - 1f)
+                    translationY = -overshoot * 14f
+                    scaleY = 1f + overshoot * 0.035f
+                    scaleX = 1f - overshoot * 0.015f
+                },
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(1.06f)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(26.dp),
+                color = accentColor.copy(alpha = 0.22f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(accentColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = onAccent,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
 
-        SpaceStripMemoryBatteryTile(
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Profil saat ini",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = moduleState.currentProfile,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-0.5).sp
+                            ),
+                            color = palette.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = palette.panelHigh
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Uptime $uptimeText",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(0.94f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val daemonSource = remember { MutableInteractionSource() }
+                val topShape = spaceVerticalConnectedShape(0, 2, outerRadius = 24.dp, innerRadius = 8.dp)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .then(pressScale(daemonSource, 0.96f))
+                        .clip(topShape)
+                        .clickable(
+                            interactionSource = daemonSource,
+                            indication = null,
+                            onClick = onDaemonClick
+                        ),
+                    shape = topShape,
+                    color = if (isAlive) accentColor.copy(alpha = 0.16f) else palette.panelHigh
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(daemonStatusColor.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                moduleState.isChecking || isRestartingDaemon -> CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = daemonStatusColor,
+                                    strokeWidth = 2.dp
+                                )
+                                isAlive -> Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    tint = daemonStatusColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                moduleState.isRebootRequired -> Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = daemonStatusColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                !moduleState.isRootGranted || !moduleState.isModuleInstalled -> Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = daemonStatusColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Rounded.HourglassEmpty,
+                                    contentDescription = null,
+                                    tint = daemonStatusColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Daemon Status",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = daemonStatusText,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = daemonStatusColor,
+                                maxLines = 1
+                            )
+                        }
+
+                        Text(
+                            text = if (isAlive && cleanPid != null) "PID $cleanPid" else "Ketuk restart",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                val bottomShape = spaceVerticalConnectedShape(1, 2, outerRadius = 24.dp, innerRadius = 8.dp)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    shape = bottomShape,
+                    color = palette.panelHigh
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(thermalColor.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Thermostat,
+                                contentDescription = null,
+                                tint = thermalColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Thermal • $thermalStateLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = thermalColor,
+                                    maxLines = 1
+                                )
+                                OdometerNumber(
+                                    value = moduleState.batteryTempText,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Black
+                                    ),
+                                    color = palette.onSurface
+                                )
+                            }
+                            SpaceWavyThermalBar(
+                                progress = thermalProgress,
+                                activeColor = thermalColor,
+                                trackColor = thermalColor.copy(alpha = 0.22f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
             modifier = Modifier
-                .weight(1.18f)
-                .fillMaxHeight(),
-            shape = spaceConnectedShape(3, 4, outerRadius = 22.dp, innerRadius = 8.dp),
-            telemetry = telemetry,
-            accentColor = accentColor,
-            palette = palette
-        )
+                .fillMaxWidth()
+                .weight(0.51f)
+                .graphicsLayer {
+                    val p = progressProvider()
+                    val overshoot = (p - 1f)
+                    translationY = -overshoot * 28f
+                    scaleY = 1f + overshoot * 0.05f
+                    scaleX = 1f - overshoot * 0.02f
+                },
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val libSource = remember { MutableInteractionSource() }
+            Surface(
+                modifier = Modifier
+                    .weight(0.84f)
+                    .fillMaxHeight()
+                    .then(pressScale(libSource, 0.96f))
+                    .clip(RoundedCornerShape(26.dp))
+                    .clickable(
+                        interactionSource = libSource,
+                        indication = null,
+                        onClick = onOpenLibrary
+                    ),
+                shape = RoundedCornerShape(26.dp),
+                color = accentColor
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(onAccent.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    tint = onAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "Game Library",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Black,
+                                color = onAccent,
+                                maxLines = 1
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = onAccent.copy(alpha = 0.78f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "$activeAppsCount",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Black,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = onAccent
+                            )
+                            Text(
+                                text = "Aktif di Deck",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = onAccent.copy(alpha = 0.76f),
+                                maxLines = 1
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "$totalAppsCount",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Black,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = onAccent
+                            )
+                            Text(
+                                text = "Terinstal",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = onAccent.copy(alpha = 0.76f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1.16f)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(26.dp),
+                color = palette.panelHigh
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 15.dp, vertical = 13.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(accentColor.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Devices,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = deviceModel,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Black,
+                                color = palette.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = socModel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SpaceSpecMiniPill(
+                                modifier = Modifier.weight(1f),
+                                icon = Icons.Rounded.Memory,
+                                text = ramText,
+                                accentColor = accentColor,
+                                palette = palette
+                            )
+                            SpaceSpecMiniPill(
+                                modifier = Modifier.weight(1f),
+                                icon = if (telemetry.isCharging) {
+                                    Icons.Rounded.BatteryChargingFull
+                                } else {
+                                    Icons.Rounded.BatteryStd
+                                },
+                                text = batteryText,
+                                accentColor = accentColor,
+                                palette = palette
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SpaceSpecMiniPill(
+                                modifier = Modifier.weight(1.25f),
+                                icon = Icons.Rounded.Layers,
+                                text = kernelVersion,
+                                accentColor = accentColor,
+                                palette = palette
+                            )
+                            SpaceSpecMiniPill(
+                                modifier = Modifier.weight(0.75f),
+                                icon = Icons.Rounded.Verified,
+                                text = managerVersion,
+                                accentColor = accentColor,
+                                palette = palette
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpaceSpecMiniPill(
+    modifier: Modifier,
+    icon: ImageVector,
+    text: String,
+    accentColor: Color,
+    palette: SpacePalette
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = palette.panel
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = palette.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 @Composable
 private fun SpaceStripDaemonTile(
     modifier: Modifier,
-    shape: Shape,
     state: SpaceHomeModuleState,
     isRestarting: Boolean,
     accentColor: Color,
@@ -349,7 +923,8 @@ private fun SpaceStripThermalTile(
     batteryTempText: String,
     tempC: Float,
     accentColor: Color,
-    palette: SpacePalette
+    palette: SpacePalette,
+    onClick: () -> Unit
 ) {
     val resolvedCelsius = remember(batteryTempText, tempC) {
         val normalized = batteryTempText.replace(',', '.')
@@ -376,11 +951,18 @@ private fun SpaceStripThermalTile(
         resolvedCelsius >= 40f -> "Hangat"
         else -> "Normal"
     }
+    val source = remember { MutableInteractionSource() }
 
     Column(
         modifier = modifier
+            .then(pressScale(source, 0.96f))
             .clip(shape)
             .background(palette.panelHigh)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 13.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -456,9 +1038,11 @@ private fun SpaceStripProfileTile(
     shape: Shape,
     profileName: String,
     accentColor: Color,
-    palette: SpacePalette
+    palette: SpacePalette,
+    onClick: () -> Unit
 ) {
     var uptimeText by remember { mutableStateOf(formatSpaceUptime()) }
+    val source = remember { MutableInteractionSource() }
 
     LaunchedEffect(Unit) {
         while (isActive) {
@@ -469,8 +1053,14 @@ private fun SpaceStripProfileTile(
 
     Column(
         modifier = modifier
+            .then(pressScale(source, 0.96f))
             .clip(shape)
             .background(palette.panelHigh)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 13.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -544,7 +1134,8 @@ private fun SpaceStripMemoryBatteryTile(
     shape: Shape,
     telemetry: SpaceTelemetry,
     accentColor: Color,
-    palette: SpacePalette
+    palette: SpacePalette,
+    onClick: () -> Unit
 ) {
     val animatedRam by animateFloatAsState(
         targetValue = telemetry.ramPercent.coerceIn(0.05f, 1f),
@@ -562,11 +1153,18 @@ private fun SpaceStripMemoryBatteryTile(
             ""
         }
     }
+    val source = remember { MutableInteractionSource() }
 
     Column(
         modifier = modifier
+            .then(pressScale(source, 0.96f))
             .clip(shape)
             .background(palette.panelHigh)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 13.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {

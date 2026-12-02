@@ -221,7 +221,6 @@ fun LuminaSpaceScreen(
 
     val safeIndex = if (games.isEmpty()) 0 else selectedIndex.coerceIn(0, games.lastIndex)
     val activeGame = games.getOrNull(safeIndex)
-    val activeConfig = activeGame?.let { appConfigs[it.packageName] } ?: SpaceAppConfig()
 
     val focusedApp = when (val mode = viewMode) {
         is SpaceViewMode.AppSettings -> mode.app
@@ -379,9 +378,9 @@ fun LuminaSpaceScreen(
                 SpaceViewMode.Stage -> {
                     SpaceConsoleStage(
                         games = games,
+                        totalAppsCount = allApps.size,
                         selectedIndex = safeIndex,
                         activeGame = activeGame,
-                        activeConfig = activeConfig,
                         stageAccent = stageAccent,
                         deviceModel = deviceModel,
                         socModel = socModel,
@@ -414,6 +413,10 @@ fun LuminaSpaceScreen(
                             viewMode = SpaceViewMode.Library
                         },
                         onDaemonClick = { triggerDaemonAction() },
+                        onSheetFeedback = { expanded ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(if (expanded) SpaceSfx.PANEL_OPEN else SpaceSfx.PANEL_CLOSE)
+                        },
                         onToggleSound = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val next = !soundEnabled
