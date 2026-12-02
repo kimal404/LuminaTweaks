@@ -1,3 +1,19 @@
+/*
+ * Copyright (C) 2026 kimal
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.luminatweaks.gamedeck
 
 import android.content.Intent
@@ -25,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +58,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.luminatweaks.BuildConfig
 import com.luminatweaks.R
 import com.luminatweaks.data.DaemonManager
@@ -55,12 +75,29 @@ import kotlinx.coroutines.withContext
 fun LuminaSpaceScreen(
     onBack: () -> Unit
 ) {
+    LuminaSpaceScreenContent(
+        onBack = onBack,
+        sharedSoundEngine = null,
+        manageSystemBars = true
+    )
+}
+
+@Composable
+internal fun LuminaSpaceScreenContent(
+    onBack: () -> Unit,
+    sharedSoundEngine: LuminaSpaceSoundEngine? = null,
+    manageSystemBars: Boolean = true
+) {
     val context = LocalContext.current
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val palette = rememberSpacePalette()
-    val soundEngine = remember(context) { LuminaSpaceSoundEngine(context) }
+    val ownsSoundEngine = sharedSoundEngine == null
+    val soundEngine = remember(context, sharedSoundEngine) {
+        sharedSoundEngine ?: LuminaSpaceSoundEngine(context)
+    }
+    val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
 
     val unknownLabel = stringResource(R.string.status_unknown)
     val kernelVersion = remember(unknownLabel) { System.getProperty("os.version") ?: unknownLabel }
@@ -78,6 +115,7 @@ fun LuminaSpaceScreen(
     )
 
     var soundEnabled by remember { mutableStateOf(soundEngine.enabled) }
+    var themeVolume by remember { mutableFloatStateOf(soundEngine.themeVolume) }
     var allApps: List<SpaceGameItem> by remember { mutableStateOf(emptyList()) }
     var games: List<SpaceGameItem> by remember { mutableStateOf(emptyList()) }
     var appConfigs: Map<String, SpaceAppConfig> by remember { mutableStateOf(emptyMap()) }
@@ -92,6 +130,7 @@ fun LuminaSpaceScreen(
             )
         )
     }
+    var rootAccessGranted by remember { mutableStateOf<Boolean?>(null) }
     var isRestartingDaemon by remember { mutableStateOf(false) }
     var mediaInfo by remember { mutableStateOf(LuminaMediaListenerService.currentMedia) }
     var viewMode by remember { mutableStateOf<SpaceViewMode>(SpaceViewMode.Stage) }
@@ -99,17 +138,23 @@ fun LuminaSpaceScreen(
 
     val warpAnim = remember { Animatable(0f) }
 
+    LaunchedEffect(mediaInfo.isPlaying) {
+        soundEngine.setMediaDucking(mediaInfo.isPlaying)
+    }
+
     DisposableEffect(Unit) {
         val activity = context.findActivity()
         val previousOrientation = activity?.requestedOrientation
             ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-
         val window = activity?.window
         val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
-        insetsController?.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+
+        if (manageSystemBars) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            insetsController?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+        }
 
         LuminaMediaListenerService.bind(context) {
             scope.launch(Dispatchers.Main) {
@@ -119,9 +164,31 @@ fun LuminaSpaceScreen(
 
         onDispose {
             LuminaMediaListenerService.unbind()
-            soundEngine.release()
-            insetsController?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = previousOrientation
+            if (ownsSoundEngine) {
+                soundEngine.release()
+            }
+            if (manageSystemBars) {
+                insetsController?.show(WindowInsetsCompat.Type.systemBars())
+                activity?.requestedOrientation = previousOrientation
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, ownsSoundEngine) {
+        if (!ownsSoundEngine || lifecycleOwner == null) {
+            onDispose {}
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> soundEngine.setActivityPaused(true)
+                    Lifecycle.Event.ON_RESUME -> soundEngine.setActivityPaused(false)
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
         }
     }
 
@@ -181,11 +248,15 @@ fun LuminaSpaceScreen(
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
+            val initialRoot = checkSpaceRootAccess()
+            withContext(Dispatchers.Main) {
+                rootAccessGranted = initialRoot
+            }
             var checks = 0
             while (isActive) {
+                val rootOk = rootAccessGranted ?: initialRoot
                 val snap = readSpaceTelemetry(context)
                 val tempStr = DeviceUtil.getBatteryTemperature(context)
-                val rootOk = checkSpaceRootAccess()
                 val status = if (rootOk) DaemonManager.getStatus() else null
                 val profileStr = DaemonManager.readCurrentProfile() ?: status?.profile ?: unknownLabel
                 val checkFallback = rootOk && status?.pid == null && checks % 3 == 0
@@ -311,7 +382,7 @@ fun LuminaSpaceScreen(
     fun triggerDaemonAction() {
         if (moduleState.isChecking || isRestartingDaemon) return
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        soundEngine.play(SpaceSfx.NAV)
+        soundEngine.play(SpaceSfx.CLICK)
         if (moduleState.isRebootRequired) {
             Toast.makeText(
                 context,
@@ -327,14 +398,21 @@ fun LuminaSpaceScreen(
             Toast.LENGTH_SHORT
         ).show()
         scope.launch {
-            withContext(Dispatchers.IO) {
-                DaemonManager.restartDaemon(context)
+            val rootOk = withContext(Dispatchers.IO) { checkSpaceRootAccess() }
+            rootAccessGranted = rootOk
+            if (rootOk) {
+                withContext(Dispatchers.IO) {
+                    DaemonManager.restartDaemon(context)
+                }
+                val updated = withContext(Dispatchers.IO) { DaemonManager.getStatus() }
+                moduleState = moduleState.copy(
+                    isRootGranted = true,
+                    daemonPid = updated.pid,
+                    currentProfile = updated.profile
+                )
+            } else {
+                moduleState = moduleState.copy(isRootGranted = false)
             }
-            val updated = withContext(Dispatchers.IO) { DaemonManager.getStatus() }
-            moduleState = moduleState.copy(
-                daemonPid = updated.pid,
-                currentProfile = updated.profile
-            )
             isRestartingDaemon = false
         }
     }
@@ -347,7 +425,8 @@ fun LuminaSpaceScreen(
         LuminaSpaceBackdrop(
             parallaxProvider = { smoothParallaxState.value },
             warpProvider = { warpAnim.value },
-            accentColor = rawAccent
+            accentColor = rawAccent,
+            isAnimating = viewMode == SpaceViewMode.Stage
         )
 
         AnimatedContent(
@@ -358,9 +437,9 @@ fun LuminaSpaceScreen(
                     alpha = (1f - warpAnim.value * 2.2f).coerceIn(0f, 1f)
                 },
             transitionSpec = {
-                val enter = fadeIn(tween(200)) + scaleIn(
-                    initialScale = 0.975f,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
+                val enter = fadeIn(tween(190)) + scaleIn(
+                    initialScale = 0.955f,
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 430f)
                 )
                 val exit = fadeOut(tween(90))
                 (enter togetherWith exit).using(SizeTransform(clip = false))
@@ -391,6 +470,7 @@ fun LuminaSpaceScreen(
                         isRestartingDaemon = isRestartingDaemon,
                         mediaInfo = mediaInfo,
                         soundEnabled = soundEnabled,
+                        themeVolume = themeVolume,
                         isLaunching = isLaunching,
                         palette = palette,
                         onSelectIndex = { idx ->
@@ -417,18 +497,28 @@ fun LuminaSpaceScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             soundEngine.play(if (expanded) SpaceSfx.PANEL_OPEN else SpaceSfx.PANEL_CLOSE)
                         },
+                        onPopupFeedback = { open ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(if (open) SpaceSfx.PANEL_OPEN else SpaceSfx.PANEL_CLOSE)
+                        },
                         onToggleSound = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val next = !soundEnabled
                             soundEnabled = next
                             soundEngine.setSoundEnabled(next)
                         },
+                        onThemeVolumeChange = { vol ->
+                            themeVolume = vol
+                            soundEngine.setThemeVolume(vol)
+                        },
                         onMediaPlayPause = {
-                            soundEngine.play(SpaceSfx.NAV)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(SpaceSfx.CLICK)
                             LuminaMediaListenerService.playPause(context)
                         },
                         onMediaNext = {
-                            soundEngine.play(SpaceSfx.NAV)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(SpaceSfx.CLICK)
                             LuminaMediaListenerService.next(context)
                         },
                         onExit = onBack
@@ -472,7 +562,7 @@ fun LuminaSpaceScreen(
                                     if (updated.isManualProfile) SpaceSfx.TOGGLE_ON else SpaceSfx.TOGGLE_OFF
                                 )
                             } else {
-                                soundEngine.play(SpaceSfx.NAV)
+                                soundEngine.play(SpaceSfx.CLICK)
                             }
                             SpaceAppConfigStore.save(context, mode.app.packageName, updated)
                             appConfigs = appConfigs + (mode.app.packageName to updated)

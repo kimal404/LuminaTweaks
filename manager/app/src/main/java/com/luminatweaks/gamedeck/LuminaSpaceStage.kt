@@ -1,3 +1,19 @@
+/*
+ * Copyright (C) 2026 kimal
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.luminatweaks.gamedeck
 
 import androidx.activity.compose.BackHandler
@@ -6,7 +22,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -20,6 +35,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -58,6 +75,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,18 +86,26 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.luminatweaks.ui.component.pressScale
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 private val MendatMendutSpring = spring<Float>(
-    dampingRatio = 0.56f,
-    stiffness = 285f
+    dampingRatio = 0.47f,
+    stiffness = 265f
+)
+
+private val MendatMendutSwipeSpring = spring<Float>(
+    dampingRatio = 0.50f,
+    stiffness = 340f
 )
 
 private data class StageHeroSnapshot(
@@ -103,6 +129,7 @@ internal fun SpaceConsoleStage(
     isRestartingDaemon: Boolean,
     mediaInfo: LiveMediaInfo,
     soundEnabled: Boolean,
+    themeVolume: Float,
     isLaunching: Boolean,
     palette: SpacePalette,
     onSelectIndex: (Int) -> Unit,
@@ -112,18 +139,29 @@ internal fun SpaceConsoleStage(
     onOpenLibrary: () -> Unit,
     onDaemonClick: () -> Unit,
     onSheetFeedback: (Boolean) -> Unit,
+    onPopupFeedback: (Boolean) -> Unit,
     onToggleSound: () -> Unit,
+    onThemeVolumeChange: (Float) -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onExit: () -> Unit
 ) {
     val rowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val sheetProgress = remember { Animatable(0f) }
+    val swipeOffsetX = remember { Animatable(0f) }
     var lastDragDelta by remember { mutableFloatStateOf(0f) }
     var mediaPopupOpen by remember { mutableStateOf(false) }
+    var audioPopupOpen by remember { mutableStateOf(false) }
+
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentGamesCount by rememberUpdatedState(games.size)
+    val currentOnSelectIndex by rememberUpdatedState(onSelectIndex)
 
     val hasMedia = mediaInfo.title.isNotEmpty() || mediaInfo.isPlaying
+    val anyPopupOpen = (mediaPopupOpen && hasMedia) || audioPopupOpen
+
     LaunchedEffect(hasMedia) {
         if (!hasMedia) mediaPopupOpen = false
     }
@@ -144,9 +182,17 @@ internal fun SpaceConsoleStage(
         }
     }
 
-    BackHandler(enabled = mediaPopupOpen || sheetProgress.value > 0.35f) {
+    fun dismissPopups() {
+        if (mediaPopupOpen || audioPopupOpen) {
+            mediaPopupOpen = false
+            audioPopupOpen = false
+            onPopupFeedback(false)
+        }
+    }
+
+    BackHandler(enabled = anyPopupOpen || sheetProgress.value > 0.35f) {
         when {
-            mediaPopupOpen -> mediaPopupOpen = false
+            anyPopupOpen -> dismissPopups()
             else -> animateSheetTo(false)
         }
     }
@@ -157,6 +203,8 @@ internal fun SpaceConsoleStage(
             game = activeGame
         )
     }
+
+    val swipeSwitchThresholdPx = with(density) { 54.dp.toPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -183,11 +231,23 @@ internal fun SpaceConsoleStage(
                 telemetry = telemetry,
                 mediaInfo = mediaInfo,
                 mediaPopupOpen = mediaPopupOpen,
+                audioPopupOpen = audioPopupOpen,
                 accentColor = stageAccent,
                 soundEnabled = soundEnabled,
+                themeVolume = themeVolume,
                 palette = palette,
-                onToggleMediaPopup = { mediaPopupOpen = !mediaPopupOpen },
-                onToggleSound = onToggleSound,
+                onToggleMediaPopup = {
+                    val next = !mediaPopupOpen
+                    audioPopupOpen = false
+                    mediaPopupOpen = next
+                    onPopupFeedback(next)
+                },
+                onToggleAudioPopup = {
+                    val next = !audioPopupOpen
+                    mediaPopupOpen = false
+                    audioPopupOpen = next
+                    onPopupFeedback(next)
+                },
                 onExit = onExit
             )
 
@@ -204,37 +264,99 @@ internal fun SpaceConsoleStage(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(containerHeightPx) {
-                            detectVerticalDragGestures(
-                                onDragStart = { lastDragDelta = 0f },
-                                onVerticalDrag = { _, dragAmount ->
-                                    lastDragDelta = dragAmount
-                                    val current = sheetProgress.value
-                                    val deltaProgress = -dragAmount / (containerHeightPx * 0.62f)
-                                    val resistance = if (current > 1f || current < 0f) 0.32f else 1f
-                                    val next = (current + deltaProgress * resistance).coerceIn(-0.14f, 1.18f)
-                                    scope.launch { sheetProgress.snapTo(next) }
-                                },
-                                onDragEnd = {
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var axis = 0
+                                var accumDx = 0f
+                                var accumDy = 0f
+                                var lastDx = 0f
+                                var lastDy = 0f
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    if (change.isConsumed) break
+
+                                    val delta = change.positionChange()
+                                    if (delta.x == 0f && delta.y == 0f) continue
+
+                                    if (axis == 0) {
+                                        accumDx += delta.x
+                                        accumDy += delta.y
+                                        if (abs(accumDx) > touchSlop || abs(accumDy) > touchSlop) {
+                                            if (abs(accumDx) > abs(accumDy) * 1.15f &&
+                                                sheetProgress.value < 0.08f &&
+                                                currentGamesCount > 1
+                                            ) {
+                                                axis = 1
+                                            } else {
+                                                axis = 2
+                                            }
+                                        }
+                                    }
+
+                                    if (axis == 1) {
+                                        change.consume()
+                                        lastDx = delta.x
+                                        val idx = currentSelectedIndex
+                                        val maxIdx = (currentGamesCount - 1).coerceAtLeast(0)
+                                        val cur = swipeOffsetX.value
+                                        val atBoundary = (idx <= 0 && cur + delta.x > 0f) ||
+                                            (idx >= maxIdx && cur + delta.x < 0f)
+                                        val factor = if (atBoundary) 0.24f else 0.72f
+                                        val nextX = (cur + delta.x * factor).coerceIn(-160f, 160f)
+                                        scope.launch { swipeOffsetX.snapTo(nextX) }
+                                    } else if (axis == 2) {
+                                        change.consume()
+                                        lastDy = delta.y
+                                        lastDragDelta = delta.y
+                                        val current = sheetProgress.value
+                                        val deltaProgress = -delta.y / (containerHeightPx * 0.56f)
+                                        val resistance = if (current > 1f || current < 0f) 0.36f else 1f
+                                        val next = (current + deltaProgress * resistance).coerceIn(-0.20f, 1.24f)
+                                        scope.launch { sheetProgress.snapTo(next) }
+                                    }
+                                }
+
+                                if (axis == 1) {
+                                    val totalX = swipeOffsetX.value
+                                    val idx = currentSelectedIndex
+                                    val maxIdx = (currentGamesCount - 1).coerceAtLeast(0)
+                                    val targetIdx = when {
+                                        (totalX <= -swipeSwitchThresholdPx || lastDx < -18f) && idx < maxIdx -> idx + 1
+                                        (totalX >= swipeSwitchThresholdPx || lastDx > 18f) && idx > 0 -> idx - 1
+                                        else -> idx
+                                    }
+                                    if (targetIdx != idx) {
+                                        currentOnSelectIndex(targetIdx)
+                                    }
+                                    scope.launch {
+                                        swipeOffsetX.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = MendatMendutSwipeSpring
+                                        )
+                                    }
+                                } else if (axis == 2) {
                                     val expand = when {
-                                        lastDragDelta < -10f -> true
-                                        lastDragDelta > 10f -> false
-                                        else -> sheetProgress.value > 0.34f
+                                        lastDy < -9f -> true
+                                        lastDy > 9f -> false
+                                        else -> sheetProgress.value > 0.32f
                                     }
                                     animateSheetTo(expand)
-                                },
-                                onDragCancel = {
-                                    animateSheetTo(sheetProgress.value > 0.5f)
                                 }
-                            )
+                            }
                         }
                         .graphicsLayer {
                             val p = sheetProgress.value
                             val clamped = p.coerceIn(0f, 1f)
                             alpha = (1f - clamped * 1.45f).coerceIn(0f, 1f)
-                            val s = 1f - clamped * 0.055f + (if (p < 0f) -p * 0.04f else 0f)
+                            val overPull = if (p < 0f) -p else 0f
+                            val s = 1f - clamped * 0.068f + overPull * 0.055f
                             scaleX = s
                             scaleY = s
-                            translationY = -p * 34f
+                            translationY = -p * 42f
                         }
                 ) {
                     LazyRow(
@@ -279,25 +401,32 @@ internal fun SpaceConsoleStage(
                             modifier = Modifier
                                 .fillMaxWidth(0.68f)
                                 .align(Alignment.BottomStart)
-                                .padding(bottom = 14.dp),
+                                .padding(bottom = 14.dp)
+                                .graphicsLayer {
+                                    val dx = swipeOffsetX.value
+                                    translationX = dx * 0.58f
+                                    val stretch = (abs(dx) / 160f).coerceIn(0f, 1f)
+                                    scaleX = 1f - stretch * 0.03f
+                                    scaleY = 1f - stretch * 0.02f
+                                },
                             transitionSpec = {
                                 val forward = targetState.index >= initialState.index
-                                val enter = fadeIn(tween(190)) +
+                                val enter = fadeIn(tween(180)) +
                                     slideInHorizontally(
                                         animationSpec = spring(
-                                            dampingRatio = 0.82f,
-                                            stiffness = 480f
+                                            dampingRatio = 0.52f,
+                                            stiffness = 410f
                                         )
-                                    ) { if (forward) it / 14 else -it / 14 } +
+                                    ) { if (forward) it / 10 else -it / 10 } +
                                     scaleIn(
-                                        initialScale = 0.97f,
+                                        initialScale = 0.94f,
                                         animationSpec = spring(
-                                            dampingRatio = 0.82f,
-                                            stiffness = 480f
+                                            dampingRatio = 0.52f,
+                                            stiffness = 410f
                                         )
                                     )
-                                val exit = fadeOut(tween(95)) +
-                                    slideOutHorizontally(tween(120)) { if (forward) -it / 18 else it / 18 }
+                                val exit = fadeOut(tween(85)) +
+                                    slideOutHorizontally(tween(115)) { if (forward) -it / 14 else it / 14 }
                                 (enter togetherWith exit).using(SizeTransform(clip = false))
                             },
                             contentKey = { it.game?.packageName ?: "empty_deck" },
@@ -334,8 +463,9 @@ internal fun SpaceConsoleStage(
                         modifier = Modifier.graphicsLayer {
                             val p = sheetProgress.value
                             if (p < 0f) {
-                                translationY = -p * 18f
-                                scaleY = 1f - p * 0.06f
+                                translationY = -p * 24f
+                                scaleY = 1f - p * 0.085f
+                                scaleX = 1f + p * 0.02f
                             }
                         }
                     )
@@ -351,16 +481,16 @@ internal fun SpaceConsoleStage(
                                     onVerticalDrag = { _, dragAmount ->
                                         lastDragDelta = dragAmount
                                         val current = sheetProgress.value
-                                        val deltaProgress = -dragAmount / (containerHeightPx * 0.62f)
-                                        val resistance = if (current > 1f || current < 0f) 0.30f else 1f
-                                        val next = (current + deltaProgress * resistance).coerceIn(-0.14f, 1.18f)
+                                        val deltaProgress = -dragAmount / (containerHeightPx * 0.56f)
+                                        val resistance = if (current > 1f || current < 0f) 0.34f else 1f
+                                        val next = (current + deltaProgress * resistance).coerceIn(-0.20f, 1.24f)
                                         scope.launch { sheetProgress.snapTo(next) }
                                     },
                                     onDragEnd = {
                                         val keepOpen = when {
-                                            lastDragDelta > 10f -> false
-                                            lastDragDelta < -10f -> true
-                                            else -> sheetProgress.value > 0.62f
+                                            lastDragDelta > 9f -> false
+                                            lastDragDelta < -9f -> true
+                                            else -> sheetProgress.value > 0.58f
                                         }
                                         animateSheetTo(keepOpen)
                                     },
@@ -372,11 +502,12 @@ internal fun SpaceConsoleStage(
                             .graphicsLayer {
                                 val p = sheetProgress.value
                                 val clamped = p.coerceIn(0f, 1f)
-                                translationY = (1f - p) * containerHeightPx * 0.88f
-                                alpha = (clamped * 1.45f).coerceIn(0f, 1f)
-                                transformOrigin = TransformOrigin(0.5f, 0.25f)
-                                scaleY = 0.94f + clamped * 0.06f + (p - 1f).coerceAtLeast(0f) * 0.045f
-                                scaleX = 0.97f + clamped * 0.03f - (p - 1f).coerceAtLeast(0f) * 0.018f
+                                val overshoot = (p - 1f).coerceAtLeast(0f)
+                                translationY = (1f - p) * containerHeightPx * 0.90f
+                                alpha = (clamped * 1.48f).coerceIn(0f, 1f)
+                                transformOrigin = TransformOrigin(0.5f, 0.22f)
+                                scaleY = 0.91f + clamped * 0.09f + overshoot * 0.075f
+                                scaleX = 0.95f + clamped * 0.05f - overshoot * 0.028f
                             }
                     ) {
                         SpaceSystemDashboardSheet(
@@ -404,18 +535,30 @@ internal fun SpaceConsoleStage(
             }
         }
 
+        if (anyPopupOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { dismissPopups() }
+                    )
+            )
+        }
+
         AnimatedVisibility(
             visible = mediaPopupOpen && hasMedia,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 52.dp, end = 20.dp),
-            enter = fadeIn(tween(170)) + scaleIn(
-                initialScale = 0.88f,
+            enter = fadeIn(tween(160)) + scaleIn(
+                initialScale = 0.84f,
                 transformOrigin = TransformOrigin(1f, 0f),
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f)
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 440f)
             ),
-            exit = fadeOut(tween(130)) + scaleOut(
-                targetScale = 0.90f,
+            exit = fadeOut(tween(120)) + scaleOut(
+                targetScale = 0.88f,
                 transformOrigin = TransformOrigin(1f, 0f)
             )
         ) {
@@ -425,6 +568,31 @@ internal fun SpaceConsoleStage(
                 palette = palette,
                 onPlayPause = onMediaPlayPause,
                 onNext = onMediaNext
+            )
+        }
+
+        AnimatedVisibility(
+            visible = audioPopupOpen,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 52.dp, end = 20.dp),
+            enter = fadeIn(tween(160)) + scaleIn(
+                initialScale = 0.84f,
+                transformOrigin = TransformOrigin(0.85f, 0f),
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 440f)
+            ),
+            exit = fadeOut(tween(120)) + scaleOut(
+                targetScale = 0.88f,
+                transformOrigin = TransformOrigin(0.85f, 0f)
+            )
+        ) {
+            SpaceAudioControlPopup(
+                soundEnabled = soundEnabled,
+                themeVolume = themeVolume,
+                accentColor = stageAccent,
+                palette = palette,
+                onToggleSound = onToggleSound,
+                onThemeVolumeChange = onThemeVolumeChange
             )
         }
     }
@@ -443,21 +611,21 @@ private fun SpaceTopAppTile(
 
     val visualScale by animateFloatAsState(
         targetValue = when {
-            pressed -> 0.90f
-            selected -> 1.0f
+            pressed -> 0.86f
+            selected -> 1.03f
             else -> 0.84f
         },
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 460f
+            dampingRatio = 0.48f,
+            stiffness = 430f
         ),
         label = "topTileScale"
     )
     val liftDp by animateDpAsState(
-        targetValue = if (selected) (-2).dp else 1.dp,
+        targetValue = if (selected) (-4).dp else 1.dp,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 460f
+            dampingRatio = 0.48f,
+            stiffness = 430f
         ),
         label = "topTileLift"
     )
@@ -468,13 +636,13 @@ private fun SpaceTopAppTile(
     )
     val cornerRadius by animateDpAsState(
         targetValue = when {
-            pressed -> 14.dp
+            pressed -> 13.dp
             selected -> 22.dp
             else -> 16.dp
         },
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 500f
+            dampingRatio = 0.50f,
+            stiffness = 460f
         ),
         label = "topTileCorner"
     )
@@ -484,10 +652,10 @@ private fun SpaceTopAppTile(
         label = "topTilePlate"
     )
     val indicatorWidth by animateDpAsState(
-        targetValue = if (selected) 24.dp else 0.dp,
+        targetValue = if (selected) 26.dp else 0.dp,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 480f
+            dampingRatio = 0.46f,
+            stiffness = 440f
         ),
         label = "topTileIndicator"
     )
@@ -550,7 +718,7 @@ private fun SpaceTopLibraryTile(
     val pressed by source.collectIsPressedAsState()
     val corner by animateDpAsState(
         targetValue = if (pressed) 13.dp else 20.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 0.50f, stiffness = 460f),
         label = "libTileMorph"
     )
 
@@ -569,7 +737,7 @@ private fun SpaceTopLibraryTile(
         Box(
             modifier = Modifier
                 .size(52.dp)
-                .then(pressScale(source, 0.91f))
+                .then(pressScale(source, 0.89f))
                 .clip(RoundedCornerShape(corner))
                 .background(palette.panelHigh),
             contentAlignment = Alignment.Center
@@ -621,8 +789,8 @@ private fun SpaceStageActiveHero(
             val startSource = remember { MutableInteractionSource() }
             val startPressed by startSource.collectIsPressedAsState()
             val startCorner by animateDpAsState(
-                targetValue = if (startPressed) 14.dp else 23.dp,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 520f),
+                targetValue = if (startPressed) 13.dp else 23.dp,
+                animationSpec = spring(dampingRatio = 0.48f, stiffness = 480f),
                 label = "startBtnCorner"
             )
 
@@ -630,7 +798,7 @@ private fun SpaceStageActiveHero(
                 modifier = Modifier
                     .width(168.dp)
                     .height(46.dp)
-                    .then(pressScale(startSource, 0.94f, !isLaunching))
+                    .then(pressScale(startSource, 0.92f, !isLaunching))
                     .clip(RoundedCornerShape(startCorner))
                     .clickable(
                         interactionSource = startSource,
@@ -667,8 +835,8 @@ private fun SpaceStageActiveHero(
                 val settingsSource = remember { MutableInteractionSource() }
                 val settingsPressed by settingsSource.collectIsPressedAsState()
                 val settingsOuter by animateDpAsState(
-                    targetValue = if (settingsPressed) 13.dp else 23.dp,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 520f),
+                    targetValue = if (settingsPressed) 12.dp else 23.dp,
+                    animationSpec = spring(dampingRatio = 0.48f, stiffness = 480f),
                     label = "settingsBtnOuter"
                 )
                 val settingsShape = RoundedCornerShape(
@@ -681,7 +849,7 @@ private fun SpaceStageActiveHero(
                 Surface(
                     modifier = Modifier
                         .height(46.dp)
-                        .then(pressScale(settingsSource, 0.94f))
+                        .then(pressScale(settingsSource, 0.92f))
                         .clip(settingsShape)
                         .clickable(
                             interactionSource = settingsSource,
@@ -715,8 +883,8 @@ private fun SpaceStageActiveHero(
                 val removeSource = remember { MutableInteractionSource() }
                 val removePressed by removeSource.collectIsPressedAsState()
                 val removeOuter by animateDpAsState(
-                    targetValue = if (removePressed) 13.dp else 23.dp,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 520f),
+                    targetValue = if (removePressed) 12.dp else 23.dp,
+                    animationSpec = spring(dampingRatio = 0.48f, stiffness = 480f),
                     label = "removeBtnOuter"
                 )
                 val removeShape = RoundedCornerShape(
@@ -729,7 +897,7 @@ private fun SpaceStageActiveHero(
                 Surface(
                     modifier = Modifier
                         .size(width = 48.dp, height = 46.dp)
-                        .then(pressScale(removeSource, 0.92f))
+                        .then(pressScale(removeSource, 0.90f))
                         .clip(removeShape)
                         .clickable(
                             interactionSource = removeSource,
@@ -763,8 +931,8 @@ private fun SpaceStageEmptyHero(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val corner by animateDpAsState(
-        targetValue = if (pressed) 14.dp else 22.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 520f),
+        targetValue = if (pressed) 13.dp else 22.dp,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 480f),
         label = "emptyBtnCorner"
     )
 
@@ -783,7 +951,7 @@ private fun SpaceStageEmptyHero(
         Surface(
             modifier = Modifier
                 .height(44.dp)
-                .then(pressScale(source, 0.94f))
+                .then(pressScale(source, 0.92f))
                 .clip(RoundedCornerShape(corner))
                 .clickable(
                     interactionSource = source,

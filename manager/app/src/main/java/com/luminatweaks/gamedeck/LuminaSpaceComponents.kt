@@ -1,3 +1,19 @@
+/*
+ * Copyright (C) 2026 kimal
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.AnimatedVisibility
@@ -20,6 +36,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +58,11 @@ import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,8 +81,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -70,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import com.luminatweaks.ui.component.pressScale
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -79,14 +104,17 @@ internal fun SpaceTopBar(
     telemetry: SpaceTelemetry,
     mediaInfo: LiveMediaInfo,
     mediaPopupOpen: Boolean,
+    audioPopupOpen: Boolean,
     accentColor: Color,
     soundEnabled: Boolean,
+    themeVolume: Float,
     palette: SpacePalette,
     onToggleMediaPopup: () -> Unit,
-    onToggleSound: () -> Unit,
+    onToggleAudioPopup: () -> Unit,
     onExit: () -> Unit
 ) {
     val hasMedia = mediaInfo.title.isNotEmpty() || mediaInfo.isPlaying
+    val audioActive = soundEnabled || themeVolume > 0.01f
     val artBitmap = remember(mediaInfo.albumArt) {
         mediaInfo.albumArt?.takeIf { !it.isRecycled }?.asImageBitmap()
     }
@@ -114,12 +142,16 @@ internal fun SpaceTopBar(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 SpaceConnectedIconButton(
-                    icon = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                    contentDescription = "Suara UI",
+                    icon = if (audioActive) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                    contentDescription = "Audio & Tema Space",
                     shape = spaceConnectedShape(0, 2, outerRadius = 17.dp, innerRadius = 6.dp),
-                    containerColor = if (soundEnabled) accentColor.copy(alpha = 0.22f) else palette.panelHigh,
-                    contentColor = if (soundEnabled) accentColor else palette.onSurfaceVariant,
-                    onClick = onToggleSound
+                    containerColor = if (audioPopupOpen || audioActive) {
+                        accentColor.copy(alpha = if (audioPopupOpen) 0.34f else 0.22f)
+                    } else {
+                        palette.panelHigh
+                    },
+                    contentColor = if (audioPopupOpen || audioActive) accentColor else palette.onSurfaceVariant,
+                    onClick = onToggleAudioPopup
                 )
                 SpaceConnectedIconButton(
                     icon = Icons.Rounded.PowerSettingsNew,
@@ -199,7 +231,7 @@ internal fun SpaceTopBar(
                 visible = hasMedia,
                 enter = fadeIn(tween(180)) + scaleIn(
                     initialScale = 0.85f,
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f)
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 440f)
                 ),
                 exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f)
             ) {
@@ -207,7 +239,7 @@ internal fun SpaceTopBar(
                 val pressed by mediaSource.collectIsPressedAsState()
                 val corner by animateDpAsState(
                     targetValue = if (pressed || mediaPopupOpen) 11.dp else 17.dp,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 520f),
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
                     label = "mediaToggleCorner"
                 )
                 val bg by animateColorAsState(
@@ -223,7 +255,7 @@ internal fun SpaceTopBar(
                 Surface(
                     modifier = Modifier
                         .size(34.dp)
-                        .then(pressScale(mediaSource, 0.90f))
+                        .then(pressScale(mediaSource, 0.88f))
                         .clip(RoundedCornerShape(corner))
                         .clickable(
                             interactionSource = mediaSource,
@@ -260,6 +292,138 @@ internal fun SpaceTopBar(
 }
 
 @Composable
+internal fun SpaceAudioControlPopup(
+    soundEnabled: Boolean,
+    themeVolume: Float,
+    accentColor: Color,
+    palette: SpacePalette,
+    onToggleSound: () -> Unit,
+    onThemeVolumeChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
+    val pct = (themeVolume * 100f).roundToInt().coerceIn(0, 100)
+
+    Surface(
+        modifier = modifier
+            .widthIn(min = 248.dp, max = 286.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        shape = RoundedCornerShape(24.dp),
+        color = palette.panelHighest
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.panel)
+                    .clickable(onClick = onToggleSound)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                    contentDescription = null,
+                    tint = if (soundEnabled) accentColor else palette.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Efek Suara UI",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onSurface,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (soundEnabled) "Klik & transisi aktif" else "Nonaktif",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                Switch(
+                    checked = soundEnabled,
+                    onCheckedChange = { onToggleSound() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = onAccent,
+                        checkedTrackColor = accentColor,
+                        uncheckedThumbColor = palette.onSurfaceVariant,
+                        uncheckedTrackColor = palette.panelHigh
+                    )
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.panel)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Tema Lumina Space",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (pct == 0) "Mati" else "$pct%",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accentColor
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Slider(
+                    value = themeVolume,
+                    onValueChange = { raw ->
+                        val nextPct = (raw * 100f).roundToInt()
+                        if (nextPct != pct && nextPct % 10 == 0) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onThemeVolumeChange(raw)
+                    },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accentColor,
+                        activeTrackColor = accentColor,
+                        inactiveTrackColor = palette.panelHigh
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SpaceConnectedIconButton(
     icon: ImageVector,
     contentDescription: String,
@@ -283,7 +447,7 @@ private fun SpaceConnectedIconButton(
     Surface(
         modifier = Modifier
             .size(width = 36.dp, height = 34.dp)
-            .then(pressScale(interactionSource, 0.90f))
+            .then(pressScale(interactionSource, 0.88f))
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
@@ -337,7 +501,13 @@ internal fun SpaceFloatingMediaPill(
     }
 
     Surface(
-        modifier = modifier.widthIn(min = 210.dp, max = 276.dp),
+        modifier = modifier
+            .widthIn(min = 210.dp, max = 276.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
         shape = RoundedCornerShape(20.dp),
         color = palette.panelHighest
     ) {
@@ -444,14 +614,14 @@ internal fun SpaceTonalIconButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val morphCorner by animateDpAsState(
-        targetValue = if (pressed) size * 0.30f else size * 0.50f,
+        targetValue = if (pressed) size * 0.28f else size * 0.50f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 520f
+            dampingRatio = 0.50f,
+            stiffness = 480f
         ),
         label = "tonalBtnMorph"
     )
-    val buttonScale = pressScale(interactionSource, 0.90f)
+    val buttonScale = pressScale(interactionSource, 0.88f)
 
     Surface(
         modifier = Modifier

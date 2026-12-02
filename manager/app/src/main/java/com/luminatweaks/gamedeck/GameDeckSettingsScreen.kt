@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -109,7 +110,7 @@ fun GameDeckSettingsScreen(
 
     var showLuminaSpace by rememberSaveable { mutableStateOf(false) }
     if (showLuminaSpace) {
-        LuminaSpaceScreen(onBack = { showLuminaSpace = false })
+        LuminaSpaceEntryHost(onExit = { showLuminaSpace = false })
         return
     }
 
@@ -245,15 +246,33 @@ fun GameDeckSettingsScreen(
             }
 
             item(key = "lumina_space_group") {
+                var spaceThemeVolume by remember {
+                    mutableFloatStateOf(SpaceAudioPrefs.getThemeVolume(context))
+                }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     DeckSectionLabel(title = "Ruang Game")
-                    LuminaSpaceEntryCard(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showLuminaSpace = true
-                            onOpenLuminaSpace()
-                        }
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        LuminaSpaceEntryCard(
+                            shape = deckConnectedShape(index = 0, count = 2),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showLuminaSpace = true
+                                onOpenLuminaSpace()
+                            }
+                        )
+                        DeckConnectedSpaceThemeRow(
+                            index = 1,
+                            count = 2,
+                            volume = spaceThemeVolume,
+                            onVolumeChange = { newVol ->
+                                spaceThemeVolume = newVol
+                                SpaceAudioPrefs.setThemeVolume(context, newVol)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -262,6 +281,7 @@ fun GameDeckSettingsScreen(
 
 @Composable
 private fun LuminaSpaceEntryCard(
+    shape: Shape = deckConnectedShape(index = 0, count = 1),
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -272,7 +292,7 @@ private fun LuminaSpaceEntryCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(scaleModifier)
-            .clip(deckConnectedShape(index = 0, count = 1))
+            .clip(shape)
             .background(scheme.surfaceContainerHigh)
             .clickable(
                 interactionSource = interactionSource,

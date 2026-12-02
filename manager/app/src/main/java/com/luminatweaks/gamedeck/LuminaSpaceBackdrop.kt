@@ -11,9 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -129,7 +137,8 @@ fun LuminaSpaceBackdrop(
     modifier: Modifier = Modifier,
     parallaxProvider: () -> Float = { 0f },
     warpProvider: () -> Float = { 0f },
-    accentColor: Color = MaterialTheme.colorScheme.primary
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    isAnimating: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.background.luminance() < 0.5f
@@ -157,14 +166,41 @@ fun LuminaSpaceBackdrop(
         label = "spaceBlurSecondaryColor"
     )
 
-    val elapsedSecState = remember { mutableFloatStateOf(0f) }
+    val context = LocalContext.current
+    val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
+    var isResumed by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
-        var startNanos = 0L
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner == null) {
+            onDispose {}
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> isResumed = true
+                    Lifecycle.Event.ON_PAUSE -> isResumed = false
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+    }
+
+    val elapsedSecState = remember { mutableFloatStateOf(0f) }
+    val shouldAnimate = isAnimating && isResumed
+
+    LaunchedEffect(shouldAnimate) {
+        if (!shouldAnimate) return@LaunchedEffect
+        var lastNanos = 0L
         while (isActive) {
             withFrameNanos { frameNanos ->
-                if (startNanos == 0L) startNanos = frameNanos
-                elapsedSecState.floatValue = (((frameNanos - startNanos) / 1_000_000_000.0) % 3600.0).toFloat()
+                if (lastNanos != 0L) {
+                    val deltaSec = ((frameNanos - lastNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                    elapsedSecState.floatValue = ((elapsedSecState.floatValue + deltaSec) % 3600.0).toFloat()
+                }
+                lastNanos = frameNanos
             }
         }
     }
