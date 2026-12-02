@@ -16,74 +16,54 @@
 
 package com.luminatweaks.gamedeck
 
-import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -97,36 +77,33 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import com.luminatweaks.ui.component.pressScale
 import kotlin.math.PI
-import kotlin.math.roundToInt
+import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-
-private const val WIZARD_PREFS = "lumina_space_prefs"
-private const val KEY_WIZARD_COMPLETED = "space_setup_wizard_done"
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class SpaceEntryPhase {
-    SETUP_WIZARD,
-    ROCKET_LAUNCH,
+    INTRO,
     READY
 }
 
-internal object LuminaSpaceWizardPrefs {
-    fun isCompleted(context: Context): Boolean {
-        return context.applicationContext
-            .getSharedPreferences(WIZARD_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_WIZARD_COMPLETED, false)
-    }
-
-    fun setCompleted(context: Context, done: Boolean) {
-        context.applicationContext
-            .getSharedPreferences(WIZARD_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_WIZARD_COMPLETED, done)
-            .apply()
-    }
+private enum class IntroSubPhase {
+    PREPARE,
+    LIFTOFF,
+    WELCOME
 }
+
+private data class LaunchSpark(
+    val angleRad: Float,
+    val speed: Float,
+    val radiusDp: Float,
+    val delayFrac: Float
+)
 
 @Composable
 fun LuminaSpaceEntryHost(
@@ -134,19 +111,42 @@ fun LuminaSpaceEntryHost(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val haptic = LocalHapticFeedback.current
     val palette = rememberSpacePalette()
     val soundEngine = remember(context) { LuminaSpaceSoundEngine(context) }
     val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
+    val preloadDeferred = remember { CompletableDeferred<SpacePreloadData>() }
 
-    var phase by remember {
-        mutableStateOf(
-            if (LuminaSpaceWizardPrefs.isCompleted(context)) {
-                SpaceEntryPhase.ROCKET_LAUNCH
+    var phase by remember { mutableStateOf(SpaceEntryPhase.INTRO) }
+    var preloadedData by remember { mutableStateOf<SpacePreloadData?>(null) }
+
+    LaunchedEffect(Unit) {
+        soundEngine.setBgmFadeFactor(0f)
+        val loaded = withContext(Dispatchers.IO) {
+            val installed = loadLaunchableApps(context)
+            val savedPackages = if (LuminaSpaceStore.hasInitialized(context)) {
+                LuminaSpaceStore.loadPackages(context)
             } else {
-                SpaceEntryPhase.SETUP_WIZARD
+                val detected = installed.filter { it.isGame }.map { it.packageName }
+                LuminaSpaceStore.savePackages(context, detected)
+                detected
             }
-        )
+            val installedMap = installed.associateBy { it.packageName }
+            val resolvedGames = savedPackages.mapNotNull { installedMap[it] }
+            val resolvedConfigs = resolvedGames.associate {
+                it.packageName to SpaceAppConfigStore.load(context, it.packageName)
+            }
+            val resolvedAccents = resolvedGames.associate { app ->
+                app.packageName to extractDominantAccent(app.icon, palette.primary)
+            }
+            SpacePreloadData(
+                allApps = installed,
+                games = resolvedGames,
+                appConfigs = resolvedConfigs,
+                accentCache = resolvedAccents
+            )
+        }
+        preloadedData = loaded
+        preloadDeferred.complete(loaded)
     }
 
     DisposableEffect(Unit) {
@@ -198,9 +198,9 @@ fun LuminaSpaceEntryHost(
         AnimatedContent(
             targetState = phase,
             transitionSpec = {
-                val enter = fadeIn(tween(260)) + scaleIn(
-                    initialScale = 0.93f,
-                    animationSpec = spring(dampingRatio = 0.54f, stiffness = 340f)
+                val enter = fadeIn(tween(280)) + scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 340f)
                 )
                 val exit = fadeOut(tween(180))
                 enter togetherWith exit
@@ -208,24 +208,13 @@ fun LuminaSpaceEntryHost(
             label = "luminaSpaceEntryPhase"
         ) { currentPhase ->
             when (currentPhase) {
-                SpaceEntryPhase.SETUP_WIZARD -> {
-                    SpaceSetupWizardStep(
+                SpaceEntryPhase.INTRO -> {
+                    SpaceRocketWelcomeIntro(
                         soundEngine = soundEngine,
                         palette = palette,
-                        onLaunch = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            LuminaSpaceWizardPrefs.setCompleted(context, true)
-                            phase = SpaceEntryPhase.ROCKET_LAUNCH
-                        },
-                        onClose = onExit
-                    )
-                }
-
-                SpaceEntryPhase.ROCKET_LAUNCH -> {
-                    SpaceRocketLaunchSplash(
-                        soundEngine = soundEngine,
-                        palette = palette,
-                        onFinished = {
+                        preloadDeferred = preloadDeferred,
+                        onFinished = { loaded ->
+                            preloadedData = loaded
                             phase = SpaceEntryPhase.READY
                         }
                     )
@@ -235,7 +224,9 @@ fun LuminaSpaceEntryHost(
                     LuminaSpaceScreenContent(
                         onBack = onExit,
                         sharedSoundEngine = soundEngine,
-                        manageSystemBars = false
+                        manageSystemBars = false,
+                        preloadData = preloadedData,
+                        fadeInBgmOnEnter = true
                     )
                 }
             }
@@ -244,470 +235,378 @@ fun LuminaSpaceEntryHost(
 }
 
 @Composable
-private fun SpaceSetupWizardStep(
+private fun SpaceRocketWelcomeIntro(
     soundEngine: LuminaSpaceSoundEngine,
     palette: SpacePalette,
-    onLaunch: () -> Unit,
-    onClose: () -> Unit
-) {
-    val haptic = LocalHapticFeedback.current
-    var soundEnabled by remember { mutableStateOf(soundEngine.enabled) }
-    var themeVolume by remember { mutableFloatStateOf(soundEngine.themeVolume) }
-    val accent = palette.primary
-    val onAccent = if (accent.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
-
-    val floatAnim = rememberInfiniteTransition(label = "wizardRocketFloat")
-    val rocketBob by floatAnim.animateFloat(
-        initialValue = -7f,
-        targetValue = 7f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1700, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "rocketBob"
-    )
-    val glowPulse by floatAnim.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1350, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowPulse"
-    )
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        LuminaSpaceBackdrop(
-            accentColor = accent,
-            isAnimating = true
-        )
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 14.dp, end = 20.dp)
-        ) {
-            SpaceTonalIconButton(
-                icon = Icons.Rounded.Close,
-                contentDescription = "Tutup",
-                containerColor = palette.panelHigh,
-                contentColor = palette.onSurfaceVariant,
-                size = 38.dp,
-                iconSize = 18.dp,
-                onClick = onClose
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 36.dp, vertical = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(0.92f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.Start
-            ) {
-                Box(
-                    modifier = Modifier.size(96.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    accent.copy(alpha = 0.34f * glowPulse),
-                                    accent.copy(alpha = 0.10f * glowPulse),
-                                    Color.Transparent
-                                ),
-                                center = center,
-                                radius = size.minDimension * 0.56f
-                            ),
-                            radius = size.minDimension * 0.56f
-                        )
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .size(68.dp)
-                            .graphicsLayer {
-                                translationY = rocketBob
-                                rotationZ = -8f
-                            },
-                        shape = RoundedCornerShape(24.dp),
-                        color = accent.copy(alpha = 0.22f)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.RocketLaunch,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "Lumina Space",
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 32.sp,
-                        letterSpacing = (-0.8).sp
-                    ),
-                    fontWeight = FontWeight.Black,
-                    color = palette.onSurface
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = "Atur suasana audio ruang game sebelum meluncur ke mode konsol penuh.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.onSurfaceVariant
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1.08f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val topShape = spaceVerticalConnectedShape(0, 2, outerRadius = 24.dp, innerRadius = 8.dp)
-                val bottomShape = spaceVerticalConnectedShape(1, 2, outerRadius = 24.dp, innerRadius = 8.dp)
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(topShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val next = !soundEnabled
-                            soundEnabled = next
-                            soundEngine.setSoundEnabled(next)
-                        },
-                    shape = topShape,
-                    color = palette.panelHigh
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(accent.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Efek Suara UI",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.onSurface
-                            )
-                            Text(
-                                text = "Klik, geser, & lepas landas roket",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.onSurfaceVariant
-                            )
-                        }
-
-                        Switch(
-                            checked = soundEnabled,
-                            onCheckedChange = { next ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                soundEnabled = next
-                                soundEngine.setSoundEnabled(next)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = onAccent,
-                                checkedTrackColor = accent,
-                                uncheckedThumbColor = palette.onSurfaceVariant,
-                                uncheckedTrackColor = palette.panel
-                            )
-                        )
-                    }
-                }
-
-                val pct = (themeVolume * 100f).roundToInt().coerceIn(0, 100)
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = bottomShape,
-                    color = palette.panelHigh
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(accent.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Text(
-                                text = "Tema Audio Space",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = if (pct == 0) "Mati" else "$pct%",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = accent
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        Slider(
-                            value = themeVolume,
-                            onValueChange = { raw ->
-                                val nextPct = (raw * 100f).roundToInt()
-                                if (nextPct != pct && nextPct % 10 == 0) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                themeVolume = raw
-                                soundEngine.setThemeVolume(raw)
-                            },
-                            valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = accent,
-                                activeTrackColor = accent,
-                                inactiveTrackColor = palette.panel
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                val launchSource = remember { MutableInteractionSource() }
-                val launchPressed by launchSource.collectIsPressedAsState()
-                val launchCorner by animateDpAsState(
-                    targetValue = if (launchPressed) 14.dp else 24.dp,
-                    animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
-                    label = "wizardLaunchCorner"
-                )
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .then(pressScale(launchSource, 0.94f))
-                        .clip(RoundedCornerShape(launchCorner))
-                        .clickable(
-                            interactionSource = launchSource,
-                            indication = null,
-                            onClick = onLaunch
-                        ),
-                    shape = RoundedCornerShape(launchCorner),
-                    color = accent
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.RocketLaunch,
-                            contentDescription = null,
-                            tint = onAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Luncurkan Lumina Space",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = onAccent
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpaceRocketLaunchSplash(
-    soundEngine: LuminaSpaceSoundEngine,
-    palette: SpacePalette,
-    onFinished: () -> Unit
+    preloadDeferred: CompletableDeferred<SpacePreloadData>,
+    onFinished: (SpacePreloadData) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val accent = palette.primary
-    val launchProgress = remember { Animatable(0f) }
+    var subPhase by remember { mutableStateOf(IntroSubPhase.PREPARE) }
+
+    val enterScale = remember { Animatable(0.68f) }
+    val chargeAnim = remember { Animatable(0f) }
+    val launchAnim = remember { Animatable(0f) }
+    val warpAnim = remember { Animatable(0f) }
+    val sparks = remember { buildLaunchSparks() }
 
     LaunchedEffect(Unit) {
-        delay(80L)
+        soundEngine.setBgmFadeFactor(0f)
+        delay(120L)
+        launch {
+            enterScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.50f, stiffness = 340f)
+            )
+        }
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        soundEngine.play(SpaceSfx.ROCKET_CHARGE)
+        chargeAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing)
+        )
+
+        subPhase = IntroSubPhase.LIFTOFF
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         soundEngine.play(SpaceSfx.ROCKET_WHOOSH)
-        launchProgress.animateTo(
+        launch {
+            warpAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 760, easing = FastOutLinearInEasing)
+            )
+        }
+        launchAnim.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1040, easing = FastOutLinearInEasing)
+            animationSpec = tween(durationMillis = 900, easing = FastOutLinearInEasing)
         )
-        onFinished()
+
+        subPhase = IntroSubPhase.WELCOME
+        launch {
+            warpAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 560, easing = LinearOutSlowInEasing)
+            )
+        }
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        delay(1220L)
+
+        val loaded = preloadDeferred.await()
+        onFinished(loaded)
     }
 
-    val p = launchProgress.value
-    val anticipation = if (p < 0.22f) {
-        sin((p / 0.22f) * PI.toFloat())
+    val charge = chargeAnim.value
+    val flight = launchAnim.value
+    val anticipation = if (subPhase == IntroSubPhase.PREPARE && charge > 0.78f) {
+        val t = ((charge - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        sin(t * PI.toFloat() * 0.5f)
+    } else if (subPhase == IntroSubPhase.LIFTOFF && flight < 0.14f) {
+        1f - (flight / 0.14f)
     } else {
         0f
     }
-    val flight = ((p - 0.18f) / 0.82f).coerceIn(0f, 1f)
-    val warpVal = (flight * flight * 1.15f).coerceIn(0f, 1f)
-    val shakeX = if (p in 0.04f..0.46f) {
-        sin(p * 170f) * (1f - flight * 0.7f) * 4.5f
-    } else {
-        0f
+
+    val shakeIntensity = when (subPhase) {
+        IntroSubPhase.PREPARE -> (charge * charge) * 4.2f
+        IntroSubPhase.LIFTOFF -> (1f - flight * 0.85f).coerceAtLeast(0f) * 5.2f
+        IntroSubPhase.WELCOME -> 0f
     }
+    val shakeClock = if (subPhase == IntroSubPhase.PREPARE) charge * 95f else 95f + flight * 150f
+    val shakeX = sin(shakeClock) * shakeIntensity
+    val shakeY = cos(shakeClock * 1.3f) * shakeIntensity * 0.45f
 
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
         LuminaSpaceBackdrop(
-            warpProvider = { warpVal },
+            warpProvider = { warpAnim.value },
             accentColor = accent,
             isAnimating = true
         )
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width * 0.5f + shakeX
-            val baseCy = size.height * 0.54f
-            val travelY = anticipation * 18.dp.toPx() - flight * flight * size.height * 0.92f
-            val rocketY = baseCy + travelY
+            val cx = size.width * 0.5f
+            val baseCy = size.height * 0.50f
 
-            val plumeLen = (26.dp.toPx() + flight * size.height * 0.48f) * (1f - flight * 0.25f)
-            val plumeAlpha = (0.35f + flight * 0.65f) * (1f - ((p - 0.84f) / 0.16f).coerceIn(0f, 1f))
+            if (subPhase == IntroSubPhase.PREPARE) {
+                val ringRadius = 56.dp.toPx() * (0.94f + charge * 0.08f)
+                val arcTopLeft = Offset(cx - ringRadius, baseCy - ringRadius)
+                val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accent.copy(alpha = 0.42f * plumeAlpha),
-                        accent.copy(alpha = 0.12f * plumeAlpha),
-                        Color.Transparent
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.22f * charge),
+                            accent.copy(alpha = 0.06f * charge),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, baseCy),
+                        radius = 128.dp.toPx() * (0.75f + charge * 0.45f)
                     ),
-                    center = Offset(cx, rocketY + 26.dp.toPx()),
-                    radius = 78.dp.toPx() * (0.85f + flight * 0.65f)
-                ),
-                radius = 78.dp.toPx() * (0.85f + flight * 0.65f),
-                center = Offset(cx, rocketY + 26.dp.toPx())
-            )
+                    radius = 128.dp.toPx() * (0.75f + charge * 0.45f),
+                    center = Offset(cx, baseCy)
+                )
 
-            drawLine(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.92f * plumeAlpha),
-                        accent.copy(alpha = 0.75f * plumeAlpha),
-                        Color.Transparent
+                drawArc(
+                    color = accent.copy(alpha = 0.20f),
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                drawArc(
+                    color = accent.copy(alpha = 0.92f),
+                    startAngle = -90f,
+                    sweepAngle = 360f * charge,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                val preFlameLen = (10.dp.toPx() + charge * 26.dp.toPx()) * (0.85f + 0.15f * sin(charge * 65f))
+                val preFlameY = baseCy + anticipation * 16.dp.toPx() + 34.dp.toPx()
+                drawLine(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.72f * charge),
+                            accent.copy(alpha = 0.62f * charge),
+                            Color.Transparent
+                        ),
+                        startY = preFlameY,
+                        endY = preFlameY + preFlameLen
                     ),
-                    startY = rocketY + 18.dp.toPx(),
-                    endY = rocketY + 18.dp.toPx() + plumeLen
-                ),
-                start = Offset(cx, rocketY + 18.dp.toPx()),
-                end = Offset(cx, rocketY + 18.dp.toPx() + plumeLen),
-                strokeWidth = (12.dp.toPx() + flight * 8.dp.toPx()),
-                cap = StrokeCap.Round
-            )
-
-            drawLine(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.95f * plumeAlpha),
-                        Color.Transparent
-                    ),
-                    startY = rocketY + 16.dp.toPx(),
-                    endY = rocketY + 16.dp.toPx() + plumeLen * 0.55f
-                ),
-                start = Offset(cx, rocketY + 16.dp.toPx()),
-                end = Offset(cx, rocketY + 16.dp.toPx() + plumeLen * 0.55f),
-                strokeWidth = 4.5.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.graphicsLayer {
-                val travelPx = anticipation * 18.dp.toPx() - flight * flight * 340.dp.toPx()
-                translationX = shakeX
-                translationY = travelPx
-                val s = 1f - anticipation * 0.08f + flight * 0.24f
-                scaleX = s
-                scaleY = s + flight * 0.14f
-                alpha = (1f - ((p - 0.78f) / 0.22f).coerceIn(0f, 1f))
+                    start = Offset(cx + shakeX, preFlameY),
+                    end = Offset(cx + shakeX, preFlameY + preFlameLen),
+                    strokeWidth = (6.dp.toPx() + charge * 5.dp.toPx()),
+                    cap = StrokeCap.Round
+                )
             }
-        ) {
-            Surface(
-                modifier = Modifier.size(76.dp),
-                shape = CircleShape,
-                color = accent.copy(alpha = 0.22f)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.RocketLaunch,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .graphicsLayer { rotationZ = -45f }
+
+            if (subPhase == IntroSubPhase.LIFTOFF) {
+                val rocketY = baseCy + anticipation * 16.dp.toPx() - flight * flight * size.height * 1.02f
+                val fadeTail = (1f - ((flight - 0.80f) / 0.20f).coerceIn(0f, 1f))
+
+                val wave1 = (flight * 1.45f).coerceIn(0f, 1f)
+                if (wave1 < 1f) {
+                    val r1 = 36.dp.toPx() + wave1 * size.minDimension * 0.72f
+                    drawCircle(
+                        color = accent.copy(alpha = (1f - wave1) * 0.52f),
+                        radius = r1,
+                        center = Offset(cx, baseCy + 18.dp.toPx()),
+                        style = Stroke(width = (3.8.dp.toPx() * (1f - wave1)).coerceAtLeast(0.8f))
                     )
                 }
+
+                val wave2 = ((flight - 0.10f) * 1.35f).coerceIn(0f, 1f)
+                if (wave2 > 0f && wave2 < 1f) {
+                    val r2 = 28.dp.toPx() + wave2 * size.minDimension * 0.92f
+                    drawCircle(
+                        color = Color.White.copy(alpha = (1f - wave2) * 0.30f),
+                        radius = r2,
+                        center = Offset(cx, baseCy + 18.dp.toPx()),
+                        style = Stroke(width = (2.4.dp.toPx() * (1f - wave2)).coerceAtLeast(0.6f))
+                    )
+                }
+
+                sparks.forEach { sp ->
+                    val local = ((flight - sp.delayFrac) / (1f - sp.delayFrac)).coerceIn(0f, 1f)
+                    if (local <= 0f || local >= 1f) return@forEach
+                    val dist = local * size.minDimension * 0.56f * sp.speed
+                    val sx = cx + cos(sp.angleRad) * dist
+                    val sy = baseCy + 22.dp.toPx() + sin(sp.angleRad) * dist + local * local * 72.dp.toPx()
+                    val alpha = (1f - local) * 0.85f
+                    drawCircle(
+                        color = if (sp.speed > 0.75f) Color.White.copy(alpha = alpha) else accent.copy(alpha = alpha),
+                        radius = sp.radiusDp.dp.toPx() * (1f - local * 0.45f),
+                        center = Offset(sx, sy)
+                    )
+                }
+
+                val plumeLen = (34.dp.toPx() + flight * size.height * 0.56f) * (1f - flight * 0.20f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.48f * fadeTail),
+                            accent.copy(alpha = 0.14f * fadeTail),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx + shakeX, rocketY + 26.dp.toPx()),
+                        radius = 94.dp.toPx() * (0.9f + flight * 0.7f)
+                    ),
+                    radius = 94.dp.toPx() * (0.9f + flight * 0.7f),
+                    center = Offset(cx + shakeX, rocketY + 26.dp.toPx())
+                )
+
+                drawLine(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.95f * fadeTail),
+                            accent.copy(alpha = 0.82f * fadeTail),
+                            Color.Transparent
+                        ),
+                        startY = rocketY + 18.dp.toPx(),
+                        endY = rocketY + 18.dp.toPx() + plumeLen
+                    ),
+                    start = Offset(cx + shakeX, rocketY + 18.dp.toPx()),
+                    end = Offset(cx + shakeX, rocketY + 18.dp.toPx() + plumeLen),
+                    strokeWidth = (13.dp.toPx() + flight * 9.dp.toPx()),
+                    cap = StrokeCap.Round
+                )
+
+                drawLine(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.98f * fadeTail),
+                            Color.Transparent
+                        ),
+                        startY = rocketY + 16.dp.toPx(),
+                        endY = rocketY + 16.dp.toPx() + plumeLen * 0.55f
+                    ),
+                    start = Offset(cx + shakeX, rocketY + 16.dp.toPx()),
+                    end = Offset(cx + shakeX, rocketY + 16.dp.toPx() + plumeLen * 0.55f),
+                    strokeWidth = 5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "Lumina Space",
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 22.sp,
-                    letterSpacing = (-0.4).sp
-                ),
-                fontWeight = FontWeight.Black,
-                color = palette.onSurface,
-                modifier = Modifier.graphicsLayer {
-                    alpha = (1f - flight * 2.1f).coerceIn(0f, 1f)
-                }
-            )
+            if (subPhase == IntroSubPhase.WELCOME) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.22f),
+                            accent.copy(alpha = 0.06f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, baseCy),
+                        radius = size.minDimension * 0.62f
+                    ),
+                    radius = size.minDimension * 0.62f,
+                    center = Offset(cx, baseCy)
+                )
+            }
         }
+
+        if (subPhase != IntroSubPhase.WELCOME) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    val travelPx = anticipation * 16.dp.toPx() - flight * flight * 380.dp.toPx()
+                    translationX = shakeX
+                    translationY = travelPx + shakeY
+                    val baseS = enterScale.value * (1f - anticipation * 0.08f) + flight * 0.22f
+                    scaleX = baseS
+                    scaleY = baseS + flight * 0.16f
+                    alpha = if (subPhase == IntroSubPhase.LIFTOFF) {
+                        (1f - ((flight - 0.72f) / 0.28f).coerceIn(0f, 1f))
+                    } else {
+                        1f
+                    }
+                }
+            ) {
+                Surface(
+                    modifier = Modifier.size(80.dp),
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.22f)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.RocketLaunch,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .graphicsLayer { rotationZ = -45f }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Text(
+                    text = if (charge < 0.72f) "Menyiapkan mesin..." else "Siap meluncur",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        letterSpacing = 0.4.sp
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    color = palette.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (subPhase == IntroSubPhase.LIFTOFF) {
+                            (1f - flight * 3.5f).coerceIn(0f, 1f)
+                        } else {
+                            (charge * 2.2f).coerceIn(0f, 1f)
+                        }
+                    }
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = subPhase == IntroSubPhase.WELCOME,
+            enter = fadeIn(tween(340)) +
+                scaleIn(
+                    initialScale = 0.84f,
+                    animationSpec = spring(dampingRatio = 0.54f, stiffness = 310f)
+                ) +
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 310f)
+                ) { it / 5 },
+            exit = fadeOut(tween(180))
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.22f)
+                ) {
+                    Text(
+                        text = "LUMINA SPACE",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            letterSpacing = 1.6.sp
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
+
+                Text(
+                    text = "Selamat Datang",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 42.sp,
+                        lineHeight = 46.sp,
+                        letterSpacing = (-1.1).sp
+                    ),
+                    fontWeight = FontWeight.Black,
+                    color = palette.onSurface
+                )
+
+                Text(
+                    text = "Ruang konsol siap dimainkan",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun buildLaunchSparks(): List<LaunchSpark> {
+    val rng = Random(202612)
+    return List(26) {
+        val spread = (rng.nextFloat() - 0.5f) * 1.45f
+        val angle = (PI * 0.5).toFloat() + spread
+        LaunchSpark(
+            angleRad = angle,
+            speed = 0.45f + rng.nextFloat() * 0.75f,
+            radiusDp = 1.6f + rng.nextFloat() * 2.2f,
+            delayFrac = rng.nextFloat() * 0.24f
+        )
     }
 }

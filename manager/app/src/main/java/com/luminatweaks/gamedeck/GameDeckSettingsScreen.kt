@@ -46,7 +46,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -246,33 +245,15 @@ fun GameDeckSettingsScreen(
             }
 
             item(key = "lumina_space_group") {
-                var spaceThemeVolume by remember {
-                    mutableFloatStateOf(SpaceAudioPrefs.getThemeVolume(context))
-                }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     DeckSectionLabel(title = "Ruang Game")
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        LuminaSpaceEntryCard(
-                            shape = deckConnectedShape(index = 0, count = 2),
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showLuminaSpace = true
-                                onOpenLuminaSpace()
-                            }
-                        )
-                        DeckConnectedSpaceThemeRow(
-                            index = 1,
-                            count = 2,
-                            volume = spaceThemeVolume,
-                            onVolumeChange = { newVol ->
-                                spaceThemeVolume = newVol
-                                SpaceAudioPrefs.setThemeVolume(context, newVol)
-                            }
-                        )
-                    }
+                    LuminaSpaceEntryCard(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showLuminaSpace = true
+                            onOpenLuminaSpace()
+                        }
+                    )
                 }
             }
         }
@@ -281,7 +262,6 @@ fun GameDeckSettingsScreen(
 
 @Composable
 private fun LuminaSpaceEntryCard(
-    shape: Shape = deckConnectedShape(index = 0, count = 1),
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -292,7 +272,7 @@ private fun LuminaSpaceEntryCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(scaleModifier)
-            .clip(shape)
+            .clip(deckConnectedShape(index = 0, count = 1))
             .background(scheme.surfaceContainerHigh)
             .clickable(
                 interactionSource = interactionSource,
@@ -727,63 +707,6 @@ private fun DeckConnectedOpacityRow(
                 onOpacityChange(raw)
             },
             valueRange = 0.45f..1f,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun DeckConnectedSpaceThemeRow(
-    index: Int,
-    count: Int,
-    volume: Float,
-    onVolumeChange: (Float) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val shape = deckConnectedShape(index = index, count = count)
-    var sliderVal by remember(volume) { mutableFloatStateOf(volume.coerceIn(0f, 1f)) }
-    val pct = (sliderVal * 100f).roundToInt()
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            DeckSquircleIcon(icon = Icons.Rounded.MusicNote)
-            Spacer(modifier = Modifier.width(14.dp))
-            Text(
-                text = "Tema Audio Space",
-                style = MaterialTheme.typography.bodyLarge,
-                color = scheme.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = if (pct == 0) "Mati" else "$pct%",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = scheme.primary
-            )
-        }
-
-        Slider(
-            value = sliderVal,
-            onValueChange = { raw ->
-                val nextPct = (raw * 100f).roundToInt()
-                if (nextPct != pct && nextPct % 10 == 0) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-                sliderVal = raw
-                onVolumeChange(raw)
-            },
-            valueRange = 0f..1f,
             modifier = Modifier.fillMaxWidth()
         )
     }

@@ -26,6 +26,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -78,7 +79,9 @@ fun LuminaSpaceScreen(
     LuminaSpaceScreenContent(
         onBack = onBack,
         sharedSoundEngine = null,
-        manageSystemBars = true
+        manageSystemBars = true,
+        preloadData = null,
+        fadeInBgmOnEnter = true
     )
 }
 
@@ -86,7 +89,9 @@ fun LuminaSpaceScreen(
 internal fun LuminaSpaceScreenContent(
     onBack: () -> Unit,
     sharedSoundEngine: LuminaSpaceSoundEngine? = null,
-    manageSystemBars: Boolean = true
+    manageSystemBars: Boolean = true,
+    preloadData: SpacePreloadData? = null,
+    fadeInBgmOnEnter: Boolean = true
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -116,10 +121,11 @@ internal fun LuminaSpaceScreenContent(
 
     var soundEnabled by remember { mutableStateOf(soundEngine.enabled) }
     var themeVolume by remember { mutableFloatStateOf(soundEngine.themeVolume) }
-    var allApps: List<SpaceGameItem> by remember { mutableStateOf(emptyList()) }
-    var games: List<SpaceGameItem> by remember { mutableStateOf(emptyList()) }
-    var appConfigs: Map<String, SpaceAppConfig> by remember { mutableStateOf(emptyMap()) }
-    var accentCache: Map<String, Color> by remember { mutableStateOf(emptyMap()) }
+    var autoDuckEnabled by remember { mutableStateOf(soundEngine.autoDuckExternalMedia) }
+    var allApps: List<SpaceGameItem> by remember { mutableStateOf(preloadData?.allApps ?: emptyList()) }
+    var games: List<SpaceGameItem> by remember { mutableStateOf(preloadData?.games ?: emptyList()) }
+    var appConfigs: Map<String, SpaceAppConfig> by remember { mutableStateOf(preloadData?.appConfigs ?: emptyMap()) }
+    var accentCache: Map<String, Color> by remember { mutableStateOf(preloadData?.accentCache ?: emptyMap()) }
     var selectedIndex by remember { mutableIntStateOf(0) }
     var telemetry by remember { mutableStateOf(readSpaceTelemetry(context)) }
     var moduleState by remember {
@@ -137,6 +143,23 @@ internal fun LuminaSpaceScreenContent(
     var isLaunching by remember { mutableStateOf(false) }
 
     val warpAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(fadeInBgmOnEnter) {
+        if (fadeInBgmOnEnter) {
+            soundEngine.setBgmFadeFactor(0f)
+            delay(220L)
+            val fadeAnim = Animatable(0f)
+            fadeAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 1750, easing = LinearOutSlowInEasing)
+            ) {
+                soundEngine.setBgmFadeFactor(value)
+            }
+            soundEngine.setBgmFadeFactor(1f)
+        } else {
+            soundEngine.setBgmFadeFactor(1f)
+        }
+    }
 
     LaunchedEffect(mediaInfo.isPlaying) {
         soundEngine.setMediaDucking(mediaInfo.isPlaying)
@@ -202,11 +225,16 @@ internal fun LuminaSpaceScreenContent(
                 soundEngine.play(SpaceSfx.PANEL_CLOSE)
                 viewMode = SpaceViewMode.Stage
             }
+            SpaceViewMode.Settings -> {
+                soundEngine.play(SpaceSfx.PANEL_CLOSE)
+                viewMode = SpaceViewMode.Stage
+            }
             SpaceViewMode.Stage -> onBack()
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(preloadData) {
+        if (preloadData != null) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             val installed = loadLaunchableApps(context)
             val savedPackages = if (LuminaSpaceStore.hasInitialized(context)) {
@@ -448,6 +476,7 @@ internal fun LuminaSpaceScreenContent(
                 when (mode) {
                     SpaceViewMode.Stage -> "stage"
                     SpaceViewMode.Library -> "library"
+                    SpaceViewMode.Settings -> "space_settings"
                     is SpaceViewMode.AppSettings -> "settings_${mode.app.packageName}"
                 }
             },
@@ -471,6 +500,7 @@ internal fun LuminaSpaceScreenContent(
                         mediaInfo = mediaInfo,
                         soundEnabled = soundEnabled,
                         themeVolume = themeVolume,
+                        autoDuckEnabled = autoDuckEnabled,
                         isLaunching = isLaunching,
                         palette = palette,
                         onSelectIndex = { idx ->
@@ -492,6 +522,11 @@ internal fun LuminaSpaceScreenContent(
                             soundEngine.play(SpaceSfx.PANEL_OPEN)
                             viewMode = SpaceViewMode.Library
                         },
+                        onOpenSpaceSettings = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(SpaceSfx.PANEL_OPEN)
+                            viewMode = SpaceViewMode.Settings
+                        },
                         onDaemonClick = { triggerDaemonAction() },
                         onSheetFeedback = { expanded ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -510,6 +545,18 @@ internal fun LuminaSpaceScreenContent(
                         onThemeVolumeChange = { vol ->
                             themeVolume = vol
                             soundEngine.setThemeVolume(vol)
+                        },
+                        onToggleAutoDuck = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = !autoDuckEnabled
+                            autoDuckEnabled = next
+                            soundEngine.setAutoDuckExternalMedia(next)
+                            soundEngine.play(if (next) SpaceSfx.TOGGLE_ON else SpaceSfx.TOGGLE_OFF)
+                        },
+                        onMediaPrevious = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(SpaceSfx.CLICK)
+                            LuminaMediaListenerService.previous(context)
                         },
                         onMediaPlayPause = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -533,6 +580,44 @@ internal fun LuminaSpaceScreenContent(
                         accentColor = stageAccent,
                         palette = palette,
                         onSelectApp = { app -> openAppSettings(app, returnToLibrary = true) },
+                        onBack = {
+                            soundEngine.play(SpaceSfx.PANEL_CLOSE)
+                            viewMode = SpaceViewMode.Stage
+                        }
+                    )
+                }
+
+                SpaceViewMode.Settings -> {
+                    LuminaSpaceSettingsScreen(
+                        soundEnabled = soundEnabled,
+                        themeVolume = themeVolume,
+                        autoDuckEnabled = autoDuckEnabled,
+                        deviceModel = deviceModel,
+                        socModel = socModel,
+                        managerVersion = managerVersion,
+                        accentColor = stageAccent,
+                        palette = palette,
+                        onToggleSound = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = !soundEnabled
+                            soundEnabled = next
+                            soundEngine.setSoundEnabled(next)
+                        },
+                        onThemeVolumeChange = { vol ->
+                            themeVolume = vol
+                            soundEngine.setThemeVolume(vol)
+                        },
+                        onToggleAutoDuck = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = !autoDuckEnabled
+                            autoDuckEnabled = next
+                            soundEngine.setAutoDuckExternalMedia(next)
+                            soundEngine.play(if (next) SpaceSfx.TOGGLE_ON else SpaceSfx.TOGGLE_OFF)
+                        },
+                        onCategoryClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(SpaceSfx.CLICK)
+                        },
                         onBack = {
                             soundEngine.play(SpaceSfx.PANEL_CLOSE)
                             viewMode = SpaceViewMode.Stage

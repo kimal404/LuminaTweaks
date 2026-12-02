@@ -16,16 +16,14 @@
 
 package com.luminatweaks.gamedeck
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,11 +47,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.DeviceThermostat
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
@@ -68,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,25 +102,33 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
+private enum class MusicHubTab(
+    val label: String,
+    val icon: ImageVector
+) {
+    PRIMARY("Utama", Icons.Rounded.GraphicEq),
+    THIRD_PARTY("Pihak ke-3", Icons.Rounded.LibraryMusic)
+}
+
 @Composable
 internal fun SpaceTopBar(
     telemetry: SpaceTelemetry,
     mediaInfo: LiveMediaInfo,
-    mediaPopupOpen: Boolean,
-    audioPopupOpen: Boolean,
+    musicPopupOpen: Boolean,
     accentColor: Color,
     soundEnabled: Boolean,
     themeVolume: Float,
     palette: SpacePalette,
-    onToggleMediaPopup: () -> Unit,
-    onToggleAudioPopup: () -> Unit,
+    onToggleMusicPopup: () -> Unit,
+    onOpenSpaceSettings: () -> Unit,
     onExit: () -> Unit
 ) {
     val hasMedia = mediaInfo.title.isNotEmpty() || mediaInfo.isPlaying
-    val audioActive = soundEnabled || themeVolume > 0.01f
+    val audioActive = soundEnabled || themeVolume > 0.01f || hasMedia
     val artBitmap = remember(mediaInfo.albumArt) {
         mediaInfo.albumArt?.takeIf { !it.isRecycled }?.asImageBitmap()
     }
+    val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -138,176 +149,216 @@ internal fun SpaceTopBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                SpaceConnectedIconButton(
-                    icon = if (audioActive) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                    contentDescription = "Audio & Tema Space",
-                    shape = spaceConnectedShape(0, 2, outerRadius = 17.dp, innerRadius = 6.dp),
-                    containerColor = if (audioPopupOpen || audioActive) {
-                        accentColor.copy(alpha = if (audioPopupOpen) 0.34f else 0.22f)
-                    } else {
-                        palette.panelHigh
-                    },
-                    contentColor = if (audioPopupOpen || audioActive) accentColor else palette.onSurfaceVariant,
-                    onClick = onToggleAudioPopup
-                )
-                SpaceConnectedIconButton(
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    contentDescription = "Keluar",
-                    shape = spaceConnectedShape(1, 2, outerRadius = 17.dp, innerRadius = 6.dp),
-                    containerColor = palette.panelHigh,
-                    contentColor = palette.onSurfaceVariant,
-                    onClick = onExit
-                )
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = palette.panel
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Text(
+                    text = telemetry.timeText,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = palette.onSurface,
+                    maxLines = 1
+                )
+
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryStd,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = telemetry.timeText,
+                        text = "${telemetry.batteryPct}%",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = palette.onSurface,
+                        color = palette.onSurface.copy(alpha = 0.88f),
                         maxLines = 1
                     )
+                }
 
+                if (telemetry.tempC > 0f) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.BatteryStd,
+                            imageVector = Icons.Rounded.DeviceThermostat,
                             contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(14.dp)
+                            tint = palette.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "${telemetry.batteryPct}%",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
+                            text = String.format(Locale.US, "%.0f°C", telemetry.tempC),
+                            style = MaterialTheme.typography.labelMedium.copy(
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = palette.onSurface,
+                            color = palette.onSurfaceVariant,
                             maxLines = 1
                         )
-                    }
-
-                    if (telemetry.tempC > 0f) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeviceThermostat,
-                                contentDescription = null,
-                                tint = palette.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.0f°C", telemetry.tempC),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = palette.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
             }
 
-            AnimatedVisibility(
-                visible = hasMedia,
-                enter = fadeIn(tween(180)) + scaleIn(
-                    initialScale = 0.85f,
-                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 440f)
-                ),
-                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                val mediaSource = remember { MutableInteractionSource() }
-                val pressed by mediaSource.collectIsPressedAsState()
-                val corner by animateDpAsState(
-                    targetValue = if (pressed || mediaPopupOpen) 11.dp else 17.dp,
-                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
-                    label = "mediaToggleCorner"
-                )
-                val bg by animateColorAsState(
-                    targetValue = if (mediaPopupOpen || mediaInfo.isPlaying) {
-                        accentColor.copy(alpha = 0.28f)
-                    } else {
-                        palette.panelHigh
+                val musicSource = remember { MutableInteractionSource() }
+                val musicShape = spaceConnectedShape(0, 3, outerRadius = 18.dp, innerRadius = 6.dp)
+                val musicBg by animateColorAsState(
+                    targetValue = when {
+                        musicPopupOpen -> accentColor
+                        hasMedia || audioActive -> accentColor.copy(alpha = 0.24f)
+                        else -> palette.panelHigh
                     },
                     animationSpec = tween(200),
-                    label = "mediaToggleBg"
+                    label = "topMusicBtnBg"
+                )
+                val musicFg by animateColorAsState(
+                    targetValue = when {
+                        musicPopupOpen -> onAccent
+                        hasMedia || audioActive -> accentColor
+                        else -> palette.onSurfaceVariant
+                    },
+                    animationSpec = tween(200),
+                    label = "topMusicBtnFg"
                 )
 
                 Surface(
                     modifier = Modifier
-                        .size(34.dp)
-                        .then(pressScale(mediaSource, 0.88f))
-                        .clip(RoundedCornerShape(corner))
+                        .height(36.dp)
+                        .then(pressScale(musicSource, 0.90f))
+                        .clip(musicShape)
                         .clickable(
-                            interactionSource = mediaSource,
+                            interactionSource = musicSource,
                             indication = null,
-                            onClick = onToggleMediaPopup
+                            onClick = onToggleMusicPopup
                         ),
-                    shape = RoundedCornerShape(corner),
-                    color = bg
+                    shape = musicShape,
+                    color = musicBg
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (artBitmap != null && !mediaPopupOpen) {
+                    Row(
+                        modifier = Modifier.padding(
+                            start = if (artBitmap != null && hasMedia) 5.dp else 11.dp,
+                            end = 11.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (artBitmap != null && hasMedia && !musicPopupOpen) {
                             Image(
                                 bitmap = artBitmap,
                                 contentDescription = mediaInfo.title,
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(3.dp)
-                                    .clip(RoundedCornerShape((corner - 2.dp).coerceAtLeast(8.dp))),
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(11.dp)),
                                 contentScale = ContentScale.Crop
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = "Media",
-                                tint = accentColor,
+                                imageVector = if (hasMedia) Icons.Rounded.MusicNote else Icons.Rounded.GraphicEq,
+                                contentDescription = "Musik",
+                                tint = musicFg,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+                        Text(
+                            text = if (hasMedia && mediaInfo.title.isNotEmpty()) {
+                                mediaInfo.title
+                            } else {
+                                "Musik"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (musicPopupOpen) onAccent else palette.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 86.dp)
+                        )
                     }
                 }
+
+                SpaceConnectedIconButton(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Pengaturan Lumina Space",
+                    shape = spaceConnectedShape(1, 3, outerRadius = 18.dp, innerRadius = 6.dp),
+                    containerColor = palette.panelHigh,
+                    contentColor = palette.onSurface,
+                    onClick = onOpenSpaceSettings
+                )
+
+                SpaceConnectedIconButton(
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = "Keluar",
+                    shape = spaceConnectedShape(2, 3, outerRadius = 18.dp, innerRadius = 6.dp),
+                    containerColor = palette.panelHigh,
+                    contentColor = palette.onSurfaceVariant,
+                    onClick = onExit
+                )
             }
         }
     }
 }
 
 @Composable
-internal fun SpaceAudioControlPopup(
+internal fun SpaceMusicHubPopup(
+    media: LiveMediaInfo,
     soundEnabled: Boolean,
     themeVolume: Float,
+    autoDuckEnabled: Boolean,
     accentColor: Color,
     palette: SpacePalette,
     onToggleSound: () -> Unit,
     onThemeVolumeChange: (Float) -> Unit,
+    onToggleAutoDuck: () -> Unit,
+    onMediaPrevious: () -> Unit,
+    onMediaPlayPause: () -> Unit,
+    onMediaNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val hasMedia = media.title.isNotEmpty() || media.isPlaying
+    var selectedTab by remember {
+        mutableStateOf(if (media.isPlaying) MusicHubTab.THIRD_PARTY else MusicHubTab.PRIMARY)
+    }
     val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
+
+    var displayedPosMs by remember(media.positionMs, media.title) {
+        mutableLongStateOf(media.positionMs)
+    }
+    LaunchedEffect(media.isPlaying, media.positionMs, media.durationMs) {
+        displayedPosMs = media.positionMs
+        if (media.isPlaying && media.durationMs > 0L) {
+            while (isActive && displayedPosMs < media.durationMs) {
+                delay(1000L)
+                displayedPosMs = (displayedPosMs + 1000L).coerceAtMost(media.durationMs)
+            }
+        }
+    }
+
+    val progress = if (media.durationMs > 0L) {
+        (displayedPosMs.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val artBitmap = remember(media.albumArt) {
+        media.albumArt?.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
     val pct = (themeVolume * 100f).roundToInt().coerceIn(0, 100)
 
     Surface(
         modifier = modifier
-            .widthIn(min = 248.dp, max = 286.dp)
+            .widthIn(min = 278.dp, max = 314.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -323,101 +374,358 @@ internal fun SpaceAudioControlPopup(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(CircleShape)
                     .background(palette.panel)
-                    .clickable(onClick = onToggleSound)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Icon(
-                    imageVector = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                    contentDescription = null,
-                    tint = if (soundEnabled) accentColor else palette.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Efek Suara UI",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.onSurface,
-                        maxLines = 1
+                MusicHubTab.entries.forEach { tab ->
+                    val selected = tab == selectedTab
+                    val bg by animateColorAsState(
+                        targetValue = if (selected) accentColor else Color.Transparent,
+                        animationSpec = tween(180),
+                        label = "musicTabBg"
                     )
-                    Text(
-                        text = if (soundEnabled) "Klik & transisi aktif" else "Nonaktif",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.onSurfaceVariant,
-                        maxLines = 1
+                    val fg by animateColorAsState(
+                        targetValue = if (selected) onAccent else palette.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "musicTabFg"
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(bg)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedTab = tab
+                            }
+                            .padding(vertical = 7.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.size(5.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = fg,
+                            maxLines = 1
+                        )
+                    }
                 }
-                Switch(
-                    checked = soundEnabled,
-                    onCheckedChange = { onToggleSound() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = onAccent,
-                        checkedTrackColor = accentColor,
-                        uncheckedThumbColor = palette.onSurfaceVariant,
-                        uncheckedTrackColor = palette.panelHigh
-                    )
-                )
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.panel)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Tema Lumina Space",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.onSurface,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1
-                    )
-                    Text(
-                        text = if (pct == 0) "Mati" else "$pct%",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = accentColor
-                    )
-                }
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                label = "musicHubTabBody"
+            ) { tab ->
+                when (tab) {
+                    MusicHubTab.PRIMARY -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.panel)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Tema Lumina Space",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = if (pct == 0) "Mati" else "$pct%",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = accentColor
+                                    )
+                                }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
 
-                Slider(
-                    value = themeVolume,
-                    onValueChange = { raw ->
-                        val nextPct = (raw * 100f).roundToInt()
-                        if (nextPct != pct && nextPct % 10 == 0) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                Slider(
+                                    value = themeVolume,
+                                    onValueChange = { raw ->
+                                        val nextPct = (raw * 100f).roundToInt()
+                                        if (nextPct != pct && nextPct % 10 == 0) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        onThemeVolumeChange(raw)
+                                    },
+                                    valueRange = 0f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = accentColor,
+                                        activeTrackColor = accentColor,
+                                        inactiveTrackColor = palette.panelHigh
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.panel)
+                                    .clickable(onClick = onToggleSound)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                    contentDescription = null,
+                                    tint = if (soundEnabled) accentColor else palette.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Efek Suara UI",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = if (soundEnabled) "Klik & transisi aktif" else "Nonaktif",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                Switch(
+                                    checked = soundEnabled,
+                                    onCheckedChange = { onToggleSound() },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = onAccent,
+                                        checkedTrackColor = accentColor,
+                                        uncheckedThumbColor = palette.onSurfaceVariant,
+                                        uncheckedTrackColor = palette.panelHigh
+                                    )
+                                )
+                            }
                         }
-                        onThemeVolumeChange(raw)
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = accentColor,
-                        activeTrackColor = accentColor,
-                        inactiveTrackColor = palette.panelHigh
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    }
+
+                    MusicHubTab.THIRD_PARTY -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = palette.panel
+                            ) {
+                                if (!hasMedia) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(palette.panelHigh),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LibraryMusic,
+                                                contentDescription = null,
+                                                tint = palette.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Tidak ada media aktif",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = palette.onSurface
+                                            )
+                                            Text(
+                                                text = "Putar Spotify, YT Music, atau pemutar lain",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(palette.panelHigh),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (artBitmap != null) {
+                                                    Image(
+                                                        bitmap = artBitmap,
+                                                        contentDescription = media.title,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.MusicNote,
+                                                        contentDescription = null,
+                                                        tint = accentColor,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = media.title.ifEmpty { "Media" },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (media.artist.isNotEmpty()) {
+                                                    Text(
+                                                        text = media.artist,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = palette.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            SpaceTonalIconButton(
+                                                icon = Icons.Rounded.SkipPrevious,
+                                                contentDescription = "Sebelumnya",
+                                                containerColor = palette.panelHigh,
+                                                contentColor = palette.onSurfaceVariant,
+                                                size = 32.dp,
+                                                iconSize = 18.dp,
+                                                onClick = onMediaPrevious
+                                            )
+                                            Spacer(modifier = Modifier.size(10.dp))
+                                            SpaceTonalIconButton(
+                                                icon = if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = "Putar atau Jeda",
+                                                containerColor = accentColor,
+                                                contentColor = onAccent,
+                                                size = 36.dp,
+                                                iconSize = 20.dp,
+                                                onClick = onMediaPlayPause
+                                            )
+                                            Spacer(modifier = Modifier.size(10.dp))
+                                            SpaceTonalIconButton(
+                                                icon = Icons.Rounded.SkipNext,
+                                                contentDescription = "Berikutnya",
+                                                containerColor = palette.panelHigh,
+                                                contentColor = palette.onSurfaceVariant,
+                                                size = 32.dp,
+                                                iconSize = 18.dp,
+                                                onClick = onMediaNext
+                                            )
+                                        }
+
+                                        if (media.durationMs > 0L) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(3.dp)
+                                                    .background(palette.panelHigh)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(progress)
+                                                        .fillMaxHeight()
+                                                        .background(accentColor)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.panel)
+                                    .clickable(onClick = onToggleAutoDuck)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Jeda tema otomatis",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Senyapkan tema saat musik luar diputar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Switch(
+                                    checked = autoDuckEnabled,
+                                    onCheckedChange = { onToggleAutoDuck() },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = onAccent,
+                                        checkedTrackColor = accentColor,
+                                        uncheckedThumbColor = palette.onSurfaceVariant,
+                                        uncheckedTrackColor = palette.panelHigh
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -446,7 +754,7 @@ private fun SpaceConnectedIconButton(
 
     Surface(
         modifier = Modifier
-            .size(width = 36.dp, height = 34.dp)
+            .size(width = 38.dp, height = 36.dp)
             .then(pressScale(interactionSource, 0.88f))
             .clip(shape)
             .clickable(
@@ -462,141 +770,8 @@ private fun SpaceConnectedIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = fg,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
-        }
-    }
-}
-
-@Composable
-internal fun SpaceFloatingMediaPill(
-    media: LiveMediaInfo,
-    accentColor: Color,
-    palette: SpacePalette,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var displayedPosMs by remember(media.positionMs, media.title) {
-        mutableLongStateOf(media.positionMs)
-    }
-
-    LaunchedEffect(media.isPlaying, media.positionMs, media.durationMs) {
-        displayedPosMs = media.positionMs
-        if (media.isPlaying && media.durationMs > 0L) {
-            while (isActive && displayedPosMs < media.durationMs) {
-                delay(1000L)
-                displayedPosMs = (displayedPosMs + 1000L).coerceAtMost(media.durationMs)
-            }
-        }
-    }
-
-    val progress = if (media.durationMs > 0L) {
-        (displayedPosMs.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val artBitmap = remember(media.albumArt) {
-        media.albumArt?.takeIf { !it.isRecycled }?.asImageBitmap()
-    }
-
-    Surface(
-        modifier = modifier
-            .widthIn(min = 210.dp, max = 276.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            ),
-        shape = RoundedCornerShape(20.dp),
-        color = palette.panelHighest
-    ) {
-        Column {
-            Row(
-                modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.panel),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (artBitmap != null) {
-                        Image(
-                            bitmap = artBitmap,
-                            contentDescription = media.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = media.title.ifEmpty { "Media" },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (media.artist.isNotEmpty()) {
-                        Text(
-                            text = media.artist,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                SpaceTonalIconButton(
-                    icon = if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = "Putar atau Jeda",
-                    containerColor = accentColor.copy(alpha = 0.24f),
-                    contentColor = accentColor,
-                    size = 30.dp,
-                    iconSize = 17.dp,
-                    onClick = onPlayPause
-                )
-
-                SpaceTonalIconButton(
-                    icon = Icons.Rounded.SkipNext,
-                    contentDescription = "Berikutnya",
-                    containerColor = palette.panel,
-                    contentColor = palette.onSurfaceVariant,
-                    size = 28.dp,
-                    iconSize = 16.dp,
-                    onClick = onNext
-                )
-            }
-
-            if (media.durationMs > 0L) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(palette.panel)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .fillMaxHeight()
-                            .background(accentColor)
-                    )
-                }
-            }
         }
     }
 }

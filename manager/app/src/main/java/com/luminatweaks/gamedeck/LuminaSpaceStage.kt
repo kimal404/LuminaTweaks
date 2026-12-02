@@ -130,6 +130,7 @@ internal fun SpaceConsoleStage(
     mediaInfo: LiveMediaInfo,
     soundEnabled: Boolean,
     themeVolume: Float,
+    autoDuckEnabled: Boolean,
     isLaunching: Boolean,
     palette: SpacePalette,
     onSelectIndex: (Int) -> Unit,
@@ -137,11 +138,14 @@ internal fun SpaceConsoleStage(
     onOpenSettings: (SpaceGameItem) -> Unit,
     onRemoveGame: (SpaceGameItem) -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenSpaceSettings: () -> Unit,
     onDaemonClick: () -> Unit,
     onSheetFeedback: (Boolean) -> Unit,
     onPopupFeedback: (Boolean) -> Unit,
     onToggleSound: () -> Unit,
     onThemeVolumeChange: (Float) -> Unit,
+    onToggleAutoDuck: () -> Unit,
+    onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onExit: () -> Unit
@@ -152,19 +156,11 @@ internal fun SpaceConsoleStage(
     val sheetProgress = remember { Animatable(0f) }
     val swipeOffsetX = remember { Animatable(0f) }
     var lastDragDelta by remember { mutableFloatStateOf(0f) }
-    var mediaPopupOpen by remember { mutableStateOf(false) }
-    var audioPopupOpen by remember { mutableStateOf(false) }
+    var musicPopupOpen by remember { mutableStateOf(false) }
 
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentGamesCount by rememberUpdatedState(games.size)
     val currentOnSelectIndex by rememberUpdatedState(onSelectIndex)
-
-    val hasMedia = mediaInfo.title.isNotEmpty() || mediaInfo.isPlaying
-    val anyPopupOpen = (mediaPopupOpen && hasMedia) || audioPopupOpen
-
-    LaunchedEffect(hasMedia) {
-        if (!hasMedia) mediaPopupOpen = false
-    }
 
     LaunchedEffect(selectedIndex, games.size) {
         if (games.isNotEmpty() && selectedIndex in games.indices) {
@@ -182,17 +178,16 @@ internal fun SpaceConsoleStage(
         }
     }
 
-    fun dismissPopups() {
-        if (mediaPopupOpen || audioPopupOpen) {
-            mediaPopupOpen = false
-            audioPopupOpen = false
+    fun dismissPopup() {
+        if (musicPopupOpen) {
+            musicPopupOpen = false
             onPopupFeedback(false)
         }
     }
 
-    BackHandler(enabled = anyPopupOpen || sheetProgress.value > 0.35f) {
+    BackHandler(enabled = musicPopupOpen || sheetProgress.value > 0.35f) {
         when {
-            anyPopupOpen -> dismissPopups()
+            musicPopupOpen -> dismissPopup()
             else -> animateSheetTo(false)
         }
     }
@@ -230,23 +225,19 @@ internal fun SpaceConsoleStage(
             SpaceTopBar(
                 telemetry = telemetry,
                 mediaInfo = mediaInfo,
-                mediaPopupOpen = mediaPopupOpen,
-                audioPopupOpen = audioPopupOpen,
+                musicPopupOpen = musicPopupOpen,
                 accentColor = stageAccent,
                 soundEnabled = soundEnabled,
                 themeVolume = themeVolume,
                 palette = palette,
-                onToggleMediaPopup = {
-                    val next = !mediaPopupOpen
-                    audioPopupOpen = false
-                    mediaPopupOpen = next
+                onToggleMusicPopup = {
+                    val next = !musicPopupOpen
+                    musicPopupOpen = next
                     onPopupFeedback(next)
                 },
-                onToggleAudioPopup = {
-                    val next = !audioPopupOpen
-                    mediaPopupOpen = false
-                    audioPopupOpen = next
-                    onPopupFeedback(next)
+                onOpenSpaceSettings = {
+                    musicPopupOpen = false
+                    onOpenSpaceSettings()
                 },
                 onExit = onExit
             )
@@ -535,64 +526,46 @@ internal fun SpaceConsoleStage(
             }
         }
 
-        if (anyPopupOpen) {
+        if (musicPopupOpen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { dismissPopups() }
+                        onClick = { dismissPopup() }
                     )
             )
         }
 
         AnimatedVisibility(
-            visible = mediaPopupOpen && hasMedia,
+            visible = musicPopupOpen,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 52.dp, end = 20.dp),
+                .padding(top = 54.dp, end = 20.dp),
             enter = fadeIn(tween(160)) + scaleIn(
                 initialScale = 0.84f,
-                transformOrigin = TransformOrigin(1f, 0f),
+                transformOrigin = TransformOrigin(0.82f, 0f),
                 animationSpec = spring(dampingRatio = 0.52f, stiffness = 440f)
             ),
             exit = fadeOut(tween(120)) + scaleOut(
                 targetScale = 0.88f,
-                transformOrigin = TransformOrigin(1f, 0f)
+                transformOrigin = TransformOrigin(0.82f, 0f)
             )
         ) {
-            SpaceFloatingMediaPill(
+            SpaceMusicHubPopup(
                 media = mediaInfo,
-                accentColor = stageAccent,
-                palette = palette,
-                onPlayPause = onMediaPlayPause,
-                onNext = onMediaNext
-            )
-        }
-
-        AnimatedVisibility(
-            visible = audioPopupOpen,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 52.dp, end = 20.dp),
-            enter = fadeIn(tween(160)) + scaleIn(
-                initialScale = 0.84f,
-                transformOrigin = TransformOrigin(0.85f, 0f),
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = 440f)
-            ),
-            exit = fadeOut(tween(120)) + scaleOut(
-                targetScale = 0.88f,
-                transformOrigin = TransformOrigin(0.85f, 0f)
-            )
-        ) {
-            SpaceAudioControlPopup(
                 soundEnabled = soundEnabled,
                 themeVolume = themeVolume,
+                autoDuckEnabled = autoDuckEnabled,
                 accentColor = stageAccent,
                 palette = palette,
                 onToggleSound = onToggleSound,
-                onThemeVolumeChange = onThemeVolumeChange
+                onThemeVolumeChange = onThemeVolumeChange,
+                onToggleAutoDuck = onToggleAutoDuck,
+                onMediaPrevious = onMediaPrevious,
+                onMediaPlayPause = onMediaPlayPause,
+                onMediaNext = onMediaNext
             )
         }
     }

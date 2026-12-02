@@ -1,3 +1,19 @@
+/*
+ * Copyright (C) 2026 kimal
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.AnimatedContent
@@ -20,7 +36,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.PlatformTextStyle
@@ -75,6 +91,10 @@ import com.luminatweaks.ui.component.pressScale
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+
+private fun ensureDarkCardLegibility(color: Color): Color {
+    return if (color.luminance() < 0.42f) lerp(color, Color.White, 0.42f) else color
+}
 
 @Composable
 internal fun SpaceTelemetryStrip(
@@ -188,13 +208,19 @@ internal fun SpaceSystemDashboardSheet(
 
     val isAlive = moduleState.daemonPid != null && !isRestartingDaemon && moduleState.isRootGranted
     val scheme = MaterialTheme.colorScheme
+    val legibleError = remember(scheme.error) { ensureDarkCardLegibility(scheme.error) }
+    val legibleTertiary = remember(scheme.tertiary) { ensureDarkCardLegibility(scheme.tertiary) }
+    val profileCardBg = remember(palette.panelHighest, accentColor) {
+        lerp(palette.panelHighest, accentColor, 0.14f)
+    }
+
     val daemonStatusColor by animateColorAsState(
         targetValue = when {
             moduleState.isChecking || isRestartingDaemon -> palette.onSurfaceVariant
-            !moduleState.isRootGranted || !moduleState.isModuleInstalled -> scheme.error
+            !moduleState.isRootGranted || !moduleState.isModuleInstalled -> legibleError
             isAlive -> accentColor
-            moduleState.isRebootRequired -> scheme.tertiary
-            else -> scheme.error
+            moduleState.isRebootRequired -> legibleTertiary
+            else -> legibleError
         },
         animationSpec = tween(220),
         label = "sheetDaemonColor"
@@ -222,8 +248,8 @@ internal fun SpaceSystemDashboardSheet(
     )
     val thermalColor by animateColorAsState(
         targetValue = when {
-            resolvedCelsius >= 44f -> scheme.error
-            resolvedCelsius >= 40f -> scheme.tertiary
+            resolvedCelsius >= 44f -> legibleError
+            resolvedCelsius >= 40f -> legibleTertiary
             else -> accentColor
         },
         label = "sheetThermalColor"
@@ -282,75 +308,96 @@ internal fun SpaceSystemDashboardSheet(
                     .weight(1.06f)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(26.dp),
-                color = accentColor.copy(alpha = 0.22f)
+                color = profileCardBg
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(accentColor),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopEnd),
+                        shape = CircleShape,
+                        color = accentColor.copy(alpha = 0.20f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Speed,
-                            contentDescription = null,
-                            tint = onAccent,
-                            modifier = Modifier.size(28.dp)
+                        Text(
+                            text = "AKTIF",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                letterSpacing = 0.6.sp
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = accentColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text(
-                            text = "Profil saat ini",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = moduleState.currentProfile,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-0.5).sp
-                            ),
-                            color = palette.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = palette.panelHigh
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(accentColor),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Icon(
+                                imageVector = Icons.Rounded.Speed,
+                                contentDescription = null,
+                                tint = onAccent,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Profil saat ini",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = moduleState.currentProfile,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = (-0.5).sp
+                                ),
+                                color = palette.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = palette.panel
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Schedule,
-                                    contentDescription = null,
-                                    tint = accentColor,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "Uptime $uptimeText",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.onSurface,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "Uptime $uptimeText",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -377,7 +424,7 @@ internal fun SpaceSystemDashboardSheet(
                             onClick = onDaemonClick
                         ),
                     shape = topShape,
-                    color = if (isAlive) accentColor.copy(alpha = 0.16f) else palette.panelHigh
+                    color = if (isAlive) lerp(palette.panelHigh, accentColor, 0.10f) else palette.panelHigh
                 ) {
                     Row(
                         modifier = Modifier
@@ -783,6 +830,8 @@ private fun SpaceStripDaemonTile(
 ) {
     val isAlive = state.daemonPid != null && !isRestarting && state.isRootGranted
     val scheme = MaterialTheme.colorScheme
+    val legibleError = remember(scheme.error) { ensureDarkCardLegibility(scheme.error) }
+    val legibleTertiary = remember(scheme.tertiary) { ensureDarkCardLegibility(scheme.tertiary) }
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val morphOuter by animateDpAsState(
@@ -800,16 +849,16 @@ private fun SpaceStripDaemonTile(
     val statusColor by animateColorAsState(
         targetValue = when {
             state.isChecking || isRestarting -> palette.onSurfaceVariant
-            !state.isRootGranted || !state.isModuleInstalled -> scheme.error
+            !state.isRootGranted || !state.isModuleInstalled -> legibleError
             isAlive -> accentColor
-            state.isRebootRequired -> scheme.tertiary
-            else -> scheme.error
+            state.isRebootRequired -> legibleTertiary
+            else -> legibleError
         },
         animationSpec = tween(220),
         label = "stripDaemonColor"
     )
     val tileBg by animateColorAsState(
-        targetValue = if (isAlive) accentColor.copy(alpha = 0.16f) else palette.panelHigh,
+        targetValue = if (isAlive) lerp(palette.panelHigh, accentColor, 0.10f) else palette.panelHigh,
         animationSpec = tween(220),
         label = "stripDaemonBg"
     )
@@ -938,10 +987,12 @@ private fun SpaceStripThermalTile(
         label = "stripThermalProgress"
     )
     val scheme = MaterialTheme.colorScheme
+    val legibleError = remember(scheme.error) { ensureDarkCardLegibility(scheme.error) }
+    val legibleTertiary = remember(scheme.tertiary) { ensureDarkCardLegibility(scheme.tertiary) }
     val thermalColor by animateColorAsState(
         targetValue = when {
-            resolvedCelsius >= 44f -> scheme.error
-            resolvedCelsius >= 40f -> scheme.tertiary
+            resolvedCelsius >= 44f -> legibleError
+            resolvedCelsius >= 40f -> legibleTertiary
             else -> accentColor
         },
         label = "stripThermalColor"

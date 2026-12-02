@@ -1,3 +1,19 @@
+/*
+ * Copyright (C) 2026 kimal
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.luminatweaks.gamedeck
 
 import android.app.Activity
@@ -32,11 +48,19 @@ private const val KEY_SAVED_GAMES = "saved_game_packages"
 internal sealed interface SpaceViewMode {
     data object Stage : SpaceViewMode
     data object Library : SpaceViewMode
+    data object Settings : SpaceViewMode
     data class AppSettings(
         val app: SpaceGameItem,
         val returnToLibrary: Boolean
     ) : SpaceViewMode
 }
+
+internal data class SpacePreloadData(
+    val allApps: List<SpaceGameItem>,
+    val games: List<SpaceGameItem>,
+    val appConfigs: Map<String, SpaceAppConfig>,
+    val accentCache: Map<String, Color>
+)
 
 internal data class SpaceGameItem(
     val packageName: String,
@@ -86,8 +110,8 @@ internal fun rememberSpacePalette(): SpacePalette {
         if (isDark) {
             SpacePalette(
                 panel = scheme.surfaceContainerLow.copy(alpha = 0.66f),
-                panelHigh = scheme.surfaceContainerHigh.copy(alpha = 0.78f),
-                panelHighest = scheme.surfaceContainerHighest.copy(alpha = 0.94f),
+                panelHigh = scheme.surfaceContainerHigh.copy(alpha = 0.84f),
+                panelHighest = scheme.surfaceContainerHighest.copy(alpha = 0.96f),
                 onSurface = scheme.onSurface,
                 onSurfaceVariant = scheme.onSurfaceVariant,
                 primary = scheme.primary,
@@ -98,8 +122,8 @@ internal fun rememberSpacePalette(): SpacePalette {
         } else {
             SpacePalette(
                 panel = Color(0x9E0E131D),
-                panelHigh = Color(0xBD151C28),
-                panelHighest = Color(0xEB1F2736),
+                panelHigh = Color(0xD6151C28),
+                panelHighest = Color(0xF51F2736),
                 onSurface = Color(0xFFF2F5FB),
                 onSurfaceVariant = Color(0xFFB4BDCB),
                 primary = scheme.primary,

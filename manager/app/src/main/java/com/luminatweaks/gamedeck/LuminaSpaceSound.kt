@@ -22,6 +22,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import java.util.concurrent.Executors
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
@@ -32,6 +33,7 @@ private const val BGM_SAMPLE_RATE = 22050
 private const val SOUND_PREFS = "lumina_space_prefs"
 private const val KEY_SOUND_ENABLED = "space_sound_enabled"
 private const val KEY_THEME_VOLUME = "space_theme_volume"
+private const val KEY_AUTO_DUCK_MEDIA = "space_auto_duck_media"
 
 internal enum class SpaceSfx {
     NAV,
@@ -41,6 +43,7 @@ internal enum class SpaceSfx {
     PANEL_OPEN,
     PANEL_CLOSE,
     LAUNCH,
+    ROCKET_CHARGE,
     ROCKET_WHOOSH
 }
 
@@ -73,6 +76,20 @@ internal object SpaceAudioPrefs {
             .putFloat(KEY_THEME_VOLUME, value.coerceIn(0f, 1f))
             .apply()
     }
+
+    fun isAutoDuckEnabled(context: Context): Boolean {
+        return context.applicationContext
+            .getSharedPreferences(SOUND_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_DUCK_MEDIA, true)
+    }
+
+    fun setAutoDuckEnabled(context: Context, value: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(SOUND_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_DUCK_MEDIA, value)
+            .apply()
+    }
 }
 
 internal class LuminaSpaceSoundEngine(context: Context) {
@@ -84,6 +101,7 @@ internal class LuminaSpaceSoundEngine(context: Context) {
     @Volatile private var released = false
     @Volatile private var activityPaused = false
     @Volatile private var mediaDucking = false
+    @Volatile private var bgmFadeFactor = 0f
 
     @Volatile
     var enabled: Boolean = SpaceAudioPrefs.isSoundEnabled(appContext)
@@ -91,6 +109,10 @@ internal class LuminaSpaceSoundEngine(context: Context) {
 
     @Volatile
     var themeVolume: Float = SpaceAudioPrefs.getThemeVolume(appContext)
+        private set
+
+    @Volatile
+    var autoDuckExternalMedia: Boolean = SpaceAudioPrefs.isAutoDuckEnabled(appContext)
         private set
 
     init {
@@ -103,6 +125,7 @@ internal class LuminaSpaceSoundEngine(context: Context) {
             tracks[SpaceSfx.PANEL_OPEN] = buildStaticTrack(synthPanel(true), SOUND_SAMPLE_RATE)
             tracks[SpaceSfx.PANEL_CLOSE] = buildStaticTrack(synthPanel(false), SOUND_SAMPLE_RATE)
             tracks[SpaceSfx.LAUNCH] = buildStaticTrack(synthLaunch(), SOUND_SAMPLE_RATE)
+            tracks[SpaceSfx.ROCKET_CHARGE] = buildStaticTrack(synthRocketCharge(), SOUND_SAMPLE_RATE)
             tracks[SpaceSfx.ROCKET_WHOOSH] = buildStaticTrack(synthRocketWhoosh(), SOUND_SAMPLE_RATE)
 
             val bgmPcm = synthSpaceThemeLoop()
@@ -124,6 +147,27 @@ internal class LuminaSpaceSoundEngine(context: Context) {
         val clamped = value.coerceIn(0f, 1f)
         themeVolume = clamped
         SpaceAudioPrefs.setThemeVolume(appContext, clamped)
+        executor.execute {
+            if (released) return@execute
+            updateBgmPlaybackLocked()
+        }
+    }
+
+    fun setAutoDuckExternalMedia(value: Boolean) {
+        autoDuckExternalMedia = value
+        SpaceAudioPrefs.setAutoDuckEnabled(appContext, value)
+        executor.execute {
+            if (released) return@execute
+            updateBgmPlaybackLocked()
+        }
+    }
+
+    fun setBgmFadeFactor(factor: Float) {
+        val clamped = factor.coerceIn(0f, 1f)
+        if (abs(clamped - bgmFadeFactor) < 0.015f && clamped > 0f && clamped < 1f) {
+            return
+        }
+        bgmFadeFactor = clamped
         executor.execute {
             if (released) return@execute
             updateBgmPlaybackLocked()
@@ -192,10 +236,12 @@ internal class LuminaSpaceSoundEngine(context: Context) {
     private fun updateBgmPlaybackLocked() {
         val track = bgmTrack ?: return
         if (track.state != AudioTrack.STATE_INITIALIZED) return
-        val shouldPlay = !released && !activityPaused && !mediaDucking && themeVolume > 0.01f
+        val ducked = mediaDucking && autoDuckExternalMedia
+        val effective = (themeVolume * bgmFadeFactor).coerceIn(0f, 1f)
+        val shouldPlay = !released && !activityPaused && !ducked && effective > 0.005f
         runCatching {
             if (shouldPlay) {
-                val gain = (themeVolume * themeVolume * 0.65f).coerceIn(0.01f, 0.72f)
+                val gain = (effective * effective * 0.65f).coerceIn(0.003f, 0.72f)
                 track.setVolume(gain)
                 if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                     track.play()
@@ -348,6 +394,37 @@ internal class LuminaSpaceSoundEngine(context: Context) {
             val env = attack * release
             val sample = (sin(p1) * 0.65 + sin(p2) * 0.30) * env * 0.30
             out[i] = toPcm(sample)
+        }
+        return out
+    }
+
+    private fun synthRocketCharge(): ShortArray {
+        val dur = 0.92
+        val count = (SOUND_SAMPLE_RATE * dur).toInt()
+        val out = ShortArray(count)
+        val rng = Random(40411)
+        var lp = 0.0
+        var pHum = 0.0
+        var pHarm = 0.0
+
+        for (i in 0 until count) {
+            val p = i.toDouble() / count
+            val white = rng.nextDouble() * 2.0 - 1.0
+            val alpha = 0.012 + p * p * 0.045
+            lp += alpha * (white - lp)
+
+            val fHum = 82.0 + p * p * 128.0
+            val fHarm = fHum * 2.0
+            pHum += 2.0 * PI * fHum / SOUND_SAMPLE_RATE
+            pHarm += 2.0 * PI * fHarm / SOUND_SAMPLE_RATE
+
+            val attack = (p / 0.25).coerceAtMost(1.0)
+            val tail = ((1.0 - p) / 0.10).coerceAtMost(1.0)
+            val env = attack * tail * (0.35 + 0.65 * p)
+
+            val hum = sin(pHum) * 0.42 + sin(pHarm) * 0.18
+            val air = lp * 0.55
+            out[i] = toPcm((hum + air) * env * 0.22)
         }
         return out
     }
