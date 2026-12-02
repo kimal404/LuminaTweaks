@@ -20,9 +20,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +48,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -71,7 +68,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -100,6 +96,7 @@ import dev.chrisbanes.haze.hazeSource
 private const val GITHUB_PROFILE_URL = "https://github.com/kimal404"
 private const val GITHUB_REPO_URL = "https://github.com/kimal404/LuminaTweaks"
 private const val GITHUB_AVATAR_URL = "https://github.com/kimal404.png?size=256"
+private const val TELEGRAM_GROUP_URL = "https://t.me/LuminaChat"
 private const val TELEGRAM_CHANNEL_URL = "https://t.me/LuminaArchID"
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -147,110 +144,66 @@ fun AboutScreen(
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 6.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
                 bottom = bottomPadding,
                 start = 16.dp,
                 end = 16.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "about_hero") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = scheme.surfaceContainerHigh
-                    ),
-                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.32f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
+                    AsyncImage(
+                        model = R.mipmap.ic_launcher,
+                        contentDescription = stringResource(R.string.about_logo_content_desc),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        scheme.primary.copy(alpha = 0.12f),
-                                        Color.Transparent
-                                    )
-                                )
-                            )
-                            .padding(horizontal = 20.dp, vertical = 24.dp),
-                        contentAlignment = Alignment.Center
+                            .size(80.dp)
+                            .clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = stringResource(
+                            R.string.about_version_format,
+                            BuildConfig.VERSION_NAME.removeSuffix(".0")
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(84.dp)
-                                    .clip(CircleShape)
-                                    .background(scheme.primary.copy(alpha = 0.14f))
-                                    .border(
-                                        width = 1.5.dp,
-                                        color = scheme.primary.copy(alpha = 0.35f),
-                                        shape = CircleShape
-                                    )
-                                    .padding(4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AsyncImage(
-                                    model = R.mipmap.ic_launcher,
-                                    contentDescription = stringResource(R.string.about_logo_content_desc),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
+                        HeroPillButton(
+                            label = localizedLabel("Grup dukungan", "Support group"),
+                            icon = TelegramVectorIcon,
+                            onClick = { openExternalUrl(context, TELEGRAM_GROUP_URL) }
+                        )
 
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = scheme.primaryContainer
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.about_version_format,
-                                            BuildConfig.VERSION_NAME.removeSuffix(".0")
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                    )
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = scheme.surfaceContainerHighest,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { showLicenseDialog = true }
-                                ) {
-                                    Text(
-                                        text = "Apache 2.0",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = scheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        }
+                        HeroPillButton(
+                            label = localizedLabel("Saluran", "Channel"),
+                            icon = ChannelVectorIcon,
+                            onClick = { openExternalUrl(context, TELEGRAM_CHANNEL_URL) }
+                        )
                     }
                 }
             }
@@ -278,33 +231,21 @@ fun AboutScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
+                            AsyncImage(
+                                model = avatarModel,
+                                contentDescription = stringResource(R.string.about_avatar_content_desc),
+                                placeholder = avatarFallback,
+                                error = avatarFallback,
+                                fallback = avatarFallback,
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(scheme.surfaceContainerHighest)
-                                    .border(
-                                        width = 1.5.dp,
-                                        color = scheme.primary.copy(alpha = 0.45f),
-                                        shape = CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AsyncImage(
-                                    model = avatarModel,
-                                    contentDescription = stringResource(R.string.about_avatar_content_desc),
-                                    placeholder = avatarFallback,
-                                    error = avatarFallback,
-                                    fallback = avatarFallback,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
+                                    .background(scheme.surfaceContainerHighest),
+                                contentScale = ContentScale.Crop
+                            )
 
                             Spacer(modifier = Modifier.width(14.dp))
 
@@ -333,19 +274,15 @@ fun AboutScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SocialIconBadgeButton(
+                                SocialCircleButton(
                                     icon = GitHubVectorIcon,
                                     contentDescription = stringResource(R.string.about_open_github_profile),
-                                    containerColor = scheme.surfaceContainerHighest,
-                                    contentColor = scheme.onSurface,
                                     onClick = { openExternalUrl(context, GITHUB_PROFILE_URL) }
                                 )
 
-                                SocialIconBadgeButton(
+                                SocialCircleButton(
                                     icon = TelegramVectorIcon,
                                     contentDescription = "Telegram Channel",
-                                    containerColor = scheme.primaryContainer,
-                                    contentColor = scheme.onPrimaryContainer,
                                     onClick = { openExternalUrl(context, TELEGRAM_CHANNEL_URL) }
                                 )
                             }
@@ -363,26 +300,15 @@ fun AboutScreen(
                             title = stringResource(R.string.about_source_title),
                             subtitle = stringResource(R.string.about_source_desc),
                             leadingIcon = Icons.Rounded.Code,
-                            trailingIcon = Icons.Rounded.OpenInNew,
-                            shape = connectedContainerShape(index = 0, count = 3),
+                            shape = connectedContainerShape(index = 0, count = 2),
                             onClick = { openExternalUrl(context, GITHUB_REPO_URL) }
-                        )
-
-                        AboutActionRow(
-                            title = localizedLabel("Channel Telegram", "Telegram Channel"),
-                            subtitle = "@LuminaArchID",
-                            leadingIcon = TelegramVectorIcon,
-                            trailingIcon = Icons.Rounded.OpenInNew,
-                            shape = connectedContainerShape(index = 1, count = 3),
-                            onClick = { openExternalUrl(context, TELEGRAM_CHANNEL_URL) }
                         )
 
                         AboutActionRow(
                             title = stringResource(R.string.about_license_title),
                             subtitle = stringResource(R.string.about_license_desc),
                             leadingIcon = Icons.Rounded.Description,
-                            trailingIcon = Icons.Rounded.ChevronRight,
-                            shape = connectedContainerShape(index = 2, count = 3),
+                            shape = connectedContainerShape(index = 1, count = 2),
                             onClick = { showLicenseDialog = true }
                         )
                     }
@@ -451,6 +377,50 @@ fun AboutScreen(
 }
 
 @Composable
+private fun HeroPillButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val scaleModifier = pressScale(interactionSource, 0.94f)
+
+    Surface(
+        modifier = Modifier
+            .then(scaleModifier)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        shape = CircleShape,
+        color = scheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun AboutSectionLabel(text: String) {
     Text(
         text = text,
@@ -458,27 +428,26 @@ private fun AboutSectionLabel(text: String) {
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
     )
 }
 
 @Composable
-private fun SocialIconBadgeButton(
+private fun SocialCircleButton(
     icon: ImageVector,
     contentDescription: String,
-    containerColor: Color,
-    contentColor: Color,
     onClick: () -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val scaleModifier = pressScale(interactionSource, 0.9f)
 
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(38.dp)
             .then(scaleModifier)
-            .clip(RoundedCornerShape(14.dp))
-            .background(containerColor)
+            .clip(CircleShape)
+            .background(scheme.surfaceContainerHighest)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -489,8 +458,8 @@ private fun SocialIconBadgeButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = contentColor,
-            modifier = Modifier.size(20.dp)
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
         )
     }
 }
@@ -500,7 +469,6 @@ private fun AboutActionRow(
     title: String,
     subtitle: String,
     leadingIcon: ImageVector,
-    trailingIcon: ImageVector,
     shape: Shape,
     onClick: () -> Unit
 ) {
@@ -530,9 +498,9 @@ private fun AboutActionRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.primary.copy(alpha = 0.14f)),
+                    .background(scheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -565,7 +533,7 @@ private fun AboutActionRow(
             }
 
             Icon(
-                imageVector = trailingIcon,
+                imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.size(20.dp)
@@ -608,6 +576,23 @@ private val TelegramVectorIcon: ImageVector by lazy {
         addPath(
             pathData = PathParser().parsePathString(
                 "M20.665,3.717L2.935,10.554C1.725,11.04 1.732,11.715 2.713,12.016L7.265,13.436L17.797,6.791C18.295,6.488 18.75,6.651 18.376,6.983L9.843,14.684H9.841L9.843,14.685L9.529,19.377C9.989,19.377 10.192,19.166 10.45,18.917L12.661,16.767L17.26,20.164C18.108,20.631 18.717,20.391 18.928,19.379L21.947,5.151C22.256,3.912 21.474,3.351 20.665,3.717Z"
+            ).toNodes(),
+            fill = SolidColor(Color.White)
+        )
+    }.build()
+}
+
+private val ChannelVectorIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Channel",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M18,11v2h4v-2h-4zM16,17.61c0.96,0.71 2.21,1.65 3.2,2.39 0.4,-0.53 0.8,-1.07 1.2,-1.6 -0.99,-0.74 -2.24,-1.68 -3.2,-2.4 -0.4,0.54 -0.8,1.08 -1.2,1.61zM20.4,5.6c-0.4,-0.53 -0.8,-1.07 -1.2,-1.6 -0.99,0.74 -2.24,1.68 -3.2,2.4 0.4,0.53 0.8,1.07 1.2,1.6 0.96,-0.72 2.21,-1.65 3.2,-2.4zM4,9c-1.1,0 -2,0.9 -2,2v2c0,1.1 0.9,2 2,2h1v4h2v-4h1l5,3V6L8,9H4zM15.5,12c0,-1.33 -0.58,-2.53 -1.5,-3.35v6.69c0.92,-0.81 1.5,-2.01 1.5,-3.34z"
             ).toNodes(),
             fill = SolidColor(Color.White)
         )
