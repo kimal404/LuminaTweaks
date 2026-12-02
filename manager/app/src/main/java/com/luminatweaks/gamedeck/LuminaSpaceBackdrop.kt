@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -56,7 +57,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.isActive
 
-private const val MD3_SMOOTH_SPACE_AGSL = """
+private const val MD3_DIFFUSED_BLUR_AGSL = """
 uniform float2 iResolution;
 uniform float iTime;
 uniform float iParallax;
@@ -74,26 +75,27 @@ float hash21(float2 p) {
 half4 main(float2 fragCoord) {
     float2 res = max(iResolution, float2(1.0, 1.0));
     float2 uv = (fragCoord - 0.5 * res) / res.y;
-    uv *= (1.0 - iWarp * 0.08);
+    uv *= (1.0 - iWarp * 0.06);
 
-    float sway = sin(iTime * 0.18) * 0.035;
-    float px = iParallax * 0.025;
+    float swayX = cos(iTime * 0.14) * 0.045;
+    float swayY = sin(iTime * 0.18) * 0.035;
+    float px = iParallax * 0.022;
 
-    float2 c1 = float2(-0.42 - px, -0.24 + sway);
-    float2 c2 = float2(0.52 - px * 0.7, 0.20 - sway * 0.8);
-    float2 c3 = float2(0.04 - px * 0.4, 0.02);
+    float2 warmCenter = float2(-0.52 - px + swayX, -0.14 + swayY);
+    float2 mistCenter = float2(-0.12 - px * 0.7, 0.28 - swayY * 0.8);
+    float2 deepCorner = float2(0.58 - px * 0.4, 0.24);
 
-    float g1 = exp(-dot(uv - c1, uv - c1) * 1.45);
-    float g2 = exp(-dot(uv - c2, uv - c2) * 1.65);
-    float g3 = exp(-dot(uv - c3, uv - c3) * 0.85);
+    float washLeft = exp(-dot(uv - warmCenter, uv - warmCenter) * 0.52);
+    float washMid = exp(-dot(uv - mistCenter, uv - mistCenter) * 0.68);
+    float shadowRight = exp(-dot(uv - deepCorner, uv - deepCorner) * 0.75);
 
     float3 col = iBase;
-    col += iPrimary * g1 * 0.21;
-    col += iSecondary * g2 * 0.16;
-    col += iPrimary * g3 * 0.05;
+    col += iPrimary * washLeft * 0.30;
+    col += iSecondary * washMid * 0.18;
+    col = mix(col, iBase * 0.62, clamp(shadowRight * 0.58, 0.0, 0.58));
 
-    float vig = 1.0 - dot(uv * float2(0.36, 0.56), uv * float2(0.36, 0.56));
-    col *= clamp(vig, 0.68, 1.0);
+    float softVig = 1.0 - dot(uv * float2(0.28, 0.46), uv * float2(0.28, 0.46));
+    col *= clamp(softVig, 0.78, 1.0);
 
     float dither = (hash21(fragCoord) - 0.5) / 255.0;
     col = clamp(col + dither, 0.0, 1.0);
@@ -102,22 +104,16 @@ half4 main(float2 fragCoord) {
 }
 """
 
-private enum class Md3ShapeKind {
-    TRIANGLE,
+private enum class Md3WatermarkKind {
     COOKIE,
+    TRIANGLE,
     SQUIRCLE,
     CIRCLE
 }
 
-private enum class Md3ShapeTone {
-    DARK_TONAL,
-    PRIMARY_SOFT,
-    SECONDARY_SOFT
-}
-
-private data class FloatingMd3Shape(
-    val kind: Md3ShapeKind,
-    val tone: Md3ShapeTone,
+private data class SubtleMd3Element(
+    val kind: Md3WatermarkKind,
+    val useSecondaryTone: Boolean,
     val x: Float,
     val y: Float,
     val radiusFraction: Float,
@@ -129,7 +125,7 @@ private data class FloatingMd3Shape(
     val alpha: Float
 )
 
-private data class AmbientStar(
+private data class FaintGalaxyStar(
     val x: Float,
     val y: Float,
     val depth: Float,
@@ -149,32 +145,26 @@ fun LuminaSpaceBackdrop(
     val isDark = scheme.background.luminance() < 0.5f
 
     val targetBase = if (isDark) {
-        scheme.background
+        lerp(scheme.background, Color(0xFF07090D), 0.45f)
     } else {
-        lerp(Color(0xFF0A0C10), accentColor, 0.06f)
+        lerp(Color(0xFF0B0E14), accentColor, 0.08f)
     }
-    val targetSecondary = lerp(scheme.tertiary, accentColor, 0.35f)
-    val targetDarkShape = lerp(Color(0xFF04060A), targetBase, 0.35f)
+    val targetSecondary = lerp(scheme.tertiary, accentColor, 0.42f)
 
     val baseColor by animateColorAsState(
         targetValue = targetBase,
-        animationSpec = tween(320),
-        label = "spaceBaseColor"
+        animationSpec = tween(360),
+        label = "spaceBlurBaseColor"
     )
     val primaryColor by animateColorAsState(
         targetValue = accentColor,
-        animationSpec = tween(320),
-        label = "spacePrimaryColor"
+        animationSpec = tween(360),
+        label = "spaceBlurPrimaryColor"
     )
     val secondaryColor by animateColorAsState(
         targetValue = targetSecondary,
-        animationSpec = tween(320),
-        label = "spaceSecondaryColor"
-    )
-    val darkShapeColor by animateColorAsState(
-        targetValue = targetDarkShape,
-        animationSpec = tween(320),
-        label = "spaceDarkShapeColor"
+        animationSpec = tween(360),
+        label = "spaceBlurSecondaryColor"
     )
 
     var elapsedSec by remember { mutableFloatStateOf(0f) }
@@ -189,15 +179,23 @@ fun LuminaSpaceBackdrop(
         }
     }
 
-    val ambientStars = remember { buildAmbientStars() }
-    val md3Shapes = remember { buildFloatingMd3Shapes() }
-    val triangleUnitPath = remember { buildRoundedTrianglePath() }
-    val cookieUnitPath = remember { buildScallopedCookiePath(lobes = 10, amplitude = 0.075f) }
-    val squircleUnitPath = remember { buildSquirclePath(exponent = 2.65f) }
+    val stars = remember { buildFaintGalaxyStars() }
+    val elements = remember { buildSubtleMd3Elements() }
+    val cookiePath = remember { buildScallopedCookiePath(lobes = 10, amplitude = 0.072f) }
+    val trianglePath = remember { buildRoundedTrianglePath() }
+    val squirclePath = remember { buildSquirclePath(exponent = 2.65f) }
+
+    val elementLayerModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier
+            .fillMaxSize()
+            .blur(14.dp)
+    } else {
+        Modifier.fillMaxSize()
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            AgslSmoothGlowLayer(
+            AgslDiffusedWashLayer(
                 timeSec = elapsedSec,
                 parallaxOffset = parallaxOffset,
                 warpProgress = warpProgress,
@@ -206,7 +204,7 @@ fun LuminaSpaceBackdrop(
                 secondaryColor = secondaryColor
             )
         } else {
-            FallbackSmoothGlowLayer(
+            FallbackDiffusedWashLayer(
                 baseColor = baseColor,
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
@@ -214,26 +212,29 @@ fun LuminaSpaceBackdrop(
             )
         }
 
+        Canvas(modifier = elementLayerModifier) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
+            drawSubtleMd3Elements(
+                elements = elements,
+                timeSec = elapsedSec,
+                parallaxOffset = parallaxOffset,
+                warpProgress = warpProgress,
+                primaryTint = lerp(primaryColor, Color.White, 0.22f),
+                secondaryTint = lerp(secondaryColor, Color.White, 0.18f),
+                cookiePath = cookiePath,
+                trianglePath = trianglePath,
+                squirclePath = squirclePath
+            )
+        }
+
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (size.width <= 0f || size.height <= 0f) return@Canvas
-            drawAmbientStars(
-                stars = ambientStars,
+            drawFaintGalaxyStars(
+                stars = stars,
                 timeSec = elapsedSec,
                 parallaxOffset = parallaxOffset,
                 warpProgress = warpProgress,
-                tint = lerp(Color.White, primaryColor, 0.22f)
-            )
-            drawFloatingMd3Shapes(
-                shapes = md3Shapes,
-                timeSec = elapsedSec,
-                parallaxOffset = parallaxOffset,
-                warpProgress = warpProgress,
-                darkTone = darkShapeColor,
-                primaryTone = primaryColor,
-                secondaryTone = secondaryColor,
-                trianglePath = triangleUnitPath,
-                cookiePath = cookieUnitPath,
-                squirclePath = squircleUnitPath
+                tint = lerp(Color.White, primaryColor, 0.24f)
             )
         }
     }
@@ -241,7 +242,7 @@ fun LuminaSpaceBackdrop(
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun AgslSmoothGlowLayer(
+private fun AgslDiffusedWashLayer(
     timeSec: Float,
     parallaxOffset: Float,
     warpProgress: Float,
@@ -250,12 +251,12 @@ private fun AgslSmoothGlowLayer(
     secondaryColor: Color
 ) {
     val shader = remember {
-        runCatching { RuntimeShader(MD3_SMOOTH_SPACE_AGSL) }.getOrNull()
+        runCatching { RuntimeShader(MD3_DIFFUSED_BLUR_AGSL) }.getOrNull()
     }
     val paint = remember { Paint() }
 
     if (shader == null) {
-        FallbackSmoothGlowLayer(
+        FallbackDiffusedWashLayer(
             baseColor = baseColor,
             primaryColor = primaryColor,
             secondaryColor = secondaryColor,
@@ -281,7 +282,7 @@ private fun AgslSmoothGlowLayer(
 }
 
 @Composable
-private fun FallbackSmoothGlowLayer(
+private fun FallbackDiffusedWashLayer(
     baseColor: Color,
     primaryColor: Color,
     secondaryColor: Color,
@@ -295,125 +296,93 @@ private fun FallbackSmoothGlowLayer(
         drawRect(color = baseColor)
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(primaryColor.copy(alpha = 0.20f), Color.Transparent),
-                center = Offset(w * 0.28f - parallaxOffset * 16f, h * 0.26f),
-                radius = maxOf(w, h) * 0.65f
+                colors = listOf(
+                    primaryColor.copy(alpha = 0.28f),
+                    primaryColor.copy(alpha = 0.10f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.22f - parallaxOffset * 14f, h * 0.34f),
+                radius = maxOf(w, h) * 0.85f
             )
         )
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(secondaryColor.copy(alpha = 0.15f), Color.Transparent),
-                center = Offset(w * 0.76f - parallaxOffset * 12f, h * 0.68f),
-                radius = maxOf(w, h) * 0.58f
+                colors = listOf(
+                    secondaryColor.copy(alpha = 0.16f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.44f - parallaxOffset * 10f, h * 0.72f),
+                radius = maxOf(w, h) * 0.75f
             )
         )
     }
 }
 
-private fun buildFloatingMd3Shapes(): List<FloatingMd3Shape> = listOf(
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.COOKIE,
-        tone = Md3ShapeTone.PRIMARY_SOFT,
-        x = 0.27f,
-        y = 0.22f,
-        radiusFraction = 0.105f,
-        depth = 0.65f,
-        baseRotationDeg = 12f,
-        spinDegPerSec = 3.2f,
+private fun buildSubtleMd3Elements(): List<SubtleMd3Element> = listOf(
+    SubtleMd3Element(
+        kind = Md3WatermarkKind.COOKIE,
+        useSecondaryTone = false,
+        x = 0.18f,
+        y = 0.26f,
+        radiusFraction = 0.16f,
+        depth = 0.55f,
+        baseRotationDeg = 10f,
+        spinDegPerSec = 2.1f,
         bobAmplitudeFraction = 0.012f,
-        phase = 0.4f,
-        alpha = 0.17f
+        phase = 0.3f,
+        alpha = 0.075f
     ),
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.TRIANGLE,
-        tone = Md3ShapeTone.DARK_TONAL,
-        x = 0.22f,
-        y = 0.23f,
-        radiusFraction = 0.145f,
-        depth = 0.90f,
-        baseRotationDeg = -22f,
+    SubtleMd3Element(
+        kind = Md3WatermarkKind.SQUIRCLE,
+        useSecondaryTone = true,
+        x = 0.34f,
+        y = 0.72f,
+        radiusFraction = 0.14f,
+        depth = 0.45f,
+        baseRotationDeg = 24f,
         spinDegPerSec = -1.6f,
         bobAmplitudeFraction = 0.014f,
-        phase = 1.1f,
-        alpha = 0.78f
+        phase = 1.4f,
+        alpha = 0.06f
     ),
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.SQUIRCLE,
-        tone = Md3ShapeTone.PRIMARY_SOFT,
-        x = 0.13f,
-        y = 0.68f,
-        radiusFraction = 0.118f,
-        depth = 0.80f,
-        baseRotationDeg = 28f,
-        spinDegPerSec = 2.0f,
-        bobAmplitudeFraction = 0.016f,
-        phase = 2.3f,
-        alpha = 0.15f
+    SubtleMd3Element(
+        kind = Md3WatermarkKind.TRIANGLE,
+        useSecondaryTone = false,
+        x = 0.76f,
+        y = 0.24f,
+        radiusFraction = 0.15f,
+        depth = 0.65f,
+        baseRotationDeg = -18f,
+        spinDegPerSec = 1.4f,
+        bobAmplitudeFraction = 0.011f,
+        phase = 2.6f,
+        alpha = 0.055f
     ),
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.SQUIRCLE,
-        tone = Md3ShapeTone.SECONDARY_SOFT,
-        x = 0.56f,
-        y = 0.19f,
-        radiusFraction = 0.064f,
-        depth = 0.45f,
-        baseRotationDeg = 14f,
-        spinDegPerSec = -2.4f,
-        bobAmplitudeFraction = 0.010f,
-        phase = 3.5f,
-        alpha = 0.11f
-    ),
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.COOKIE,
-        tone = Md3ShapeTone.SECONDARY_SOFT,
-        x = 0.78f,
-        y = 0.58f,
-        radiusFraction = 0.155f,
-        depth = 0.55f,
+    SubtleMd3Element(
+        kind = Md3WatermarkKind.COOKIE,
+        useSecondaryTone = true,
+        x = 0.84f,
+        y = 0.66f,
+        radiusFraction = 0.18f,
+        depth = 0.40f,
         baseRotationDeg = 0f,
-        spinDegPerSec = -2.6f,
+        spinDegPerSec = -1.8f,
         bobAmplitudeFraction = 0.013f,
-        phase = 4.2f,
-        alpha = 0.11f
+        phase = 3.9f,
+        alpha = 0.05f
     ),
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.CIRCLE,
-        tone = Md3ShapeTone.PRIMARY_SOFT,
-        x = 0.88f,
-        y = 0.27f,
-        radiusFraction = 0.068f,
-        depth = 0.75f,
-        baseRotationDeg = 0f,
-        spinDegPerSec = 0f,
-        bobAmplitudeFraction = 0.015f,
-        phase = 5.0f,
-        alpha = 0.18f
-    ),
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.CIRCLE,
-        tone = Md3ShapeTone.DARK_TONAL,
-        x = 0.92f,
-        y = 0.73f,
-        radiusFraction = 0.056f,
-        depth = 0.95f,
-        baseRotationDeg = 0f,
-        spinDegPerSec = 0f,
-        bobAmplitudeFraction = 0.012f,
-        phase = 1.9f,
-        alpha = 0.72f
-    ),
-    FloatingMd3Shape(
-        kind = Md3ShapeKind.CIRCLE,
-        tone = Md3ShapeTone.PRIMARY_SOFT,
-        x = 0.67f,
-        y = 0.77f,
-        radiusFraction = 0.022f,
-        depth = 0.60f,
+    SubtleMd3Element(
+        kind = Md3WatermarkKind.CIRCLE,
+        useSecondaryTone = false,
+        x = 0.56f,
+        y = 0.18f,
+        radiusFraction = 0.075f,
+        depth = 0.50f,
         baseRotationDeg = 0f,
         spinDegPerSec = 0f,
         bobAmplitudeFraction = 0.010f,
-        phase = 2.8f,
-        alpha = 0.26f
+        phase = 4.8f,
+        alpha = 0.065f
     )
 )
 
@@ -491,16 +460,15 @@ private fun buildSquirclePath(exponent: Float): Path {
     return path
 }
 
-private fun DrawScope.drawFloatingMd3Shapes(
-    shapes: List<FloatingMd3Shape>,
+private fun DrawScope.drawSubtleMd3Elements(
+    elements: List<SubtleMd3Element>,
     timeSec: Float,
     parallaxOffset: Float,
     warpProgress: Float,
-    darkTone: Color,
-    primaryTone: Color,
-    secondaryTone: Color,
-    trianglePath: Path,
+    primaryTint: Color,
+    secondaryTint: Color,
     cookiePath: Path,
+    trianglePath: Path,
     squirclePath: Path
 ) {
     val w = size.width
@@ -509,44 +477,45 @@ private fun DrawScope.drawFloatingMd3Shapes(
     val cxScreen = w * 0.5f
     val cyScreen = h * 0.5f
 
-    shapes.forEach { shape ->
-        val bobY = sin(timeSec * 0.45f + shape.phase) * (baseDim * shape.bobAmplitudeFraction)
-        val bobX = cos(timeSec * 0.32f + shape.phase) * (baseDim * shape.bobAmplitudeFraction * 0.5f)
-        val parallaxX = -parallaxOffset * 26f * shape.depth
+    elements.forEach { elem ->
+        val bobY = sin(timeSec * 0.40f + elem.phase) * (baseDim * elem.bobAmplitudeFraction)
+        val bobX = cos(timeSec * 0.28f + elem.phase) * (baseDim * elem.bobAmplitudeFraction * 0.5f)
+        val parallaxX = -parallaxOffset * 20f * elem.depth
 
-        var cx = shape.x * w + parallaxX + bobX
-        var cy = shape.y * h + bobY
+        var cx = elem.x * w + parallaxX + bobX
+        var cy = elem.y * h + bobY
 
         if (warpProgress > 0.005f) {
             val dx = cx - cxScreen
             val dy = cy - cyScreen
-            cx += dx * warpProgress * 0.45f * shape.depth
-            cy += dy * warpProgress * 0.45f * shape.depth
+            cx += dx * warpProgress * 0.35f * elem.depth
+            cy += dy * warpProgress * 0.35f * elem.depth
         }
 
-        val radiusPx = baseDim * shape.radiusFraction * (1f + warpProgress * 0.14f)
-        val effectiveAlpha = (shape.alpha * (1f - warpProgress * 0.85f)).coerceIn(0f, 1f)
-        if (effectiveAlpha <= 0.005f) return@forEach
+        val radiusPx = baseDim * elem.radiusFraction * (1f + warpProgress * 0.12f)
+        val effectiveAlpha = (elem.alpha * (1f - warpProgress * 0.85f)).coerceIn(0f, 1f)
+        if (effectiveAlpha <= 0.002f) return@forEach
 
-        val fillColor = when (shape.tone) {
-            Md3ShapeTone.DARK_TONAL -> darkTone.copy(alpha = effectiveAlpha)
-            Md3ShapeTone.PRIMARY_SOFT -> primaryTone.copy(alpha = effectiveAlpha)
-            Md3ShapeTone.SECONDARY_SOFT -> secondaryTone.copy(alpha = effectiveAlpha)
-        }
+        val baseTint = if (elem.useSecondaryTone) secondaryTint else primaryTint
+        val fillColor = baseTint.copy(alpha = effectiveAlpha)
 
-        if (shape.kind == Md3ShapeKind.CIRCLE) {
+        if (elem.kind == Md3WatermarkKind.CIRCLE) {
             drawCircle(
-                color = fillColor,
-                radius = radiusPx,
+                brush = Brush.radialGradient(
+                    colors = listOf(fillColor, fillColor.copy(alpha = effectiveAlpha * 0.35f), Color.Transparent),
+                    center = Offset(cx, cy),
+                    radius = radiusPx * 1.15f
+                ),
+                radius = radiusPx * 1.15f,
                 center = Offset(cx, cy)
             )
         } else {
-            val rotDeg = shape.baseRotationDeg + timeSec * shape.spinDegPerSec
-            val path = when (shape.kind) {
-                Md3ShapeKind.TRIANGLE -> trianglePath
-                Md3ShapeKind.COOKIE -> cookiePath
-                Md3ShapeKind.SQUIRCLE -> squirclePath
-                Md3ShapeKind.CIRCLE -> squirclePath
+            val rotDeg = elem.baseRotationDeg + timeSec * elem.spinDegPerSec
+            val path = when (elem.kind) {
+                Md3WatermarkKind.COOKIE -> cookiePath
+                Md3WatermarkKind.TRIANGLE -> trianglePath
+                Md3WatermarkKind.SQUIRCLE -> squirclePath
+                Md3WatermarkKind.CIRCLE -> squirclePath
             }
             withTransform({
                 translate(left = cx, top = cy)
@@ -562,22 +531,22 @@ private fun DrawScope.drawFloatingMd3Shapes(
     }
 }
 
-private fun buildAmbientStars(): List<AmbientStar> {
+private fun buildFaintGalaxyStars(): List<FaintGalaxyStar> {
     val rng = Random(40426)
-    return List(46) {
-        AmbientStar(
+    return List(36) {
+        FaintGalaxyStar(
             x = rng.nextFloat(),
             y = rng.nextFloat(),
-            depth = 0.40f + rng.nextFloat() * 0.80f,
-            radiusDp = 0.50f + rng.nextFloat() * 0.75f,
-            alpha = 0.22f + rng.nextFloat() * 0.48f,
+            depth = 0.40f + rng.nextFloat() * 0.75f,
+            radiusDp = 0.45f + rng.nextFloat() * 0.65f,
+            alpha = 0.14f + rng.nextFloat() * 0.30f,
             phase = rng.nextFloat() * 6.283f
         )
     }
 }
 
-private fun DrawScope.drawAmbientStars(
-    stars: List<AmbientStar>,
+private fun DrawScope.drawFaintGalaxyStars(
+    stars: List<FaintGalaxyStar>,
     timeSec: Float,
     parallaxOffset: Float,
     warpProgress: Float,
@@ -589,11 +558,11 @@ private fun DrawScope.drawAmbientStars(
     val cy = h * 0.5f
 
     stars.forEach { star ->
-        val shifted = (star.x - parallaxOffset * 0.045f * star.depth) % 1f
+        val shifted = (star.x - parallaxOffset * 0.038f * star.depth) % 1f
         val nx = if (shifted < 0f) shifted + 1f else shifted
         val sx = nx * w
         val sy = star.y * h
-        val twinkle = 0.78f + 0.22f * sin(timeSec * 1.15f + star.phase)
+        val twinkle = 0.78f + 0.22f * sin(timeSec * 1.05f + star.phase)
 
         if (warpProgress > 0.01f) {
             val dx = sx - cx
@@ -601,21 +570,21 @@ private fun DrawScope.drawAmbientStars(
             val dist = hypot(dx, dy).coerceAtLeast(1f)
             val ux = dx / dist
             val uy = dy / dist
-            val len = (18f + dist * 0.52f) * warpProgress * star.depth
+            val len = (16f + dist * 0.48f) * warpProgress * star.depth
             drawLine(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color.Transparent, tint.copy(alpha = 0.82f)),
+                    colors = listOf(Color.Transparent, tint.copy(alpha = 0.75f)),
                     start = Offset(sx, sy),
                     end = Offset(sx + ux * len, sy + uy * len)
                 ),
                 start = Offset(sx, sy),
                 end = Offset(sx + ux * len, sy + uy * len),
-                strokeWidth = (star.radiusDp * 1.15f).dp.toPx(),
+                strokeWidth = (star.radiusDp * 1.1f).dp.toPx(),
                 cap = StrokeCap.Round
             )
         } else {
             drawCircle(
-                color = tint.copy(alpha = (star.alpha * twinkle).coerceIn(0.10f, 0.72f)),
+                color = tint.copy(alpha = (star.alpha * twinkle).coerceIn(0.08f, 0.48f)),
                 radius = star.radiusDp.dp.toPx(),
                 center = Offset(sx, sy)
             )
