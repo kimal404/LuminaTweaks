@@ -18,10 +18,12 @@ package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,7 +39,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +66,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
@@ -82,6 +85,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminatweaks.ui.component.pressScale
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import kotlin.math.roundToInt
 
 private enum class SpaceSettingsCategory(
@@ -104,6 +113,7 @@ internal fun LuminaSpaceSettingsScreen(
     managerVersion: String,
     accentColor: Color,
     palette: SpacePalette,
+    backdropHazeState: HazeState,
     onToggleSound: () -> Unit,
     onThemeVolumeChange: (Float) -> Unit,
     onToggleAutoDuck: () -> Unit,
@@ -111,7 +121,28 @@ internal fun LuminaSpaceSettingsScreen(
     onBack: () -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf(SpaceSettingsCategory.AUDIO) }
+    val scrollStates = remember { SpaceSettingsCategory.entries.associateWith { ScrollState(0) } }
+    val activeScrollState = scrollStates.getValue(selectedCategory)
+    val headerHazeState = remember { HazeState() }
     val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
+    val surfaceBase = Color(0xFF070B12)
+
+    val scrollProgress by remember(activeScrollState) {
+        derivedStateOf { (activeScrollState.value / 68f).coerceIn(0f, 1f) }
+    }
+    val headerBlurProgress by animateFloatAsState(
+        targetValue = 0.54f + scrollProgress * 0.46f,
+        animationSpec = tween(220),
+        label = "spaceSettingsHeaderBlur"
+    )
+    val canScrollBottom by remember(activeScrollState) {
+        derivedStateOf { activeScrollState.canScrollForward }
+    }
+    val bottomBlurProgress by animateFloatAsState(
+        targetValue = if (canScrollBottom) 1f else 0f,
+        animationSpec = tween(220),
+        label = "spaceSettingsBottomBlur"
+    )
 
     var placeholderIntroRocket by remember { mutableStateOf(true) }
     var placeholderAdaptiveTint by remember { mutableStateOf(true) }
@@ -121,10 +152,291 @@ internal fun LuminaSpaceSettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB3050810))
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .background(Color(0x6E050810))
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = headerHazeState)
+                .padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(214.dp)
+                    .fillMaxHeight()
+                    .padding(top = 66.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SpaceSettingsCategory.entries.forEachIndexed { idx, cat ->
+                    val selected = cat == selectedCategory
+                    val shape = spaceVerticalConnectedShape(
+                        index = idx,
+                        count = SpaceSettingsCategory.entries.size,
+                        outerRadius = 22.dp,
+                        innerRadius = 7.dp
+                    )
+                    val accentTint by animateColorAsState(
+                        targetValue = if (selected) accentColor.copy(alpha = 0.24f) else Color.Transparent,
+                        animationSpec = tween(200),
+                        label = "spaceSettingsCatTint"
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = if (selected) accentColor else palette.onSurface,
+                        animationSpec = tween(200),
+                        label = "spaceSettingsCatFg"
+                    )
+                    val source = remember { MutableInteractionSource() }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(pressScale(source, 0.96f))
+                            .clip(shape)
+                            .hazeEffect(
+                                state = backdropHazeState,
+                                style = HazeStyle(
+                                    backgroundColor = Color(0xFF0C111B),
+                                    tints = listOf(
+                                        HazeTint(palette.panelHigh.copy(alpha = 0.48f)),
+                                        HazeTint(accentTint)
+                                    ),
+                                    blurRadius = 11.dp,
+                                    noiseFactor = 0.012f
+                                )
+                            )
+                            .clickable(
+                                interactionSource = source,
+                                indication = null
+                            ) {
+                                if (selectedCategory != cat) {
+                                    selectedCategory = cat
+                                    onCategoryClick()
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        Icon(
+                            imageVector = cat.icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = cat.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = selectedCategory,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(110)) },
+                label = "spaceSettingsPane"
+            ) { category ->
+                val paneScroll = scrollStates.getValue(category)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(paneScroll)
+                        .padding(top = 66.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    when (category) {
+                        SpaceSettingsCategory.AUDIO -> {
+                            SpaceSettingsSwitchCard(
+                                icon = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                title = "Efek Suara UI",
+                                subtitle = "Suara klik, geser ikon, panel, & lepas landas roket",
+                                checked = soundEnabled,
+                                shape = spaceVerticalConnectedShape(0, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState,
+                                onCheckedChange = { onToggleSound() }
+                            )
+                            SpaceSettingsSliderCard(
+                                icon = Icons.Rounded.MusicNote,
+                                title = "Musik Utama (Tema Space)",
+                                subtitle = "Atmosfer musik ruang angkasa saat berada di beranda",
+                                value = themeVolume,
+                                shape = spaceVerticalConnectedShape(1, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState,
+                                onValueChange = onThemeVolumeChange
+                            )
+                            SpaceSettingsSwitchCard(
+                                icon = Icons.Rounded.LibraryMusic,
+                                title = "Jeda Otomatis Musik Pihak ke-3",
+                                subtitle = "Hentikan musik utama saat Spotify, YT Music, atau media lain berputar",
+                                checked = autoDuckEnabled,
+                                shape = spaceVerticalConnectedShape(2, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState,
+                                onCheckedChange = { onToggleAutoDuck() }
+                            )
+                        }
+
+                        SpaceSettingsCategory.DISPLAY -> {
+                            SpaceSettingsSwitchCard(
+                                icon = Icons.Rounded.RocketLaunch,
+                                title = "Animasi Intro Roket",
+                                subtitle = "Tampilkan peluncuran roket & sambutan saat membuka Lumina Space",
+                                checked = placeholderIntroRocket,
+                                badge = "Pratinjau",
+                                shape = spaceVerticalConnectedShape(0, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState,
+                                onCheckedChange = {
+                                    placeholderIntroRocket = it
+                                    onCategoryClick()
+                                }
+                            )
+                            SpaceSettingsSwitchCard(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "Warna Aksen Adaptif Ikon",
+                                subtitle = "Selaraskan nuansa latar dengan warna dominan game terpilih",
+                                checked = placeholderAdaptiveTint,
+                                badge = "Pratinjau",
+                                shape = spaceVerticalConnectedShape(1, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState,
+                                onCheckedChange = {
+                                    placeholderAdaptiveTint = it
+                                    onCategoryClick()
+                                }
+                            )
+                            SpaceSettingsInfoCard(
+                                icon = Icons.Rounded.BlurOn,
+                                title = "Gaya Latar MD3E",
+                                subtitle = "Diffused Blur + Bokeh Geometris",
+                                trailingLabel = "Aktif",
+                                shape = spaceVerticalConnectedShape(2, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState
+                            )
+                        }
+
+                        SpaceSettingsCategory.SYSTEM -> {
+                            SpaceSettingsSwitchCard(
+                                icon = Icons.Rounded.SportsEsports,
+                                title = "Tampilkan Game Bar Otomatis",
+                                subtitle = "Munculkan panel samping saat meluncurkan game dari Deck",
+                                checked = placeholderAutoGameBar,
+                                badge = "Segera",
+                                shape = spaceVerticalConnectedShape(0, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState,
+                                onCheckedChange = {
+                                    placeholderAutoGameBar = it
+                                    onCategoryClick()
+                                }
+                            )
+                            SpaceSettingsSwitchCard(
+                                icon = Icons.Rounded.NotificationsOff,
+                                title = "Mode Fokus (DND)",
+                                subtitle = "Redam notifikasi mengambang selama sesi bermain",
+                                checked = placeholderFocusDnd,
+                                badge = "Segera",
+                                shape = spaceVerticalConnectedShape(1, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState,
+                                onCheckedChange = {
+                                    placeholderFocusDnd = it
+                                    onCategoryClick()
+                                }
+                            )
+                            SpaceSettingsInfoCard(
+                                icon = Icons.Rounded.Tune,
+                                title = "Sinkronisasi Daemon",
+                                subtitle = "Hubungkan konfigurasi per-app langsung ke luminad",
+                                trailingLabel = "Segera",
+                                shape = spaceVerticalConnectedShape(2, 3, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState
+                            )
+                        }
+
+                        SpaceSettingsCategory.ABOUT -> {
+                            SpaceSettingsInfoCard(
+                                icon = Icons.Rounded.RocketLaunch,
+                                title = "Lumina Space",
+                                subtitle = "Console Deck • Material 3 Expressive",
+                                trailingLabel = managerVersion,
+                                shape = spaceVerticalConnectedShape(0, 2, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState
+                            )
+                            SpaceSettingsInfoCard(
+                                icon = Icons.Rounded.Info,
+                                title = deviceModel,
+                                subtitle = "$socModel • Apache 2.0 by kimal",
+                                trailingLabel = "Astaroth",
+                                shape = spaceVerticalConnectedShape(1, 2, 24.dp, 8.dp),
+                                accentColor = accentColor,
+                                palette = palette,
+                                backdropHazeState = backdropHazeState
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .hazeEffect(
+                    state = headerHazeState,
+                    style = HazeStyle(
+                        backgroundColor = surfaceBase,
+                        tints = listOf(
+                            HazeTint(surfaceBase.copy(alpha = 0.44f * headerBlurProgress))
+                        ),
+                        blurRadius = (20f * headerBlurProgress).dp,
+                        noiseFactor = 0f
+                    )
+                ) {
+                    progressive = HazeProgressive.verticalGradient(
+                        startIntensity = 1f,
+                        endIntensity = 0f
+                    )
+                }
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to surfaceBase.copy(alpha = 0.76f * headerBlurProgress),
+                        0.68f to surfaceBase.copy(alpha = 0.36f * headerBlurProgress),
+                        1.0f to Color.Transparent
+                    )
+                )
+                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 14.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -133,7 +445,7 @@ internal fun LuminaSpaceSettingsScreen(
                 SpaceTonalIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Kembali",
-                    containerColor = palette.panelHigh,
+                    containerColor = palette.panelHigh.copy(alpha = 0.72f),
                     contentColor = palette.onSurface,
                     size = 38.dp,
                     iconSize = 19.dp,
@@ -157,236 +469,37 @@ internal fun LuminaSpaceSettingsScreen(
                     )
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
+        if (bottomBlurProgress > 0.02f) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(214.dp)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    SpaceSettingsCategory.entries.forEachIndexed { idx, cat ->
-                        val selected = cat == selectedCategory
-                        val shape = spaceVerticalConnectedShape(
-                            index = idx,
-                            count = SpaceSettingsCategory.entries.size,
-                            outerRadius = 22.dp,
-                            innerRadius = 7.dp
+                    .height(28.dp)
+                    .align(Alignment.BottomCenter)
+                    .hazeEffect(
+                        state = headerHazeState,
+                        style = HazeStyle(
+                            backgroundColor = surfaceBase,
+                            tints = listOf(
+                                HazeTint(surfaceBase.copy(alpha = 0.34f * bottomBlurProgress))
+                            ),
+                            blurRadius = (12f * bottomBlurProgress).dp,
+                            noiseFactor = 0f
                         )
-                        val bg by animateColorAsState(
-                            targetValue = if (selected) accentColor.copy(alpha = 0.24f) else palette.panelHigh,
-                            animationSpec = tween(200),
-                            label = "spaceSettingsCatBg"
-                        )
-                        val fg by animateColorAsState(
-                            targetValue = if (selected) accentColor else palette.onSurface,
-                            animationSpec = tween(200),
-                            label = "spaceSettingsCatFg"
-                        )
-                        val source = remember { MutableInteractionSource() }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(pressScale(source, 0.96f))
-                                .clip(shape)
-                                .background(bg)
-                                .clickable(
-                                    interactionSource = source,
-                                    indication = null
-                                ) {
-                                    if (selectedCategory != cat) {
-                                        selectedCategory = cat
-                                        onCategoryClick()
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(11.dp)
-                        ) {
-                            Icon(
-                                imageVector = cat.icon,
-                                contentDescription = null,
-                                tint = fg,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Text(
-                                text = cat.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                AnimatedContent(
-                    targetState = selectedCategory,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(110)) },
-                    label = "spaceSettingsPane"
-                ) { category ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        when (category) {
-                            SpaceSettingsCategory.AUDIO -> {
-                                SpaceSettingsSwitchCard(
-                                    icon = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                                    title = "Efek Suara UI",
-                                    subtitle = "Suara klik, geser ikon, panel, & lepas landas roket",
-                                    checked = soundEnabled,
-                                    shape = spaceVerticalConnectedShape(0, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    onAccent = onAccent,
-                                    palette = palette,
-                                    onCheckedChange = { onToggleSound() }
-                                )
-                                SpaceSettingsSliderCard(
-                                    icon = Icons.Rounded.MusicNote,
-                                    title = "Musik Utama (Tema Space)",
-                                    subtitle = "Atmosfer musik ruang angkasa saat berada di beranda",
-                                    value = themeVolume,
-                                    shape = spaceVerticalConnectedShape(1, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    palette = palette,
-                                    onValueChange = onThemeVolumeChange
-                                )
-                                SpaceSettingsSwitchCard(
-                                    icon = Icons.Rounded.LibraryMusic,
-                                    title = "Jeda Otomatis Musik Pihak ke-3",
-                                    subtitle = "Hentikan musik utama saat Spotify, YT Music, atau media lain berputar",
-                                    checked = autoDuckEnabled,
-                                    shape = spaceVerticalConnectedShape(2, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    onAccent = onAccent,
-                                    palette = palette,
-                                    onCheckedChange = { onToggleAutoDuck() }
-                                )
-                            }
-
-                            SpaceSettingsCategory.DISPLAY -> {
-                                SpaceSettingsSwitchCard(
-                                    icon = Icons.Rounded.RocketLaunch,
-                                    title = "Animasi Intro Roket",
-                                    subtitle = "Tampilkan peluncuran roket & sambutan saat membuka Lumina Space",
-                                    checked = placeholderIntroRocket,
-                                    badge = "Pratinjau",
-                                    shape = spaceVerticalConnectedShape(0, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    onAccent = onAccent,
-                                    palette = palette,
-                                    onCheckedChange = {
-                                        placeholderIntroRocket = it
-                                        onCategoryClick()
-                                    }
-                                )
-                                SpaceSettingsSwitchCard(
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    title = "Warna Aksen Adaptif Ikon",
-                                    subtitle = "Selaraskan nuansa latar dengan warna dominan game terpilih",
-                                    checked = placeholderAdaptiveTint,
-                                    badge = "Pratinjau",
-                                    shape = spaceVerticalConnectedShape(1, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    onAccent = onAccent,
-                                    palette = palette,
-                                    onCheckedChange = {
-                                        placeholderAdaptiveTint = it
-                                        onCategoryClick()
-                                    }
-                                )
-                                SpaceSettingsInfoCard(
-                                    icon = Icons.Rounded.BlurOn,
-                                    title = "Gaya Latar MD3E",
-                                    subtitle = "Diffused Blur + Bokeh Geometris",
-                                    trailingLabel = "Aktif",
-                                    shape = spaceVerticalConnectedShape(2, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    palette = palette
-                                )
-                            }
-
-                            SpaceSettingsCategory.SYSTEM -> {
-                                SpaceSettingsSwitchCard(
-                                    icon = Icons.Rounded.SportsEsports,
-                                    title = "Tampilkan Game Bar Otomatis",
-                                    subtitle = "Munculkan panel samping saat meluncurkan game dari Deck",
-                                    checked = placeholderAutoGameBar,
-                                    badge = "Segera",
-                                    shape = spaceVerticalConnectedShape(0, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    onAccent = onAccent,
-                                    palette = palette,
-                                    onCheckedChange = {
-                                        placeholderAutoGameBar = it
-                                        onCategoryClick()
-                                    }
-                                )
-                                SpaceSettingsSwitchCard(
-                                    icon = Icons.Rounded.NotificationsOff,
-                                    title = "Mode Fokus (DND)",
-                                    subtitle = "Redam notifikasi mengambang selama sesi bermain",
-                                    checked = placeholderFocusDnd,
-                                    badge = "Segera",
-                                    shape = spaceVerticalConnectedShape(1, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    onAccent = onAccent,
-                                    palette = palette,
-                                    onCheckedChange = {
-                                        placeholderFocusDnd = it
-                                        onCategoryClick()
-                                    }
-                                )
-                                SpaceSettingsInfoCard(
-                                    icon = Icons.Rounded.Tune,
-                                    title = "Sinkronisasi Daemon",
-                                    subtitle = "Hubungkan konfigurasi per-app langsung ke luminad",
-                                    trailingLabel = "Segera",
-                                    shape = spaceVerticalConnectedShape(2, 3, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    palette = palette
-                                )
-                            }
-
-                            SpaceSettingsCategory.ABOUT -> {
-                                SpaceSettingsInfoCard(
-                                    icon = Icons.Rounded.RocketLaunch,
-                                    title = "Lumina Space",
-                                    subtitle = "Console Deck • Material 3 Expressive",
-                                    trailingLabel = managerVersion,
-                                    shape = spaceVerticalConnectedShape(0, 2, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    palette = palette
-                                )
-                                SpaceSettingsInfoCard(
-                                    icon = Icons.Rounded.Info,
-                                    title = deviceModel,
-                                    subtitle = "$socModel • Apache 2.0 by kimal",
-                                    trailingLabel = "Astaroth",
-                                    shape = spaceVerticalConnectedShape(1, 2, 24.dp, 8.dp),
-                                    accentColor = accentColor,
-                                    palette = palette
-                                )
-                            }
-                        }
+                        progressive = HazeProgressive.verticalGradient(
+                            startIntensity = 0f,
+                            endIntensity = 1f
+                        )
                     }
-                }
-            }
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            1.0f to surfaceBase.copy(alpha = 0.56f * bottomBlurProgress)
+                        )
+                    )
+            )
         }
     }
 }
@@ -401,21 +514,29 @@ private fun SpaceSettingsSwitchCard(
     accentColor: Color,
     onAccent: Color,
     palette: SpacePalette,
+    backdropHazeState: HazeState,
     badge: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .then(pressScale(source, 0.98f))
             .clip(shape)
+            .hazeEffect(
+                state = backdropHazeState,
+                style = HazeStyle(
+                    backgroundColor = Color(0xFF0C111B),
+                    tints = listOf(HazeTint(palette.panelHigh.copy(alpha = 0.48f))),
+                    blurRadius = 11.dp,
+                    noiseFactor = 0.012f
+                )
+            )
             .clickable(
                 interactionSource = source,
                 indication = null
-            ) { onCheckedChange(!checked) },
-        shape = shape,
-        color = palette.panelHigh
+            ) { onCheckedChange(!checked) }
     ) {
         Row(
             modifier = Modifier
@@ -500,15 +621,25 @@ private fun SpaceSettingsSliderCard(
     shape: Shape,
     accentColor: Color,
     palette: SpacePalette,
+    backdropHazeState: HazeState,
     onValueChange: (Float) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val pct = (value * 100f).roundToInt().coerceIn(0, 100)
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = palette.panelHigh
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .hazeEffect(
+                state = backdropHazeState,
+                style = HazeStyle(
+                    backgroundColor = Color(0xFF0C111B),
+                    tints = listOf(HazeTint(palette.panelHigh.copy(alpha = 0.48f))),
+                    blurRadius = 11.dp,
+                    noiseFactor = 0.012f
+                )
+            )
     ) {
         Column(
             modifier = Modifier
@@ -594,12 +725,22 @@ private fun SpaceSettingsInfoCard(
     trailingLabel: String,
     shape: Shape,
     accentColor: Color,
-    palette: SpacePalette
+    palette: SpacePalette,
+    backdropHazeState: HazeState
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = palette.panelHigh
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .hazeEffect(
+                state = backdropHazeState,
+                style = HazeStyle(
+                    backgroundColor = Color(0xFF0C111B),
+                    tints = listOf(HazeTint(palette.panelHigh.copy(alpha = 0.48f))),
+                    blurRadius = 11.dp,
+                    noiseFactor = 0.012f
+                )
+            )
     ) {
         Row(
             modifier = Modifier

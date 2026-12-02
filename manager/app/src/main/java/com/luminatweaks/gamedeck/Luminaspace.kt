@@ -66,6 +66,8 @@ import com.luminatweaks.BuildConfig
 import com.luminatweaks.R
 import com.luminatweaks.data.DaemonManager
 import com.luminatweaks.util.DeviceUtil
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -143,6 +145,7 @@ internal fun LuminaSpaceScreenContent(
     var isLaunching by remember { mutableStateOf(false) }
 
     val warpAnim = remember { Animatable(0f) }
+    val backdropHazeState = remember { HazeState() }
 
     LaunchedEffect(fadeInBgmOnEnter) {
         if (fadeInBgmOnEnter) {
@@ -451,6 +454,7 @@ internal fun LuminaSpaceScreenContent(
             .background(Color(0xFF04060C))
     ) {
         LuminaSpaceBackdrop(
+            modifier = Modifier.hazeSource(state = backdropHazeState),
             parallaxProvider = { smoothParallaxState.value },
             warpProvider = { warpAnim.value },
             accentColor = rawAccent,
@@ -579,6 +583,7 @@ internal fun LuminaSpaceScreenContent(
                         appConfigs = appConfigs,
                         accentColor = stageAccent,
                         palette = palette,
+                        backdropHazeState = backdropHazeState,
                         onSelectApp = { app -> openAppSettings(app, returnToLibrary = true) },
                         onBack = {
                             soundEngine.play(SpaceSfx.PANEL_CLOSE)
@@ -597,6 +602,7 @@ internal fun LuminaSpaceScreenContent(
                         managerVersion = managerVersion,
                         accentColor = stageAccent,
                         palette = palette,
+                        backdropHazeState = backdropHazeState,
                         onToggleSound = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val next = !soundEnabled
@@ -635,6 +641,7 @@ internal fun LuminaSpaceScreenContent(
                         accentColor = stageAccent,
                         isLaunching = isLaunching,
                         palette = palette,
+                        backdropHazeState = backdropHazeState,
                         onToggleTweaks = { enable ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             soundEngine.play(if (enable) SpaceSfx.TOGGLE_ON else SpaceSfx.TOGGLE_OFF)

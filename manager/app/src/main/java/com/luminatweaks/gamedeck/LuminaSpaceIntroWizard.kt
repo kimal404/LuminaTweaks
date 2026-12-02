@@ -1204,7 +1204,7 @@ private fun DrawScope.drawVerticalStarStreaks(
         val x = st.xFrac * w
         val len = st.lengthDp.dp.toPx() * (0.45f + velocity * 1.65f)
         val alpha = (st.alpha * velocity).coerceIn(0f, 0.85f)
-        if (alpha <= 0.01f) return@forEach
+        if (alpha <= 0.01f) return@forEachIndexed
 
         val tint = if (idx % 4 == 0) accent.copy(alpha = alpha) else Color.White.copy(alpha = alpha)
         drawLine(
