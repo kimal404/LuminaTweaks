@@ -25,7 +25,6 @@ import android.os.BatteryManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -71,6 +70,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -85,9 +85,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -104,8 +102,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.disabled
@@ -146,8 +142,6 @@ private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
 private const val WATT_HISTORY_CAPACITY = 28
 
-private val ExpressiveDecelerateEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-
 private val INPUT_SUSPEND_PATHS = listOf(
     "/sys/class/power_supply/battery/input_suspend",
     "/sys/class/power_supply/usb/input_suspend",
@@ -186,20 +180,6 @@ private fun computeChargingWatts(snapshot: BatteryLiveSnapshot, isPausedAtLimit:
     if (!snapshot.isCharging || isPausedAtLimit) return 0f
     if (snapshot.voltageV <= 0f || snapshot.currentMa <= 0) return 0f
     return ((snapshot.voltageV * snapshot.currentMa) / 1000f).coerceAtLeast(0f)
-}
-
-private fun Modifier.blockInteractionWhenDisabled(enabled: Boolean): Modifier {
-    if (enabled) return this
-    return this
-        .semantics(mergeDescendants = true) { disabled() }
-        .pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    event.changes.forEach { it.consume() }
-                }
-            }
-        }
 }
 
 @Composable
@@ -305,6 +285,8 @@ fun BatteryScreen(
     val sliderHaptics = rememberSliderHaptics()
     val targetInt = snapChargeTarget(targetPercent)
     val isSupported = supportState == ChargeSupportState.SUPPORTED
+    val isUnsupported = supportState == ChargeSupportState.UNSUPPORTED_DEVICE ||
+        supportState == ChargeSupportState.MISSING_NODE
     val isLimitActive = isSupported && targetInt < 100
     val isPausedAtLimit = isLimitActive &&
         liveSnapshot.percent >= targetInt &&
@@ -327,23 +309,18 @@ fun BatteryScreen(
         label = "limitPillScale"
     )
     val controlCardBg by animateColorAsState(
-        targetValue = if (isSupported) {
-            scheme.surfaceContainerHigh
-        } else {
+        targetValue = if (isUnsupported) {
             scheme.surfaceContainerLowest
+        } else {
+            scheme.surfaceContainerHigh
         },
-        animationSpec = tween(240),
+        animationSpec = tween(220),
         label = "controlCardBg"
     )
     val controlContentAlpha by animateFloatAsState(
-        targetValue = if (isSupported) 1f else 0.38f,
-        animationSpec = tween(240),
+        targetValue = if (isUnsupported) 0.38f else 1f,
+        animationSpec = tween(220),
         label = "controlContentAlpha"
-    )
-    val disabledScrimAlpha by animateFloatAsState(
-        targetValue = if (isSupported) 0f else 0.28f,
-        animationSpec = tween(240),
-        label = "disabledScrimAlpha"
     )
     val pillContainerColor by animateColorAsState(
         targetValue = if (isLimitActive) {
@@ -435,41 +412,39 @@ fun BatteryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "battery_reactive_visual") {
-                ExpressiveStaggerBlock(index = 0) {
-                    ReactiveChargeVisual(
-                        snapshot = liveSnapshot,
-                        isPausedAtLimit = isPausedAtLimit
-                    )
-                }
+                ReactiveChargeVisual(
+                    snapshot = liveSnapshot,
+                    isPausedAtLimit = isPausedAtLimit
+                )
             }
 
-            if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE ||
-                supportState == ChargeSupportState.MISSING_NODE
-            ) {
+            if (isUnsupported) {
                 item(key = "unsupported_callout") {
-                    ExpressiveStaggerBlock(index = 1) {
-                        val titleText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
-                            localizedLabel("Khusus perangkat Xiaomi", "Xiaomi devices only")
-                        } else {
-                            localizedLabel("Node input_suspend tidak ditemukan", "input_suspend node not found")
-                        }
-                        val descText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
-                            localizedLabel(
-                                "Batas pengisian otomatis hanya didukung pada perangkat Xiaomi, Redmi, dan POCO.",
-                                "Automatic charge cut-off is exclusively supported on Xiaomi, Redmi, and POCO devices."
-                            )
-                        } else {
-                            localizedLabel(
-                                "Kernel perangkat ini tidak menyediakan jalur sysfs input_suspend.",
-                                "This device kernel does not expose an input_suspend sysfs node."
-                            )
-                        }
+                    val titleText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
+                        localizedLabel("Khusus perangkat Xiaomi", "Xiaomi devices only")
+                    } else {
+                        localizedLabel("Node input_suspend tidak ditemukan", "input_suspend node not found")
+                    }
+                    val descText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
+                        localizedLabel(
+                            "Batas pengisian otomatis hanya didukung pada perangkat Xiaomi, Redmi, dan POCO.",
+                            "Automatic charge cut-off is exclusively supported on Xiaomi, Redmi, and POCO devices."
+                        )
+                    } else {
+                        localizedLabel(
+                            "Kernel perangkat ini tidak menyediakan jalur sysfs input_suspend.",
+                            "This device kernel does not expose an input_suspend sysfs node."
+                        )
+                    }
 
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = scheme.errorContainer.copy(alpha = 0.78f)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(scheme.errorContainer.copy(alpha = 0.78f))
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -510,30 +485,32 @@ fun BatteryScreen(
             }
 
             item(key = "smart_charge_controls") {
-                ExpressiveStaggerBlock(index = 1) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        BatterySectionHeader(
-                            title = localizedLabel("Kontrol Pengisian", "Charge Control")
-                        )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    BatterySectionHeader(
+                        title = localizedLabel("Kontrol Pengisian", "Charge Control")
+                    )
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .blockInteractionWhenDisabled(enabled = isSupported),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isUnsupported) {
+                                    Modifier.semantics(mergeDescendants = true) { disabled() }
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = connectedContainerShape(index = 0, count = 2),
+                            color = controlCardBg
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(connectedContainerShape(index = 0, count = 2))
-                                    .background(controlCardBg)
-                                    .drawWithContent {
-                                        drawContent()
-                                        if (disabledScrimAlpha > 0f) {
-                                            drawRect(Color.Black.copy(alpha = disabledScrimAlpha))
-                                        }
-                                    }
-                                    .alpha(controlContentAlpha)
+                                    .graphicsLayer { alpha = controlContentAlpha }
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -627,41 +604,39 @@ fun BatteryScreen(
                                     )
                                 )
                             }
+                        }
 
-                            val shortNode = nodePath
-                                ?.removePrefix("/sys/class/power_supply/")
-                                ?.removePrefix("/sys/class/")
-                            val nodeSubtitle = when (supportState) {
-                                ChargeSupportState.CHECKING -> localizedLabel(
-                                    "Memeriksa perangkat & node input_suspend...",
-                                    "Checking device & input_suspend node..."
-                                )
-                                ChargeSupportState.SUPPORTED -> localizedLabel(
-                                    "Xiaomi • $shortNode",
-                                    "Xiaomi • $shortNode"
-                                )
-                                ChargeSupportState.UNSUPPORTED_DEVICE -> localizedLabel(
-                                    "Tidak tersedia (Bukan perangkat Xiaomi)",
-                                    "Unavailable (Non-Xiaomi device)"
-                                )
-                                ChargeSupportState.MISSING_NODE -> localizedLabel(
-                                    "Jalur input_suspend tidak ada di kernel",
-                                    "input_suspend path missing in kernel"
-                                )
-                            }
+                        val shortNode = nodePath
+                            ?.removePrefix("/sys/class/power_supply/")
+                            ?.removePrefix("/sys/class/")
+                        val nodeSubtitle = when (supportState) {
+                            ChargeSupportState.CHECKING -> localizedLabel(
+                                "Memeriksa perangkat & node input_suspend...",
+                                "Checking device & input_suspend node..."
+                            )
+                            ChargeSupportState.SUPPORTED -> localizedLabel(
+                                "Xiaomi • $shortNode",
+                                "Xiaomi • $shortNode"
+                            )
+                            ChargeSupportState.UNSUPPORTED_DEVICE -> localizedLabel(
+                                "Tidak tersedia (Bukan perangkat Xiaomi)",
+                                "Unavailable (Non-Xiaomi device)"
+                            )
+                            ChargeSupportState.MISSING_NODE -> localizedLabel(
+                                "Jalur input_suspend tidak ada di kernel",
+                                "input_suspend path missing in kernel"
+                            )
+                        }
 
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = connectedContainerShape(index = 1, count = 2),
+                            color = controlCardBg
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(connectedContainerShape(index = 1, count = 2))
-                                    .background(controlCardBg)
-                                    .drawWithContent {
-                                        drawContent()
-                                        if (disabledScrimAlpha > 0f) {
-                                            drawRect(Color.Black.copy(alpha = disabledScrimAlpha))
-                                        }
-                                    }
-                                    .alpha(controlContentAlpha)
+                                    .graphicsLayer { alpha = controlContentAlpha }
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -712,20 +687,16 @@ fun BatteryScreen(
             }
 
             item(key = "battery_protection_info") {
-                ExpressiveStaggerBlock(index = 2) {
-                    BatteryProtectionInfoCard(isSupported = isSupported)
-                }
+                BatteryProtectionInfoCard(isUnsupported = isUnsupported)
             }
 
             item(key = "battery_live_wattage_sparkline") {
-                ExpressiveStaggerBlock(index = 3) {
-                    LiveWattageSparklineCard(
-                        snapshot = liveSnapshot,
-                        liveWatts = liveWatts,
-                        wattHistory = wattHistory,
-                        isPausedAtLimit = isPausedAtLimit
-                    )
-                }
+                LiveWattageSparklineCard(
+                    snapshot = liveSnapshot,
+                    liveWatts = liveWatts,
+                    wattHistory = wattHistory,
+                    isPausedAtLimit = isPausedAtLimit
+                )
             }
         }
     }
@@ -1616,90 +1587,64 @@ private fun buildRoundedPolyline(points: List<Offset>, radius: Float): Path {
 
 @Composable
 private fun BatteryProtectionInfoCard(
-    isSupported: Boolean
+    isUnsupported: Boolean
 ) {
     val scheme = MaterialTheme.colorScheme
     val cardBg by animateColorAsState(
-        targetValue = if (isSupported) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest,
-        animationSpec = tween(240),
+        targetValue = if (isUnsupported) scheme.surfaceContainerLowest else scheme.surfaceContainerHigh,
+        animationSpec = tween(220),
         label = "infoCardBg"
     )
     val contentAlpha by animateFloatAsState(
-        targetValue = if (isSupported) 1f else 0.42f,
-        animationSpec = tween(240),
+        targetValue = if (isUnsupported) 0.42f else 1f,
+        animationSpec = tween(220),
         label = "infoContentAlpha"
     )
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(cardBg)
-            .alpha(contentAlpha)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = cardBg
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    if (isSupported) {
-                        scheme.primary.copy(alpha = 0.14f)
-                    } else {
-                        scheme.onSurface.copy(alpha = 0.08f)
-                    }
-                ),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .graphicsLayer { alpha = contentAlpha }
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Info,
-                contentDescription = null,
-                tint = if (isSupported) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (!isUnsupported) {
+                            scheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            scheme.onSurface.copy(alpha = 0.08f)
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = if (!isUnsupported) scheme.primary else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Text(
+                text = localizedLabel(
+                    "Saat kapasitas menyentuh batas target (20%–90%), jalur input_suspend memutus arus masuk di port USB meski kabel tetap terpasang, lalu otomatis pulih saat turun 5% atau kabel dicabut.",
+                    "When capacity hits your target limit (20%–90%), input_suspend cuts incoming USB power while plugged in, then automatically resumes 5% below target or when unplugged."
+                ),
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
         }
-
-        Text(
-            text = localizedLabel(
-                "Saat kapasitas menyentuh batas target (20%–90%), jalur input_suspend memutus arus masuk di port USB meski kabel tetap terpasang, lalu otomatis pulih saat turun 5% atau kabel dicabut.",
-                "When capacity hits your target limit (20%–90%), input_suspend cuts incoming USB power while plugged in, then automatically resumes 5% below target or when unplugged."
-            ),
-            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun ExpressiveStaggerBlock(
-    index: Int,
-    content: @Composable () -> Unit
-) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(index * 32L)
-        visible = true
-    }
-    val progress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 360,
-            easing = ExpressiveDecelerateEasing
-        ),
-        label = "batteryStagger_$index"
-    )
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                alpha = progress
-                translationY = (1f - progress) * 20.dp.toPx()
-            }
-    ) {
-        content()
     }
 }
 
