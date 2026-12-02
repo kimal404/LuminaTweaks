@@ -49,9 +49,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -64,7 +62,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -76,19 +73,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
@@ -96,12 +93,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeviceThermostat
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.HourglassEmpty
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -115,7 +108,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
@@ -159,6 +151,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -196,8 +189,7 @@ private enum class SpaceLibraryFilter(val label: String) {
 }
 
 private sealed interface SpaceViewMode {
-    data object Home : SpaceViewMode
-    data class Stage(val packageName: String) : SpaceViewMode
+    data object UnifiedHome : SpaceViewMode
     data object Library : SpaceViewMode
     data class AppSettings(
         val app: SpaceGameItem,
@@ -310,7 +302,6 @@ fun LuminaSpaceScreen(
     val soundEngine = remember(context) { LuminaSpaceSoundEngine(context) }
 
     val unknownLabel = stringResource(R.string.status_unknown)
-    val kernelVersion = remember(unknownLabel) { System.getProperty("os.version") ?: unknownLabel }
     val deviceModel = remember { DeviceUtil.getMarketDeviceName(context) }
     val socModel = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -329,6 +320,7 @@ fun LuminaSpaceScreen(
     var games: List<SpaceGameItem> by remember { mutableStateOf(emptyList()) }
     var appConfigs: Map<String, SpaceAppConfig> by remember { mutableStateOf(emptyMap()) }
     var accentCache: Map<String, Color> by remember { mutableStateOf(emptyMap()) }
+    var selectedIndex by remember { mutableIntStateOf(0) }
     var telemetry by remember { mutableStateOf(readSpaceTelemetry(context)) }
     var moduleState by remember {
         mutableStateOf(
@@ -340,7 +332,7 @@ fun LuminaSpaceScreen(
     }
     var isRestartingDaemon by remember { mutableStateOf(false) }
     var mediaInfo by remember { mutableStateOf(LuminaMediaListenerService.currentMedia) }
-    var viewMode by remember { mutableStateOf<SpaceViewMode>(SpaceViewMode.Home) }
+    var viewMode by remember { mutableStateOf<SpaceViewMode>(SpaceViewMode.UnifiedHome) }
     var isLaunching by remember { mutableStateOf(false) }
 
     val warpAnim = remember { Animatable(0f) }
@@ -375,21 +367,13 @@ fun LuminaSpaceScreen(
         when (val mode = viewMode) {
             is SpaceViewMode.AppSettings -> {
                 soundEngine.play(SpaceSfx.PANEL_CLOSE)
-                viewMode = when {
-                    mode.returnToLibrary -> SpaceViewMode.Library
-                    games.any { it.packageName == mode.app.packageName } -> SpaceViewMode.Stage(mode.app.packageName)
-                    else -> SpaceViewMode.Home
-                }
+                viewMode = if (mode.returnToLibrary) SpaceViewMode.Library else SpaceViewMode.UnifiedHome
             }
             SpaceViewMode.Library -> {
                 soundEngine.play(SpaceSfx.PANEL_CLOSE)
-                viewMode = SpaceViewMode.Home
+                viewMode = SpaceViewMode.UnifiedHome
             }
-            is SpaceViewMode.Stage -> {
-                soundEngine.play(SpaceSfx.NAV)
-                viewMode = SpaceViewMode.Home
-            }
-            SpaceViewMode.Home -> onBack()
+            SpaceViewMode.UnifiedHome -> onBack()
         }
     }
 
@@ -412,7 +396,20 @@ fun LuminaSpaceScreen(
                 allApps = installed
                 games = resolvedGames
                 appConfigs = resolvedConfigs
+                selectedIndex = 0
             }
+        }
+    }
+
+    LaunchedEffect(games) {
+        val missing = games.filter { !accentCache.containsKey(it.packageName) }
+        if (missing.isNotEmpty()) {
+            val extracted = withContext(Dispatchers.IO) {
+                missing.associate { app ->
+                    app.packageName to extractDominantAccent(app.icon, palette.primary)
+                }
+            }
+            accentCache = accentCache + extracted
         }
     }
 
@@ -456,19 +453,12 @@ fun LuminaSpaceScreen(
         }
     }
 
-    val activeStagePkg = (viewMode as? SpaceViewMode.Stage)?.packageName
-    val activeStageIndex = if (activeStagePkg != null) {
-        games.indexOfFirst { it.packageName == activeStagePkg }
-    } else {
-        -1
-    }
-    val activeGame = if (activeStageIndex >= 0) games[activeStageIndex] else null
-    val activeConfig = activeGame?.let { appConfigs[it.packageName] } ?: SpaceAppConfig()
+    val safeIndex = if (games.isEmpty()) 0 else selectedIndex.coerceIn(0, games.lastIndex)
+    val activeGame = games.getOrNull(safeIndex)
 
     val focusedApp = when (val mode = viewMode) {
         is SpaceViewMode.AppSettings -> mode.app
-        is SpaceViewMode.Stage -> activeGame
-        else -> null
+        else -> activeGame
     }
 
     LaunchedEffect(focusedApp?.packageName) {
@@ -488,9 +478,8 @@ fun LuminaSpaceScreen(
         label = "spaceAdaptiveAccent"
     )
 
-    val parallaxTarget = if (activeStageIndex >= 0) (activeStageIndex + 1).toFloat() * 0.65f else 0f
     val smoothParallax by animateFloatAsState(
-        targetValue = parallaxTarget,
+        targetValue = safeIndex.toFloat() * 0.65f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessLow
@@ -514,12 +503,14 @@ fun LuminaSpaceScreen(
         val appMap = allApps.associateBy { it.packageName }
         val updatedGames = currentList.mapNotNull { appMap[it] }
         games = updatedGames
+        if (enable) {
+            val idx = updatedGames.indexOfFirst { it.packageName == app.packageName }
+            if (idx >= 0) selectedIndex = idx
+        } else if (selectedIndex >= updatedGames.size) {
+            selectedIndex = (updatedGames.size - 1).coerceAtLeast(0)
+        }
         if (!appConfigs.containsKey(app.packageName)) {
             appConfigs = appConfigs + (app.packageName to SpaceAppConfigStore.load(context, app.packageName))
-        }
-        if (!enable && (viewMode as? SpaceViewMode.Stage)?.packageName == app.packageName) {
-            val fallback = updatedGames.firstOrNull()
-            viewMode = if (fallback != null) SpaceViewMode.Stage(fallback.packageName) else SpaceViewMode.Home
         }
     }
 
@@ -607,8 +598,7 @@ fun LuminaSpaceScreen(
             },
             contentKey = { mode ->
                 when (mode) {
-                    SpaceViewMode.Home -> "home"
-                    is SpaceViewMode.Stage -> "stage_${mode.packageName}"
+                    SpaceViewMode.UnifiedHome -> "unified_home"
                     SpaceViewMode.Library -> "library"
                     is SpaceViewMode.AppSettings -> "settings_${mode.app.packageName}"
                 }
@@ -616,18 +606,15 @@ fun LuminaSpaceScreen(
             label = "spaceScreenRoute"
         ) { mode ->
             when (mode) {
-                SpaceViewMode.Home, is SpaceViewMode.Stage -> {
-                    val isHomeSelected = mode is SpaceViewMode.Home
-                    SpaceConsoleMainShell(
-                        isHomeSelected = isHomeSelected,
+                SpaceViewMode.UnifiedHome -> {
+                    SpaceUnifiedConsoleHome(
                         games = games,
-                        selectedAppPackage = activeStagePkg,
-                        activeGame = activeGame,
-                        activeConfig = activeConfig,
+                        selectedIndex = safeIndex,
+                        appConfigs = appConfigs,
+                        accentCache = accentCache,
                         stageAccent = stageAccent,
                         deviceModel = deviceModel,
                         socModel = socModel,
-                        kernelVersion = kernelVersion,
                         managerVersion = managerVersion,
                         telemetry = telemetry,
                         moduleState = moduleState,
@@ -636,43 +623,26 @@ fun LuminaSpaceScreen(
                         soundEnabled = soundEnabled,
                         isLaunching = isLaunching,
                         palette = palette,
-                        onSelectHome = {
-                            if (!isHomeSelected) {
+                        onSelectIndex = { idx ->
+                            if (idx != safeIndex) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 soundEngine.play(SpaceSfx.NAV)
-                                viewMode = SpaceViewMode.Home
+                                selectedIndex = idx
                             }
                         },
-                        onSelectGame = { game ->
-                            if (activeStagePkg != game.packageName) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                soundEngine.play(SpaceSfx.NAV)
-                                viewMode = SpaceViewMode.Stage(game.packageName)
-                            }
+                        onLaunchGame = { game -> launchWithWarp(game) },
+                        onOpenSettings = { game -> openAppSettings(game, returnToLibrary = false) },
+                        onRemoveGame = { game ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            soundEngine.play(SpaceSfx.TOGGLE_OFF)
+                            setAppTweaksEnabled(game, false)
                         },
                         onOpenLibrary = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             soundEngine.play(SpaceSfx.PANEL_OPEN)
                             viewMode = SpaceViewMode.Library
                         },
-                        onDaemonTileClick = { triggerDaemonAction() },
-                        onOpenSettings = {
-                            if (activeGame != null) {
-                                openAppSettings(activeGame, returnToLibrary = false)
-                            }
-                        },
-                        onRemoveActive = {
-                            if (activeGame != null) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                soundEngine.play(SpaceSfx.TOGGLE_OFF)
-                                setAppTweaksEnabled(activeGame, false)
-                            }
-                        },
-                        onStartActive = {
-                            if (activeGame != null) {
-                                launchWithWarp(activeGame)
-                            }
-                        },
+                        onDaemonClick = { triggerDaemonAction() },
                         onToggleSound = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val next = !soundEnabled
@@ -701,7 +671,7 @@ fun LuminaSpaceScreen(
                         onSelectApp = { app -> openAppSettings(app, returnToLibrary = true) },
                         onBack = {
                             soundEngine.play(SpaceSfx.PANEL_CLOSE)
-                            viewMode = SpaceViewMode.Home
+                            viewMode = SpaceViewMode.UnifiedHome
                         }
                     )
                 }
@@ -736,13 +706,7 @@ fun LuminaSpaceScreen(
                         onLaunchApp = { launchWithWarp(mode.app) },
                         onBack = {
                             soundEngine.play(SpaceSfx.PANEL_CLOSE)
-                            viewMode = when {
-                                mode.returnToLibrary -> SpaceViewMode.Library
-                                games.any { it.packageName == mode.app.packageName } -> {
-                                    SpaceViewMode.Stage(mode.app.packageName)
-                                }
-                                else -> SpaceViewMode.Home
-                            }
+                            viewMode = if (mode.returnToLibrary) SpaceViewMode.Library else SpaceViewMode.UnifiedHome
                         }
                     )
                 }
@@ -752,16 +716,14 @@ fun LuminaSpaceScreen(
 }
 
 @Composable
-private fun SpaceConsoleMainShell(
-    isHomeSelected: Boolean,
+private fun SpaceUnifiedConsoleHome(
     games: List<SpaceGameItem>,
-    selectedAppPackage: String?,
-    activeGame: SpaceGameItem?,
-    activeConfig: SpaceAppConfig,
+    selectedIndex: Int,
+    appConfigs: Map<String, SpaceAppConfig>,
+    accentCache: Map<String, Color>,
     stageAccent: Color,
     deviceModel: String,
     socModel: String,
-    kernelVersion: String,
     managerVersion: String,
     telemetry: SpaceTelemetry,
     moduleState: SpaceHomeModuleState,
@@ -770,171 +732,125 @@ private fun SpaceConsoleMainShell(
     soundEnabled: Boolean,
     isLaunching: Boolean,
     palette: SpacePalette,
-    onSelectHome: () -> Unit,
-    onSelectGame: (SpaceGameItem) -> Unit,
+    onSelectIndex: (Int) -> Unit,
+    onLaunchGame: (SpaceGameItem) -> Unit,
+    onOpenSettings: (SpaceGameItem) -> Unit,
+    onRemoveGame: (SpaceGameItem) -> Unit,
     onOpenLibrary: () -> Unit,
-    onDaemonTileClick: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onRemoveActive: () -> Unit,
-    onStartActive: () -> Unit,
+    onDaemonClick: () -> Unit,
     onToggleSound: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onExit: () -> Unit
 ) {
+    val shelfListState = rememberLazyListState()
+
+    LaunchedEffect(selectedIndex, games.size) {
+        if (games.isNotEmpty() && selectedIndex in games.indices) {
+            shelfListState.animateScrollToItem(selectedIndex)
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        if (!isHomeSelected && activeGame != null) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val glowCenterX = constraints.maxWidth * 0.72f
-                val glowCenterY = constraints.maxHeight * 0.44f
-                val glowRadius = constraints.maxWidth * 0.56f
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val glowCenterX = constraints.maxWidth * 0.36f
+            val glowCenterY = constraints.maxHeight * 0.28f
+            val glowRadius = constraints.maxWidth * 0.62f
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    stageAccent.copy(alpha = 0.24f),
-                                    stageAccent.copy(alpha = 0.07f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(glowCenterX, glowCenterY),
-                                radius = glowRadius
-                            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                stageAccent.copy(alpha = 0.22f),
+                                stageAccent.copy(alpha = 0.06f),
+                                Color.Transparent
+                            ),
+                            center = Offset(glowCenterX, glowCenterY),
+                            radius = glowRadius
                         )
-                )
-
-                AsyncImage(
-                    model = activeGame.icon,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .size(maxHeight * 0.90f)
-                        .graphicsLayer {
-                            translationX = size.width * 0.14f
-                            alpha = 0.08f
-                        },
-                    contentScale = ContentScale.Crop
-                )
-            }
+                    )
+            )
         }
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 12.dp, end = 18.dp, top = 12.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SpaceWideAppRail(
-                modifier = Modifier
-                    .width(76.dp)
-                    .fillMaxHeight(),
-                isHomeSelected = isHomeSelected,
-                games = games,
-                selectedPackage = selectedAppPackage,
+            SpaceUnifiedTopBar(
+                gameCount = games.size,
+                telemetry = telemetry,
+                mediaInfo = mediaInfo,
                 accentColor = stageAccent,
+                soundEnabled = soundEnabled,
                 palette = palette,
-                onSelectHome = onSelectHome,
-                onSelectGame = onSelectGame,
-                onOpenLibrary = onOpenLibrary
+                onOpenLibrary = onOpenLibrary,
+                onMediaPlayPause = onMediaPlayPause,
+                onMediaNext = onMediaNext,
+                onToggleSound = onToggleSound,
+                onExit = onExit
             )
 
-            Column(
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .weight(0.57f)
             ) {
-                SpaceStageTopBar(
-                    isHomeSelected = isHomeSelected,
-                    gameCount = games.size,
-                    selectedIndex = games.indexOfFirst { it.packageName == selectedAppPackage },
-                    telemetry = telemetry,
-                    mediaInfo = mediaInfo,
-                    accentColor = stageAccent,
-                    soundEnabled = soundEnabled,
-                    palette = palette,
-                    onMediaPlayPause = onMediaPlayPause,
-                    onMediaNext = onMediaNext,
-                    onToggleSound = onToggleSound,
-                    onExit = onExit
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (isHomeSelected) {
-                    SpaceHomeDashboard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        moduleState = moduleState,
-                        isRestartingDaemon = isRestartingDaemon,
-                        telemetry = telemetry,
-                        deviceModel = deviceModel,
-                        socModel = socModel,
-                        kernelVersion = kernelVersion,
-                        managerVersion = managerVersion,
-                        activeAppsCount = games.size,
+                if (games.isEmpty()) {
+                    SpaceEmptyShelfCard(
+                        accentColor = stageAccent,
                         palette = palette,
-                        onDaemonClick = onDaemonTileClick,
                         onOpenLibrary = onOpenLibrary
                     )
                 } else {
-                    SpaceAppStageContent(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        activeGame = activeGame,
-                        activeConfig = activeConfig,
-                        stageAccent = stageAccent,
-                        deviceModel = deviceModel,
-                        isLaunching = isLaunching,
-                        palette = palette,
-                        onStartActive = onStartActive,
-                        onOpenSettings = onOpenSettings,
-                        onRemoveActive = onRemoveActive
-                    )
+                    LazyRow(
+                        state = shelfListState,
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(end = 6.dp)
+                    ) {
+                        itemsIndexed(games, key = { _, item -> item.packageName }) { index, game ->
+                            val isSelected = index == selectedIndex
+                            val cardAccent = accentCache[game.packageName] ?: palette.primary
+                            val config = appConfigs[game.packageName] ?: SpaceAppConfig()
+
+                            SpaceConsoleAppCard(
+                                game = game,
+                                config = config,
+                                selected = isSelected,
+                                accentColor = cardAccent,
+                                isLaunching = isLaunching,
+                                palette = palette,
+                                onSelect = { onSelectIndex(index) },
+                                onStart = { onLaunchGame(game) },
+                                onSettings = { onOpenSettings(game) },
+                                onRemove = { onRemoveGame(game) }
+                            )
+                        }
+
+                        item(key = "shelf_add_library") {
+                            SpaceShelfLibraryCard(
+                                accentColor = stageAccent,
+                                palette = palette,
+                                onClick = onOpenLibrary
+                            )
+                        }
+                    }
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun SpaceHomeDashboard(
-    modifier: Modifier,
-    moduleState: SpaceHomeModuleState,
-    isRestartingDaemon: Boolean,
-    telemetry: SpaceTelemetry,
-    deviceModel: String,
-    socModel: String,
-    kernelVersion: String,
-    managerVersion: String,
-    activeAppsCount: Int,
-    palette: SpacePalette,
-    onDaemonClick: () -> Unit,
-    onOpenLibrary: () -> Unit
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1.06f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
+                    .weight(0.43f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SpaceHomeDaemonTile(
+                SpaceBentoDaemonCard(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.92f)
                         .fillMaxHeight(),
                     state = moduleState,
                     isRestarting = isRestartingDaemon,
@@ -942,1046 +858,353 @@ private fun SpaceHomeDashboard(
                     onClick = onDaemonClick
                 )
 
-                SpaceHomeThermalTile(
+                SpaceBentoThermalCard(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.04f)
                         .fillMaxHeight(),
                     batteryTempText = moduleState.batteryTempText,
                     tempC = telemetry.tempC,
                     palette = palette
                 )
-            }
 
-            SpaceHomeActiveProfileTile(
-                profileName = moduleState.currentProfile,
-                palette = palette
-            )
+                SpaceBentoProfileSystemCard(
+                    modifier = Modifier
+                        .weight(1.18f)
+                        .fillMaxHeight(),
+                    profileName = moduleState.currentProfile,
+                    deviceModel = deviceModel,
+                    socModel = socModel,
+                    managerVersion = managerVersion,
+                    accentColor = stageAccent,
+                    palette = palette
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SpaceHomeMemoryTile(
-                    modifier = Modifier.weight(1f),
+                SpaceBentoMemoryCard(
+                    modifier = Modifier
+                        .weight(0.96f)
+                        .fillMaxHeight(),
                     telemetry = telemetry,
                     palette = palette
                 )
 
-                SpaceHomeBatteryTile(
-                    modifier = Modifier.weight(1f),
+                SpaceBentoBatteryCard(
+                    modifier = Modifier
+                        .weight(0.96f)
+                        .fillMaxHeight(),
                     telemetry = telemetry,
                     palette = palette
                 )
             }
         }
-
-        Column(
-            modifier = Modifier
-                .weight(0.94f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SpaceHomeDeviceSpecsCard(
-                deviceModel = deviceModel,
-                socModel = socModel,
-                kernelVersion = kernelVersion,
-                managerVersion = managerVersion,
-                palette = palette
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SpaceHomeUptimeTile(
-                    modifier = Modifier.weight(1f),
-                    palette = palette
-                )
-
-                SpaceHomeDeckSummaryTile(
-                    modifier = Modifier.weight(0.85f),
-                    activeAppsCount = activeAppsCount,
-                    palette = palette,
-                    onClick = onOpenLibrary
-                )
-            }
-        }
     }
 }
 
 @Composable
-private fun SpaceHomeDaemonTile(
-    modifier: Modifier,
-    state: SpaceHomeModuleState,
-    isRestarting: Boolean,
-    palette: SpacePalette,
-    onClick: () -> Unit
-) {
-    val isAlive = state.daemonPid != null && !isRestarting && state.isRootGranted
-    val interactionSource = remember { MutableInteractionSource() }
-    val scaleMod = pressScale(interactionSource, 0.965f)
-    val scheme = MaterialTheme.colorScheme
-
-    val containerColor by animateColorAsState(
-        targetValue = when {
-            state.isChecking || isRestarting -> palette.panelHigh
-            !state.isRootGranted -> scheme.errorContainer.copy(alpha = 0.85f)
-            isAlive -> palette.primaryContainer.copy(alpha = 0.85f)
-            state.isRebootRequired -> scheme.tertiaryContainer.copy(alpha = 0.85f)
-            else -> scheme.errorContainer.copy(alpha = 0.85f)
-        },
-        animationSpec = tween(220),
-        label = "spaceDaemonContainer"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            state.isChecking || isRestarting -> palette.onSurfaceVariant
-            !state.isRootGranted -> scheme.onErrorContainer
-            isAlive -> palette.onPrimaryContainer
-            state.isRebootRequired -> scheme.onTertiaryContainer
-            else -> scheme.onErrorContainer
-        },
-        animationSpec = tween(220),
-        label = "spaceDaemonContent"
-    )
-    val statusText = when {
-        state.isChecking -> "CHECKING"
-        isRestarting -> "STARTING"
-        !state.isRootGranted -> "NO ROOT"
-        isAlive -> "ALIVE"
-        state.isRebootRequired -> stringResource(R.string.dialog_reboot_required_title)
-        !state.isModuleInstalled -> stringResource(R.string.home_core_module_inactive)
-        else -> "SLEEP"
-    }
-    val cleanPid = state.daemonPid?.takeIf { it.all(Char::isDigit) }
-
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(22.dp),
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = modifier
-            .then(scaleMod)
-            .animateContentSize(animationSpec = spring())
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            when {
-                state.isChecking || isRestarting -> CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = contentColor,
-                    strokeWidth = 2.4.dp
-                )
-                isAlive -> Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(24.dp)
-                )
-                state.isRebootRequired -> Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(24.dp)
-                )
-                !state.isRootGranted || !state.isModuleInstalled -> Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(24.dp)
-                )
-                else -> Icon(
-                    imageVector = Icons.Rounded.HourglassEmpty,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Black,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (isAlive && cleanPid != null) "PID: $cleanPid" else "Ketuk untuk kelola",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = contentColor.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpaceHomeThermalTile(
-    modifier: Modifier,
-    batteryTempText: String,
-    tempC: Float,
-    palette: SpacePalette
-) {
-    val resolvedCelsius = remember(batteryTempText, tempC) {
-        val normalized = batteryTempText.replace(',', '.')
-        Regex("""-?\d+(\.\d+)?""").find(normalized)?.value?.toFloatOrNull()
-            ?: if (tempC > 0f) tempC else 35f
-    }
-    val progressTarget = ((resolvedCelsius - 25f) / 25f).coerceIn(0.08f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = progressTarget,
-        animationSpec = spring(stiffness = 300f),
-        label = "spaceThermalProgress"
-    )
-    val scheme = MaterialTheme.colorScheme
-    val thermalAccent by animateColorAsState(
-        targetValue = when {
-            resolvedCelsius >= 44f -> scheme.error
-            resolvedCelsius >= 40f -> scheme.tertiary
-            else -> palette.primary
-        },
-        label = "spaceThermalAccent"
-    )
-    val stateLabel = when {
-        resolvedCelsius >= 44f -> "Tinggi"
-        resolvedCelsius >= 40f -> "Hangat"
-        else -> "Normal"
-    }
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.panelHigh)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Thermal",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.onSurfaceVariant,
-                maxLines = 1
-            )
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(thermalAccent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Thermostat,
-                    contentDescription = null,
-                    tint = thermalAccent,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            OdometerNumber(
-                value = batteryTempText,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 24.sp,
-                    lineHeight = 28.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.6).sp
-                ),
-                color = palette.onSurface
-            )
-            Text(
-                text = stateLabel,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = thermalAccent,
-                maxLines = 1
-            )
-        }
-
-        SpaceWavyThermalBar(
-            progress = animatedProgress,
-            activeColor = thermalAccent,
-            trackColor = thermalAccent.copy(alpha = 0.22f),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(10.dp)
-        )
-    }
-}
-
-@Composable
-private fun SpaceHomeActiveProfileTile(
-    profileName: String,
-    palette: SpacePalette
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.panelHigh)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(palette.primary.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Speed,
-                contentDescription = null,
-                tint = palette.primary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Text(
-                text = "Profil aktif",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.primary,
-                maxLines = 1
-            )
-            AnimatedContent(
-                targetState = profileName,
-                transitionSpec = {
-                    (fadeIn(tween(180)) + slideInVertically { it / 3 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutVertically { -it / 3 })
-                },
-                label = "spaceHomeProfileTransition"
-            ) { target ->
-                Text(
-                    text = target,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = palette.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpaceHomeMemoryTile(
-    modifier: Modifier,
-    telemetry: SpaceTelemetry,
-    palette: SpacePalette
-) {
-    val animatedRam by animateFloatAsState(
-        targetValue = telemetry.ramPercent.coerceIn(0.05f, 1f),
-        animationSpec = spring(stiffness = 320f),
-        label = "spaceRamProgress"
-    )
-    val ramValueText = remember(telemetry.ramUsedGb, telemetry.ramTotalGb) {
-        String.format(Locale.US, "%.1f / %.1f GB", telemetry.ramUsedGb, telemetry.ramTotalGb)
-    }
-    val usedPct = (telemetry.ramPercent * 100f).toInt().coerceIn(0, 100)
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.panelHigh)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Memori RAM",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.primary,
-                maxLines = 1
-            )
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(palette.primary.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Memory,
-                    contentDescription = null,
-                    tint = palette.primary,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-
-        OdometerNumber(
-            value = ramValueText,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = palette.onSurface
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(palette.primary.copy(alpha = 0.18f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedRam)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(palette.primary)
-                )
-            }
-            Text(
-                text = "$usedPct% terpakai",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceHomeBatteryTile(
-    modifier: Modifier,
-    telemetry: SpaceTelemetry,
-    palette: SpacePalette
-) {
-    val scheme = MaterialTheme.colorScheme
-    val animatedLevel by animateFloatAsState(
-        targetValue = (telemetry.batteryPct / 100f).coerceIn(0.05f, 1f),
-        animationSpec = spring(stiffness = 320f),
-        label = "spaceBatteryProgress"
-    )
-    val accent = when {
-        telemetry.isCharging -> scheme.tertiary
-        telemetry.batteryPct <= 20 -> scheme.error
-        else -> palette.primary
-    }
-    val subText = remember(telemetry.isCharging, telemetry.batteryVoltageV) {
-        val stateLabel = if (telemetry.isCharging) "Charging" else "Discharging"
-        if (telemetry.batteryVoltageV > 0f) {
-            String.format(Locale.US, "%s • %.2f V", stateLabel, telemetry.batteryVoltageV)
-        } else {
-            stateLabel
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.panelHigh)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Baterai",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = accent,
-                maxLines = 1
-            )
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (telemetry.isCharging) {
-                        Icons.Rounded.BatteryChargingFull
-                    } else {
-                        Icons.Rounded.BatteryStd
-                    },
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-
-        OdometerNumber(
-            value = "${telemetry.batteryPct}%",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = palette.onSurface
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.18f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedLevel)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-            }
-            Text(
-                text = subText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceHomeDeviceSpecsCard(
-    deviceModel: String,
-    socModel: String,
-    kernelVersion: String,
-    managerVersion: String,
-    palette: SpacePalette
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.panelHigh)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        SpaceHomeSpecRow(
-            label = "Model perangkat",
-            value = deviceModel,
-            icon = Icons.Rounded.Devices,
-            palette = palette
-        )
-        SpaceHomeSpecRow(
-            label = "SoC",
-            value = socModel,
-            icon = Icons.Rounded.Hub,
-            palette = palette
-        )
-        SpaceHomeSpecRow(
-            label = "Versi kernel",
-            value = kernelVersion,
-            icon = Icons.Rounded.Layers,
-            palette = palette
-        )
-        SpaceHomeSpecRow(
-            label = "Versi manajer",
-            value = managerVersion,
-            icon = Icons.Rounded.Verified,
-            palette = palette
-        )
-    }
-}
-
-@Composable
-private fun SpaceHomeSpecRow(
-    label: String,
-    value: String,
-    icon: ImageVector,
-    palette: SpacePalette
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.primary.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = palette.primary,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.primary,
-                maxLines = 1
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceHomeUptimeTile(
-    modifier: Modifier,
-    palette: SpacePalette
-) {
-    var uptimeText by remember { mutableStateOf(formatSpaceUptime()) }
-
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            uptimeText = formatSpaceUptime()
-            delay(1000L)
-        }
-    }
-
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.panelHigh)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(palette.primary.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Schedule,
-                contentDescription = null,
-                tint = palette.primary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = "Waktu aktif",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.primary,
-                maxLines = 1
-            )
-            OdometerNumber(
-                value = uptimeText,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = palette.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceHomeDeckSummaryTile(
-    modifier: Modifier,
-    activeAppsCount: Int,
-    palette: SpacePalette,
-    onClick: () -> Unit
-) {
-    val source = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .then(pressScale(source, 0.96f))
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.panelHigh)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
-            .clickable(
-                interactionSource = source,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(palette.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Apps,
-                contentDescription = null,
-                tint = palette.onPrimaryContainer,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = "Game Deck",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.onSurfaceVariant,
-                maxLines = 1
-            )
-            Text(
-                text = "$activeAppsCount App",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = palette.onSurface,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceWavyThermalBar(
-    progress: Float,
-    activeColor: Color,
-    trackColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val strokeWidth = 2.8.dp.toPx()
-        val halfStroke = strokeWidth / 2f
-        val centerY = size.height / 2f
-        val usableWidth = (size.width - strokeWidth).coerceAtLeast(1f)
-        val clamped = progress.coerceIn(0f, 1f)
-        val activeEnd = halfStroke + usableWidth * clamped
-        val waveLength = 13.dp.toPx()
-        val amplitude = 2.1.dp.toPx()
-
-        if (activeEnd < size.width - halfStroke) {
-            val trackStart = (activeEnd + 4.dp.toPx()).coerceAtMost(size.width - halfStroke)
-            drawLine(
-                color = trackColor,
-                start = Offset(trackStart, centerY),
-                end = Offset(size.width - halfStroke, centerY),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-        }
-
-        if (clamped > 0f) {
-            val wavePath = Path()
-            var x = halfStroke
-            var isFirst = true
-            while (x <= activeEnd) {
-                val angle = ((x - halfStroke) / waveLength) * 2f * PI.toFloat()
-                val y = centerY + sin(angle) * amplitude
-                if (isFirst) {
-                    wavePath.moveTo(x, y)
-                    isFirst = false
-                } else {
-                    wavePath.lineTo(x, y)
-                }
-                x += 2f
-            }
-            val endAngle = ((activeEnd - halfStroke) / waveLength) * 2f * PI.toFloat()
-            wavePath.lineTo(activeEnd, centerY + sin(endAngle) * amplitude)
-
-            drawPath(
-                path = wavePath,
-                color = activeColor,
-                style = Stroke(
-                    width = strokeWidth,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceAppStageContent(
-    modifier: Modifier,
-    activeGame: SpaceGameItem?,
-    activeConfig: SpaceAppConfig,
-    stageAccent: Color,
-    deviceModel: String,
+private fun SpaceConsoleAppCard(
+    game: SpaceGameItem,
+    config: SpaceAppConfig,
+    selected: Boolean,
+    accentColor: Color,
     isLaunching: Boolean,
     palette: SpacePalette,
-    onStartActive: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onRemoveActive: () -> Unit
+    onSelect: () -> Unit,
+    onStart: () -> Unit,
+    onSettings: () -> Unit,
+    onRemove: () -> Unit
 ) {
-    BoxWithConstraints(modifier = modifier) {
-        val stageHeight = maxHeight
-        val stageWidth = maxWidth
-        val showcaseSize = minOf(stageHeight * 0.52f, stageWidth * 0.25f)
-            .coerceIn(108.dp, 178.dp)
+    val cardWidth by animateDpAsState(
+        targetValue = if (selected) 364.dp else 132.dp,
+        animationSpec = spring(
+            dampingRatio = 0.84f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "consoleCardWidth"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) accentColor.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.07f),
+        animationSpec = tween(220),
+        label = "consoleCardBorder"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) palette.panelHighest else palette.panelHigh,
+        animationSpec = tween(220),
+        label = "consoleCardContainer"
+    )
+    val onAccent = if (accentColor.luminance() > 0.48f) Color(0xFF0A0F18) else Color(0xFFF7F9FC)
+    val cardSource = remember { MutableInteractionSource() }
 
-        AnimatedContent(
-            targetState = activeGame,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = {
-                val enter = fadeIn(tween(240)) +
-                    slideInHorizontally(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
+    Surface(
+        modifier = Modifier
+            .width(cardWidth)
+            .fillMaxHeight()
+            .then(if (!selected) pressScale(cardSource, 0.96f) else Modifier)
+            .clip(RoundedCornerShape(24.dp))
+            .border(
+                width = if (selected) 1.3.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(24.dp)
+            )
+            .clickable(
+                interactionSource = cardSource,
+                indication = null,
+                enabled = !selected,
+                onClick = onSelect
+            ),
+        shape = RoundedCornerShape(24.dp),
+        color = containerColor
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = 0.22f),
+                                    accentColor.copy(alpha = 0.05f),
+                                    Color.Transparent
+                                ),
+                                start = Offset(0f, 0f),
+                                end = Offset(620f, 420f)
+                            )
                         )
-                    ) { width -> width / 12 } +
-                    scaleIn(
-                        initialScale = 0.96f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
-                val exit = fadeOut(tween(140)) +
-                    slideOutHorizontally(tween(180)) { width -> -width / 16 } +
-                    scaleOut(targetScale = 0.97f, animationSpec = tween(150))
-                enter togetherWith exit
-            },
-            contentKey = { it?.packageName },
-            label = "spaceStageSwap"
-        ) { game ->
-            if (game != null) {
-                val onAccent = if (stageAccent.luminance() > 0.48f) {
-                    Color(0xFF0A0F18)
-                } else {
-                    Color(0xFFF7F9FC)
-                }
+                )
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    SpaceHeroShowcaseCard(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 22.dp, bottom = 52.dp),
-                        game = game,
-                        size = showcaseSize,
-                        accentColor = stageAccent,
-                        palette = palette
-                    )
+                AsyncImage(
+                    model = game.icon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(134.dp)
+                        .graphicsLayer {
+                            translationX = 24f
+                            translationY = -18f
+                            alpha = 0.11f
+                        },
+                    contentScale = ContentScale.Crop
+                )
 
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.BottomStart)
-                            .padding(start = 2.dp, end = 4.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(13.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.panel)
+                                .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = game.icon,
+                                contentDescription = game.label,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(4.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                SpaceStatusChip(
-                                    text = if (activeConfig.isManualProfile) {
-                                        "Manual • ${activeConfig.profileSummary}"
-                                    } else {
-                                        "Profile: Otomatis"
-                                    },
-                                    accentColor = stageAccent,
-                                    highlighted = activeConfig.isManualProfile,
-                                    palette = palette
-                                )
-                                SpaceStatusChip(
-                                    text = activeConfig.rrSummary,
-                                    accentColor = stageAccent,
-                                    highlighted = activeConfig.refreshRate != SpaceRefreshRate.AUTO,
-                                    palette = palette
-                                )
-                            }
-
                             Text(
                                 text = game.label,
-                                style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontSize = 30.sp,
-                                    lineHeight = 34.sp,
-                                    letterSpacing = (-0.5).sp
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = (-0.4).sp,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
                                 ),
-                                fontWeight = FontWeight.Black,
                                 color = palette.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
 
                             Text(
-                                text = "$deviceModel • ${game.packageName}",
+                                text = game.packageName,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SpaceStatusChip(
+                                    text = if (config.isManualProfile) {
+                                        "Manual • ${config.profileSummary}"
+                                    } else {
+                                        "Profile: Otomatis"
+                                    },
+                                    accentColor = accentColor,
+                                    highlighted = config.isManualProfile,
+                                    palette = palette
+                                )
+                                SpaceStatusChip(
+                                    text = config.rrSummary,
+                                    accentColor = accentColor,
+                                    highlighted = config.refreshRate != SpaceRefreshRate.AUTO,
+                                    palette = palette
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val startSource = remember { MutableInteractionSource() }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .then(pressScale(startSource, 0.96f, !isLaunching))
+                                .clip(RoundedCornerShape(13.dp))
+                                .clickable(
+                                    interactionSource = startSource,
+                                    indication = null,
+                                    enabled = !isLaunching,
+                                    onClick = onStart
+                                ),
+                            shape = RoundedCornerShape(13.dp),
+                            color = accentColor
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RocketLaunch,
+                                    contentDescription = null,
+                                    tint = onAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                                Text(
+                                    text = "Mulai",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = onAccent,
+                                    maxLines = 1
+                                )
+                            }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        val settingsSource = remember { MutableInteractionSource() }
+                        Surface(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .then(pressScale(settingsSource, 0.96f))
+                                .clip(RoundedCornerShape(13.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(13.dp))
+                                .clickable(
+                                    interactionSource = settingsSource,
+                                    indication = null,
+                                    onClick = onSettings
+                                ),
+                            shape = RoundedCornerShape(13.dp),
+                            color = palette.panel
                         ) {
-                            val startSource = remember { MutableInteractionSource() }
-                            Surface(
-                                modifier = Modifier
-                                    .height(46.dp)
-                                    .then(pressScale(startSource, 0.95f, !isLaunching))
-                                    .clip(RoundedCornerShape(15.dp))
-                                    .clickable(
-                                        interactionSource = startSource,
-                                        indication = null,
-                                        enabled = !isLaunching,
-                                        onClick = onStartActive
-                                    ),
-                                shape = RoundedCornerShape(15.dp),
-                                color = stageAccent
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.RocketLaunch,
-                                        contentDescription = null,
-                                        tint = onAccent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Mulai",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = onAccent,
-                                        maxLines = 1
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = null,
+                                    tint = palette.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Pengaturan",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.onSurface,
+                                    maxLines = 1
+                                )
                             }
+                        }
 
-                            val settingsSource = remember { MutableInteractionSource() }
-                            Surface(
-                                modifier = Modifier
-                                    .height(46.dp)
-                                    .then(pressScale(settingsSource, 0.95f))
-                                    .clip(RoundedCornerShape(15.dp))
-                                    .border(
-                                        width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.08f),
-                                        shape = RoundedCornerShape(15.dp)
-                                    )
-                                    .clickable(
-                                        interactionSource = settingsSource,
-                                        indication = null,
-                                        onClick = onOpenSettings
-                                    ),
-                                shape = RoundedCornerShape(15.dp),
-                                color = palette.panelHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 15.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = null,
-                                        tint = palette.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Pengaturan",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.onSurface,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                        SpaceTonalIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Hapus dari Deck",
+                            containerColor = palette.panel,
+                            contentColor = palette.onSurfaceVariant,
+                            size = 40.dp,
+                            iconSize = 18.dp,
+                            onClick = onRemove
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(17.dp))
+                            .background(palette.panel),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = game.icon,
+                            contentDescription = game.label,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(13.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
 
-                            SpaceTonalIconButton(
-                                icon = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Hapus dari Deck",
-                                containerColor = palette.panelHigh,
-                                contentColor = palette.onSurfaceVariant,
-                                size = 46.dp,
-                                iconSize = 19.dp,
-                                onClick = onRemoveActive
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = game.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Surface(
+                            shape = CircleShape,
+                            color = accentColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (config.isManualProfile) config.profileSummary else config.rrSummary,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -1992,300 +1215,135 @@ private fun SpaceAppStageContent(
 }
 
 @Composable
-private fun SpaceHeroShowcaseCard(
-    modifier: Modifier,
-    game: SpaceGameItem,
-    size: Dp,
-    accentColor: Color,
-    palette: SpacePalette
-) {
-    Box(
-        modifier = modifier.size(size),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer { rotationZ = -6f }
-                .clip(RoundedCornerShape(size * 0.28f))
-                .background(accentColor.copy(alpha = 0.14f))
-                .border(
-                    width = 1.dp,
-                    color = accentColor.copy(alpha = 0.28f),
-                    shape = RoundedCornerShape(size * 0.28f)
-                )
-        )
-
-        Box(
-            modifier = Modifier
-                .size(size * 0.90f)
-                .clip(RoundedCornerShape(size * 0.24f))
-                .background(palette.panelHighest)
-                .border(
-                    width = 1.2.dp,
-                    color = Color.White.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(size * 0.24f)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            AsyncImage(
-                model = game.icon,
-                contentDescription = game.label,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(size * 0.06f)
-                    .clip(RoundedCornerShape(size * 0.20f)),
-                contentScale = ContentScale.Crop
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceWideAppRail(
-    modifier: Modifier,
-    isHomeSelected: Boolean,
-    games: List<SpaceGameItem>,
-    selectedPackage: String?,
+private fun SpaceShelfLibraryCard(
     accentColor: Color,
     palette: SpacePalette,
-    onSelectHome: () -> Unit,
-    onSelectGame: (SpaceGameItem) -> Unit,
-    onOpenLibrary: () -> Unit
+    onClick: () -> Unit
 ) {
+    val source = remember { MutableInteractionSource() }
     Surface(
-        modifier = modifier.border(
-            width = 1.dp,
-            color = Color.White.copy(alpha = 0.06f),
-            shape = RoundedCornerShape(24.dp)
-        ),
+        modifier = Modifier
+            .width(118.dp)
+            .fillMaxHeight()
+            .then(pressScale(source, 0.95f))
+            .clip(RoundedCornerShape(24.dp))
+            .border(1.dp, accentColor.copy(alpha = 0.24f), RoundedCornerShape(24.dp))
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                onClick = onClick
+            ),
         shape = RoundedCornerShape(24.dp),
         color = palette.panel
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            SpaceRailSystemItem(
-                icon = Icons.Rounded.Home,
-                contentDescription = "Home",
-                selected = isHomeSelected,
-                accentColor = palette.primary,
-                palette = palette,
-                onClick = onSelectHome
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
             Box(
                 modifier = Modifier
-                    .width(30.dp)
-                    .height(1.dp)
-                    .background(Color.White.copy(alpha = 0.10f))
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(vertical = 2.dp)
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(accentColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
             ) {
-                itemsIndexed(games, key = { _, item -> item.packageName }) { _, game ->
-                    SpaceWideRailAppIcon(
-                        game = game,
-                        selected = !isHomeSelected && selectedPackage == game.packageName,
-                        accentColor = accentColor,
-                        onClick = { onSelectGame(game) }
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Tambah App",
+                    tint = accentColor,
+                    modifier = Modifier.size(24.dp)
+                )
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            SpaceTonalIconButton(
-                icon = Icons.Rounded.Apps,
-                contentDescription = "Library",
-                containerColor = palette.panelHigh,
-                contentColor = palette.primary,
-                size = 46.dp,
-                iconSize = 21.dp,
-                onClick = onOpenLibrary
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Tambah",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = palette.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = "Library",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.onSurfaceVariant,
+                maxLines = 1
             )
         }
     }
 }
 
 @Composable
-private fun SpaceRailSystemItem(
-    icon: ImageVector,
-    contentDescription: String,
-    selected: Boolean,
+private fun SpaceEmptyShelfCard(
     accentColor: Color,
     palette: SpacePalette,
-    onClick: () -> Unit
+    onOpenLibrary: () -> Unit
 ) {
-    val indicatorHeight by animateDpAsState(
-        targetValue = if (selected) 22.dp else 0.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "railHomeIndicator"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.24f) else palette.panelHigh,
-        animationSpec = tween(180),
-        label = "railHomeBg"
-    )
-    val iconColor by animateColorAsState(
-        targetValue = if (selected) accentColor else palette.onSurfaceVariant,
-        animationSpec = tween(180),
-        label = "railHomeTint"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.65f) else Color.Transparent,
-        animationSpec = tween(180),
-        label = "railHomeBorder"
-    )
     val source = remember { MutableInteractionSource() }
-
-    Box(
+    Surface(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .then(pressScale(source, 0.92f))
+            .fillMaxSize()
+            .then(pressScale(source, 0.98f))
+            .clip(RoundedCornerShape(24.dp))
+            .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
             .clickable(
                 interactionSource = source,
                 indication = null,
-                onClick = onClick
+                onClick = onOpenLibrary
             ),
-        contentAlignment = Alignment.Center
+        shape = RoundedCornerShape(24.dp),
+        color = palette.panel
     ) {
-        if (indicatorHeight > 1.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(3.5.dp)
-                    .height(indicatorHeight)
-                    .clip(CircleShape)
-                    .background(accentColor)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(bgColor)
-                .border(1.dp, borderColor, RoundedCornerShape(15.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = iconColor,
-                modifier = Modifier.size(22.dp)
-            )
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(accentColor.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Apps,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "Game Deck masih kosong",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.onSurface
+                )
+                Text(
+                    text = "Ketuk untuk membuka Library & mengaktifkan tweaks per-app",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun SpaceWideRailAppIcon(
-    game: SpaceGameItem,
-    selected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit
-) {
-    val indicatorHeight by animateDpAsState(
-        targetValue = if (selected) 22.dp else 0.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "railIndicatorHeight"
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.05f else 0.95f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "railIconScale"
-    )
-    val plateColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.22f) else Color.Transparent,
-        animationSpec = tween(180),
-        label = "railIconPlate"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) accentColor.copy(alpha = 0.65f) else Color.Transparent,
-        animationSpec = tween(180),
-        label = "railIconBorder"
-    )
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .then(pressScale(interactionSource, 0.92f))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (indicatorHeight > 1.dp) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(3.5.dp)
-                    .height(indicatorHeight)
-                    .clip(CircleShape)
-                    .background(accentColor)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .graphicsLayer {
-                    scaleX = iconScale
-                    scaleY = iconScale
-                }
-                .clip(RoundedCornerShape(15.dp))
-                .background(plateColor)
-                .border(1.dp, borderColor, RoundedCornerShape(15.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            AsyncImage(
-                model = game.icon,
-                contentDescription = game.label,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp)),
-                contentScale = ContentScale.Crop
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpaceStageTopBar(
-    isHomeSelected: Boolean,
+private fun SpaceUnifiedTopBar(
     gameCount: Int,
-    selectedIndex: Int,
     telemetry: SpaceTelemetry,
     mediaInfo: LiveMediaInfo,
     accentColor: Color,
     soundEnabled: Boolean,
     palette: SpacePalette,
+    onOpenLibrary: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onToggleSound: () -> Unit,
@@ -2305,25 +1363,46 @@ private fun SpaceStageTopBar(
             Text(
                 text = "Lumina Space",
                 style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 24.sp,
-                    lineHeight = 28.sp,
+                    fontSize = 23.sp,
+                    lineHeight = 27.sp,
                     letterSpacing = (-0.5).sp
                 ),
                 fontWeight = FontWeight.Black,
                 color = palette.onSurface,
                 maxLines = 1
             )
-            if (!isHomeSelected && gameCount > 0 && selectedIndex >= 0) {
-                Surface(
-                    shape = CircleShape,
-                    color = palette.panelHigh
+
+            val libSource = remember { MutableInteractionSource() }
+            Surface(
+                modifier = Modifier
+                    .then(pressScale(libSource, 0.94f))
+                    .clip(CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                    .clickable(
+                        interactionSource = libSource,
+                        indication = null,
+                        onClick = onOpenLibrary
+                    ),
+                shape = CircleShape,
+                color = palette.panelHigh
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = "${selectedIndex + 1}/$gameCount",
+                        text = "Library • $gameCount",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = palette.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.onSurface,
+                        maxLines = 1
                     )
                 }
             }
@@ -2428,6 +1507,617 @@ private fun SpaceStageTopBar(
 }
 
 @Composable
+private fun SpaceBentoDaemonCard(
+    modifier: Modifier,
+    state: SpaceHomeModuleState,
+    isRestarting: Boolean,
+    palette: SpacePalette,
+    onClick: () -> Unit
+) {
+    val isAlive = state.daemonPid != null && !isRestarting && state.isRootGranted
+    val interactionSource = remember { MutableInteractionSource() }
+    val scaleMod = pressScale(interactionSource, 0.96f)
+    val scheme = MaterialTheme.colorScheme
+
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            state.isChecking || isRestarting -> palette.panelHigh
+            !state.isRootGranted -> scheme.errorContainer.copy(alpha = 0.85f)
+            isAlive -> palette.primaryContainer.copy(alpha = 0.85f)
+            state.isRebootRequired -> scheme.tertiaryContainer.copy(alpha = 0.85f)
+            else -> scheme.errorContainer.copy(alpha = 0.85f)
+        },
+        animationSpec = tween(220),
+        label = "spaceDaemonContainer"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            state.isChecking || isRestarting -> palette.onSurfaceVariant
+            !state.isRootGranted -> scheme.onErrorContainer
+            isAlive -> palette.onPrimaryContainer
+            state.isRebootRequired -> scheme.onTertiaryContainer
+            else -> scheme.onErrorContainer
+        },
+        animationSpec = tween(220),
+        label = "spaceDaemonContent"
+    )
+    val statusText = when {
+        state.isChecking -> "CHECKING"
+        isRestarting -> "STARTING"
+        !state.isRootGranted -> "NO ROOT"
+        isAlive -> "ALIVE"
+        state.isRebootRequired -> "REBOOT"
+        !state.isModuleInstalled -> "INACTIVE"
+        else -> "SLEEP"
+    }
+    val cleanPid = state.daemonPid?.takeIf { it.all(Char::isDigit) }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(22.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
+            .then(scaleMod)
+            .animateContentSize(animationSpec = spring())
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Daemon",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = contentColor.copy(alpha = 0.82f),
+                    maxLines = 1
+                )
+                when {
+                    state.isChecking || isRestarting -> CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = contentColor,
+                        strokeWidth = 2.dp
+                    )
+                    isAlive -> Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    state.isRebootRequired -> Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    !state.isRootGranted || !state.isModuleInstalled -> Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Rounded.HourglassEmpty,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 23.sp,
+                        fontWeight = FontWeight.Black,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isAlive && cleanPid != null) "PID: $cleanPid" else "Ketuk restart",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = contentColor.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpaceBentoThermalCard(
+    modifier: Modifier,
+    batteryTempText: String,
+    tempC: Float,
+    palette: SpacePalette
+) {
+    val resolvedCelsius = remember(batteryTempText, tempC) {
+        val normalized = batteryTempText.replace(',', '.')
+        Regex("""-?\d+(\.\d+)?""").find(normalized)?.value?.toFloatOrNull()
+            ?: if (tempC > 0f) tempC else 35f
+    }
+    val progressTarget = ((resolvedCelsius - 25f) / 25f).coerceIn(0.08f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = spring(stiffness = 300f),
+        label = "spaceThermalProgress"
+    )
+    val scheme = MaterialTheme.colorScheme
+    val thermalAccent by animateColorAsState(
+        targetValue = when {
+            resolvedCelsius >= 44f -> scheme.error
+            resolvedCelsius >= 40f -> scheme.tertiary
+            else -> palette.primary
+        },
+        label = "spaceThermalAccent"
+    )
+    val stateLabel = when {
+        resolvedCelsius >= 44f -> "Tinggi"
+        resolvedCelsius >= 40f -> "Hangat"
+        else -> "Normal"
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.panelHigh)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Thermal",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = palette.onSurfaceVariant,
+                maxLines = 1
+            )
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(thermalAccent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Thermostat,
+                    contentDescription = null,
+                    tint = thermalAccent,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            OdometerNumber(
+                value = batteryTempText,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 21.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.5).sp
+                ),
+                color = palette.onSurface
+            )
+            Text(
+                text = stateLabel,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = thermalAccent,
+                maxLines = 1
+            )
+        }
+
+        SpaceWavyThermalBar(
+            progress = animatedProgress,
+            activeColor = thermalAccent,
+            trackColor = thermalAccent.copy(alpha = 0.22f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(9.dp)
+        )
+    }
+}
+
+@Composable
+private fun SpaceBentoProfileSystemCard(
+    modifier: Modifier,
+    profileName: String,
+    deviceModel: String,
+    socModel: String,
+    managerVersion: String,
+    accentColor: Color,
+    palette: SpacePalette
+) {
+    var uptimeText by remember { mutableStateOf(formatSpaceUptime()) }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            uptimeText = formatSpaceUptime()
+            delay(1000L)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.panelHigh)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Profil aktif",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = accentColor,
+                maxLines = 1
+            )
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accentColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Speed,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        AnimatedContent(
+            targetState = profileName,
+            transitionSpec = {
+                (fadeIn(tween(180)) + slideInVertically { it / 3 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutVertically { -it / 3 })
+            },
+            label = "unifiedProfileTransition"
+        ) { target ->
+            Text(
+                text = target,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Black,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = palette.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "$deviceModel • $socModel",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = palette.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = palette.onSurfaceVariant,
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = "$uptimeText • $managerVersion",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = palette.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpaceBentoMemoryCard(
+    modifier: Modifier,
+    telemetry: SpaceTelemetry,
+    palette: SpacePalette
+) {
+    val animatedRam by animateFloatAsState(
+        targetValue = telemetry.ramPercent.coerceIn(0.05f, 1f),
+        animationSpec = spring(stiffness = 320f),
+        label = "spaceRamProgress"
+    )
+    val ramValueText = remember(telemetry.ramUsedGb, telemetry.ramTotalGb) {
+        String.format(Locale.US, "%.1f / %.1f GB", telemetry.ramUsedGb, telemetry.ramTotalGb)
+    }
+    val usedPct = (telemetry.ramPercent * 100f).toInt().coerceIn(0, 100)
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.panelHigh)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "RAM",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = palette.primary,
+                maxLines = 1
+            )
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Memory,
+                    contentDescription = null,
+                    tint = palette.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        OdometerNumber(
+            value = ramValueText,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.3).sp
+            ),
+            color = palette.onSurface
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(palette.primary.copy(alpha = 0.18f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedRam)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(palette.primary)
+                )
+            }
+            Text(
+                text = "$usedPct% terpakai",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = palette.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpaceBentoBatteryCard(
+    modifier: Modifier,
+    telemetry: SpaceTelemetry,
+    palette: SpacePalette
+) {
+    val scheme = MaterialTheme.colorScheme
+    val animatedLevel by animateFloatAsState(
+        targetValue = (telemetry.batteryPct / 100f).coerceIn(0.05f, 1f),
+        animationSpec = spring(stiffness = 320f),
+        label = "spaceBatteryProgress"
+    )
+    val accent = when {
+        telemetry.isCharging -> scheme.tertiary
+        telemetry.batteryPct <= 20 -> scheme.error
+        else -> palette.primary
+    }
+    val subText = remember(telemetry.isCharging, telemetry.batteryVoltageV) {
+        val stateLabel = if (telemetry.isCharging) "Charging" else "Discharging"
+        if (telemetry.batteryVoltageV > 0f) {
+            String.format(Locale.US, "%s • %.2f V", stateLabel, telemetry.batteryVoltageV)
+        } else {
+            stateLabel
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.panelHigh)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Baterai",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = accent,
+                maxLines = 1
+            )
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (telemetry.isCharging) {
+                        Icons.Rounded.BatteryChargingFull
+                    } else {
+                        Icons.Rounded.BatteryStd
+                    },
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        OdometerNumber(
+            value = "${telemetry.batteryPct}%",
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 20.sp,
+                lineHeight = 23.sp,
+                fontWeight = FontWeight.Black
+            ),
+            color = palette.onSurface
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.18f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedLevel)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+            }
+            Text(
+                text = subText,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = palette.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpaceWavyThermalBar(
+    progress: Float,
+    activeColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = 2.6.dp.toPx()
+        val halfStroke = strokeWidth / 2f
+        val centerY = size.height / 2f
+        val usableWidth = (size.width - strokeWidth).coerceAtLeast(1f)
+        val clamped = progress.coerceIn(0f, 1f)
+        val activeEnd = halfStroke + usableWidth * clamped
+        val waveLength = 12.dp.toPx()
+        val amplitude = 2.dp.toPx()
+
+        if (activeEnd < size.width - halfStroke) {
+            val trackStart = (activeEnd + 4.dp.toPx()).coerceAtMost(size.width - halfStroke)
+            drawLine(
+                color = trackColor,
+                start = Offset(trackStart, centerY),
+                end = Offset(size.width - halfStroke, centerY),
+                strokeWidth = strokeWidth,
+                cap = StrokeCap.Round
+            )
+        }
+
+        if (clamped > 0f) {
+            val wavePath = Path()
+            var x = halfStroke
+            var isFirst = true
+            while (x <= activeEnd) {
+                val angle = ((x - halfStroke) / waveLength) * 2f * PI.toFloat()
+                val y = centerY + sin(angle) * amplitude
+                if (isFirst) {
+                    wavePath.moveTo(x, y)
+                    isFirst = false
+                } else {
+                    wavePath.lineTo(x, y)
+                }
+                x += 2f
+            }
+            val endAngle = ((activeEnd - halfStroke) / waveLength) * 2f * PI.toFloat()
+            wavePath.lineTo(activeEnd, centerY + sin(endAngle) * amplitude)
+
+            drawPath(
+                path = wavePath,
+                color = activeColor,
+                style = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+    }
+}
+
+@Composable
 private fun SpaceFloatingMediaPill(
     media: LiveMediaInfo,
     accentColor: Color,
@@ -2459,7 +2149,7 @@ private fun SpaceFloatingMediaPill(
     }
 
     Surface(
-        modifier = Modifier.widthIn(min = 160.dp, max = 236.dp),
+        modifier = Modifier.widthIn(min = 152.dp, max = 224.dp),
         shape = RoundedCornerShape(17.dp),
         color = palette.panelHigh
     ) {
@@ -2552,15 +2242,15 @@ private fun SpaceStatusChip(
 ) {
     Surface(
         shape = CircleShape,
-        color = if (highlighted) accentColor.copy(alpha = 0.20f) else palette.panelHigh
+        color = if (highlighted) accentColor.copy(alpha = 0.20f) else palette.panel
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             fontWeight = FontWeight.SemiBold,
             color = if (highlighted) accentColor else palette.onSurfaceVariant,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
         )
     }
 }
