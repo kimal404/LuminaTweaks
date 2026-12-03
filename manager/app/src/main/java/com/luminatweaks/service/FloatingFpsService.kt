@@ -800,7 +800,7 @@ class FloatingFpsService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_lumina_mono)
             .setContentTitle("Lumina FPS Monitor")
             .setContentText(statusLine)
             .setContentIntent(openIntent)

@@ -89,10 +89,9 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HourglassEmpty
@@ -2101,28 +2100,28 @@ private fun DeviceSpecsBentoCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         HomeSpecRow(
             label = deviceLabel,
             value = deviceValue,
-            icon = Icons.Rounded.Devices
+            icon = Icons.Rounded.Smartphone
         )
         HomeSpecRow(
             label = socLabel,
             value = socValue,
-            icon = Icons.Rounded.Hub
+            icon = Icons.Rounded.Memory
         )
         HomeSpecRow(
             label = kernelLabel,
             value = kernelValue,
-            icon = Icons.Rounded.Layers
+            icon = Icons.Rounded.DeveloperBoard
         )
         HomeSpecRow(
             label = managerLabel,
             value = managerValue,
-            icon = Icons.Rounded.Verified
+            icon = Icons.Rounded.Tag
         )
     }
 }
@@ -2137,22 +2136,14 @@ private fun HomeSpecRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(scheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(19.dp)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = scheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
 
         Column(
             modifier = Modifier.weight(1f),

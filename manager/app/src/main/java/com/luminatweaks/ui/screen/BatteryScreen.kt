@@ -816,54 +816,50 @@ private fun BatteryGuideSheetContent() {
                 subtitle = localizedLabel("Cara kerja", "How it works"),
                 items = listOf(
                     localizedLabel(
-                        "Geser 20%–90% untuk membatasi pengisian, atau 100% untuk mematikan.",
-                        "Slide 20%–90% to cap charging, or 100% to turn it off."
+                        "Geser antara 20%–90% untuk mengatur batas pengisian, atau ke 100% untuk menonaktifkannya.",
+                        "Slide between 20%–90% to set a charge limit, or to 100% to disable it."
                     ),
                     localizedLabel(
-                        "Saat menyentuh target, luminad mengaktifkan input_suspend supaya arus USB berhenti masuk meski kabel tetap terpasang.",
-                        "At the target level, luminad enables input_suspend so USB power stops flowing while plugged in."
+                        "Saat mencapai target, luminad mengaktifkan input_suspend agar arus USB berhenti masuk meskipun kabel masih terpasang.",
+                        "At your target, luminad enables input_suspend to stop incoming USB power while plugged in."
                     ),
                     localizedLabel(
-                        "Pengisian jalan lagi saat baterai turun 5% di bawah target (atau 18% jika batas di 20%) maupun saat kabel dicabut.",
-                        "Charging resumes once battery drops 5% below target (or 18% when capped at 20%), or when unplugged."
+                        "Pengisian akan berlanjut saat baterai turun 5% di bawah target (misalnya 90% ke 85%) agar tidak terus terputus dan tersambung.",
+                        "Charging resumes after a 5% drop below target (e.g. 90% to 85%) to avoid repeated on/off cycling."
                     )
                 )
             )
 
             BatteryGuideSection(
-                title = localizedLabel("Catatan & Keamanan", "Notes & Safety"),
-                subtitle = localizedLabel("Syarat & pengaman", "Requirements & safeguards"),
+                title = localizedLabel("Catatan", "Notes"),
+                subtitle = localizedLabel("Persyaratan", "Requirements"),
                 items = listOf(
                     localizedLabel(
-                        "Kalau baterai turun di bawah 15%, penahanan dilepas sebentar supaya HP tidak mati, lalu tetap memutus lagi saat menyentuh batas target (tidak lanjut ke 100%).",
-                        "If battery drops below 15%, the cut-off lifts temporarily to prevent shutdown, then stops again at your target limit (not 100%)."
+                        "Khusus perangkat Xiaomi, Redmi, dan POCO yang kernelnya memiliki node input_suspend.",
+                        "Supported on Xiaomi, Redmi, and POCO devices with an input_suspend kernel node."
                     ),
                     localizedLabel(
-                        "Khusus Xiaomi, Redmi, dan POCO dengan jalur kernel input_suspend.",
-                        "Xiaomi, Redmi, and POCO only with an input_suspend kernel node."
-                    ),
-                    localizedLabel(
-                        "Pastikan daemon luminad aktif agar pemutusan arus dan re-assert tetap terjaga di latar belakang.",
-                        "Keep the luminad daemon running so cut-off and re-assert remain active in the background."
+                        "Daemon luminad harus tetap aktif agar pemutusan arus tetap terjaga di latar belakang.",
+                        "Keep the luminad daemon active so the cut-off remains enforced in the background."
                     )
                 )
             )
 
             BatteryGuideSection(
                 title = localizedLabel("Daya Pengisian", "Charging Power"),
-                subtitle = localizedLabel("Arti status", "Status labels"),
+                subtitle = localizedLabel("Status", "Status"),
                 items = listOf(
                     localizedLabel(
-                        "Aktif: daya sedang masuk ke baterai.",
+                        "Aktif: daya sedang mengalir masuk ke baterai.",
                         "Active: power is flowing into the battery."
                     ),
                     localizedLabel(
-                        "Terputus: arus USB sedang ditahan oleh input_suspend di batas target.",
-                        "Cut-off: USB power is held by input_suspend at your target limit."
+                        "Terputus: arus USB sedang ditahan pada batas target.",
+                        "Cut-off: USB power is held at your target limit."
                     ),
                     localizedLabel(
-                        "Siaga / Baterai: kabel terpasang tanpa arus signifikan atau sedang memakai daya baterai.",
-                        "Standby / Idle: plugged with minimal draw or running on battery."
+                        "Siaga / Baterai: kabel terpasang tanpa arus masuk, atau perangkat sedang menggunakan daya baterai.",
+                        "Standby / Idle: cable attached with no draw, or running on battery power."
                     )
                 )
             )

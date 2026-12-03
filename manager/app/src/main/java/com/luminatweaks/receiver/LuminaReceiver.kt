@@ -152,11 +152,8 @@ class LuminaReceiver : BroadcastReceiver() {
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val contentIntent = PendingIntent.getActivity(context, notificationId, launchIntent, pendingFlags)
 
-        val smallIcon = context.applicationInfo.icon.takeIf { it != 0 }
-            ?: R.mipmap.ic_launcher
-
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(smallIcon)
+            .setSmallIcon(R.drawable.ic_lumina_mono)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
