@@ -60,30 +60,39 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
@@ -310,6 +319,7 @@ fun BatteryScreen(
     var scheduleStartMin by remember { mutableIntStateOf(BatteryUiCache.scheduleStartMin ?: DEFAULT_SCHEDULE_START_MIN) }
     var scheduleEndMin by remember { mutableIntStateOf(BatteryUiCache.scheduleEndMin ?: DEFAULT_SCHEDULE_END_MIN) }
     var activeTimePicker by remember { mutableStateOf<ScheduleTimePickerTarget?>(null) }
+    var showGuideSheet by remember { mutableStateOf(false) }
 
     var liveSnapshot by remember {
         mutableStateOf(
@@ -590,6 +600,19 @@ fun BatteryScreen(
         )
     }
 
+    if (showGuideSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+        ModalBottomSheet(
+            onDismissRequest = { showGuideSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = scheme.surfaceContainerLow,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            BatteryGuideSheetContent()
+        }
+    }
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -618,6 +641,15 @@ fun BatteryScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    },
+                    actions = {
+                        IconButton(onClick = { showGuideSheet = true }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                                contentDescription = localizedLabel("Panduan fitur", "Feature guide"),
+                                tint = scheme.onSurfaceVariant
+                            )
+                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
@@ -1003,6 +1035,13 @@ fun BatteryScreen(
                                     onCheckedChange = { checked ->
                                         scheduleEnabled = checked
                                         BatteryUiCache.saveSchedule(checked, scheduleStartMin, scheduleEndMin)
+                                    },
+                                    thumbContent = {
+                                        Icon(
+                                            imageVector = if (scheduleEnabled) Icons.Rounded.Check else Icons.Rounded.Close,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                                        )
                                     }
                                 )
                             }
@@ -1063,10 +1102,6 @@ fun BatteryScreen(
                 }
             }
 
-            item(key = "battery_protection_info") {
-                BatteryProtectionInfoCard(isUnsupported = isUnsupported)
-            }
-
             item(key = "battery_live_wattage_sparkline") {
                 LiveWattageSparklineCard(
                     snapshot = liveSnapshot,
@@ -1075,6 +1110,152 @@ fun BatteryScreen(
                     isPaused = isPaused,
                     isPausedBySchedule = isPausedBySchedule
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryGuideSheetContent() {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text(
+            text = localizedLabel("Panduan Baterai", "Battery Guide"),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface
+        )
+
+        BatteryGuideSection(
+            title = localizedLabel("Batas Pengisian", "Charge Limit"),
+            subtitle = localizedLabel("Fungsi & cara pakai", "Function & usage"),
+            items = listOf(
+                localizedLabel(
+                    "Geser slider antara 20%–90% untuk membatasi pengisian. Posisi 100% menonaktifkan pembatas secara otomatis.",
+                    "Slide between 20%–90% to cap charging. Setting it to 100% disables the charge limit."
+                ),
+                localizedLabel(
+                    "Begitu kapasitas mencapai target, daemon menulis ke jalur kernel input_suspend agar arus USB berhenti masuk meski kabel masih terpasang.",
+                    "Once capacity reaches your target, the daemon triggers kernel input_suspend to stop incoming USB power while plugged in."
+                ),
+                localizedLabel(
+                    "Pengisian akan otomatis berjalan kembali jika kapasitas turun 5% di bawah target (histeresis) atau saat kabel charger dicabut.",
+                    "Charging resumes automatically when battery drops 5% below target (hysteresis) or when the cable is unplugged."
+                )
+            )
+        )
+
+        BatteryGuideSection(
+            title = localizedLabel("Jadwal Tahan Cas", "Scheduled Hold"),
+            subtitle = localizedLabel("Cocok untuk pengisian semalaman", "Ideal for overnight charging"),
+            items = listOf(
+                localizedLabel(
+                    "Aktifkan sakelar lalu atur jam Mulai Tahan (misal 22:00) dan jam Mulai Cas (misal 04:00).",
+                    "Enable the switch and pick your Hold Start time (e.g. 22:00) and Resume At time (e.g. 04:00)."
+                ),
+                localizedLabel(
+                    "Selama rentang waktu tersebut, arus ditahan sehingga baterai tidak diam di 100% berjam-jam.",
+                    "During this window, charging is held so the battery does not sit at 100% for hours."
+                ),
+                localizedLabel(
+                    "Daemon memasang wake alarm kernel (CLOCK_BOOTTIME_ALARM) agar sistem bangun dari deep sleep tepat di jam Mulai Cas dan mengisi hingga Batas Pengisian.",
+                    "The daemon arms a kernel wake alarm (CLOCK_BOOTTIME_ALARM) to wake from deep sleep right at Resume At and charge up to your Charge Limit."
+                )
+            )
+        )
+
+        BatteryGuideSection(
+            title = localizedLabel("Perlindungan & Catatan", "Safety & Requirements"),
+            subtitle = localizedLabel("Mekanisme pengaman otomatis", "Automatic safeguards"),
+            items = listOf(
+                localizedLabel(
+                    "Cadangan tidur 35%: jika kabel dicolok di bawah 35% pada jam tahan, baterai diisi dulu sampai 35% agar tidak habis sebelum pagi.",
+                    "35% sleep buffer: plugging in below 35% during the hold window charges up to 35% first so the phone does not drain overnight."
+                ),
+                localizedLabel(
+                    "Batas darurat 15%: bila kapasitas turun di bawah 15%, semua penahanan dilepas otomatis.",
+                    "15% hard safety floor: if battery drops under 15%, any hold or cut-off is automatically released."
+                ),
+                localizedLabel(
+                    "Khusus perangkat Xiaomi, Redmi, dan POCO dengan node input_suspend aktif serta daemon luminad berjalan di latar belakang.",
+                    "Exclusively supports Xiaomi, Redmi, and POCO devices with an active input_suspend node while luminad runs in the background."
+                )
+            )
+        )
+
+        BatteryGuideSection(
+            title = localizedLabel("Daya Pengisian", "Charging Power"),
+            subtitle = localizedLabel("Arti status telemetri", "Telemetry status indicators"),
+            items = listOf(
+                localizedLabel(
+                    "Aktif: daya sedang mengalir masuk dengan grafik watt real-time.",
+                    "Active: power is flowing into the battery with a live wattage sparkline."
+                ),
+                localizedLabel(
+                    "Terputus / Terjadwal: arus USB sedang diputus oleh Batas Pengisian atau Jadwal Tahan Cas.",
+                    "Cut-off / Scheduled: incoming USB power is paused by Charge Limit or Scheduled Hold."
+                ),
+                localizedLabel(
+                    "Siaga / Baterai: kabel terpasang tanpa arus signifikan, atau perangkat sedang memakai daya baterai.",
+                    "Standby / Idle: cable attached with minimal draw, or device is running on battery."
+                )
+            )
+        )
+    }
+}
+
+@Composable
+private fun BatteryGuideSection(
+    title: String,
+    subtitle: String,
+    items: List<String>
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface
+        )
+        Text(
+            text = "• $subtitle",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = scheme.primary
+        )
+        Column(
+            modifier = Modifier.padding(start = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items.forEach { bullet ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = bullet,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -2111,69 +2292,6 @@ private fun buildRoundedPolyline(points: List<Offset>, radius: Float): Path {
     }
     path.lineTo(points.last().x, points.last().y)
     return path
-}
-
-@Composable
-private fun BatteryProtectionInfoCard(
-    isUnsupported: Boolean
-) {
-    val scheme = MaterialTheme.colorScheme
-    val cardBg by animateColorAsState(
-        targetValue = if (isUnsupported) scheme.surfaceContainerLowest else scheme.surfaceContainerHigh,
-        animationSpec = tween(220),
-        label = "infoCardBg"
-    )
-    val contentAlpha by animateFloatAsState(
-        targetValue = if (isUnsupported) 0.42f else 1f,
-        animationSpec = tween(220),
-        label = "infoContentAlpha"
-    )
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = cardBg
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = contentAlpha }
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (!isUnsupported) {
-                            scheme.primary.copy(alpha = 0.14f)
-                        } else {
-                            scheme.onSurface.copy(alpha = 0.08f)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = if (!isUnsupported) scheme.primary else scheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            Text(
-                text = localizedLabel(
-                    "Batas pengisian memutus arus via input_suspend saat mencapai target (pulih 5% di bawah target). Jadwal Tahan Cas menjaga cadangan minimal 35% selama jam tidur, lalu membangunkan sistem tepat pada jam mulai cas.",
-                    "Charge Limit cuts USB power via input_suspend at your target (resumes 5% below). Scheduled Hold keeps a 35% safety buffer during sleep hours, then wakes the system right at your resume time."
-                ),
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
 }
 
 @Composable
