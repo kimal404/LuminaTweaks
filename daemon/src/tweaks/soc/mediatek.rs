@@ -179,30 +179,22 @@ fn ged_hal_node(name: &str) -> Option<String> {
 }
 
 fn ged_gpu_opp_bounds(profile: SocProfile) -> usize {
+    if !matches!(profile, SocProfile::Balance) {
+        return 0;
+    }
+    let min_opp = if Path::new("/proc/gpufreqv2").is_dir() {
+        min_opp_index(GPUFREQ_V2_TABLE)
+    } else {
+        min_opp_index(GPUFREQ_V1_TABLE)
+    };
     let mut applied = 0;
-    if Path::new("/proc/gpufreqv2").is_dir() {
-        let target_opp = match profile {
-            SocProfile::Performance => max_opp_index(GPUFREQ_V2_TABLE).map(|idx| idx.to_string()),
-            SocProfile::Lite => sustained_opp_index(GPUFREQ_V2_TABLE).map(|idx| idx.to_string()),
-            SocProfile::Eco => min_opp_index(GPUFREQ_V2_TABLE).map(|idx| idx.to_string()),
-            SocProfile::Balance => None,
-        };
-        if let Some(opp_str) = target_opp {
-            for node in ["custom_upbound_gpu_freq", "custom_boost_gpu_freq"] {
-                if let Some(path) = ged_hal_node(node) {
-                    if super::apply_node(&path, &opp_str) {
-                        applied += 1;
-                    }
-                }
-            }
-        } else {
-            for node in ["custom_upbound_gpu_freq", "custom_boost_gpu_freq"] {
-                if let Some(path) = ged_hal_node(node) {
-                    if crate::tweaks::state::restore_path(&path) {
-                        applied += 1;
-                    }
-                }
-            }
+    if let Some(path) = ged_hal_node("custom_boost_gpu_freq") {
+        let ok = crate::tweaks::state::restore_path(&path)
+            || min_opp
+                .map(|idx| super::write_node(&path, &idx.to_string()))
+                .unwrap_or(false);
+        if ok {
+            applied += 1;
         }
     }
     applied
@@ -278,7 +270,7 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
         &str,
     ) = match profile {
         SocProfile::Performance => (
-            "1",
+            "0",
             "100",
             &[
                 ("enable_ceiling", "0"),
@@ -348,7 +340,7 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
         ("gpu_block_boost", gpu_block),
         (
             "fpsgo_enable",
-            if matches!(profile, SocProfile::Eco) {
+            if matches!(profile, SocProfile::Performance | SocProfile::Eco) {
                 "0"
             } else {
                 "1"
@@ -501,10 +493,12 @@ fn gpu_devfreq_profile(profile: SocProfile) -> usize {
 
 fn gpu_max_performance() -> usize {
     if Path::new("/proc/gpufreqv2").is_dir() {
+        let _ = crate::tweaks::engine::write_sysfs_quiet(FIX_OPP_PATH, "-1", false);
         if let Some(index) = max_opp_index(GPUFREQ_V2_TABLE) {
             return usize::from(super::apply_node(FIX_OPP_PATH, &index.to_string()));
         }
     }
+    let _ = crate::tweaks::engine::write_sysfs_quiet(LEGACY_GPUFREQ_PATH, "0", false);
     let Some(freq) = first_opp_freq(GPUFREQ_V1_TABLE) else {
         return 0;
     };
@@ -583,7 +577,7 @@ fn performance_base_profile(lite: bool) -> usize {
     applied += ged_gpu_opp_bounds(profile);
     applied += ged_parameters(profile);
     for (path, value) in [
-        (EAS_PATH, "2"),
+        (EAS_PATH, if lite { "2" } else { "0" }),
         (GED_KPI_PATH, "0"),
         (BATOC_PATH, if lite { "stop 0" } else { "stop 1" }),
         (EARA_THERMAL_PATH, if lite { "1" } else { "0" }),
@@ -646,7 +640,7 @@ fn balance_profile() -> usize {
         (CCI_MODE_PATH, "0"),
         (POWER_MODE_PATH, "0"),
         (DRAMBOOST_PATH, "0"),
-        (EAS_PATH, "1"),
+        (EAS_PATH, "2"),
         (GED_KPI_PATH, "1"),
     ] {
         if super::write_node(path, value) {
@@ -722,13 +716,6 @@ pub(crate) fn enforce_performance_lock() {
             let idx_str = index.to_string();
             if !gpufreqv2_locked_at(index) {
                 crate::tweaks::engine::write_sysfs_quiet(FIX_OPP_PATH, &idx_str, true);
-            }
-            for node in ["custom_upbound_gpu_freq", "custom_boost_gpu_freq"] {
-                if let Some(path) = ged_hal_node(node) {
-                    if super::read_node(&path).as_deref() != Some(idx_str.as_str()) {
-                        crate::tweaks::engine::write_sysfs_quiet(&path, &idx_str, true);
-                    }
-                }
             }
         }
     } else if let Some(freq) = first_opp_freq(GPUFREQ_V1_TABLE) {
