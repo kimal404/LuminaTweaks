@@ -919,19 +919,29 @@ fn transact_write_int_on(
     Ok(value)
 }
 
-/// Applies an interruption filter (DND) through `INotificationManager`.
-/// Runs inside the `lumina-binder` helper process; callers fall back to
-/// `cmd notification` when this returns false.
 pub fn set_interruption_filter(arg: &str) -> bool {
+    let mode = match arg {
+        "priority" | "none" | "alarms" | "off" => arg,
+        _ => "off",
+    };
     let code = TX_DND_SET.load(Ordering::Relaxed);
-    transact_service_int(
+    if transact_service_int(
         "notification",
         NOTIFICATION_DESCRIPTOR,
         code,
-        Some(dnd_arg_to_filter(arg)),
+        Some(dnd_arg_to_filter(mode)),
         true,
     )
     .is_ok()
+    {
+        return true;
+    }
+
+    std::process::Command::new("cmd")
+        .args(["notification", "set_dnd", mode])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 pub fn get_interruption_filter() -> Option<i32> {

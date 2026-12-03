@@ -140,6 +140,7 @@ import com.luminatweaks.ui.theme.AccentIntensity
 import com.luminatweaks.ui.theme.ColorEngine
 import com.luminatweaks.ui.theme.ColorMode
 import com.luminatweaks.ui.theme.HapticSettings
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalHapticConfig
 import com.luminatweaks.ui.theme.ArtworkMediaSource
 import com.luminatweaks.ui.theme.FullBleedArtworkLayer
@@ -656,13 +657,15 @@ private fun HeaderBannerStudioCard(
     onClearImage: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val cardRadius = LocalCornerRadius.current
+    val innerCardRadius = (cardRadius - 4.dp).coerceAtLeast(4.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val scaleModifier = pressScale(interactionSource, 0.985f)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(cardRadius))
             .background(scheme.surfaceColorAtElevation(1.dp))
             .padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -671,7 +674,7 @@ private fun HeaderBannerStudioCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(scaleModifier)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(innerCardRadius))
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null
@@ -837,6 +840,7 @@ private fun HeaderBannerCompactPreview(
     val midStop = (0.78f - fade * 0.20f).coerceIn(clearStop + 0.12f, 0.76f)
     val endStop = (0.98f - fade * 0.10f).coerceIn(midStop + 0.10f, 0.98f)
     val previewHeightDp = (state.bannerHeightDp * 0.58f).coerceIn(124f, 192f).dp
+    val previewRadius = (LocalCornerRadius.current - 4.dp).coerceAtLeast(4.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val scaleModifier = pressScale(interactionSource, 0.98f)
 
@@ -845,9 +849,9 @@ private fun HeaderBannerCompactPreview(
             .fillMaxWidth()
             .height(previewHeightDp)
             .then(scaleModifier)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(previewRadius))
             .background(surfaceColor)
-            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(previewRadius))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -952,7 +956,7 @@ private fun AccentColorButton(
     Surface(
         onClick = onClick,
         interactionSource = swatchSource,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(LocalCornerRadius.current),
         color = colorScheme.surfaceContainer,
         modifier = Modifier
             .size(72.dp)
@@ -1046,7 +1050,7 @@ private fun AccentIntensityCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1505,11 +1509,13 @@ private fun PersHapticFeedbackCard(
     val maxVal = ThemeController.MAX_HAPTIC_INTENSITY
     var sliderPos by remember(intensity) { mutableFloatStateOf(intensity.coerceIn(minVal, maxVal)) }
     val pct = (sliderPos * 100f).roundToInt()
+    val cardRadius = LocalCornerRadius.current
+    val innerCardRadius = (cardRadius - 4.dp).coerceAtLeast(4.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(cardRadius))
             .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1518,7 +1524,7 @@ private fun PersHapticFeedbackCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(pressScaleModifier)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(innerCardRadius))
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null

@@ -22,6 +22,8 @@
 
 package com.luminatweaks.ui.screen
 
+import com.luminatweaks.ui.theme.LocalCornerRadius
+
 import android.content.Context
 import android.os.Build
 import android.view.WindowManager
@@ -1652,8 +1654,8 @@ private fun DialogRadioRing(selected: Boolean) {
 internal fun connectedContainerShape(
     index: Int,
     count: Int,
-    outerRadius: Dp = 26.dp,
-    innerRadius: Dp = 4.dp
+    outerRadius: Dp = LocalCornerRadius.current,
+    innerRadius: Dp = if (outerRadius <= 4.dp) outerRadius else 4.dp
 ): Shape {
     return when {
         count <= 1 -> RoundedCornerShape(outerRadius)

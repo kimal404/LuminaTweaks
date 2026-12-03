@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LuminaTweaks</string>
+    <string name="app_name">Lumina</string>
     <string name="about_title">Tentang</string>
     <string name="action_back">Kembali</string>
     <string name="about_app_desc">Daemon performa dinamis tingkat lanjut &amp; pengoptimal kernel dengan Material 3 Expressive UI.</string>

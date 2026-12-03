@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">LuminaTweaks</string>
+    <string name="app_name">Lumina</string>
     <string name="about_title">About</string>
     <string name="action_back">Back</string>
     <string name="about_app_desc">Advanced dynamic performance daemon &amp; kernel optimizer with Material 3 Expressive UI.</string>
