@@ -1,19 +1,3 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 @file:OptIn(
     androidx.compose.animation.ExperimentalSharedTransitionApi::class,
     ExperimentalMaterial3ExpressiveApi::class,
@@ -21,8 +5,6 @@
 )
 
 package com.luminatweaks.ui.screen
-
-import com.luminatweaks.ui.theme.LocalCornerRadius
 
 import android.content.Context
 import android.os.Build
@@ -32,17 +14,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,15 +38,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -78,8 +56,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Lock
@@ -119,20 +97,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -140,36 +113,32 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
+import androidx.compose.ui.zIndex
 import com.luminatweaks.R
-import com.luminatweaks.ui.theme.LocalHapticConfig
-import com.luminatweaks.ui.theme.LuminaHapticEngine
-import com.luminatweaks.ui.theme.LuminaHapticPulse
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.data.DisplayRrMode
 import com.luminatweaks.gamedeck.GameDeckPrefs
 import com.luminatweaks.gamedeck.GameDeckSettingsScreen
 import com.luminatweaks.service.FloatingFpsService
-import com.luminatweaks.ui.component.ExpressiveInfoTile
-import com.luminatweaks.ui.component.LuminaBackButton
-import com.luminatweaks.ui.component.trackSubpageBounds
-import com.luminatweaks.ui.component.OdometerNumber
-import androidx.compose.ui.zIndex
+import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
+import com.luminatweaks.ui.component.LuminaBackButton
+import com.luminatweaks.ui.component.OdometerNumber
 import com.luminatweaks.ui.component.RootAppDialog
 import com.luminatweaks.ui.component.SharedBoundsAnchor
 import com.luminatweaks.ui.component.luminaDialogBoundsTransform
-import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
-import com.luminatweaks.ui.theme.LocalGlassBlurSettings
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.component.trackSubpageBounds
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
+import com.luminatweaks.ui.theme.LocalGlassBlurSettings
+import com.luminatweaks.ui.theme.LocalHapticConfig
+import com.luminatweaks.ui.theme.LuminaHapticEngine
+import com.luminatweaks.ui.theme.LuminaHapticPulse
 import com.luminatweaks.util.DeviceUtil
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -386,7 +355,10 @@ fun TweaksScreen(
             currentRrId == null ->
                 defaultDynamicLabel
             else ->
-                localizedLabel("Terkunci ${targetMode?.hz ?: liveRefreshRate} Hz", "Locked ${targetMode?.hz ?: liveRefreshRate} Hz")
+                localizedLabel(
+                    "Terkunci ${targetMode?.hz ?: liveRefreshRate} Hz",
+                    "Locked ${targetMode?.hz ?: liveRefreshRate} Hz"
+                )
         }
     }
 
@@ -519,112 +491,52 @@ fun TweaksScreen(
                     start = 16.dp,
                     end = 16.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item(key = "hero_tweaks_bento") {
-                    val tileShape = RoundedCornerShape(26.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(228.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.60f)
-                                    .fillMaxWidth()
-                            ) {
-                                SharedBoundsAnchor(
-                                    visible = !showRefreshRateDialog,
-                                    sharedKey = "tweaks_shared_rr",
-                                    shape = tileShape,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                RefreshRateHeroBentoTile(
-                                    modifier = Modifier.fillMaxSize(),
-                                    label = stringResource(R.string.tweaks_refresh_rate),
-                                    hzValue = "$liveRefreshRate Hz",
-                                    subtitle = rrModeSubtitle,
-                                    onClick = { showRefreshRateDialog = true }
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.40f)
-                                    .fillMaxWidth()
-                            ) {
-                                SharedBoundsAnchor(
-                                    visible = !showIoSchedulerDialog,
-                                    sharedKey = "tweaks_shared_io",
-                                    shape = tileShape,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                CompactSelectorBentoTile(
-                                    modifier = Modifier.fillMaxSize(),
-                                    icon = Icons.Rounded.Storage,
-                                    label = stringResource(R.string.tweak_io_scheduler),
-                                    value = currentIoScheduler,
-                                    onClick = { showIoSchedulerDialog = true }
-                                )
+                item(key = "lite_mode_master_capsule") {
+                    LiteModeMasterCapsule(
+                        title = stringResource(R.string.tweaks_lite_mode),
+                        subtitle = if (isGlobalLiteMode) {
+                            localizedLabel("Aktif · Batas daya CPU", "Active · CPU power limit")
+                        } else {
+                            localizedLabel("Hemat daya CPU", "CPU power limit")
+                        },
+                        checked = isGlobalLiteMode,
+                        onCheckedChange = { newState ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val previous = isGlobalLiteMode
+                            isGlobalLiteMode = newState
+                            coroutineScope.launch {
+                                applyTweakChange(
+                                    snackbarHostState = snackbarHostState,
+                                    errorMessage = applyFailedText,
+                                    revert = { isGlobalLiteMode = previous }
+                                ) { ConfigRepository.setGlobalLiteMode(newState) }
                             }
                         }
+                    )
+                }
 
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.50f)
-                                    .fillMaxWidth()
-                            ) {
-                                SharedBoundsAnchor(
-                                    visible = !showRenderDialog,
-                                    sharedKey = "tweaks_shared_renderer",
-                                    shape = tileShape,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                RendererBentoTile(
-                                    modifier = Modifier.fillMaxSize(),
-                                    label = stringResource(R.string.tweaks_renderer),
-                                    value = effectiveRendererText,
-                                    locked = isGlobalTextureEnabled,
-                                    onClick = { showRenderDialog = true }
-                                )
-                            }
-
-                            LiteModeBentoTile(
-                                modifier = Modifier.weight(0.50f),
-                                title = stringResource(R.string.tweaks_lite_mode),
-                                subtitle = localizedLabel("Hemat daya CPU", "CPU power limit"),
-                                checked = isGlobalLiteMode,
-                                onCheckedChange = { newState ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val previous = isGlobalLiteMode
-                                    isGlobalLiteMode = newState
-                                    coroutineScope.launch {
-                                        applyTweakChange(
-                                            snackbarHostState = snackbarHostState,
-                                            errorMessage = applyFailedText,
-                                            revert = { isGlobalLiteMode = previous }
-                                        ) { ConfigRepository.setGlobalLiteMode(newState) }
-                                    }
-                                }
-                            )
-                        }
+                item(key = "refresh_rate_hero_strip") {
+                    val stripShape = RoundedCornerShape(26.dp)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        SharedBoundsAnchor(
+                            visible = !showRefreshRateDialog,
+                            sharedKey = "tweaks_shared_rr",
+                            shape = stripShape,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        RefreshRateHeroStrip(
+                            label = stringResource(R.string.tweaks_refresh_rate),
+                            hzValue = "$liveRefreshRate Hz",
+                            statusText = rrModeSubtitle,
+                            shape = stripShape,
+                            onClick = { showRefreshRateDialog = true }
+                        )
                     }
                 }
 
-                item(key = "overlay_bento_pair") {
+                item(key = "overlay_slim_connected_pair") {
                     val telemetrySubtitle = if (fpsConfig.enabled) {
                         val count = fpsConfig.activeModuleCount.coerceAtLeast(1)
                         localizedLabel("Aktif · $count metrik", "Active · $count metrics")
@@ -640,9 +552,9 @@ fun TweaksScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        ExpressiveInfoTile(
+                        SlimOverlayConnectedButton(
                             modifier = Modifier
                                 .weight(1f)
                                 .then(
@@ -652,17 +564,23 @@ fun TweaksScreen(
                                         Modifier
                                     }
                                 ),
+                            shape = RoundedCornerShape(
+                                topStart = 26.dp,
+                                bottomStart = 26.dp,
+                                topEnd = 6.dp,
+                                bottomEnd = 6.dp
+                            ),
                             icon = Icons.Rounded.Speed,
                             title = "Floating HUD",
                             subtitle = telemetrySubtitle,
-                            accentColor = if (fpsConfig.enabled) scheme.primary else scheme.secondary,
+                            active = fpsConfig.enabled,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 openSubpage(TweaksSubpage.FLOATING_HUD)
                             }
                         )
 
-                        ExpressiveInfoTile(
+                        SlimOverlayConnectedButton(
                             modifier = Modifier
                                 .weight(1f)
                                 .then(
@@ -672,10 +590,16 @@ fun TweaksScreen(
                                         Modifier
                                     }
                                 ),
+                            shape = RoundedCornerShape(
+                                topStart = 6.dp,
+                                bottomStart = 6.dp,
+                                topEnd = 26.dp,
+                                bottomEnd = 26.dp
+                            ),
                             icon = Icons.Rounded.SportsEsports,
                             title = "Game Bar",
                             subtitle = gameBarSubtitle,
-                            accentColor = if (gameBarEnabled) scheme.tertiary else scheme.primary,
+                            active = gameBarEnabled,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 openSubpage(TweaksSubpage.GAME_BAR)
@@ -684,8 +608,56 @@ fun TweaksScreen(
                     }
                 }
 
+                item(key = "performance_modules_group") {
+                    ConnectedSectionGroup(
+                        title = localizedLabel("Performa", "Performance")
+                    ) {
+                        val rendererShape = connectedContainerShape(index = 0, count = 2)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SharedBoundsAnchor(
+                                visible = !showRenderDialog,
+                                sharedKey = "tweaks_shared_renderer",
+                                shape = rendererShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            ConnectedTweakActionRow(
+                                index = 0,
+                                count = 2,
+                                icon = if (isGlobalTextureEnabled) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
+                                title = stringResource(R.string.tweaks_renderer),
+                                subtitle = effectiveRendererText,
+                                enabled = !isGlobalTextureEnabled,
+                                highlightSubtitle = !isGlobalTextureEnabled &&
+                                    normalizeRendererId(currentRendererId) != "default",
+                                onClick = { showRenderDialog = true }
+                            )
+                        }
+
+                        val ioShape = connectedContainerShape(index = 1, count = 2)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SharedBoundsAnchor(
+                                visible = !showIoSchedulerDialog,
+                                sharedKey = "tweaks_shared_io",
+                                shape = ioShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            ConnectedTweakActionRow(
+                                index = 1,
+                                count = 2,
+                                icon = Icons.Rounded.Storage,
+                                title = stringResource(R.string.tweak_io_scheduler),
+                                subtitle = currentIoScheduler,
+                                highlightSubtitle = true,
+                                onClick = { showIoSchedulerDialog = true }
+                            )
+                        }
+                    }
+                }
+
                 item(key = "system_modules_group") {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ConnectedSectionGroup(
+                        title = localizedLabel("Sistem", "System")
+                    ) {
                         ConnectedTweakActionRow(
                             modifier = if (onRegisterSubpageBounds != null) {
                                 Modifier.trackSubpageBounds(TweaksSubpage.MEMORY_ZRAM, onRegisterSubpageBounds)
@@ -790,141 +762,78 @@ fun TweaksScreen(
 }
 
 @Composable
-private fun RefreshRateHeroBentoTile(
-    label: String,
-    hzValue: String,
+private fun LiteModeMasterCapsule(
+    title: String,
     subtitle: String,
-    onClick: () -> Unit,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val hapticConfig = LocalHapticConfig.current
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.965f)
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cornerRadius by animateDpAsState(
+        targetValue = if (pressed) 20.dp else 34.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = 500f
+        ),
+        label = "liteModeCapsuleCorner"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (checked) scheme.tertiaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = tween(220),
+        label = "liteModeCapsuleBg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (checked) scheme.onTertiaryContainer else scheme.primary,
+        animationSpec = tween(220),
+        label = "liteModeCapsuleIcon"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (checked) scheme.onTertiaryContainer else scheme.onSurface,
+        animationSpec = tween(220),
+        label = "liteModeCapsuleTitle"
+    )
+    val subColor by animateColorAsState(
+        targetValue = if (checked) scheme.onTertiaryContainer.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
+        animationSpec = tween(220),
+        label = "liteModeCapsuleSub"
+    )
 
-    Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(26.dp),
-        color = scheme.secondaryContainer,
-        contentColor = scheme.onSecondaryContainer,
-        modifier = modifier
-            .fillMaxWidth()
-            .then(scaleModifier)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSecondaryContainer.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(scheme.onSecondaryContainer.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = scheme.onSecondaryContainer,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                OdometerNumber(
-                    value = hzValue,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 26.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.8).sp
-                    ),
-                    color = scheme.onSecondaryContainer
-                )
-
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSecondaryContainer.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactSelectorBentoTile(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.965f)
+    val capsuleShape = RoundedCornerShape(cornerRadius)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(scaleModifier)
-            .clip(RoundedCornerShape(26.dp))
-            .background(scheme.surfaceContainerHigh)
+            .then(pressScale(interactionSource, 0.975f))
+            .clip(capsuleShape)
+            .background(containerColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
             ) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
+                LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                onCheckedChange(!checked)
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(scheme.primary.copy(alpha = 0.14f)),
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(iconTint.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = Icons.Rounded.BatterySaver,
                 contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(18.dp)
+                tint = iconTint,
+                modifier = Modifier.size(21.dp)
             )
         }
 
@@ -933,226 +842,259 @@ private fun CompactSelectorBentoTile(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = scheme.primary,
+                color = titleColor,
                 maxLines = 1,
-                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
-
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = scheme.onSurface,
+                color = subColor,
                 maxLines = 1,
-                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = { next ->
+                LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                onCheckedChange(next)
+            },
+            interactionSource = interactionSource,
+            thumbContent = {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                }
+            },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = scheme.onTertiary,
+                checkedIconColor = scheme.tertiary,
+                checkedTrackColor = scheme.tertiary,
+                uncheckedThumbColor = scheme.outline,
+                uncheckedIconColor = scheme.surfaceContainerHighest,
+                uncheckedTrackColor = scheme.surfaceContainerHighest
+            )
+        )
     }
 }
 
 @Composable
-private fun RendererBentoTile(
+private fun RefreshRateHeroStrip(
     label: String,
-    value: String,
-    locked: Boolean,
+    hzValue: String,
+    statusText: String,
+    shape: Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
-    val enabled = !locked
-    val scaleModifier = pressScale(interactionSource, 0.965f, enabled)
 
-    Column(
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        interactionSource = interactionSource,
+        shape = shape,
+        color = scheme.secondaryContainer,
+        contentColor = scheme.onSecondaryContainer,
         modifier = modifier
             .fillMaxWidth()
-            .then(scaleModifier)
-            .clip(RoundedCornerShape(26.dp))
-            .background(scheme.surfaceContainerHigh)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-            .alpha(if (enabled) 1f else 0.58f)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .then(pressScale(interactionSource, 0.975f))
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(scheme.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(
-                    imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSecondaryContainer.copy(alpha = 0.80f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                OdometerNumber(
+                    value = hzValue,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 28.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.8).sp
+                    ),
+                    color = scheme.onSecondaryContainer
                 )
             }
 
-            Icon(
-                imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.onSecondaryContainer.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    )
+                }
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.primary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(scheme.onSecondaryContainer.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = scheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LiteModeBentoTile(
+private fun SlimOverlayConnectedButton(
+    shape: Shape,
+    icon: ImageVector,
     title: String,
     subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    active: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.965f)
-    val containerColor by animateColorAsState(
-        targetValue = if (checked) scheme.tertiaryContainer else scheme.surfaceContainerHigh,
+    val bgColor by animateColorAsState(
+        targetValue = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
         animationSpec = tween(220),
-        label = "liteModeBentoContainer"
+        label = "slimOverlayBg"
     )
-    val iconTint = if (checked) scheme.onTertiaryContainer else scheme.primary
-    val titleColor = if (checked) scheme.onTertiaryContainer else scheme.onSurface
-    val subColor = if (checked) scheme.onTertiaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant
+    val iconColor by animateColorAsState(
+        targetValue = if (active) scheme.onPrimaryContainer else scheme.primary,
+        animationSpec = tween(220),
+        label = "slimOverlayIcon"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (active) scheme.onPrimaryContainer else scheme.onSurface,
+        animationSpec = tween(220),
+        label = "slimOverlayTitle"
+    )
+    val subtitleColor by animateColorAsState(
+        targetValue = if (active) scheme.onPrimaryContainer.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
+        animationSpec = tween(220),
+        label = "slimOverlaySub"
+    )
 
-    Column(
+    Row(
         modifier = modifier
-            .fillMaxWidth()
-            .then(scaleModifier)
-            .clip(RoundedCornerShape(26.dp))
-            .background(containerColor)
+            .height(64.dp)
+            .then(pressScale(interactionSource, 0.965f))
+            .clip(shape)
+            .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null
-            ) {
-                onCheckedChange(!checked)
-            }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(iconColor.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(iconTint.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.BatterySaver,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                interactionSource = interactionSource,
-                thumbContent = {
-                    if (checked) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = scheme.onTertiary,
-                    checkedIconColor = scheme.tertiary,
-                    checkedTrackColor = scheme.tertiary,
-                    uncheckedThumbColor = scheme.outline,
-                    uncheckedIconColor = scheme.surfaceContainerHighest,
-                    uncheckedTrackColor = scheme.surfaceContainerHighest
-                )
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(18.dp)
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = titleColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (active) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(iconColor)
+                    )
+                }
+            }
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = subColor,
+                color = subtitleColor,
                 maxLines = 1,
-                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1209,7 +1151,7 @@ private fun TweaksSectionHeader(title: String) {
         modifier = Modifier.padding(
             start = 12.dp,
             end = 12.dp,
-            top = 12.dp,
+            top = 10.dp,
             bottom = 6.dp
         )
     )
