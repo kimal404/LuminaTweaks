@@ -384,7 +384,7 @@ fun HeaderArtworkEditorOverlay(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = stringResource(R.string.app_name),
+                                    text = "LuminaTweaks",
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = scheme.onSurface
@@ -421,7 +421,7 @@ fun HeaderArtworkEditorOverlay(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = stringResource(R.string.app_name),
+                                text = "LuminaTweaks",
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = scheme.onSurface

@@ -224,6 +224,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private object HomeArtworkMediaCache {
+    var revision: Int = Int.MIN_VALUE
+    var media: ArtworkMediaSource? = null
+}
+
 enum class ContainerPosition {
     Top, Middle, Bottom, Single
 }
@@ -1007,15 +1012,28 @@ fun HomeDashboardContent(
     val isRunning = daemonPid != null
 
     val artworkState = rememberLuminaArtworkState()
-    var headerMedia by remember { mutableStateOf<ArtworkMediaSource?>(null) }
+    var headerMedia by remember(artworkState.revision, artworkState.enabled) {
+        mutableStateOf(
+            if (artworkState.enabled && HomeArtworkMediaCache.revision == artworkState.revision) {
+                HomeArtworkMediaCache.media
+            } else {
+                null
+            }
+        )
+    }
 
     LaunchedEffect(artworkState.revision, artworkState.enabled) {
-        headerMedia = if (artworkState.enabled) {
-            withContext(Dispatchers.IO) {
+        if (!artworkState.enabled) {
+            HomeArtworkMediaCache.revision = artworkState.revision
+            HomeArtworkMediaCache.media = null
+            headerMedia = null
+        } else if (HomeArtworkMediaCache.revision != artworkState.revision || headerMedia == null) {
+            val loaded = withContext(Dispatchers.IO) {
                 LuminaArtworkManager.loadMediaSource(context)
             }
-        } else {
-            null
+            HomeArtworkMediaCache.revision = artworkState.revision
+            HomeArtworkMediaCache.media = loaded
+            headerMedia = loaded
         }
     }
 
@@ -1081,8 +1099,17 @@ fun HomeDashboardContent(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val hazeState = remember { HazeState() }
     val listState = rememberLazyListState()
-    val hasBackdropArtwork = headerMedia != null && artworkState.bannerStyle == ArtworkBannerStyle.Backdrop
-    val hasCardArtwork = headerMedia != null && artworkState.bannerStyle == ArtworkBannerStyle.Card
+    val hasBackdropArtwork = artworkState.enabled && artworkState.hasImage && artworkState.bannerStyle == ArtworkBannerStyle.Backdrop
+    val hasCardArtwork = artworkState.enabled && artworkState.hasImage && artworkState.bannerStyle == ArtworkBannerStyle.Card
+
+    var prevHasCardArtwork by rememberSaveable { mutableStateOf(hasCardArtwork) }
+    LaunchedEffect(hasCardArtwork) {
+        if (hasCardArtwork && !prevHasCardArtwork) {
+            listState.scrollToItem(0)
+            scrollBehavior.state.heightOffset = 0f
+        }
+        prevHasCardArtwork = hasCardArtwork
+    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -1103,7 +1130,7 @@ fun HomeDashboardContent(
                 LargeFlexibleTopAppBar(
                     title = {
                         Text(
-                            text = stringResource(R.string.app_name),
+                            text = "LuminaTweaks",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1168,10 +1195,10 @@ fun HomeDashboardContent(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (hasCardArtwork && headerMedia != null) {
+                if (hasCardArtwork) {
                     item(key = "hero_card_banner") {
                         HomeCardBannerArtwork(
-                            media = headerMedia!!,
+                            media = headerMedia,
                             artwork = artworkState,
                             isPlaying = isTabActive
                         )
@@ -1282,8 +1309,8 @@ fun HomeDashboardContent(
 
                 item(key = "community_links_group") {
                     val telegramDesc = homeLocalizedLabel(
-                        "@MallArchiven • Rilis terbaru, changelog & diskusi komunitas LuminaTweaks",
-                        "@MallArchiven • Latest releases, changelogs & LuminaTweaks community"
+                        "Rilis terbaru, changelog & diskusi komunitas LuminaTweaks",
+                        "Latest releases, changelogs & LuminaTweaks community"
                     )
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -1333,7 +1360,7 @@ fun HomeDashboardContent(
 
 @Composable
 private fun HomeCardBannerArtwork(
-    media: ArtworkMediaSource,
+    media: ArtworkMediaSource?,
     artwork: LuminaArtworkState,
     isPlaying: Boolean = true
 ) {
@@ -1347,19 +1374,21 @@ private fun HomeCardBannerArtwork(
             .background(scheme.surfaceContainerHigh)
             .clipToBounds()
     ) {
-        FullBleedArtworkLayer(
-            media = media,
-            effectiveAlpha = artwork.alpha.coerceIn(0.15f, 1f),
-            offsetX = artwork.offsetX,
-            offsetY = artwork.offsetY,
-            zoom = artwork.zoom,
-            rotationDegrees = artwork.rotationDegrees,
-            flipHorizontal = artwork.flipHorizontal,
-            flipVertical = artwork.flipVertical,
-            blurDp = artwork.blurDp,
-            isPlaying = isPlaying,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (media != null) {
+            FullBleedArtworkLayer(
+                media = media,
+                effectiveAlpha = artwork.alpha.coerceIn(0.15f, 1f),
+                offsetX = artwork.offsetX,
+                offsetY = artwork.offsetY,
+                zoom = artwork.zoom,
+                rotationDegrees = artwork.rotationDegrees,
+                flipHorizontal = artwork.flipHorizontal,
+                flipVertical = artwork.flipVertical,
+                blurDp = artwork.blurDp,
+                isPlaying = isPlaying,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
