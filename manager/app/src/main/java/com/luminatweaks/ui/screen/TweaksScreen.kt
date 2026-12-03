@@ -609,8 +609,9 @@ fun TweaksScreen(
                 }
 
                 item(key = "performance_modules_group") {
-                    ConnectedSectionGroup(
-                        title = localizedLabel("Performa", "Performance")
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         val rendererShape = connectedContainerShape(index = 0, count = 2)
                         Box(modifier = Modifier.fillMaxWidth()) {

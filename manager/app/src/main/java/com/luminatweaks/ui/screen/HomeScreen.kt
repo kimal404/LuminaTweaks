@@ -1161,144 +1161,157 @@ fun HomeDashboardContent(
                     start = 16.dp,
                     end = 16.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item(key = "hero_bento") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(0.58f)
-                                    .fillMaxWidth()
-                            ) {
-                                val daemonTileVisible = !(showPowerDialog && activePowerSharedKey == "home_shared_power")
-                                val daemonTileShape = RoundedCornerShape(26.dp)
-                                SharedBoundsAnchor(
-                                    visible = daemonTileVisible,
-                                    sharedKey = "home_shared_power",
-                                    shape = daemonTileShape,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                DaemonStatusBentoTile(
-                                    modifier = Modifier.fillMaxSize(),
-                                    isChecking = isChecking,
-                                    isRestarting = isRestarting,
-                                    isRunning = isRunning,
-                                    isRootGranted = isRootGranted,
-                                    isModuleInstalled = isModuleInstalled,
-                                    isRebootRequired = isRebootRequired,
-                                    daemonPid = daemonPid,
-                                    onClick = {
-                                        when {
-                                            isChecking || isRestarting -> Unit
-                                            !isRootGranted -> onOpenSetupWizard()
-                                            isRunning -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                activePowerSharedKey = "home_shared_power"
-                                                showPowerDialog = true
-                                            }
-                                            isRebootRequired -> onRequestRebootDialog()
-                                            else -> launchRestart()
-                                        }
+                item(key = "hero_status_strip") {
+                    val stripShape = RoundedCornerShape(26.dp)
+                    val daemonTileVisible = !(showPowerDialog && activePowerSharedKey == "home_shared_power")
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        SharedBoundsAnchor(
+                            visible = daemonTileVisible,
+                            sharedKey = "home_shared_power",
+                            shape = stripShape,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        DaemonStatusStrip(
+                            shape = stripShape,
+                            isChecking = isChecking,
+                            isRestarting = isRestarting,
+                            isRunning = isRunning,
+                            isRootGranted = isRootGranted,
+                            isModuleInstalled = isModuleInstalled,
+                            isRebootRequired = isRebootRequired,
+                            daemonPid = daemonPid,
+                            profileName = currentProfile,
+                            onClick = {
+                                when {
+                                    isChecking || isRestarting -> Unit
+                                    !isRootGranted -> onOpenSetupWizard()
+                                    isRunning -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        activePowerSharedKey = "home_shared_power"
+                                        showPowerDialog = true
                                     }
-                                )
+                                    isRebootRequired -> onRequestRebootDialog()
+                                    else -> launchRestart()
+                                }
                             }
+                        )
+                    }
+                }
 
-                            ActiveProfileBentoTile(
-                                modifier = Modifier.weight(0.42f),
-                                label = homeLocalizedLabel("Profil aktif", "Active profile"),
-                                profileName = currentProfile
+                item(key = "telemetry_connected_group") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        ThermalLiveStrip(
+                            batteryTemp = batteryTemp,
+                            shape = getConnectedContainerShape(ContainerPosition.Top, outerRadius = 26.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            CompactRamCell(
+                                modifier = Modifier.weight(1f),
+                                telemetry = telemetry,
+                                shape = RoundedCornerShape(
+                                    topStart = 4.dp,
+                                    topEnd = 4.dp,
+                                    bottomStart = 26.dp,
+                                    bottomEnd = 4.dp
+                                )
+                            )
+
+                            CompactBatteryCell(
+                                modifier = Modifier.weight(1f),
+                                telemetry = telemetry,
+                                shape = RoundedCornerShape(
+                                    topStart = 4.dp,
+                                    topEnd = 4.dp,
+                                    bottomStart = 4.dp,
+                                    bottomEnd = 26.dp
+                                )
                             )
                         }
+                    }
+                }
 
-                        TemperatureHeroTile(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            batteryTemp = batteryTemp
+                item(key = "device_specs_group") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        DeviceSpecsCard(
+                            shape = getConnectedContainerShape(ContainerPosition.Top, outerRadius = 26.dp),
+                            deviceLabel = homeLocalizedLabel("Model perangkat", "Device model"),
+                            deviceValue = deviceModel,
+                            socLabel = "SoC",
+                            socValue = socModel,
+                            kernelLabel = homeLocalizedLabel("Versi kernel", "Kernel version"),
+                            kernelValue = kernelVersion,
+                            managerLabel = homeLocalizedLabel("Versi manajer", "Manager version"),
+                            managerValue = stringResource(
+                                R.string.home_version_release_format,
+                                BuildConfig.VERSION_NAME.removeSuffix(".0")
+                            )
+                        )
+
+                        UptimeConnectedRow(
+                            shape = getConnectedContainerShape(ContainerPosition.Bottom, outerRadius = 26.dp)
                         )
                     }
                 }
 
-                item(key = "telemetry_bento_pair") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        MemoryBentoTile(
-                            modifier = Modifier.weight(1f),
-                            telemetry = telemetry
-                        )
-
-                        BatteryBentoTile(
-                            modifier = Modifier.weight(1f),
-                            telemetry = telemetry
-                        )
-                    }
-                }
-
-                item(key = "device_specs_card") {
-                    DeviceSpecsBentoCard(
-                        deviceLabel = homeLocalizedLabel("Model perangkat", "Device model"),
-                        deviceValue = deviceModel,
-                        socLabel = "SoC",
-                        socValue = socModel,
-                        kernelLabel = homeLocalizedLabel("Versi kernel", "Kernel version"),
-                        kernelValue = kernelVersion,
-                        managerLabel = homeLocalizedLabel("Versi manajer", "Manager version"),
-                        managerValue = stringResource(
-                            R.string.home_version_release_format,
-                            BuildConfig.VERSION_NAME.removeSuffix(".0")
-                        )
+                item(key = "community_links_group") {
+                    val tickerText = homeLocalizedLabel(
+                        "@MallArchiven  •  Rilis terbaru, changelog & diskusi komunitas LuminaTweaks",
+                        "@MallArchiven  •  Latest releases, changelogs & LuminaTweaks community"
                     )
-                }
-
-                item(key = "uptime_bento_card") {
-                    UptimeBentoCard()
-                }
-
-                item(key = "telegram_channel_card") {
-                    TelegramChannelBentoCard(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            uriHandler.openUri("https://t.me/LuminaArchID")
-                        }
-                    )
-                }
-
-                item(key = "support_tiles_pair") {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        ExpressiveInfoTile(
-                            modifier = Modifier.weight(1f),
+                        HomeLinkActionRow(
+                            position = ContainerPosition.Top,
+                            icon = Icons.Rounded.Send,
+                            iconTint = scheme.primary,
+                            title = homeLocalizedLabel("Channel Telegram", "Telegram Channel"),
+                            subtitleContent = {
+                                LuminaMicroTicker(
+                                    text = tickerText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    speed = 26.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                uriHandler.openUri("https://t.me/LuminaArchID")
+                            }
+                        )
+
+                        HomeLinkActionRow(
+                            position = ContainerPosition.Middle,
                             icon = Icons.Rounded.Favorite,
+                            iconTint = scheme.tertiary,
                             title = stringResource(R.string.home_support_us),
                             subtitle = homeLocalizedLabel("Dukung proyek", "Support project"),
-                            accentColor = scheme.tertiary,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 uriHandler.openUri("https://sociabuzz.com/kimal404")
                             }
                         )
 
-                        ExpressiveInfoTile(
-                            modifier = Modifier.weight(1f),
+                        HomeLinkActionRow(
+                            position = ContainerPosition.Bottom,
                             icon = Icons.Rounded.MenuBook,
+                            iconTint = scheme.primary,
                             title = homeLocalizedLabel("Dokumentasi", "Documentation"),
                             subtitle = homeLocalizedLabel("Panduan & GitHub", "Guides & GitHub"),
-                            accentColor = scheme.primary,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 uriHandler.openUri("https://github.com/kimal404/LuminaTweaks")
@@ -1363,7 +1376,8 @@ private fun HomeHeaderArtworkBackdrop(
 }
 
 @Composable
-private fun DaemonStatusBentoTile(
+private fun DaemonStatusStrip(
+    shape: RoundedCornerShape,
     isChecking: Boolean,
     isRestarting: Boolean,
     isRunning: Boolean,
@@ -1371,13 +1385,13 @@ private fun DaemonStatusBentoTile(
     isModuleInstalled: Boolean,
     isRebootRequired: Boolean,
     daemonPid: String?,
+    profileName: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val isAlive = isRunning && !isRestarting && isRootGranted
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.965f)
     val containerColor by animateColorAsState(
         targetValue = when {
             isChecking || isRestarting -> scheme.surfaceContainerHighest
@@ -1387,7 +1401,7 @@ private fun DaemonStatusBentoTile(
             else -> scheme.errorContainer
         },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "daemonBentoContainer"
+        label = "daemonStripContainer"
     )
     val contentColor by animateColorAsState(
         targetValue = when {
@@ -1398,7 +1412,7 @@ private fun DaemonStatusBentoTile(
             else -> scheme.onErrorContainer
         },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "daemonBentoContent"
+        label = "daemonStripContent"
     )
     val statusText = when {
         isChecking -> "CHECKING"
@@ -1410,170 +1424,147 @@ private fun DaemonStatusBentoTile(
         else -> "SLEEP"
     }
     val cleanPid = daemonPid?.takeIf { it.all(Char::isDigit) }
+    val statusSubtitle = when {
+        !isRootGranted -> homeLocalizedLabel("Ketuk untuk beri izin root", "Tap to grant root access")
+        isAlive && cleanPid != null -> "PID: $cleanPid"
+        else -> homeLocalizedLabel("Ketuk untuk kelola", "Tap to manage")
+    }
 
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(26.dp),
+        shape = shape,
         color = containerColor,
         contentColor = contentColor,
         modifier = modifier
             .fillMaxWidth()
-            .then(scaleModifier)
+            .then(pressScale(interactionSource, 0.975f))
             .animateContentSize(animationSpec = spring())
     ) {
-        Column(
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            when {
-                isChecking || isRestarting -> CircularWavyProgressIndicator(
-                    modifier = Modifier.size(28.dp),
-                    color = contentColor,
-                    trackColor = contentColor.copy(alpha = 0.24f)
-                )
-                isAlive -> Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(30.dp)
-                )
-                isRebootRequired -> Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(30.dp)
-                )
-                !isRootGranted || !isModuleInstalled -> Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(30.dp)
-                )
-                else -> Icon(
-                    imageVector = Icons.Rounded.HourglassEmpty,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(30.dp)
-                )
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(contentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isChecking || isRestarting -> CircularWavyProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = contentColor,
+                        trackColor = contentColor.copy(alpha = 0.24f)
+                    )
+                    isAlive -> Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    isRebootRequired -> Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    !isRootGranted || !isModuleInstalled -> Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Rounded.HourglassEmpty,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = statusText,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Black,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     color = contentColor,
                     maxLines = 1,
-                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
 
                 Text(
-                    text = when {
-                        !isRootGranted -> homeLocalizedLabel("Ketuk untuk beri izin root", "Tap to grant root access")
-                        isAlive && cleanPid != null -> "PID: $cleanPid"
-                        else -> homeLocalizedLabel("Ketuk untuk kelola", "Tap to manage")
-                    },
-                    style = MaterialTheme.typography.labelMedium.copy(
+                    text = statusSubtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Medium,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = contentColor.copy(alpha = 0.8f),
+                    color = contentColor.copy(alpha = 0.80f),
                     maxLines = 1,
-                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = contentColor.copy(alpha = 0.14f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    AnimatedContent(
+                        targetState = profileName,
+                        transitionSpec = {
+                            (fadeIn(animationSpec = tween(180)) + slideInVertically { it / 3 }) togetherWith
+                                (fadeOut(animationSpec = tween(140)) + slideOutVertically { -it / 3 })
+                        },
+                        label = "activeProfilePillTransition"
+                    ) { targetProfile ->
+                        Text(
+                            text = targetProfile,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ActiveProfileBentoTile(
-    label: String,
-    profileName: String,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(scheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Speed,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.primary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            AnimatedContent(
-                targetState = profileName,
-                transitionSpec = {
-                    (fadeIn(animationSpec = tween(180)) + slideInVertically { it / 3 }) togetherWith
-                        (fadeOut(animationSpec = tween(140)) + slideOutVertically { -it / 3 })
-                },
-                label = "activeProfileTransition"
-            ) { targetProfile ->
-                Text(
-                    text = targetProfile,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TemperatureHeroTile(
+private fun ThermalLiveStrip(
     batteryTemp: String,
+    shape: RoundedCornerShape,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val tempCelsius = remember(batteryTemp) {
         val normalized = batteryTemp.replace(',', '.')
-        Regex("""-?\d+(\.\d+)?""").find(normalized)?.value?.toFloatOrNull() ?: 35f
+        Regex("-?\\d+(\\.\\d+)?").find(normalized)?.value?.toFloatOrNull() ?: 35f
     }
     val tempProgressTarget = ((tempCelsius - 25f) / 25f).coerceIn(0.08f, 1f)
     val animatedProgress by animateFloatAsState(
@@ -1597,66 +1588,64 @@ private fun TemperatureHeroTile(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .fillMaxWidth()
+            .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = homeLocalizedLabel("Suhu", "Thermal"),
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(thermalAccent.copy(alpha = 0.15f)),
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(thermalAccent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Thermostat,
                     contentDescription = null,
                     tint = thermalAccent,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
-        }
 
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = homeLocalizedLabel("Suhu", "Thermal"),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1
+                )
+                Text(
+                    text = thermalStateLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = thermalAccent,
+                    maxLines = 1
+                )
+            }
+
             OdometerNumber(
                 value = batteryTemp,
-                style = MaterialTheme.typography.displaySmall.copy(
+                style = MaterialTheme.typography.titleLarge.copy(
                     fontFamily = FontFamily.SansSerif,
-                    fontSize = 32.sp,
-                    lineHeight = 36.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = (-1).sp
+                    letterSpacing = (-0.5).sp
                 ),
                 color = scheme.onSurface
-            )
-
-            Text(
-                text = thermalStateLabel,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = thermalAccent,
-                maxLines = 1,
-                softWrap = false
             )
         }
 
@@ -1666,14 +1655,15 @@ private fun TemperatureHeroTile(
             trackColor = thermalAccent.copy(alpha = 0.2f),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(12.dp)
+                .height(9.dp)
         )
     }
 }
 
 @Composable
-private fun MemoryBentoTile(
+private fun CompactRamCell(
     telemetry: SystemTelemetrySnapshot,
+    shape: RoundedCornerShape,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1689,85 +1679,77 @@ private fun MemoryBentoTile(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = homeLocalizedLabel("Memori RAM", "RAM Memory"),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.primary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(scheme.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Memory,
                     contentDescription = null,
                     tint = scheme.primary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "RAM",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.primary,
+                    maxLines = 1
                 )
             }
+
+            Text(
+                text = "$usedPct%",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
 
         OdometerNumber(
             value = ramValueText,
-            style = MaterialTheme.typography.titleMedium.copy(
+            style = MaterialTheme.typography.titleSmall.copy(
                 fontWeight = FontWeight.Bold
             ),
             color = scheme.onSurface
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(scheme.primary.copy(alpha = 0.16f))
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
+                    .fillMaxWidth(animatedRam)
+                    .fillMaxHeight()
                     .clip(CircleShape)
-                    .background(scheme.primary.copy(alpha = 0.16f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedRam)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(scheme.primary)
-                )
-            }
-
-            Text(
-                text = homeLocalizedLabel("$usedPct% terpakai", "$usedPct% in use"),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false
+                    .background(scheme.primary)
             )
         }
     }
 }
 
 @Composable
-private fun BatteryBentoTile(
+private fun CompactBatteryCell(
     telemetry: SystemTelemetrySnapshot,
+    shape: RoundedCornerShape,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1781,45 +1763,29 @@ private fun BatteryBentoTile(
         telemetry.batteryPercent <= 20 -> scheme.error
         else -> scheme.secondary
     }
-    val statusSub = remember(telemetry.isCharging, telemetry.batteryVoltageV) {
-        val stateLabel = if (telemetry.isCharging) "Charging" else "Discharging"
-        if (telemetry.batteryVoltageV > 0f) {
-            String.format(Locale.US, "%s • %.2f V", stateLabel, telemetry.batteryVoltageV)
-        } else {
-            stateLabel
+    val metaText = remember(telemetry.isCharging, telemetry.batteryVoltageV) {
+        when {
+            telemetry.batteryVoltageV > 0f -> String.format(Locale.US, "%.2f V", telemetry.batteryVoltageV)
+            telemetry.isCharging -> "Charging"
+            else -> "Discharging"
         }
     }
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = homeLocalizedLabel("Baterai", "Battery"),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = accent,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
                     imageVector = if (telemetry.isCharging) {
@@ -1829,52 +1795,59 @@ private fun BatteryBentoTile(
                     },
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
-            }
-        }
-
-        OdometerNumber(
-            value = "${telemetry.batteryPercent}%",
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold
-            ),
-            color = scheme.onSurface
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedLevel)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(accent)
+                Text(
+                    text = homeLocalizedLabel("Baterai", "Battery"),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = accent,
+                    maxLines = 1
                 )
             }
 
             Text(
-                text = statusSub,
+                text = metaText,
                 style = MaterialTheme.typography.labelSmall.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
-                softWrap = false,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        OdometerNumber(
+            value = "${telemetry.batteryPercent}%",
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Bold
+            ),
+            color = scheme.onSurface
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.16f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedLevel)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(accent)
             )
         }
     }
 }
 
 @Composable
-private fun UptimeBentoCard(
+private fun UptimeConnectedRow(
+    shape: RoundedCornerShape,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1890,136 +1863,108 @@ private fun UptimeBentoCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(scheme.secondary.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Schedule,
-                contentDescription = null,
-                tint = scheme.secondary,
-                modifier = Modifier.size(21.dp)
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.Schedule,
+            contentDescription = null,
+            tint = scheme.secondary,
+            modifier = Modifier.size(20.dp)
+        )
 
-        Column(
+        Text(
+            text = homeLocalizedLabel("Waktu aktif", "Device uptime"),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = homeLocalizedLabel("Waktu aktif", "Device uptime"),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.secondary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
 
-            OdometerNumber(
-                value = uptimeText,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold
-                ),
-                color = scheme.onSurface
-            )
-        }
+        OdometerNumber(
+            value = uptimeText,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = scheme.onSurface
+        )
     }
 }
 
 @Composable
-private fun TelegramChannelBentoCard(
+private fun HomeLinkActionRow(
+    position: ContainerPosition,
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String? = null,
+    subtitleContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.975f)
-    val tickerText = homeLocalizedLabel(
-        "@MallArchiven  •  Rilis terbaru, changelog & diskusi komunitas LuminaTweaks",
-        "@MallArchiven  •  Latest releases, changelogs & LuminaTweaks community"
-    )
+    val shape = getConnectedContainerShape(position, outerRadius = 26.dp)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(scaleModifier)
-            .clip(RoundedCornerShape(26.dp))
+            .then(pressScale(interactionSource, 0.975f))
+            .clip(shape)
             .background(scheme.surfaceContainerHigh)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(scheme.primary.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Send,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        HomeSquircleIcon(
+            icon = icon,
+            tint = iconTint,
+            containerColor = iconTint.copy(alpha = 0.14f)
+        )
 
         Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = homeLocalizedLabel("Channel Telegram", "Telegram Channel"),
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
                 color = scheme.onSurface,
                 maxLines = 1,
-                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
-
-            LuminaMicroTicker(
-                text = tickerText,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                speed = 26.dp,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (subtitleContent != null) {
+                subtitleContent()
+            } else if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHighest),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant
+        )
     }
 }
 
@@ -2031,14 +1976,14 @@ private fun ExpressiveWavyThermalBar(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        val strokeWidth = 3.2.dp.toPx()
+        val strokeWidth = 2.8.dp.toPx()
         val halfStroke = strokeWidth / 2f
         val centerY = size.height / 2f
         val usableWidth = (size.width - strokeWidth).coerceAtLeast(1f)
         val clamped = progress.coerceIn(0f, 1f)
         val activeEnd = halfStroke + usableWidth * clamped
-        val waveLength = 14.dp.toPx()
-        val amplitude = 2.4.dp.toPx()
+        val waveLength = 13.dp.toPx()
+        val amplitude = 2.1.dp.toPx()
 
         if (activeEnd < size.width - halfStroke) {
             val trackStart = (activeEnd + 4.dp.toPx()).coerceAtMost(size.width - halfStroke)
@@ -2083,7 +2028,8 @@ private fun ExpressiveWavyThermalBar(
 }
 
 @Composable
-private fun DeviceSpecsBentoCard(
+private fun DeviceSpecsCard(
+    shape: RoundedCornerShape,
     deviceLabel: String,
     deviceValue: String,
     socLabel: String,
@@ -2098,10 +2044,10 @@ private fun DeviceSpecsBentoCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         HomeSpecRow(
             label = deviceLabel,
@@ -2136,18 +2082,18 @@ private fun HomeSpecRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = scheme.primary,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
                 text = label,
