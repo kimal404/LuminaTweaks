@@ -77,14 +77,29 @@ fn tune_top_app(
     );
 
     if let Some((uclamp_min, uclamp_max, latency_sensitive)) = uclamp {
-        write_first_available(
-            UCLAMP_DIRS,
-            &[
-                ("cpu.uclamp.min", uclamp_min),
-                ("cpu.uclamp.max", uclamp_max),
-                ("cpu.uclamp.latency_sensitive", latency_sensitive),
-            ],
-        );
+        let uclamp_candidates: &[&str] = if uclamp_min == "1024" {
+            &["max", "100", "1024"]
+        } else {
+            &[uclamp_min]
+        };
+        for dir in UCLAMP_DIRS {
+            if !exists(dir) {
+                continue;
+            }
+            write_node(&format!("{}/cpu.uclamp.max", dir), uclamp_max);
+            let min_path = format!("{}/cpu.uclamp.min", dir);
+            if exists(&min_path) {
+                for candidate in uclamp_candidates {
+                    if crate::tweaks::state::write_tracked_quiet(&min_path, candidate, false) {
+                        break;
+                    }
+                }
+            }
+            write_node(
+                &format!("{}/cpu.uclamp.latency_sensitive", dir),
+                latency_sensitive,
+            );
+        }
     }
 }
 

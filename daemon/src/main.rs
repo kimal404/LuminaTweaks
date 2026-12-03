@@ -40,7 +40,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tweaks::texture::TextureController;
 use tweaks::utility::UtilityController;
-use tweaks::{display, engine, fps, renderer, sched, soc, thermal};
+use tweaks::{display, engine, fps, renderer, sched, soc};
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -63,7 +63,6 @@ const PROFILE_FILE_PATH: &str = "/data/adb/.config/lumina/current_profile";
 const LEGACY_PROFILE_FILE_PATH: &str = "/data/local/tmp/lumina.profile";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
-const PERFORMANCE_GUARD_RECOVER_AFTER: Duration = Duration::from_secs(10);
 const FOCUS_RELEASE_GRACE: Duration = Duration::from_secs(5);
 const TRANSIENT_FOCUS_GRACE: Duration = Duration::from_secs(20);
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(2);
@@ -509,7 +508,7 @@ impl EngineRuntime {
                     }
                     Profile::Performance => {
                         log!(
-                            "[BOOST]  {} ({}) \u{2794} PERFORMANCE{} [Static Peak | Thermal Guard]",
+                            "[BOOST]  {} ({}) \u{2794} PERFORMANCE{} [Static Peak]",
                             target_pkg.unwrap_or("system"),
                             self.active_target_pid,
                             if target_lite { " LITE" } else { "" }
@@ -721,9 +720,6 @@ fn main() {
     let mut fallback_blocked_until = Instant::now();
     let mut last_screen_state: Option<bool> = None;
     let mut fps_monitor = fps::FpsMonitor::new();
-    let mut thermal_monitor = thermal::ThermalMonitor::new();
-    let mut performance_guard = false;
-    let mut performance_guard_recover_at: Option<Instant> = None;
     let mut last_heartbeat = Instant::now();
     let mut last_focus_verify = Instant::now();
     let mut reload_pending_at: Option<Instant> = None;
@@ -1089,43 +1085,6 @@ fn main() {
         };
 
         fps_monitor.observe(fps_package.as_deref(), fps_game_active, fps_pid);
-
-        let thermal_pressure =
-            if screen_awake && runtime.current_profile == Some(Profile::Performance) {
-                thermal_monitor.sample()
-            } else {
-                thermal::ThermalPressure::Normal
-            };
-        if runtime.current_profile != Some(Profile::Performance) {
-            performance_guard = false;
-            performance_guard_recover_at = None;
-        } else if screen_awake {
-            match thermal_pressure {
-                thermal::ThermalPressure::Critical => {
-                    performance_guard_recover_at = None;
-                    if !performance_guard {
-                        engine::performance_safety_relax();
-                        performance_guard = true;
-                        notify::notify_thermal_guard();
-                        log!("[THERMAL] PERFORMANCE guard engaged | clocks relaxed");
-                    }
-                }
-                thermal::ThermalPressure::Warm | thermal::ThermalPressure::Normal
-                    if performance_guard =>
-                {
-                    let now = Instant::now();
-                    let deadline = *performance_guard_recover_at
-                        .get_or_insert(now + PERFORMANCE_GUARD_RECOVER_AFTER);
-                    if now >= deadline {
-                        apply_profile(Profile::Performance, runtime.current_lite);
-                        performance_guard = false;
-                        performance_guard_recover_at = None;
-                        log!("[THERMAL] PERFORMANCE guard released | peak restored");
-                    }
-                }
-                _ => {}
-            }
-        }
         let sleep_ms = if binder_client.is_push() {
             250
         } else if current_target.is_some() {

@@ -15,7 +15,9 @@
  */
 
 use crate::tweaks::soc::{self, SocProfile};
+use std::collections::BTreeSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -60,8 +62,42 @@ pub fn set_dnd_mode(mode: &str) {
         .status();
 }
 
+struct WriteBlacklist {
+    paths: BTreeSet<String>,
+    path_values: BTreeSet<String>,
+}
+
+fn write_blacklist() -> &'static Mutex<WriteBlacklist> {
+    static BLACKLIST: OnceLock<Mutex<WriteBlacklist>> = OnceLock::new();
+    BLACKLIST.get_or_init(|| {
+        Mutex::new(WriteBlacklist {
+            paths: BTreeSet::new(),
+            path_values: BTreeSet::new(),
+        })
+    })
+}
+
+fn is_write_blacklisted(path: &str, val: &str) -> bool {
+    let guard = write_blacklist()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    guard.paths.contains(path) || guard.path_values.contains(&format!("{}={}", path, val))
+}
+
+fn record_write_error(path: &str, val: &str, err: &std::io::Error) {
+    let raw = err.raw_os_error();
+    let mut guard = write_blacklist()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if err.kind() == ErrorKind::ReadOnlyFilesystem || matches!(raw, Some(30 | 95)) {
+        guard.paths.insert(path.to_string());
+    } else if matches!(raw, Some(22 | 34)) {
+        guard.path_values.insert(format!("{}={}", path, val));
+    }
+}
+
 pub fn write_sysfs(path: &str, val: &str, lock: bool) -> bool {
-    if crate::tweaks::state::is_forbidden_node(path) {
+    if crate::tweaks::state::is_forbidden_node(path) || is_write_blacklisted(path, val) {
         return false;
     }
     if !Path::new(path).exists() {
@@ -72,18 +108,21 @@ pub fn write_sysfs(path: &str, val: &str, lock: bool) -> bool {
     let res = match fs::write(path, val.as_bytes()) {
         Ok(_) => true,
         Err(e) => {
+            record_write_error(path, val, &e);
             log!("[WARN] Failed to write '{}' to {}: {}", val, path, e);
             false
         }
     };
-    let mode = if lock { 0o444 } else { 0o644 };
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    if res {
+        let mode = if lock { 0o444 } else { 0o644 };
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    }
     crate::core::capability::record_write(path, val, res);
     res
 }
 
 pub fn write_sysfs_quiet(path: &str, val: &str, lock: bool) -> bool {
-    if crate::tweaks::state::is_forbidden_node(path) {
+    if crate::tweaks::state::is_forbidden_node(path) || is_write_blacklisted(path, val) {
         return false;
     }
     if !Path::new(path).exists() {
@@ -91,9 +130,17 @@ pub fn write_sysfs_quiet(path: &str, val: &str, lock: bool) -> bool {
         return false;
     }
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
-    let res = fs::write(path, val.as_bytes()).is_ok();
-    let mode = if lock { 0o444 } else { 0o644 };
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let res = match fs::write(path, val.as_bytes()) {
+        Ok(_) => true,
+        Err(e) => {
+            record_write_error(path, val, &e);
+            false
+        }
+    };
+    if res {
+        let mode = if lock { 0o444 } else { 0o644 };
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    }
     crate::core::capability::record_write(path, val, res);
     res
 }
