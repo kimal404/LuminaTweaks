@@ -96,7 +96,7 @@ import dev.chrisbanes.haze.hazeSource
 private const val GITHUB_PROFILE_URL = "https://github.com/kimal404"
 private const val GITHUB_REPO_URL = "https://github.com/kimal404/LuminaTweaks"
 private const val GITHUB_AVATAR_URL = "https://github.com/kimal404.png?size=256"
-private const val TELEGRAM_GROUP_URL = "https://t.me/LuminaChat"
+private const val TELEGRAM_GROUP_URL = "https://t.me/LuminaChatID"
 private const val TELEGRAM_CHANNEL_URL = "https://t.me/LuminaArchID"
 
 @OptIn(ExperimentalMaterial3Api::class)
