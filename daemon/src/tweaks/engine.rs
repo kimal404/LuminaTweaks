@@ -361,7 +361,12 @@ fn apply_performance_governor(lite: bool) {
     for base in cpu_policy_dirs() {
         let governor = performance_governor(&base, lite);
         if !governor.is_empty() {
-            profile_write(&format!("{}/scaling_governor", base), &governor);
+            let path = format!("{}/scaling_governor", base);
+            if lite {
+                profile_write(&path, &governor);
+            } else {
+                profile_apply(&path, &governor);
+            }
         }
     }
 }
@@ -377,8 +382,10 @@ fn performance_cap(hw_max: u64, lite: bool, freqs: &[u64]) -> u64 {
 }
 
 fn performance_floor(hw_min: u64, cap: u64, lite: bool, freqs: &[u64]) -> u64 {
-    let ratio = if lite { 55 } else { 80 };
-    let target = cap * ratio / 100;
+    if !lite {
+        return cap;
+    }
+    let target = cap * 55 / 100;
     crate::tweaks::devfreq::nearest_frequency(freqs, target)
         .unwrap_or(target)
         .clamp(hw_min, cap)
@@ -391,8 +398,16 @@ fn cpufreq_performance(lite: bool) {
         };
         let cap = performance_cap(hw_max, lite, &freqs).max(hw_min);
         let floor = performance_floor(hw_min, cap, lite, &freqs);
-        profile_write(&format!("{}/scaling_max_freq", base), &cap.to_string());
-        profile_write(&format!("{}/scaling_min_freq", base), &floor.to_string());
+        let max_path = format!("{}/scaling_max_freq", base);
+        let min_path = format!("{}/scaling_min_freq", base);
+        if lite {
+            profile_write(&min_path, &floor.to_string());
+            profile_write(&max_path, &cap.to_string());
+            profile_write(&min_path, &floor.to_string());
+        } else {
+            profile_apply(&max_path, &cap.to_string());
+            profile_apply(&min_path, &floor.to_string());
+        }
     }
 }
 
@@ -403,8 +418,15 @@ fn cpufreq_ppm_performance(lite: bool) {
         };
         let cap = performance_cap(hw_max, lite, &freqs).max(hw_min);
         let floor = performance_floor(hw_min, cap, lite, &freqs);
-        profile_write(PPM_MAX_PATH, &format!("{} {}", cluster, cap));
-        profile_write(PPM_MIN_PATH, &format!("{} {}", cluster, floor));
+        let max_val = format!("{} {}", cluster, cap);
+        let min_val = format!("{} {}", cluster, floor);
+        if lite {
+            profile_write(PPM_MIN_PATH, &min_val);
+            profile_write(PPM_MAX_PATH, &max_val);
+        } else {
+            profile_apply(PPM_MAX_PATH, &max_val);
+            profile_apply(PPM_MIN_PATH, &min_val);
+        }
     }
 }
 
@@ -538,6 +560,7 @@ pub fn performance_profile(lite: bool) {
         crate::tweaks::sched::apply_performance();
     }
     apply_vfs_cache_pressure("80");
+    crate::tweaks::thermal::set_thermal_bypass(!lite);
     apply_performance_governor(lite);
     cpufreq_performance(lite);
     if ppm_available() {
@@ -551,6 +574,33 @@ pub fn performance_profile(lite: bool) {
         SocProfile::Performance
     });
     drop_caches();
+}
+
+pub fn enforce_performance_lock() {
+    let has_ppm = ppm_available();
+    for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
+        let gov_path = format!("{}/scaling_governor", base);
+        let target_gov = performance_governor(base, false);
+        if !target_gov.is_empty() && read_string(&gov_path).as_deref() != Some(target_gov.as_str()) {
+            write_sysfs_quiet(&gov_path, &target_gov, true);
+        }
+        let Some((_, hw_max, _)) = hardware_limits(base) else {
+            continue;
+        };
+        let max_path = format!("{}/scaling_max_freq", base);
+        let min_path = format!("{}/scaling_min_freq", base);
+        if read_u64(&max_path) != Some(hw_max) || read_u64(&min_path) != Some(hw_max) {
+            let max_str = hw_max.to_string();
+            write_sysfs_quiet(&max_path, &max_str, true);
+            write_sysfs_quiet(&min_path, &max_str, true);
+            if has_ppm {
+                let ppm_val = format!("{} {}", cluster, hw_max);
+                write_sysfs_quiet(PPM_MAX_PATH, &ppm_val, true);
+                write_sysfs_quiet(PPM_MIN_PATH, &ppm_val, true);
+            }
+        }
+    }
+    soc::enforce_performance_lock();
 }
 
 pub fn performance_safety_relax() -> bool {
@@ -575,15 +625,15 @@ pub fn performance_safety_relax() -> bool {
 }
 
 pub fn balance_profile() {
+    crate::tweaks::thermal::set_thermal_bypass(false);
     crate::tweaks::state::restore_all();
     apply_battery_saver(false);
     crate::tweaks::sched::apply_balance();
     apply_vfs_cache_pressure("120");
     change_cpu_governor(&default_governor());
+    cpufreq_unlock();
     if ppm_available() {
         cpufreq_ppm_unlock();
-    } else {
-        cpufreq_unlock();
     }
     apply_io_latency(false);
     soc::apply(SocProfile::Balance);
@@ -1112,7 +1162,7 @@ mod tests {
         let lite_cap = performance_cap(hw_max, true, &[]);
         assert_eq!(performance_cap(hw_max, false, &[]), hw_max);
         assert_eq!(lite_cap, 1_560_000);
-        assert_eq!(performance_floor(300_000, hw_max, false, &[]), 1_600_000);
+        assert_eq!(performance_floor(300_000, hw_max, false, &[]), hw_max);
         assert_eq!(performance_floor(300_000, lite_cap, true, &[]), 858_000);
     }
 }

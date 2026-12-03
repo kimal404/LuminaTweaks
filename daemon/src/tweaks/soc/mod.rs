@@ -117,6 +117,34 @@ pub fn frame_boost() -> usize {
     }
 }
 
+pub(crate) fn enforce_devfreq_max(base: &str) {
+    let values = read_frequencies(&format!("{}/available_frequencies", base));
+    let Some(max) = devfreq::max_frequency(&values) else {
+        return;
+    };
+    let max_str = max.to_string();
+    let max_path = format!("{}/max_freq", base);
+    let min_path = format!("{}/min_freq", base);
+    if read_node(&max_path).as_deref() != Some(max_str.as_str())
+        || read_node(&min_path).as_deref() != Some(max_str.as_str())
+    {
+        crate::tweaks::engine::write_sysfs_quiet(&max_path, &max_str, true);
+        crate::tweaks::engine::write_sysfs_quiet(&min_path, &max_str, true);
+    }
+}
+
+pub fn enforce_performance_lock() {
+    match vendor() {
+        Vendor::Mediatek => mediatek::enforce_performance_lock(),
+        Vendor::Snapdragon => snapdragon::enforce_performance_lock(),
+        _ => {
+            if let Some(base) = find_devfreq(&["gpu", "mali", "sprd"]) {
+                enforce_devfreq_max(&base);
+            }
+        }
+    }
+}
+
 pub fn frame_relax() -> usize {
     match vendor() {
         Vendor::Mediatek => mediatek::frame_relax(),

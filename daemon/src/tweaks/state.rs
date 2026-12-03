@@ -31,6 +31,9 @@ const GED_HAL_SAFE_NODES: &[&str] = &[
     "gx_force_cpu_boost",
     "gx_dfps",
     "disp_dejitter",
+    "gpu_boost_level",
+    "custom_upbound_gpu_freq",
+    "custom_boost_gpu_freq",
 ];
 
 pub fn is_forbidden_node(path: &str) -> bool {
@@ -262,6 +265,9 @@ mod tests {
             "/sys/kernel/ged/hal/ged_kpi_hint_frame_info"
         ));
         assert!(is_forbidden_node(
+            "/sys/kernel/ged/hal/unlisted_ged_node"
+        ));
+        assert!(!is_forbidden_node(
             "/sys/kernel/ged/hal/custom_boost_gpu_freq"
         ));
         assert!(!is_forbidden_node("/sys/kernel/ged/hal/gx_dfps"));

@@ -273,6 +273,20 @@ fn powersave_profile() -> usize {
     applied
 }
 
+pub(crate) fn enforce_performance_lock() {
+    if let Some(base) = kgsl_base() {
+        for node in ["max_pwrlevel", "min_pwrlevel"] {
+            let path = format!("{}/{}", base, node);
+            if super::read_node(&path).as_deref() != Some("0") {
+                crate::tweaks::engine::write_sysfs_quiet(&path, "0", true);
+            }
+        }
+    }
+    if let Some(base) = kgsl_devfreq().or_else(|| super::find_devfreq(&["gpu", "kgsl"])) {
+        super::enforce_devfreq_max(&base);
+    }
+}
+
 pub(crate) fn frame_boost() -> usize {
     let mut applied = ddr_profile(false) + gpu_devfreq_profile(SocProfile::Performance);
     if let Some(base) = kgsl_devfreq() {

@@ -534,7 +534,7 @@ fn performance_base_profile(lite: bool) -> usize {
     } else {
         SocProfile::Performance
     };
-    let mut applied = ppm_policies(false);
+    let mut applied = ppm_policies(lite);
     applied += fpsgo_tuning(profile);
     applied += task_turbo(profile);
     for (name, value) in [
@@ -657,6 +657,30 @@ fn powersave_profile() -> usize {
     applied += ddr_eco();
     applied += apply_sugov_ext(SocProfile::Eco);
     applied
+}
+
+pub(crate) fn enforce_performance_lock() {
+    if Path::new("/proc/gpufreqv2").is_dir() {
+        if let Some(index) = max_opp_index(GPUFREQ_V2_TABLE) {
+            let idx_str = index.to_string();
+            crate::tweaks::engine::write_sysfs_quiet(FIX_OPP_PATH, &idx_str, true);
+            for node in ["custom_upbound_gpu_freq", "custom_boost_gpu_freq"] {
+                if let Some(path) = ged_hal_node(node) {
+                    if super::read_node(&path).as_deref() != Some(idx_str.as_str()) {
+                        crate::tweaks::engine::write_sysfs_quiet(&path, &idx_str, true);
+                    }
+                }
+            }
+        }
+    } else if let Some(freq) = parse_opp_table(GPUFREQ_V1_TABLE).first().map(|(_, f)| *f) {
+        let freq_str = freq.to_string();
+        if super::read_node(LEGACY_GPUFREQ_PATH).as_deref() != Some(freq_str.as_str()) {
+            crate::tweaks::engine::write_sysfs_quiet(LEGACY_GPUFREQ_PATH, &freq_str, true);
+        }
+    }
+    if let Some(base) = super::find_devfreq(GPU_DEVFREQ_NEEDLES) {
+        super::enforce_devfreq_max(&base);
+    }
 }
 
 pub(crate) fn frame_boost() -> usize {

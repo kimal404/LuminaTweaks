@@ -66,6 +66,7 @@ const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 const FOCUS_RELEASE_GRACE: Duration = Duration::from_secs(5);
 const TRANSIENT_FOCUS_GRACE: Duration = Duration::from_secs(20);
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(2);
+const PERF_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(3);
 const LEGACY_PROFILE_STATE_PATH: &str = "/data/adb/.config/lumina/profile.conf";
 
 extern "C" fn handle_signal(_: i32) {
@@ -722,6 +723,7 @@ fn main() {
     let mut fps_monitor = fps::FpsMonitor::new();
     let mut last_heartbeat = Instant::now();
     let mut last_focus_verify = Instant::now();
+    let mut last_perf_lock = Instant::now();
     let mut reload_pending_at: Option<Instant> = None;
     let mut reload_force = false;
 
@@ -1083,6 +1085,15 @@ fn main() {
         } else {
             0
         };
+
+        if screen_awake
+            && runtime.current_profile == Some(Profile::Performance)
+            && !runtime.current_lite
+            && last_perf_lock.elapsed() >= PERF_LOCK_REASSERT_INTERVAL
+        {
+            engine::enforce_performance_lock();
+            last_perf_lock = Instant::now();
+        }
 
         fps_monitor.observe(fps_package.as_deref(), fps_game_active, fps_pid);
         let sleep_ms = if binder_client.is_push() {

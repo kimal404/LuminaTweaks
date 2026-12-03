@@ -188,6 +188,56 @@ fn discover_zones() -> Vec<Zone> {
     zones
 }
 
+const MSM_THERMAL_NODES: &[(&str, &str, &str)] = &[
+    ("/sys/module/msm_thermal/parameters/enabled", "N", "Y"),
+    ("/sys/module/msm_thermal/core_control/enabled", "0", "1"),
+    ("/sys/module/msm_thermal/vdd_restriction/enabled", "0", "1"),
+];
+
+pub fn set_thermal_bypass(enabled: bool) -> usize {
+    let mut applied = 0;
+    if let Ok(entries) = fs::read_dir(THERMAL_DIR) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("thermal_zone") {
+                continue;
+            }
+            let policy_path = format!("{}/{}/policy", THERMAL_DIR, name);
+            if !Path::new(&policy_path).exists() {
+                continue;
+            }
+            let avail_path = format!("{}/{}/available_policies", THERMAL_DIR, name);
+            let available = fs::read_to_string(&avail_path).unwrap_or_default();
+            if enabled {
+                if available.split_whitespace().any(|p| p == "user_space")
+                    && crate::tweaks::state::write_tracked_quiet(&policy_path, "user_space", true)
+                {
+                    applied += 1;
+                }
+            } else if (available.is_empty()
+                || available.split_whitespace().any(|p| p == "step_wise"))
+                && crate::tweaks::engine::write_sysfs_quiet(&policy_path, "step_wise", true)
+            {
+                applied += 1;
+            }
+        }
+    }
+    for (path, bypass_val, normal_val) in MSM_THERMAL_NODES {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        let ok = if enabled {
+            crate::tweaks::state::write_tracked_quiet(path, bypass_val, true)
+        } else {
+            crate::tweaks::engine::write_sysfs_quiet(path, normal_val, false)
+        };
+        if ok {
+            applied += 1;
+        }
+    }
+    applied
+}
+
 pub fn apply_kernel_governor() -> usize {
     let mut applied = 0;
     let Ok(entries) = fs::read_dir(THERMAL_DIR) else {
