@@ -126,6 +126,18 @@ pub fn is_launcher_package(pkg: &str) -> bool {
             | "ch.deletescape.lawnchair.ci"
             | "com.teslacoilsw.launcher"
             | "com.sec.android.app.launcher"
+            | "com.transsion.XOSLauncher"
+            | "com.transsion.hilauncher"
+            | "com.transsion.itel.launcher"
+            | "com.oppo.launcher"
+            | "com.oplus.launcher"
+            | "com.bbk.launcher2"
+            | "com.huawei.android.launcher"
+            | "com.nothing.launcher"
+            | "com.oneplus.launcher"
+            | "com.realme.launcher"
+            | "com.motorola.launcher3"
+            | "com.asus.launcher"
     )
 }
 
@@ -172,7 +184,7 @@ struct WhitelistState {
 
 static WHITELIST_CACHE: Mutex<Option<WhitelistState>> = Mutex::new(None);
 
-const CONFIG_CACHE_TTL: Duration = Duration::from_millis(750);
+const CONFIG_CACHE_TTL: Duration = Duration::from_secs(5);
 const PROC_CACHE_TTL: Duration = Duration::from_secs(3);
 const FOCUS_FALLBACK_TTL: Duration = Duration::from_millis(1500);
 

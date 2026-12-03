@@ -87,7 +87,7 @@ impl UtilityController {
             return;
         }
 
-        let is_charging = Self::is_charging();
+        let is_charging = if screen_awake { false } else { Self::is_charging() };
         let ready_for_idle = !screen_awake
             && !is_charging
             && self

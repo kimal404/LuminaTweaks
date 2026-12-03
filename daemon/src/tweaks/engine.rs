@@ -20,7 +20,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -215,7 +216,16 @@ pub(crate) fn cpu_policy_dirs() -> Vec<String> {
         }
     }
 
-    dirs.sort();
+    dirs.sort_by_key(|base| {
+        base.rsplit('/')
+            .next()
+            .and_then(|name| {
+                name.strip_prefix("policy")
+                    .or_else(|| name.strip_prefix("cpu"))
+            })
+            .and_then(|num| num.parse::<u32>().ok())
+            .unwrap_or(u32::MAX)
+    });
     dirs.dedup();
     dirs
 }
@@ -463,10 +473,29 @@ fn ufs_clkscale_paths() -> Vec<String> {
     paths
 }
 
-fn apply_ufs_antistall() {
+fn apply_ufs_antistall(lock: bool) {
     for path in ufs_clkscale_paths() {
-        profile_write(&path, "0");
+        if lock {
+            profile_apply(&path, "0");
+        } else {
+            profile_write(&path, "0");
+        }
     }
+}
+
+static FIXED_PERF_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn set_fixed_performance_mode(enabled: bool) {
+    let prev = FIXED_PERF_ACTIVE.swap(enabled, Ordering::Relaxed);
+    if prev == enabled && !enabled {
+        return;
+    }
+    let arg = if enabled { "true" } else { "false" };
+    let _ = Command::new("cmd")
+        .args(["power", "set-fixed-performance-mode-enabled", arg])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 pub(crate) fn set_ppm_hard_max(cluster: usize, freq: u64) -> bool {
@@ -521,8 +550,8 @@ fn apply_vfs_cache_pressure(value: &str) {
     profile_apply("/proc/sys/vm/vfs_cache_pressure", value);
 }
 
-fn apply_io_latency(low_latency: bool) {
-    let read_ahead = if low_latency { "32" } else { "128" };
+fn apply_io_latency(perf: bool) {
+    let read_ahead = if perf { "256" } else { "128" };
 
     let Ok(entries) = fs::read_dir("/sys/block") else {
         return;
@@ -537,23 +566,25 @@ fn apply_io_latency(low_latency: bool) {
             continue;
         }
         let base = format!("/sys/block/{}", name);
-        profile_apply(&format!("{}/queue/read_ahead_kb", base), read_ahead);
+        let ra_path = format!("{}/queue/read_ahead_kb", base);
         let nr_path = format!("{}/queue/nr_requests", base);
-        let nr_primary = if low_latency { "32" } else { "64" };
-        if !crate::tweaks::state::write_tracked_quiet(&nr_path, nr_primary, true)
-            && nr_primary != "32"
-        {
-            crate::tweaks::state::write_tracked_quiet(&nr_path, "32", true);
+        if perf {
+            profile_apply(&ra_path, read_ahead);
+            if !crate::tweaks::state::write_tracked_quiet(&nr_path, "128", true) {
+                crate::tweaks::state::write_tracked_quiet(&nr_path, "64", true);
+            }
+        } else {
+            write_sysfs_quiet(&ra_path, read_ahead, false);
+            if !write_sysfs_quiet(&nr_path, "64", false) {
+                write_sysfs_quiet(&nr_path, "32", false);
+            }
         }
     }
 }
 
-fn drop_caches() {
-    let _ = fs::write("/proc/sys/vm/drop_caches", b"3");
-}
-
 pub fn performance_profile(lite: bool) {
     apply_battery_saver(false);
+    set_fixed_performance_mode(!lite);
     if lite {
         crate::tweaks::sched::apply_balance();
     } else {
@@ -566,14 +597,14 @@ pub fn performance_profile(lite: bool) {
     if ppm_available() {
         cpufreq_ppm_performance(lite);
     }
-    apply_io_latency(true);
-    apply_ufs_antistall();
+    apply_io_latency(!lite);
+    apply_ufs_antistall(!lite);
     soc::apply(if lite {
         SocProfile::Lite
     } else {
         SocProfile::Performance
     });
-    drop_caches();
+    crate::tweaks::state::flush();
 }
 
 pub fn enforce_performance_lock() {
@@ -625,11 +656,12 @@ pub fn performance_safety_relax() -> bool {
 }
 
 pub fn balance_profile() {
-    crate::tweaks::thermal::set_thermal_bypass(false);
+    set_fixed_performance_mode(false);
     crate::tweaks::state::restore_all();
+    crate::tweaks::thermal::set_thermal_bypass(false);
     apply_battery_saver(false);
     crate::tweaks::sched::apply_balance();
-    apply_vfs_cache_pressure("120");
+    write_sysfs_quiet("/proc/sys/vm/vfs_cache_pressure", "120", false);
     change_cpu_governor(&default_governor());
     cpufreq_unlock();
     if ppm_available() {
@@ -650,6 +682,7 @@ pub fn eco_profile() {
     apply_battery_saver(true);
     change_cpu_governor(&default_governor());
     soc::apply(SocProfile::Eco);
+    crate::tweaks::state::flush();
 }
 
 fn block_paths() -> Vec<String> {

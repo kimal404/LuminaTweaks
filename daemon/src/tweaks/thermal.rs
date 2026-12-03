@@ -16,6 +16,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const THERMAL_DIR: &str = "/sys/class/thermal";
@@ -194,7 +195,16 @@ const MSM_THERMAL_NODES: &[(&str, &str, &str)] = &[
     ("/sys/module/msm_thermal/vdd_restriction/enabled", "0", "1"),
 ];
 
+static BYPASS_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 pub fn set_thermal_bypass(enabled: bool) -> usize {
+    if !enabled {
+        if !BYPASS_ACTIVE.swap(false, Ordering::Relaxed) {
+            return 0;
+        }
+    } else {
+        BYPASS_ACTIVE.store(true, Ordering::Relaxed);
+    }
     let mut applied = 0;
     if let Ok(entries) = fs::read_dir(THERMAL_DIR) {
         for entry in entries.flatten() {

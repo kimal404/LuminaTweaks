@@ -20,7 +20,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 const CONFIG_DIR: &str = "/data/adb/.config/lumina";
 const REPORT_PATH: &str = "/data/adb/.config/lumina/capabilities.json";
@@ -132,22 +133,25 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn boot_id() -> String {
-    if let Ok(value) = fs::read_to_string("/proc/sys/kernel/random/boot_id") {
-        let value = value.trim();
-        if !value.is_empty() {
-            return value.to_string();
+fn boot_id() -> &'static str {
+    static BOOT_ID: OnceLock<String> = OnceLock::new();
+    BOOT_ID.get_or_init(|| {
+        if let Ok(value) = fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+            let value = value.trim();
+            if !value.is_empty() {
+                return value.to_string();
+            }
         }
-    }
-    fs::read_to_string("/proc/stat")
-        .ok()
-        .and_then(|content| {
-            content.lines().find_map(|line| {
-                line.strip_prefix("btime ")
-                    .map(|value| format!("btime:{}", value.trim()))
+        fs::read_to_string("/proc/stat")
+            .ok()
+            .and_then(|content| {
+                content.lines().find_map(|line| {
+                    line.strip_prefix("btime ")
+                        .map(|value| format!("btime:{}", value.trim()))
+                })
             })
-        })
-        .unwrap_or_else(|| "unknown".to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    })
 }
 
 fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
@@ -215,10 +219,9 @@ fn looks_like_value(requested: &str, actual: &str) -> bool {
 }
 
 fn append_event(entry: &Entry) {
-    let boot = boot_id();
     let event = LogEvent {
         ts: now_ms(),
-        boot_id: &boot,
+        boot_id: boot_id(),
         path: &entry.path,
         category: &entry.category,
         status: entry.status,
@@ -310,7 +313,6 @@ pub fn record_write(path: &str, requested: &str, write_ok: bool) -> Status {
         }
     };
     store(path, status, Some(requested.trim().to_string()), actual);
-    flush(false);
     status
 }
 
@@ -320,7 +322,6 @@ pub fn record_rollback(path: &str) {
     }
     let actual = read_actual(path);
     store(path, Status::RolledBack, None, actual);
-    flush(false);
 }
 
 pub fn last_status(path: &str) -> Option<Status> {
@@ -370,29 +371,40 @@ pub fn probe_all() {
     flush(true);
 }
 
+static MODE_CACHE: AtomicU8 = AtomicU8::new(0);
+
+fn cached_mode_str() -> &'static str {
+    match MODE_CACHE.load(Ordering::Relaxed) {
+        1 => "observe",
+        2 => "strict",
+        _ => {
+            let strict = fs::read_to_string(MODE_PATH)
+                .ok()
+                .map(|value| value.trim().eq_ignore_ascii_case("strict"))
+                .unwrap_or(false);
+            MODE_CACHE.store(if strict { 2 } else { 1 }, Ordering::Relaxed);
+            if strict { "strict" } else { "observe" }
+        }
+    }
+}
+
 pub fn mode() -> String {
-    fs::read_to_string(MODE_PATH)
-        .ok()
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| value == "strict" || value == "observe")
-        .unwrap_or_else(|| "observe".to_string())
+    cached_mode_str().to_string()
 }
 
 pub fn strict_mode() -> bool {
-    mode() == "strict"
+    cached_mode_str() == "strict"
 }
 
 pub fn set_mode(value: &str) -> bool {
-    let normalized = if value.trim().eq_ignore_ascii_case("strict") {
-        "strict"
-    } else {
-        "observe"
-    };
+    let strict = value.trim().eq_ignore_ascii_case("strict");
+    let normalized = if strict { "strict" } else { "observe" };
     let _ = fs::create_dir_all(CONFIG_DIR);
     if fs::write(MODE_PATH, normalized).is_err() {
         return false;
     }
     let _ = fs::set_permissions(MODE_PATH, fs::Permissions::from_mode(0o644));
+    MODE_CACHE.store(if strict { 2 } else { 1 }, Ordering::Relaxed);
     flush(true);
     true
 }
@@ -400,7 +412,7 @@ pub fn set_mode(value: &str) -> bool {
 fn build_report() -> Report {
     let entries = with_state(|state| state.entries.values().cloned().collect());
     Report {
-        boot_id: boot_id(),
+        boot_id: boot_id().to_string(),
         generated_at_ms: now_ms(),
         mode: mode(),
         entries,
@@ -488,7 +500,7 @@ pub fn flush(force: bool) {
         state.dirty = false;
         state.last_persist_ms = now;
         Some(Report {
-            boot_id: boot_id(),
+            boot_id: boot_id().to_string(),
             generated_at_ms: now,
             mode: mode(),
             entries: state.entries.values().cloned().collect(),

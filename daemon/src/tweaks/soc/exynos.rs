@@ -37,13 +37,14 @@ fn freq_table(dir: &str) -> Option<String> {
     })
 }
 
-fn write_clock(dir: &str, primary: &str, fallback: &str, value: u64) -> usize {
+fn write_clock(dir: &str, primary: &str, fallback: &str, value: u64, lock: bool) -> usize {
+    let writer: fn(&str, &str) -> bool = if lock { super::apply_node } else { super::write_node };
     let primary_path = format!("{}/{}", dir, primary);
     if Path::new(&primary_path).exists() {
-        return usize::from(super::apply_node(&primary_path, &value.to_string()));
+        return usize::from(writer(&primary_path, &value.to_string()));
     }
     let fallback_path = format!("{}/{}", dir, fallback);
-    usize::from(super::apply_node(&fallback_path, &value.to_string()))
+    usize::from(writer(&fallback_path, &value.to_string()))
 }
 
 fn apply_gpu(profile: SocProfile) -> usize {
@@ -68,9 +69,40 @@ fn apply_gpu(profile: SocProfile) -> usize {
         SocProfile::Performance => (max, max),
     };
 
-    let mut applied = write_clock(dir, "gpu_max_clock", "scaling_max_freq", max_target);
-    applied += write_clock(dir, "gpu_min_clock", "scaling_min_freq", min_target);
+    let lock = matches!(profile, SocProfile::Performance | SocProfile::Eco);
+    let mut applied = 0;
+    if matches!(profile, SocProfile::Eco) {
+        applied += write_clock(dir, "gpu_min_clock", "scaling_min_freq", min_target, lock);
+        applied += write_clock(dir, "gpu_max_clock", "scaling_max_freq", max_target, lock);
+    } else {
+        applied += write_clock(dir, "gpu_max_clock", "scaling_max_freq", max_target, lock);
+        applied += write_clock(dir, "gpu_min_clock", "scaling_min_freq", min_target, lock);
+    }
     applied
+}
+
+pub(crate) fn enforce_performance_lock() {
+    let Some(dir) = gpu_dir() else {
+        return;
+    };
+    let Some(table) = freq_table(dir) else {
+        return;
+    };
+    let values = super::read_frequencies(&table);
+    let Some(max) = crate::tweaks::devfreq::max_frequency(&values) else {
+        return;
+    };
+    let max_str = max.to_string();
+    for (primary, fallback) in [
+        ("gpu_max_clock", "scaling_max_freq"),
+        ("gpu_min_clock", "scaling_min_freq"),
+    ] {
+        let p = format!("{}/{}", dir, primary);
+        let path = if Path::new(&p).exists() { p } else { format!("{}/{}", dir, fallback) };
+        if Path::new(&path).exists() && super::read_node(&path).as_deref() != Some(max_str.as_str()) {
+            crate::tweaks::engine::write_sysfs_quiet(&path, &max_str, true);
+        }
+    }
 }
 
 fn mif(profile: SocProfile) -> usize {

@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 const STATE_DIR: &str = "/data/adb/.config/lumina";
 const STATE_PATH: &str = "/data/adb/.config/lumina/engine_state.json";
@@ -61,30 +62,34 @@ struct Snapshot {
 }
 
 static STATE: Mutex<Option<Snapshot>> = Mutex::new(None);
+static STATE_DIRTY: AtomicBool = AtomicBool::new(false);
 
-fn boot_id() -> String {
-    let boot_id = fs::read_to_string(BOOT_ID_PATH)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    if let Some(boot_id) = boot_id {
-        return boot_id;
-    }
+fn boot_id() -> &'static str {
+    static BOOT_ID: OnceLock<String> = OnceLock::new();
+    BOOT_ID.get_or_init(|| {
+        let boot_id = fs::read_to_string(BOOT_ID_PATH)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if let Some(boot_id) = boot_id {
+            return boot_id;
+        }
 
-    let btime = fs::read_to_string("/proc/stat").ok().and_then(|content| {
-        content.lines().find_map(|line| {
-            line.strip_prefix("btime ")
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-        })
-    });
-    btime
-        .map(|value| format!("btime:{}", value))
-        .unwrap_or_else(|| "unknown".to_string())
+        let btime = fs::read_to_string("/proc/stat").ok().and_then(|content| {
+            content.lines().find_map(|line| {
+                line.strip_prefix("btime ")
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            })
+        });
+        btime
+            .map(|value| format!("btime:{}", value))
+            .unwrap_or_else(|| "unknown".to_string())
+    })
 }
 
 fn load_snapshot() -> Snapshot {
-    let boot_id = boot_id();
+    let boot_id = boot_id().to_string();
     let content = match fs::read_to_string(STATE_PATH) {
         Ok(content) => content,
         Err(_) => {
@@ -147,9 +152,9 @@ fn capture(path: &str) -> bool {
     let mut guard = STATE.lock().unwrap_or_else(|error| error.into_inner());
     let snapshot = guard.get_or_insert_with(load_snapshot);
 
-    let boot_id = boot_id();
-    if snapshot.boot_id != boot_id {
-        snapshot.boot_id = boot_id;
+    let current_boot = boot_id();
+    if snapshot.boot_id != current_boot {
+        snapshot.boot_id = current_boot.to_string();
         snapshot.entries.clear();
     }
 
@@ -160,8 +165,18 @@ fn capture(path: &str) -> bool {
     snapshot
         .entries
         .insert(path.to_string(), Entry { value, mode });
-    persist(snapshot);
+    STATE_DIRTY.store(true, Ordering::Relaxed);
     true
+}
+
+pub fn flush() {
+    if !STATE_DIRTY.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let guard = STATE.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(snapshot) = guard.as_ref() {
+        persist(snapshot);
+    }
 }
 
 pub fn write_tracked(path: &str, value: &str, lock: bool) -> bool {
@@ -215,12 +230,14 @@ pub fn restore_path(path: &str) -> bool {
 }
 
 pub fn discard() {
+    STATE_DIRTY.store(false, Ordering::Relaxed);
     let mut guard = STATE.lock().unwrap_or_else(|error| error.into_inner());
     *guard = None;
     let _ = fs::remove_file(STATE_PATH);
 }
 
 pub fn restore_all() {
+    STATE_DIRTY.store(false, Ordering::Relaxed);
     let mut guard = STATE.lock().unwrap_or_else(|error| error.into_inner());
     let snapshot = match guard.take() {
         Some(snapshot) => snapshot,

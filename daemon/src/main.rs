@@ -65,7 +65,7 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 const FOCUS_RELEASE_GRACE: Duration = Duration::from_secs(5);
 const TRANSIENT_FOCUS_GRACE: Duration = Duration::from_secs(20);
-const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(2);
+const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 const PERF_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(3);
 const LEGACY_PROFILE_STATE_PATH: &str = "/data/adb/.config/lumina/profile.conf";
 
@@ -723,6 +723,7 @@ fn main() {
     let mut fps_monitor = fps::FpsMonitor::new();
     let mut last_heartbeat = Instant::now();
     let mut last_focus_verify = Instant::now();
+    let mut last_verified_pkg: Option<String> = None;
     let mut last_perf_lock = Instant::now();
     let mut reload_pending_at: Option<Instant> = None;
     let mut reload_force = false;
@@ -808,6 +809,7 @@ fn main() {
                 runtime.last_config_hash = Some(hash);
                 log!("[SYSTEM] Config reload applied");
                 detector::invalidate_config_cache();
+                renderer::invalidate_cache();
                 engine::sync_global_tweaks();
             }
             reload_force = false;
@@ -820,6 +822,7 @@ fn main() {
                 runtime.last_config_hash = Some(hash);
                 log!("[SYSTEM] Config reload applied");
                 detector::invalidate_config_cache();
+                renderer::invalidate_cache();
                 engine::sync_global_tweaks();
             }
         }
@@ -926,15 +929,31 @@ fn main() {
         let mut focused = focused
             .map(|package| detector::sanitize_pkg_name(&package).to_string())
             .filter(|package| !package.is_empty());
+        let game_in_top_cgroup = screen_awake
+            && runtime
+                .active_target_pkg
+                .as_deref()
+                .map(|pkg| {
+                    focused.as_deref() == Some(pkg)
+                        || detector::get_focused_package_cached().as_deref() == Some(pkg)
+                })
+                .unwrap_or(false);
+        if game_in_top_cgroup && focused.is_none() {
+            focused = runtime.active_target_pkg.clone();
+        }
         if screen_awake
             && !suppress_fallback
+            && !game_in_top_cgroup
             && last_focus_verify.elapsed() >= FOCUS_VERIFY_INTERVAL
         {
             last_focus_verify = Instant::now();
             if let Some(top) = detector::get_top_resumed_package_cached() {
                 let top = detector::sanitize_pkg_name(&top).to_string();
                 if !top.is_empty() && focused.as_deref() != Some(top.as_str()) {
-                    log!("[SYSTEM] Focus verify -> {}", top);
+                    if last_verified_pkg.as_deref() != Some(top.as_str()) {
+                        log!("[SYSTEM] Focus verify -> {}", top);
+                        last_verified_pkg = Some(top.clone());
+                    }
                     focused = Some(top);
                 }
             }

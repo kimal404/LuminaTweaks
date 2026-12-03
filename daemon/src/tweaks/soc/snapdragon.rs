@@ -82,12 +82,29 @@ fn set_pwrlevels(profile: SocProfile) -> usize {
     let Some((min_value, max_value)) = pwrlevel_bounds(count, profile) else {
         return 0;
     };
+    let writer: fn(&str, &str) -> bool = match profile {
+        SocProfile::Performance | SocProfile::Eco => super::apply_node,
+        SocProfile::Balance | SocProfile::Lite => super::write_node,
+    };
+    let max_path = format!("{}/max_pwrlevel", base);
+    let min_path = format!("{}/min_pwrlevel", base);
+    let max_str = max_value.to_string();
+    let min_str = min_value.to_string();
     let mut applied = 0;
-    if super::apply_node(&format!("{}/max_pwrlevel", base), &max_value.to_string()) {
-        applied += 1;
-    }
-    if super::apply_node(&format!("{}/min_pwrlevel", base), &min_value.to_string()) {
-        applied += 1;
+    if matches!(profile, SocProfile::Eco) {
+        if writer(&min_path, &min_str) {
+            applied += 1;
+        }
+        if writer(&max_path, &max_str) {
+            applied += 1;
+        }
+    } else {
+        if writer(&max_path, &max_str) {
+            applied += 1;
+        }
+        if writer(&min_path, &min_str) {
+            applied += 1;
+        }
     }
     applied
 }
@@ -98,6 +115,11 @@ fn kgsl_flags(profile: SocProfile) -> usize {
     let force_on = if is_perf { "1" } else { "0" };
     let throttling = if is_perf { "0" } else { "1" };
 
+    let writer: fn(&str, &str) -> bool = if is_perf {
+        super::apply_node
+    } else {
+        super::write_node
+    };
     let mut applied = 0;
     for (name, val) in [
         ("bus_split", bus_split),
@@ -108,7 +130,7 @@ fn kgsl_flags(profile: SocProfile) -> usize {
         ("throttling", throttling),
     ] {
         if let Some(path) = kgsl_node(name) {
-            if super::apply_node(&path, val) {
+            if writer(&path, val) {
                 applied += 1;
             }
         }
@@ -132,8 +154,12 @@ fn adreno_idler(profile: SocProfile) -> usize {
         ("adreno_idler_downdifferential", diff),
         ("adreno_idler_idlewait", wait),
     ] {
+        let writer: fn(&str, &str) -> bool = match profile {
+            SocProfile::Performance | SocProfile::Eco => super::apply_node,
+            SocProfile::Balance | SocProfile::Lite => super::write_node,
+        };
         let path = format!("{}/{}", ADRENO_IDLER_DIR, name);
-        if Path::new(&path).exists() && super::apply_node(&path, val) {
+        if Path::new(&path).exists() && writer(&path, val) {
             applied += 1;
         }
     }
@@ -141,17 +167,22 @@ fn adreno_idler(profile: SocProfile) -> usize {
 }
 
 fn lpm_and_core_ctl(performance: bool) -> usize {
+    let writer: fn(&str, &str) -> bool = if performance {
+        super::apply_node
+    } else {
+        super::write_node
+    };
     let mut applied = 0;
     if Path::new(LPM_SLEEP_DISABLED_PATH).exists() {
         let val = if performance { "1" } else { "0" };
-        if super::apply_node(LPM_SLEEP_DISABLED_PATH, val) {
+        if writer(LPM_SLEEP_DISABLED_PATH, val) {
             applied += 1;
         }
     }
     let ctl_val = if performance { "0" } else { "1" };
     for cpu in 0..16 {
         let path = format!("/sys/devices/system/cpu/cpu{}/core_ctl/enable", cpu);
-        if Path::new(&path).exists() && super::apply_node(&path, ctl_val) {
+        if Path::new(&path).exists() && writer(&path, ctl_val) {
             applied += 1;
         }
     }

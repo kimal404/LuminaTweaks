@@ -27,11 +27,9 @@ fn gpu_dir() -> Option<&'static str> {
         .find(|dir| Path::new(dir).join("available_frequencies").exists())
 }
 
-fn set_rate(dir: &str, node: &str, value: u64) -> usize {
-    usize::from(super::apply_node(
-        &format!("{}/{}", dir, node),
-        &value.to_string(),
-    ))
+fn set_rate(dir: &str, node: &str, value: u64, lock: bool) -> usize {
+    let writer: fn(&str, &str) -> bool = if lock { super::apply_node } else { super::write_node };
+    usize::from(writer(&format!("{}/{}", dir, node), &value.to_string()))
 }
 
 fn gpu(profile: SocProfile) -> usize {
@@ -53,9 +51,33 @@ fn gpu(profile: SocProfile) -> usize {
         SocProfile::Performance => (max, max),
     };
 
-    let mut applied = set_rate(dir, "gpu_cap_rate", cap);
-    applied += set_rate(dir, "gpu_floor_rate", floor);
+    let lock = matches!(profile, SocProfile::Performance | SocProfile::Eco);
+    let mut applied = 0;
+    if matches!(profile, SocProfile::Eco) {
+        applied += set_rate(dir, "gpu_floor_rate", floor, lock);
+        applied += set_rate(dir, "gpu_cap_rate", cap, lock);
+    } else {
+        applied += set_rate(dir, "gpu_cap_rate", cap, lock);
+        applied += set_rate(dir, "gpu_floor_rate", floor, lock);
+    }
     applied
+}
+
+pub(crate) fn enforce_performance_lock() {
+    let Some(dir) = gpu_dir() else {
+        return;
+    };
+    let values = super::read_frequencies(&format!("{}/available_frequencies", dir));
+    let Some(max) = crate::tweaks::devfreq::max_frequency(&values) else {
+        return;
+    };
+    let max_str = max.to_string();
+    for node in ["gpu_cap_rate", "gpu_floor_rate"] {
+        let path = format!("{}/{}", dir, node);
+        if Path::new(&path).exists() && super::read_node(&path).as_deref() != Some(max_str.as_str()) {
+            crate::tweaks::engine::write_sysfs_quiet(&path, &max_str, true);
+        }
+    }
 }
 
 fn bus(profile: SocProfile) -> usize {

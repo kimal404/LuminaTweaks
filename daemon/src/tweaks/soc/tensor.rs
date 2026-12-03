@@ -38,13 +38,14 @@ fn gpu_dir() -> Option<String> {
     super::mali_dir().filter(|base| Path::new(base).join("available_frequencies").exists())
 }
 
-fn write_clock(base: &str, primary: &str, fallback: &str, value: u64) -> usize {
+fn write_clock(base: &str, primary: &str, fallback: &str, value: u64, lock: bool) -> usize {
+    let writer: fn(&str, &str) -> bool = if lock { super::apply_node } else { super::write_node };
     let primary_path = format!("{}/{}", base, primary);
     if Path::new(&primary_path).exists() {
-        return usize::from(super::apply_node(&primary_path, &value.to_string()));
+        return usize::from(writer(&primary_path, &value.to_string()));
     }
     let fallback_path = format!("{}/{}", base, fallback);
-    usize::from(super::apply_node(&fallback_path, &value.to_string()))
+    usize::from(writer(&fallback_path, &value.to_string()))
 }
 
 fn apply_gpu(profile: SocProfile) -> usize {
@@ -71,10 +72,43 @@ fn apply_gpu(profile: SocProfile) -> usize {
         SocProfile::Performance => (max, max),
     };
 
-    let mut applied = write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap);
-    applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor);
+    let lock = matches!(profile, SocProfile::Performance | SocProfile::Eco);
+    let mut applied = 0;
+    if matches!(profile, SocProfile::Eco) {
+        applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor, lock);
+        applied += write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap, lock);
+    } else {
+        applied += write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap, lock);
+        applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor, lock);
+    }
     applied += super::mali::apply_power_policy(profile);
     applied
+}
+
+pub(crate) fn enforce_performance_lock() {
+    let Some(base) = gpu_dir() else {
+        return;
+    };
+    let freq_path = if Path::new(&format!("{}/available_frequencies", base)).exists() {
+        format!("{}/available_frequencies", base)
+    } else {
+        format!("{}/gpu_available_frequencies", base)
+    };
+    let values = super::read_frequencies(&freq_path);
+    let Some(max) = crate::tweaks::devfreq::max_frequency(&values) else {
+        return;
+    };
+    let max_str = max.to_string();
+    for (primary, fallback) in [
+        ("scaling_max_freq", "gpu_max_clock"),
+        ("scaling_min_freq", "gpu_min_clock"),
+    ] {
+        let p = format!("{}/{}", base, primary);
+        let path = if Path::new(&p).exists() { p } else { format!("{}/{}", base, fallback) };
+        if Path::new(&path).exists() && super::read_node(&path).as_deref() != Some(max_str.as_str()) {
+            crate::tweaks::engine::write_sysfs_quiet(&path, &max_str, true);
+        }
+    }
 }
 
 fn mif(profile: SocProfile) -> usize {

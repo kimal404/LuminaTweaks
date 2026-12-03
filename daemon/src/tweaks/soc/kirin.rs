@@ -47,6 +47,12 @@ fn bus(profile: SocProfile) -> usize {
     super::devfreq_group_profile(BUS_NEEDLES, profile)
 }
 
+pub(crate) fn enforce_performance_lock() {
+    if let Some(base) = gpu_devfreq() {
+        super::enforce_devfreq_max(&base);
+    }
+}
+
 pub(crate) fn frame_boost() -> usize {
     gpu(SocProfile::Performance) + bus(SocProfile::Performance)
 }

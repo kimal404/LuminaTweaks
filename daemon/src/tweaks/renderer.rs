@@ -85,7 +85,13 @@ pub fn setrender(renderer: &str) {
 }
 
 static RENDERER_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
-const RENDERER_CACHE_TTL: Duration = Duration::from_millis(1000);
+const RENDERER_CACHE_TTL: Duration = Duration::from_secs(5);
+
+pub fn invalidate_cache() {
+    if let Ok(mut guard) = RENDERER_CACHE.lock() {
+        *guard = None;
+    }
+}
 
 pub fn get_saved_renderer() -> String {
     if let Ok(guard) = RENDERER_CACHE.lock() {
@@ -108,14 +114,9 @@ pub fn get_saved_renderer() -> String {
     }
 
     if raw.is_empty() {
-        if let Ok(out) = Command::new("getprop")
-            .arg("persist.lumina.renderer")
-            .output()
-        {
-            let prop = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !prop.is_empty() {
-                raw = prop;
-            }
+        let prop = crate::core::detector::get_system_prop("persist.lumina.renderer");
+        if !prop.is_empty() {
+            raw = prop;
         }
     }
 

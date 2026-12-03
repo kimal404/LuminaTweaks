@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use super::{apply_node, mali_dir, mali_power_policy, SocProfile};
+use super::{apply_node, mali_dir, mali_power_policy, write_node, SocProfile};
 use std::path::Path;
 
 fn apply_dvfs_tuning(base: &str, profile: SocProfile) -> usize {
@@ -24,13 +24,17 @@ fn apply_dvfs_tuning(base: &str, profile: SocProfile) -> usize {
         SocProfile::Balance => ("50", "85"),
         SocProfile::Eco => ("100", "95"),
     };
+    let writer: fn(&str, &str) -> bool = match profile {
+        SocProfile::Performance | SocProfile::Eco => apply_node,
+        SocProfile::Balance | SocProfile::Lite => write_node,
+    };
     let mut applied = 0;
     let period_path = format!("{}/dvfs_period", base);
-    if Path::new(&period_path).exists() && apply_node(&period_path, period) {
+    if Path::new(&period_path).exists() && writer(&period_path, period) {
         applied += 1;
     }
     let load_path = format!("{}/highspeed_load", base);
-    if Path::new(&load_path).exists() && apply_node(&load_path, hs_load) {
+    if Path::new(&load_path).exists() && writer(&load_path, hs_load) {
         applied += 1;
     }
     applied

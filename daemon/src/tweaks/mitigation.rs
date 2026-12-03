@@ -106,11 +106,13 @@ fn load() -> Store {
                     items.insert(item);
                 }
                 for rule in config.device_rules {
-                    let model_ok = matches(&model, &rule.model_contains);
-                    let vendor_ok = matches(&manufacturer, &rule.manufacturer_contains);
+                    let model_ok = rule.model_contains.is_empty()
+                        || matches(&model, &rule.model_contains);
+                    let vendor_ok = rule.manufacturer_contains.is_empty()
+                        || matches(&manufacturer, &rule.manufacturer_contains);
                     let has_selector =
                         !rule.model_contains.is_empty() || !rule.manufacturer_contains.is_empty();
-                    if has_selector && model_ok || has_selector && vendor_ok {
+                    if has_selector && model_ok && vendor_ok {
                         for item in rule.items {
                             items.insert(item);
                         }

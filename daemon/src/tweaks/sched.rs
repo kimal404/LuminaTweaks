@@ -78,7 +78,7 @@ fn tune_top_app(
 
     if let Some((uclamp_min, uclamp_max, latency_sensitive)) = uclamp {
         let uclamp_candidates: &[&str] = if uclamp_min == "1024" {
-            &["max", "100", "1024"]
+            &["100", "max", "1024"]
         } else {
             &[uclamp_min]
         };
@@ -99,6 +99,22 @@ fn tune_top_app(
                 &format!("{}/cpu.uclamp.latency_sensitive", dir),
                 latency_sensitive,
             );
+        }
+    } else {
+        for dir in UCLAMP_DIRS {
+            if !exists(dir) {
+                continue;
+            }
+            for name in [
+                "cpu.uclamp.min",
+                "cpu.uclamp.max",
+                "cpu.uclamp.latency_sensitive",
+            ] {
+                let path = format!("{}/{}", dir, name);
+                if exists(&path) {
+                    crate::tweaks::state::restore_path(&path);
+                }
+            }
         }
     }
 }
@@ -203,6 +219,9 @@ fn active_cpus() -> Vec<u32> {
 }
 
 fn apply_cpuset_isolation() {
+    if policy_dirs().len() < 2 {
+        return;
+    }
     let first = first_policy_cpus();
     if first.is_empty() {
         return;
@@ -215,10 +234,20 @@ fn apply_cpuset_isolation() {
     write_node(&format!("{}/top-app/cpus", CPUSET_DIR), &active_list);
 }
 
+fn restore_cpuset() {
+    for group in ["background", "system-background", "top-app"] {
+        let path = format!("{}/{}/cpus", CPUSET_DIR, group);
+        if exists(&path) {
+            crate::tweaks::state::restore_path(&path);
+        }
+    }
+}
+
 pub fn apply_performance() {
     set_split_lock(false);
     set_sched_features(&["NEXT_BUDDY", "NO_TTWU_QUEUE"]);
-    tune_top_app("1", "1", "1", Some(("1024", "max", "1")));
+    tune_top_app("100", "1", "1", Some(("1024", "max", "1")));
+    apply_cpuset_isolation();
     tune_touchpanel(true);
 }
 
@@ -226,6 +255,7 @@ pub fn apply_balance() {
     set_split_lock(true);
     set_sched_features(&["NEXT_BUDDY", "TTWU_QUEUE"]);
     tune_top_app("0", "0", "0", None);
+    restore_cpuset();
     tune_touchpanel(false);
 }
 
@@ -233,6 +263,7 @@ pub fn apply_powersave() {
     set_split_lock(true);
     set_sched_features(&["NEXT_BUDDY", "TTWU_QUEUE"]);
     tune_top_app("0", "1", "0", None);
+    restore_cpuset();
     tune_touchpanel(false);
 }
 

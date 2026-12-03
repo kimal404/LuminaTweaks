@@ -97,6 +97,7 @@ enum GpuSource {
 struct LoadSampler {
     previous_cpu: Option<(u64, u64)>,
     gpu_sources: Vec<GpuSource>,
+    gpu_clock_sources: Vec<(String, String)>,
     last_cpu: f32,
     last_gpu: f32,
 }
@@ -106,6 +107,7 @@ impl LoadSampler {
         Self {
             previous_cpu: None,
             gpu_sources: discover_gpu_sources(),
+            gpu_clock_sources: discover_gpu_clock_sources(),
             last_cpu: 0.0,
             last_gpu: 0.0,
         }
@@ -160,11 +162,12 @@ impl LoadSampler {
                 fallback = Some(value);
             }
         }
-        read_gpu_clock_percent().or(fallback)
+        read_gpu_clock_percent(&self.gpu_clock_sources).or(fallback)
     }
 }
 
-fn read_gpu_clock_percent() -> Option<f32> {
+fn discover_gpu_clock_sources() -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
     for (cur_path, max_path) in [
         ("/sys/kernel/gpu/gpu_clock", "/sys/kernel/gpu/gpu_max_clock"),
         (
@@ -176,6 +179,31 @@ fn read_gpu_clock_percent() -> Option<f32> {
             "/sys/class/kgsl/kgsl-3d0/max_gpuclk",
         ),
     ] {
+        if Path::new(cur_path).exists() && Path::new(max_path).exists() {
+            pairs.push((cur_path.to_string(), max_path.to_string()));
+        }
+    }
+    if let Ok(entries) = fs::read_dir("/sys/class/devfreq") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if !name.contains("gpu") && !name.contains("mali") && !name.contains("kgsl") {
+                continue;
+            }
+            let cur = entry.path().join("cur_freq");
+            let max = entry.path().join("max_freq");
+            if cur.exists() && max.exists() {
+                pairs.push((
+                    cur.to_string_lossy().into_owned(),
+                    max.to_string_lossy().into_owned(),
+                ));
+            }
+        }
+    }
+    pairs
+}
+
+fn read_gpu_clock_percent(sources: &[(String, String)]) -> Option<f32> {
+    for (cur_path, max_path) in sources {
         let cur = fs::read_to_string(cur_path)
             .ok()
             .and_then(|text| text.trim().parse::<u64>().ok());
@@ -185,25 +213,6 @@ fn read_gpu_clock_percent() -> Option<f32> {
         if let (Some(cur), Some(max)) = (cur, max) {
             if max > 0 {
                 return Some((cur as f32 * 100.0 / max as f32).clamp(1.0, 100.0));
-            }
-        }
-    }
-    if let Ok(entries) = fs::read_dir("/sys/class/devfreq") {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if !name.contains("gpu") && !name.contains("mali") && !name.contains("kgsl") {
-                continue;
-            }
-            let cur = fs::read_to_string(entry.path().join("cur_freq"))
-                .ok()
-                .and_then(|text| text.trim().parse::<u64>().ok());
-            let max = fs::read_to_string(entry.path().join("max_freq"))
-                .ok()
-                .and_then(|text| text.trim().parse::<u64>().ok());
-            if let (Some(cur), Some(max)) = (cur, max) {
-                if max > 0 {
-                    return Some((cur as f32 * 100.0 / max as f32).clamp(1.0, 100.0));
-                }
             }
         }
     }
@@ -938,7 +947,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             .as_ref()
             .map(EbpfSource::has_recent_frames)
             .unwrap_or(false);
-        let ebpf_warming = false;
+        let ebpf_warming = ebpf.as_ref().map(EbpfSource::warming_up).unwrap_or(false);
 
         if let Some((fps, frametime)) = ebpf_reading {
             missing = 0;

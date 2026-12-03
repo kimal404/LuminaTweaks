@@ -137,7 +137,11 @@ pub fn enforce_performance_lock() {
     match vendor() {
         Vendor::Mediatek => mediatek::enforce_performance_lock(),
         Vendor::Snapdragon => snapdragon::enforce_performance_lock(),
-        _ => {
+        Vendor::Exynos => exynos::enforce_performance_lock(),
+        Vendor::Tensor => tensor::enforce_performance_lock(),
+        Vendor::Tegra => tegra::enforce_performance_lock(),
+        Vendor::Kirin => kirin::enforce_performance_lock(),
+        Vendor::Unisoc | Vendor::Generic => {
             if let Some(base) = find_devfreq(&["gpu", "mali", "sprd"]) {
                 enforce_devfreq_max(&base);
             }
@@ -226,6 +230,7 @@ pub(crate) fn devfreq_matching(needles: &[&str]) -> Vec<String> {
             entry.file_name().to_string_lossy()
         ));
     }
+    found.sort();
     found
 }
 
@@ -258,8 +263,18 @@ pub(crate) fn devfreq_max_perf(base: &str) -> usize {
     let Some(max) = devfreq::max_frequency(&values) else {
         return 0;
     };
+    let mut applied = 0;
+    let gov_avail = read_node(&format!("{}/available_governors", base)).unwrap_or_default();
+    if gov_avail.split_whitespace().any(|g| g == "performance") {
+        applied += usize::from(state::write_tracked_quiet(
+            &format!("{}/governor", base),
+            "performance",
+            true,
+        ));
+    }
     let value = max.to_string();
-    usize::from(apply_node(&format!("{}/max_freq", base), &value))
+    applied
+        + usize::from(apply_node(&format!("{}/max_freq", base), &value))
         + usize::from(apply_node(&format!("{}/min_freq", base), &value))
 }
 
@@ -276,6 +291,7 @@ pub(crate) fn devfreq_mid_perf(base: &str) -> usize {
 }
 
 pub(crate) fn devfreq_unlock(base: &str) -> usize {
+    let _ = state::restore_path(&format!("{}/governor", base));
     let values = read_frequencies(&format!("{}/available_frequencies", base));
     let (Some(max), Some(min)) = (
         devfreq::max_frequency(&values),
@@ -437,7 +453,11 @@ pub(crate) fn mali_power_policy(profile: SocProfile) -> usize {
             }
         }
     };
-    usize::from(apply_node(&path, value))
+    let ok = match profile {
+        SocProfile::Performance | SocProfile::Eco => apply_node(&path, value),
+        SocProfile::Balance | SocProfile::Lite => write_node(&path, value),
+    };
+    usize::from(ok)
 }
 
 static DETECTED_VENDOR: OnceLock<Vendor> = OnceLock::new();
