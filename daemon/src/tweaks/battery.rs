@@ -1,24 +1,9 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 
 const ENABLED_FLAG: &str = "/data/adb/.config/lumina/charge_limit_enabled";
@@ -27,10 +12,8 @@ const SWITCH_FILE: &str = "/data/adb/.config/lumina/charge_switch";
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3);
 const TOGGLE_COOLDOWN: Duration = Duration::from_secs(6);
-const REASSERT_INTERVAL: Duration = Duration::from_secs(15);
 const UNPLUG_DEBOUNCE_TICKS: u8 = 3;
 const HYSTERESIS_DROP: u32 = 5;
-const HARD_SAFETY_FLOOR: u32 = 15;
 
 const XIAOMI_STATE_UNKNOWN: u8 = 0;
 const XIAOMI_STATE_FALSE: u8 = 1;
@@ -98,6 +81,66 @@ fn resolve_input_suspend_path() -> Option<&'static str> {
         .find(|path| Path::new(path).exists())
 }
 
+fn write_node_if_changed(path: &str, desired: &str) -> bool {
+    let p = Path::new(path);
+    if !p.exists() {
+        return false;
+    }
+    if let Ok(current) = fs::read_to_string(p) {
+        if current.trim() == desired {
+            return true;
+        }
+    }
+    let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o644));
+    fs::write(p, desired).is_ok()
+}
+
+fn clear_all_latched_suspends(extra_path: Option<&str>) -> bool {
+    let mut cleared_any = false;
+    let mut all_ok = true;
+
+    for candidate in INPUT_SUSPEND_CANDIDATES {
+        let p = Path::new(candidate);
+        if !p.exists() {
+            continue;
+        }
+        let is_latched = fs::read_to_string(p)
+            .map(|v| v.trim() != "0")
+            .unwrap_or(false);
+        if is_latched {
+            if cleared_any {
+                thread::sleep(Duration::from_millis(150));
+            }
+            if write_node_if_changed(candidate, "0") {
+                cleared_any = true;
+            } else {
+                all_ok = false;
+            }
+        }
+    }
+
+    if let Some(path) = extra_path {
+        if !path.is_empty() && !INPUT_SUSPEND_CANDIDATES.contains(&path) {
+            let p = Path::new(path);
+            if p.exists() {
+                let is_latched = fs::read_to_string(p)
+                    .map(|v| v.trim() != "0")
+                    .unwrap_or(false);
+                if is_latched {
+                    if cleared_any {
+                        thread::sleep(Duration::from_millis(150));
+                    }
+                    if !write_node_if_changed(path, "0") {
+                        all_ok = false;
+                    }
+                }
+            }
+        }
+    }
+
+    all_ok
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct SwitchTarget {
     path: String,
@@ -107,7 +150,7 @@ struct SwitchTarget {
 
 #[derive(Clone, PartialEq, Eq)]
 struct ChargeSwitch {
-    targets: Vec<SwitchTarget>,
+    target: SwitchTarget,
 }
 
 impl ChargeSwitch {
@@ -121,70 +164,41 @@ impl ChargeSwitch {
                 let path = first.trim();
                 if path.ends_with("input_suspend") && Path::new(path).exists() {
                     return Some(Self {
-                        targets: vec![SwitchTarget {
+                        target: SwitchTarget {
                             path: path.to_string(),
                             stop_val: "1".to_string(),
                             resume_val: "0".to_string(),
-                        }],
+                        },
                     });
                 }
             }
         }
         let path = resolve_input_suspend_path()?;
         Some(Self {
-            targets: vec![SwitchTarget {
+            target: SwitchTarget {
                 path: path.to_string(),
                 stop_val: "1".to_string(),
                 resume_val: "0".to_string(),
-            }],
+            },
         })
-    }
-
-    fn write_target(path: &str, val: &str, lock_after: bool) -> bool {
-        if !Path::new(path).exists() {
-            return false;
-        }
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o664));
-        let ok = fs::write(path, format!("{}\n", val)).is_ok();
-        if ok && lock_after && path.ends_with("input_suspend") {
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o444));
-        }
-        ok
     }
 
     fn apply_stop(&self) -> bool {
-        let mut ok = true;
-        for target in &self.targets {
-            if !Self::write_target(&target.path, &target.stop_val, true) {
-                ok = false;
-            }
-        }
-        ok
+        write_node_if_changed(&self.target.path, &self.target.stop_val)
     }
 
     fn apply_resume(&self) -> bool {
-        let mut ok = true;
-        for target in &self.targets {
-            if !Self::write_target(&target.path, &target.resume_val, false) {
-                ok = false;
-            }
-        }
-        ok
+        clear_all_latched_suspends(Some(&self.target.path))
     }
 
     fn is_stopped_on_disk(&self) -> bool {
-        self.targets.iter().all(|target| {
-            fs::read_to_string(&target.path)
-                .map(|v| v.trim() == target.stop_val)
-                .unwrap_or(false)
-        })
+        fs::read_to_string(&self.target.path)
+            .map(|v| v.trim() == self.target.stop_val)
+            .unwrap_or(false)
     }
 
     fn primary_path(&self) -> &str {
-        self.targets
-            .first()
-            .map(|target| target.path.as_str())
-            .unwrap_or("")
+        self.target.path.as_str()
     }
 }
 
@@ -195,12 +209,12 @@ pub struct BatteryController {
     active_switch: Option<ChargeSwitch>,
     last_check: Instant,
     last_flip: Instant,
-    last_assert: Instant,
 }
 
 impl BatteryController {
     pub fn new() -> Self {
         let now = Instant::now();
+        let _ = clear_all_latched_suspends(None);
         Self {
             paused: false,
             unplug_streak: 0,
@@ -208,7 +222,6 @@ impl BatteryController {
             active_switch: None,
             last_check: now - CHECK_INTERVAL,
             last_flip: now - TOGGLE_COOLDOWN,
-            last_assert: now - REASSERT_INTERVAL,
         }
     }
 
@@ -222,11 +235,12 @@ impl BatteryController {
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
 
-        let target = match fs::read_to_string(TARGET_FILE)
+        let parsed_target = fs::read_to_string(TARGET_FILE)
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
-            .map(|v| v.clamp(20, 100))
-        {
+            .filter(|&v| (1..=100).contains(&v));
+
+        let target = match parsed_target {
             Some(v) => {
                 self.last_valid_target = v;
                 v
@@ -247,17 +261,13 @@ impl BatteryController {
             if self.paused {
                 if let Some(prev) = &self.active_switch {
                     let _ = prev.apply_resume();
+                } else {
+                    let _ = clear_all_latched_suspends(None);
                 }
                 self.paused = false;
                 self.unplug_streak = 0;
             }
             self.active_switch = loaded_switch;
-            if let Some(sw) = &self.active_switch {
-                if sw.is_stopped_on_disk() {
-                    self.paused = true;
-                    self.last_assert = Instant::now();
-                }
-            }
         }
 
         let Some(sw) = self.active_switch.clone() else {
@@ -270,33 +280,20 @@ impl BatteryController {
                 if sw.apply_resume() {
                     self.paused = false;
                     self.last_flip = Instant::now();
-                    log!("[BATTERY] Charge limit off -> Resumed charging ({})", sw.primary_path());
+                    log!(
+                        "[BATTERY] Charge limit off -> Resumed charging ({})",
+                        sw.primary_path()
+                    );
                 }
             }
             return;
         }
-
-        let resume_at = if target <= 20 {
-            18
-        } else {
-            target.saturating_sub(HYSTERESIS_DROP).max(HARD_SAFETY_FLOOR)
-        };
 
         let Some(capacity) = Self::read_capacity() else {
             return;
         };
 
-        if capacity < HARD_SAFETY_FLOOR {
-            self.unplug_streak = 0;
-            if self.paused || sw.is_stopped_on_disk() {
-                if sw.apply_resume() {
-                    self.paused = false;
-                    self.last_flip = Instant::now();
-                    log!("[BATTERY] Safety floor hit ({}% < {}%) -> Resumed charging", capacity, HARD_SAFETY_FLOOR);
-                }
-            }
-            return;
-        }
+        let resume_at = target.saturating_sub(HYSTERESIS_DROP);
 
         if self.paused {
             if Self::is_usb_physically_absent() {
@@ -317,43 +314,53 @@ impl BatteryController {
                 if sw.apply_resume() {
                     self.paused = false;
                     self.last_flip = Instant::now();
-                    log!("[BATTERY] Capacity dropped to {}% (<= {}%) -> Resumed charging", capacity, resume_at);
+                    log!(
+                        "[BATTERY] Capacity dropped to {}% (<= {}%) -> Resumed charging",
+                        capacity,
+                        resume_at
+                    );
                 }
                 return;
             }
 
-            if !sw.is_stopped_on_disk() {
-                self.last_assert = Instant::now();
+            if !sw.is_stopped_on_disk() && self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
                 if sw.apply_stop() {
-                    log!("[BATTERY] Re-asserted input_suspend after reset at {}% via {}", capacity, sw.primary_path());
+                    self.last_flip = Instant::now();
+                    log!(
+                        "[BATTERY] Re-asserted input_suspend at {}% via {}",
+                        capacity,
+                        sw.primary_path()
+                    );
                 }
-            } else if self.last_assert.elapsed() >= REASSERT_INTERVAL {
-                self.last_assert = Instant::now();
-                let _ = sw.apply_stop();
             }
         } else {
             self.unplug_streak = 0;
+            if sw.is_stopped_on_disk() {
+                let _ = sw.apply_resume();
+            }
             let plugged = Self::is_cable_plugged();
             if plugged && capacity >= target && self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
                 if sw.apply_stop() {
                     self.paused = true;
                     self.last_flip = Instant::now();
-                    self.last_assert = Instant::now();
-                    log!("[BATTERY] Reached target {}% (limit {}%) -> Suspended input via {}", capacity, target, sw.primary_path());
+                    log!(
+                        "[BATTERY] Reached target {}% (limit {}%) -> Suspended input via {}",
+                        capacity,
+                        target,
+                        sw.primary_path()
+                    );
                 }
             }
         }
     }
 
     pub fn restore(&mut self) {
-        if self.paused {
-            if let Some(sw) = &self.active_switch {
-                let _ = sw.apply_resume();
-                log!("[BATTERY] Daemon restore -> Resumed charging ({})", sw.primary_path());
-            }
-            self.paused = false;
-            self.unplug_streak = 0;
+        let extra = self.active_switch.as_ref().map(|sw| sw.primary_path());
+        if clear_all_latched_suspends(extra) && self.paused {
+            log!("[BATTERY] Daemon restore -> Resumed charging");
         }
+        self.paused = false;
+        self.unplug_streak = 0;
     }
 
     fn read_u32(path: &Path) -> Option<u32> {
