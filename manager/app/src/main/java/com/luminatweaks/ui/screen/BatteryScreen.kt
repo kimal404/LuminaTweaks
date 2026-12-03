@@ -24,6 +24,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -35,8 +36,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,9 +63,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,17 +79,21 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +122,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.luminatweaks.R
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.OdometerNumber
@@ -118,7 +131,9 @@ import com.luminatweaks.ui.component.rememberSliderHaptics
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.abs
@@ -126,7 +141,11 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -136,11 +155,18 @@ private const val LUMINA_CONFIG_DIR = "/data/adb/.config/lumina"
 private const val CHARGE_LIMIT_ENABLED_FILE = "$LUMINA_CONFIG_DIR/charge_limit_enabled"
 private const val CHARGE_LIMIT_TARGET_FILE = "$LUMINA_CONFIG_DIR/charge_limit_target"
 private const val CHARGE_SWITCH_FILE = "$LUMINA_CONFIG_DIR/charge_switch"
+private const val CHARGE_SCHEDULE_ENABLED_FILE = "$LUMINA_CONFIG_DIR/charge_schedule_enabled"
+private const val CHARGE_SCHEDULE_START_FILE = "$LUMINA_CONFIG_DIR/charge_schedule_start"
+private const val CHARGE_SCHEDULE_END_FILE = "$LUMINA_CONFIG_DIR/charge_schedule_end"
+private const val DAEMON_DISABLED_FILE = "$LUMINA_CONFIG_DIR/daemon.disabled"
 
 private const val SLIDER_MIN_PERCENT = 20f
 private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
 private const val WATT_HISTORY_CAPACITY = 28
+private const val DEFAULT_SCHEDULE_START_MIN = 22 * 60
+private const val DEFAULT_SCHEDULE_END_MIN = 4 * 60
+private const val SCHEDULE_BUFFER_PERCENT = 35
 
 private val INPUT_SUSPEND_PATHS = listOf(
     "/sys/class/power_supply/battery/input_suspend",
@@ -155,6 +181,18 @@ private enum class ChargeSupportState {
     MISSING_NODE
 }
 
+private enum class DaemonRunState {
+    CHECKING,
+    RUNNING,
+    DISABLED,
+    STOPPED
+}
+
+private enum class ScheduleTimePickerTarget {
+    START,
+    END
+}
+
 private data class BatteryLiveSnapshot(
     val percent: Int = 0,
     val isPlugged: Boolean = false,
@@ -163,21 +201,98 @@ private data class BatteryLiveSnapshot(
     val isSuspended: Boolean = false,
     val voltageV: Float = 0f,
     val tempC: Float = 0f,
-    val currentMa: Int = 0
+    val currentMa: Int = 0,
+    val daemonState: DaemonRunState = DaemonRunState.CHECKING,
+    val nowMinuteOfDay: Int = currentMinuteOfDay()
 )
 
 private object BatteryUiCache {
     @Volatile var targetPercent: Int? = null
     @Volatile var supportState: ChargeSupportState? = null
     @Volatile var nodePath: String? = null
+    @Volatile var lastSavedTarget: Int? = null
+    @Volatile var daemonState: DaemonRunState? = null
+    @Volatile var scheduleEnabled: Boolean? = null
+    @Volatile var scheduleStartMin: Int? = null
+    @Volatile var scheduleEndMin: Int? = null
+
+    private val writerDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val writerScope = CoroutineScope(SupervisorJob() + writerDispatcher)
+    private var limitDebounceJob: Job? = null
+    private var scheduleSaveJob: Job? = null
+
+    fun scheduleSaveLimit(target: Int, immediate: Boolean) {
+        val snapped = snapChargeTarget(target.toFloat())
+        targetPercent = snapped
+        limitDebounceJob?.cancel()
+        limitDebounceJob = writerScope.launch {
+            if (!immediate) {
+                delay(280L)
+            }
+            if (lastSavedTarget == snapped && !immediate) return@launch
+            val enabledFlag = if (snapped < 100) "1" else "0"
+            val cmd = buildString {
+                append("mkdir -p ").append(LUMINA_CONFIG_DIR)
+                append(" && printf '%s\\n' '").append(snapped).append("' > ").append(CHARGE_LIMIT_TARGET_FILE).append(".tmp")
+                append(" && mv -f ").append(CHARGE_LIMIT_TARGET_FILE).append(".tmp ").append(CHARGE_LIMIT_TARGET_FILE)
+                append(" && printf '%s\\n' '").append(enabledFlag).append("' > ").append(CHARGE_LIMIT_ENABLED_FILE).append(".tmp")
+                append(" && mv -f ").append(CHARGE_LIMIT_ENABLED_FILE).append(".tmp ").append(CHARGE_LIMIT_ENABLED_FILE)
+                append(" && sync")
+            }
+            runSuCommand(cmd)
+            lastSavedTarget = snapped
+        }
+    }
+
+    fun saveSchedule(enabled: Boolean, startMin: Int, endMin: Int) {
+        val safeStart = startMin.coerceIn(0, 1439)
+        val safeEnd = endMin.coerceIn(0, 1439)
+        scheduleEnabled = enabled
+        scheduleStartMin = safeStart
+        scheduleEndMin = safeEnd
+        scheduleSaveJob?.cancel()
+        scheduleSaveJob = writerScope.launch {
+            val enabledFlag = if (enabled) "1" else "0"
+            val cmd = buildString {
+                append("mkdir -p ").append(LUMINA_CONFIG_DIR)
+                append(" && printf '%s\\n' '").append(safeStart).append("' > ").append(CHARGE_SCHEDULE_START_FILE).append(".tmp")
+                append(" && mv -f ").append(CHARGE_SCHEDULE_START_FILE).append(".tmp ").append(CHARGE_SCHEDULE_START_FILE)
+                append(" && printf '%s\\n' '").append(safeEnd).append("' > ").append(CHARGE_SCHEDULE_END_FILE).append(".tmp")
+                append(" && mv -f ").append(CHARGE_SCHEDULE_END_FILE).append(".tmp ").append(CHARGE_SCHEDULE_END_FILE)
+                append(" && printf '%s\\n' '").append(enabledFlag).append("' > ").append(CHARGE_SCHEDULE_ENABLED_FILE).append(".tmp")
+                append(" && mv -f ").append(CHARGE_SCHEDULE_ENABLED_FILE).append(".tmp ").append(CHARGE_SCHEDULE_ENABLED_FILE)
+                append(" && sync")
+            }
+            runSuCommand(cmd)
+        }
+    }
 }
 
 private fun snapChargeTarget(raw: Float): Int {
     return ((raw / 10f).roundToInt() * 10).coerceIn(20, 100)
 }
 
-private fun computeChargingWatts(snapshot: BatteryLiveSnapshot, isPausedAtLimit: Boolean): Float {
-    if (!snapshot.isCharging || isPausedAtLimit) return 0f
+private fun currentMinuteOfDay(): Int {
+    val cal = Calendar.getInstance()
+    return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+}
+
+private fun isInScheduleWindow(nowMin: Int, startMin: Int, endMin: Int): Boolean {
+    if (startMin == endMin) return false
+    return if (startMin < endMin) {
+        nowMin in startMin until endMin
+    } else {
+        nowMin >= startMin || nowMin < endMin
+    }
+}
+
+private fun formatMinutes24h(minutes: Int): String {
+    val safe = minutes.coerceIn(0, 1439)
+    return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
+}
+
+private fun computeChargingWatts(snapshot: BatteryLiveSnapshot, isPaused: Boolean): Float {
+    if (!snapshot.isCharging || isPaused) return 0f
     if (snapshot.voltageV <= 0f || snapshot.currentMa <= 0) return 0f
     return ((snapshot.voltageV * snapshot.currentMa) / 1000f).coerceAtLeast(0f)
 }
@@ -187,12 +302,24 @@ fun BatteryScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
 
     var targetPercent by remember { mutableFloatStateOf((BatteryUiCache.targetPercent ?: 100).toFloat()) }
     var supportState by remember { mutableStateOf(BatteryUiCache.supportState ?: ChargeSupportState.CHECKING) }
     var nodePath by remember { mutableStateOf(BatteryUiCache.nodePath) }
-    var liveSnapshot by remember { mutableStateOf(readBatterySnapshot(context, BatteryUiCache.nodePath)) }
+    var scheduleEnabled by remember { mutableStateOf(BatteryUiCache.scheduleEnabled ?: false) }
+    var scheduleStartMin by remember { mutableIntStateOf(BatteryUiCache.scheduleStartMin ?: DEFAULT_SCHEDULE_START_MIN) }
+    var scheduleEndMin by remember { mutableIntStateOf(BatteryUiCache.scheduleEndMin ?: DEFAULT_SCHEDULE_END_MIN) }
+    var activeTimePicker by remember { mutableStateOf<ScheduleTimePickerTarget?>(null) }
+
+    var liveSnapshot by remember {
+        mutableStateOf(
+            readBatterySnapshot(
+                context = context,
+                suspendNodePath = BatteryUiCache.nodePath,
+                fallbackDaemonState = BatteryUiCache.daemonState ?: DaemonRunState.CHECKING
+            )
+        )
+    }
     val wattHistory = remember {
         mutableStateListOf<Float>().apply {
             repeat(WATT_HISTORY_CAPACITY) { add(0f) }
@@ -205,51 +332,91 @@ fun BatteryScreen(
         withContext(Dispatchers.IO) {
             val xiaomi = isXiaomiDevice()
             if (!xiaomi) {
-                runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo 0 > $CHARGE_LIMIT_ENABLED_FILE")
+                runSuCommand(
+                    "mkdir -p $LUMINA_CONFIG_DIR && echo 0 > $CHARGE_LIMIT_ENABLED_FILE && echo 0 > $CHARGE_SCHEDULE_ENABLED_FILE"
+                )
                 BatteryUiCache.supportState = ChargeSupportState.UNSUPPORTED_DEVICE
                 BatteryUiCache.nodePath = null
                 BatteryUiCache.targetPercent = 100
+                BatteryUiCache.lastSavedTarget = 100
+                BatteryUiCache.scheduleEnabled = false
                 withContext(Dispatchers.Main) {
                     supportState = ChargeSupportState.UNSUPPORTED_DEVICE
                     nodePath = null
                     targetPercent = 100f
+                    scheduleEnabled = false
                 }
                 return@withContext
             }
 
             val detectedPath = detectInputSuspendNode()
             if (detectedPath == null) {
-                runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo 0 > $CHARGE_LIMIT_ENABLED_FILE && rm -f $CHARGE_SWITCH_FILE")
+                runSuCommand(
+                    "mkdir -p $LUMINA_CONFIG_DIR && echo 0 > $CHARGE_LIMIT_ENABLED_FILE && echo 0 > $CHARGE_SCHEDULE_ENABLED_FILE && rm -f $CHARGE_SWITCH_FILE"
+                )
                 BatteryUiCache.supportState = ChargeSupportState.MISSING_NODE
                 BatteryUiCache.nodePath = null
                 BatteryUiCache.targetPercent = 100
+                BatteryUiCache.lastSavedTarget = 100
+                BatteryUiCache.scheduleEnabled = false
                 withContext(Dispatchers.Main) {
                     supportState = ChargeSupportState.MISSING_NODE
                     nodePath = null
                     targetPercent = 100f
+                    scheduleEnabled = false
                 }
                 return@withContext
             }
 
             val payload = "$detectedPath|1|0|Input Suspend".replace("'", "")
-            runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && printf '%s\n' '$payload' > $CHARGE_SWITCH_FILE")
+            val initOut = runSuCommand(
+                "mkdir -p $LUMINA_CONFIG_DIR && printf '%s\n' '$payload' > $CHARGE_SWITCH_FILE && " +
+                    "echo \"LIM_EN=$(cat $CHARGE_LIMIT_ENABLED_FILE 2>/dev/null)\"; " +
+                    "echo \"LIM_TG=$(cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null)\"; " +
+                    "echo \"SCH_EN=$(cat $CHARGE_SCHEDULE_ENABLED_FILE 2>/dev/null)\"; " +
+                    "echo \"SCH_ST=$(cat $CHARGE_SCHEDULE_START_FILE 2>/dev/null)\"; " +
+                    "echo \"SCH_ED=$(cat $CHARGE_SCHEDULE_END_FILE 2>/dev/null)\""
+            )
 
-            val enabledRaw = runSuCommand("cat $CHARGE_LIMIT_ENABLED_FILE 2>/dev/null").trim()
-            val targetRaw = runSuCommand("cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null").trim()
+            var enabledRaw = ""
+            var targetRaw = ""
+            var schedEnRaw = ""
+            var schedStartRaw = ""
+            var schedEndRaw = ""
+            initOut.lineSequence().forEach { line ->
+                when {
+                    line.startsWith("LIM_EN=") -> enabledRaw = line.removePrefix("LIM_EN=").trim()
+                    line.startsWith("LIM_TG=") -> targetRaw = line.removePrefix("LIM_TG=").trim()
+                    line.startsWith("SCH_EN=") -> schedEnRaw = line.removePrefix("SCH_EN=").trim()
+                    line.startsWith("SCH_ST=") -> schedStartRaw = line.removePrefix("SCH_ST=").trim()
+                    line.startsWith("SCH_ED=") -> schedEndRaw = line.removePrefix("SCH_ED=").trim()
+                }
+            }
+
             val resolvedTarget = if (enabledRaw == "1") {
                 snapChargeTarget((targetRaw.toIntOrNull() ?: 80).toFloat())
             } else {
                 100
             }
+            val resolvedSchedEnabled = schedEnRaw == "1"
+            val resolvedSchedStart = (schedStartRaw.toIntOrNull() ?: DEFAULT_SCHEDULE_START_MIN).coerceIn(0, 1439)
+            val resolvedSchedEnd = (schedEndRaw.toIntOrNull() ?: DEFAULT_SCHEDULE_END_MIN).coerceIn(0, 1439)
 
             BatteryUiCache.supportState = ChargeSupportState.SUPPORTED
             BatteryUiCache.nodePath = detectedPath
             BatteryUiCache.targetPercent = resolvedTarget
+            BatteryUiCache.lastSavedTarget = resolvedTarget
+            BatteryUiCache.scheduleEnabled = resolvedSchedEnabled
+            BatteryUiCache.scheduleStartMin = resolvedSchedStart
+            BatteryUiCache.scheduleEndMin = resolvedSchedEnd
 
             withContext(Dispatchers.Main) {
                 supportState = ChargeSupportState.SUPPORTED
                 nodePath = detectedPath
                 targetPercent = resolvedTarget.toFloat()
+                scheduleEnabled = resolvedSchedEnabled
+                scheduleStartMin = resolvedSchedStart
+                scheduleEndMin = resolvedSchedEnd
             }
         }
     }
@@ -257,16 +424,26 @@ fun BatteryScreen(
     LaunchedEffect(nodePath) {
         while (isActive) {
             val latest = withContext(Dispatchers.IO) {
-                readBatterySnapshot(context, nodePath)
+                readBatterySnapshot(
+                    context = context,
+                    suspendNodePath = nodePath,
+                    fallbackDaemonState = BatteryUiCache.daemonState ?: DaemonRunState.CHECKING
+                )
             }
+            BatteryUiCache.daemonState = latest.daemonState
             liveSnapshot = latest
             val currentTarget = snapChargeTarget(targetPercent)
             val limitOn = supportState == ChargeSupportState.SUPPORTED && currentTarget < 100
-            val pausedNow = limitOn &&
-                latest.percent >= currentTarget &&
+            val schedOn = supportState == ChargeSupportState.SUPPORTED && scheduleEnabled
+            val inSchedNow = schedOn && isInScheduleWindow(latest.nowMinuteOfDay, scheduleStartMin, scheduleEndMin)
+            val holdFloor = if (limitOn) minOf(SCHEDULE_BUFFER_PERCENT, currentTarget) else SCHEDULE_BUFFER_PERCENT
+            val pausedByLimit = limitOn &&
                 !latest.isCharging &&
-                (latest.isSuspended || latest.isPlugged)
-            val watts = computeChargingWatts(latest, pausedNow)
+                (latest.isSuspended || (latest.percent >= currentTarget && latest.isPlugged))
+            val pausedBySchedule = inSchedNow &&
+                !latest.isCharging &&
+                (latest.isSuspended || (latest.percent >= holdFloor && latest.isPlugged))
+            val watts = computeChargingWatts(latest, pausedByLimit || pausedBySchedule)
             if (wattHistory.size >= WATT_HISTORY_CAPACITY) {
                 wattHistory.removeAt(0)
             }
@@ -287,12 +464,21 @@ fun BatteryScreen(
     val isSupported = supportState == ChargeSupportState.SUPPORTED
     val isUnsupported = supportState == ChargeSupportState.UNSUPPORTED_DEVICE ||
         supportState == ChargeSupportState.MISSING_NODE
+    val isDaemonOffline = isSupported &&
+        (liveSnapshot.daemonState == DaemonRunState.DISABLED || liveSnapshot.daemonState == DaemonRunState.STOPPED)
     val isLimitActive = isSupported && targetInt < 100
-    val isPausedAtLimit = isLimitActive &&
-        liveSnapshot.percent >= targetInt &&
+    val isScheduleActive = isSupported && scheduleEnabled
+    val isInScheduleNow = isScheduleActive &&
+        isInScheduleWindow(liveSnapshot.nowMinuteOfDay, scheduleStartMin, scheduleEndMin)
+    val holdFloor = if (isLimitActive) minOf(SCHEDULE_BUFFER_PERCENT, targetInt) else SCHEDULE_BUFFER_PERCENT
+    val isPausedBySchedule = isInScheduleNow &&
         !liveSnapshot.isCharging &&
-        (liveSnapshot.isSuspended || liveSnapshot.isPlugged)
-    val liveWatts = computeChargingWatts(liveSnapshot, isPausedAtLimit)
+        (liveSnapshot.isSuspended || (liveSnapshot.percent >= holdFloor && liveSnapshot.isPlugged))
+    val isPausedByLimit = isLimitActive &&
+        !liveSnapshot.isCharging &&
+        (liveSnapshot.isSuspended || (liveSnapshot.percent >= targetInt && liveSnapshot.isPlugged))
+    val isPaused = isPausedBySchedule || isPausedByLimit
+    val liveWatts = computeChargingWatts(liveSnapshot, isPaused)
 
     var pillPulse by remember { mutableStateOf(false) }
     LaunchedEffect(targetInt) {
@@ -358,6 +544,51 @@ fun BatteryScreen(
         animationSpec = tween(220),
         label = "limitIconTint"
     )
+    val scheduleIconBg by animateColorAsState(
+        targetValue = if (isScheduleActive) {
+            scheme.primary.copy(alpha = 0.16f)
+        } else {
+            scheme.surfaceContainerHighest
+        },
+        animationSpec = tween(220),
+        label = "scheduleIconBg"
+    )
+    val scheduleIconTint by animateColorAsState(
+        targetValue = if (isScheduleActive) {
+            scheme.primary
+        } else {
+            scheme.onSurfaceVariant
+        },
+        animationSpec = tween(220),
+        label = "scheduleIconTint"
+    )
+
+    activeTimePicker?.let { pickerTarget ->
+        val initialMin = if (pickerTarget == ScheduleTimePickerTarget.START) {
+            scheduleStartMin
+        } else {
+            scheduleEndMin
+        }
+        ScheduleTimePickerDialog(
+            title = if (pickerTarget == ScheduleTimePickerTarget.START) {
+                localizedLabel("Mulai Tahan Cas", "Start Holding Charge")
+            } else {
+                localizedLabel("Mulai Mengisi Daya", "Resume Charging At")
+            },
+            initialMinutes = initialMin,
+            onDismiss = { activeTimePicker = null },
+            onConfirm = { pickedMinutes ->
+                if (pickerTarget == ScheduleTimePickerTarget.START) {
+                    scheduleStartMin = pickedMinutes
+                    BatteryUiCache.saveSchedule(scheduleEnabled, pickedMinutes, scheduleEndMin)
+                } else {
+                    scheduleEndMin = pickedMinutes
+                    BatteryUiCache.saveSchedule(scheduleEnabled, scheduleStartMin, pickedMinutes)
+                }
+                activeTimePicker = null
+            }
+        )
+    }
 
     Scaffold(
         modifier = Modifier
@@ -414,7 +645,7 @@ fun BatteryScreen(
             item(key = "battery_reactive_visual") {
                 ReactiveChargeVisual(
                     snapshot = liveSnapshot,
-                    isPausedAtLimit = isPausedAtLimit
+                    isPausedAtLimit = isPaused
                 )
             }
 
@@ -437,50 +668,37 @@ fun BatteryScreen(
                         )
                     }
 
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = scheme.errorContainer.copy(alpha = 0.78f)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(scheme.onErrorContainer.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = scheme.onErrorContainer,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = titleText,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.onErrorContainer
-                                )
-                                Text(
-                                    text = descText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onErrorContainer.copy(alpha = 0.88f)
-                                )
-                            }
-                        }
+                    BatteryWarningBanner(
+                        title = titleText,
+                        description = descText
+                    )
+                }
+            }
+
+            if (isDaemonOffline) {
+                item(key = "daemon_status_callout") {
+                    val isDisabled = liveSnapshot.daemonState == DaemonRunState.DISABLED
+                    val titleText = if (isDisabled) {
+                        localizedLabel("Daemon luminad dinonaktifkan", "luminad daemon disabled")
+                    } else {
+                        localizedLabel("Daemon luminad tidak berjalan", "luminad daemon not running")
                     }
+                    val descText = if (isDisabled) {
+                        localizedLabel(
+                            "Flag daemon.disabled aktif sehingga batas dan jadwal pengisian tidak berjalan. Aktifkan kembali daemon dari Beranda.",
+                            "daemon.disabled is active so charge limit and schedule cannot run. Re-enable the daemon from Home."
+                        )
+                    } else {
+                        localizedLabel(
+                            "Proses luminad tidak terdeteksi di latar belakang. Cut charging dan jadwal tidak aktif sebelum daemon kembali berjalan.",
+                            "luminad is not running in the background. Charge cut-off and schedule stay inactive until the daemon restarts."
+                        )
+                    }
+
+                    BatteryWarningBanner(
+                        title = titleText,
+                        description = descText
+                    )
                 }
             }
 
@@ -576,21 +794,19 @@ fun BatteryScreen(
                                     value = targetPercent,
                                     onValueChange = { raw ->
                                         if (!isSupported) return@Slider
-                                        val snapped = snapChargeTarget(raw).toFloat()
+                                        val snappedInt = snapChargeTarget(raw)
+                                        val snapped = snappedInt.toFloat()
                                         sliderHaptics(snapped, SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT, SLIDER_STEP_COUNT)
-                                        targetPercent = snapped
+                                        if (targetPercent != snapped) {
+                                            targetPercent = snapped
+                                            BatteryUiCache.scheduleSaveLimit(snappedInt, immediate = false)
+                                        }
                                     },
                                     onValueChangeFinished = {
                                         if (!isSupported) return@Slider
                                         val snapped = snapChargeTarget(targetPercent)
                                         targetPercent = snapped.toFloat()
-                                        BatteryUiCache.targetPercent = snapped
-                                        val enabledFlag = if (snapped < 100) "1" else "0"
-                                        coroutineScope.launch(Dispatchers.IO) {
-                                            runSuCommand(
-                                                "mkdir -p $LUMINA_CONFIG_DIR && echo $snapped > $CHARGE_LIMIT_TARGET_FILE && echo $enabledFlag > $CHARGE_LIMIT_ENABLED_FILE"
-                                            )
-                                        }
+                                        BatteryUiCache.scheduleSaveLimit(snapped, immediate = true)
                                     },
                                     valueRange = SLIDER_MIN_PERCENT..SLIDER_MAX_PERCENT,
                                     steps = SLIDER_STEP_COUNT,
@@ -686,6 +902,167 @@ fun BatteryScreen(
                 }
             }
 
+            item(key = "charge_schedule_controls") {
+                val startText = formatMinutes24h(scheduleStartMin)
+                val endText = formatMinutes24h(scheduleEndMin)
+                val scheduleSubtitle = when {
+                    !isScheduleActive -> localizedLabel(
+                        "Tahan arus saat jam tidur, lanjut otomatis pagi hari",
+                        "Hold power during sleep hours, resume automatically"
+                    )
+                    scheduleStartMin == scheduleEndMin -> localizedLabel(
+                        "Atur jam mulai & selesai yang berbeda",
+                        "Set different hold start & resume times"
+                    )
+                    isInScheduleNow -> localizedLabel(
+                        "Aktif • Tahan hingga $endText (buffer $holdFloor%)",
+                        "Active • Holding until $endText ($holdFloor% buffer)"
+                    )
+                    else -> localizedLabel(
+                        "Siaga • $startText – $endText (buffer $holdFloor%)",
+                        "Armed • $startText – $endText ($holdFloor% buffer)"
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    BatterySectionHeader(
+                        title = localizedLabel("Jadwal Pengisian", "Charge Schedule")
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isUnsupported) {
+                                    Modifier.semantics(mergeDescendants = true) { disabled() }
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val cardCount = if (isScheduleActive) 2 else 1
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = connectedContainerShape(index = 0, count = cardCount),
+                            color = controlCardBg
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { alpha = controlContentAlpha }
+                                    .clickable(enabled = isSupported) {
+                                        val next = !scheduleEnabled
+                                        scheduleEnabled = next
+                                        BatteryUiCache.saveSchedule(next, scheduleStartMin, scheduleEndMin)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 14.dp)
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(scheduleIconBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = scheduleIconTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = localizedLabel("Jadwal Tahan Cas", "Scheduled Hold"),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = scheduleSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isInScheduleNow) scheme.tertiary else if (isScheduleActive) scheme.primary else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Switch(
+                                    checked = scheduleEnabled,
+                                    enabled = isSupported,
+                                    onCheckedChange = { checked ->
+                                        scheduleEnabled = checked
+                                        BatteryUiCache.saveSchedule(checked, scheduleStartMin, scheduleEndMin)
+                                    }
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = isScheduleActive,
+                            enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
+                        ) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = connectedContainerShape(index = 1, count = 2),
+                                color = controlCardBg
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer { alpha = controlContentAlpha }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    ScheduleTimePill(
+                                        label = localizedLabel("Mulai Tahan", "Hold Start"),
+                                        timeText = startText,
+                                        enabled = isSupported,
+                                        onClick = { activeTimePicker = ScheduleTimePickerTarget.START },
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(scheme.surfaceContainerLow),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                            contentDescription = null,
+                                            tint = scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+
+                                    ScheduleTimePill(
+                                        label = localizedLabel("Mulai Cas", "Resume At"),
+                                        timeText = endText,
+                                        enabled = isSupported,
+                                        onClick = { activeTimePicker = ScheduleTimePickerTarget.END },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "battery_protection_info") {
                 BatteryProtectionInfoCard(isUnsupported = isUnsupported)
             }
@@ -695,7 +1072,156 @@ fun BatteryScreen(
                     snapshot = liveSnapshot,
                     liveWatts = liveWatts,
                     wattHistory = wattHistory,
-                    isPausedAtLimit = isPausedAtLimit
+                    isPaused = isPaused,
+                    isPausedBySchedule = isPausedBySchedule
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleTimePill(
+    label: String,
+    timeText: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainerLow)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = timeText,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum"
+            ),
+            color = scheme.primary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ScheduleTimePickerDialog(
+    title: String,
+    initialMinutes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val safe = initialMinutes.coerceIn(0, 1439)
+    val pickerState = rememberTimePickerState(
+        initialHour = safe / 60,
+        initialMinute = safe % 60,
+        is24Hour = true
+    )
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = scheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                TimePicker(state = pickerState)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text(text = localizedLabel("Batal", "Cancel"))
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TextButton(
+                        onClick = {
+                            onConfirm(pickerState.hour * 60 + pickerState.minute)
+                        }
+                    ) {
+                        Text(
+                            text = localizedLabel("Simpan", "Save"),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryWarningBanner(
+    title: String,
+    description: String
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = scheme.errorContainer.copy(alpha = 0.78f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(scheme.onErrorContainer.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = scheme.onErrorContainer,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onErrorContainer
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onErrorContainer.copy(alpha = 0.88f)
                 )
             }
         }
@@ -707,14 +1233,15 @@ private fun LiveWattageSparklineCard(
     snapshot: BatteryLiveSnapshot,
     liveWatts: Float,
     wattHistory: List<Float>,
-    isPausedAtLimit: Boolean
+    isPaused: Boolean,
+    isPausedBySchedule: Boolean
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isFlowing = snapshot.isCharging && !isPausedAtLimit && liveWatts > 0.05f
+    val isFlowing = snapshot.isCharging && !isPaused && liveWatts > 0.05f
 
     val waveAccent by animateColorAsState(
         targetValue = when {
-            isPausedAtLimit -> scheme.tertiary
+            isPaused -> scheme.tertiary
             isFlowing -> scheme.primary
             snapshot.isPlugged -> scheme.secondary
             else -> scheme.outline
@@ -724,7 +1251,8 @@ private fun LiveWattageSparklineCard(
     )
 
     val statusText = when {
-        isPausedAtLimit -> localizedLabel("Terputus", "Cut-off")
+        isPausedBySchedule -> localizedLabel("Terjadwal", "Scheduled")
+        isPaused -> localizedLabel("Terputus", "Cut-off")
         isFlowing -> localizedLabel("Aktif", "Active")
         snapshot.isPlugged -> localizedLabel("Siaga", "Standby")
         else -> localizedLabel("Baterai", "Idle")
@@ -732,7 +1260,7 @@ private fun LiveWattageSparklineCard(
 
     val badgeBg by animateColorAsState(
         targetValue = when {
-            isPausedAtLimit -> scheme.tertiary.copy(alpha = 0.16f)
+            isPaused -> scheme.tertiary.copy(alpha = 0.16f)
             isFlowing -> scheme.primary.copy(alpha = 0.16f)
             else -> scheme.surfaceContainerHighest
         },
@@ -742,7 +1270,7 @@ private fun LiveWattageSparklineCard(
 
     val badgeFg by animateColorAsState(
         targetValue = when {
-            isPausedAtLimit -> scheme.tertiary
+            isPaused -> scheme.tertiary
             isFlowing -> scheme.primary
             else -> scheme.onSurfaceVariant
         },
@@ -751,7 +1279,7 @@ private fun LiveWattageSparklineCard(
     )
 
     val displayedWattsText = String.format(Locale.US, "%.1f W", liveWatts)
-    val displayedMa = if (snapshot.isCharging && !isPausedAtLimit) snapshot.currentMa else 0
+    val displayedMa = if (snapshot.isCharging && !isPaused) snapshot.currentMa else 0
 
     Column(
         modifier = Modifier
@@ -817,7 +1345,7 @@ private fun LiveWattageSparklineCard(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.5).sp
                 ),
-                color = if (isFlowing || isPausedAtLimit) waveAccent else scheme.onSurface
+                color = if (isFlowing || isPaused) waveAccent else scheme.onSurface
             )
         }
 
@@ -1637,8 +2165,8 @@ private fun BatteryProtectionInfoCard(
 
             Text(
                 text = localizedLabel(
-                    "Saat kapasitas menyentuh batas target (20%–90%), jalur input_suspend memutus arus masuk di port USB meski kabel tetap terpasang, lalu otomatis pulih saat turun 5% atau kabel dicabut.",
-                    "When capacity hits your target limit (20%–90%), input_suspend cuts incoming USB power while plugged in, then automatically resumes 5% below target or when unplugged."
+                    "Batas pengisian memutus arus via input_suspend saat mencapai target (pulih 5% di bawah target). Jadwal Tahan Cas menjaga cadangan minimal 35% selama jam tidur, lalu membangunkan sistem tepat pada jam mulai cas.",
+                    "Charge Limit cuts USB power via input_suspend at your target (resumes 5% below). Scheduled Hold keeps a 35% safety buffer during sleep hours, then wakes the system right at your resume time."
                 ),
                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                 color = scheme.onSurfaceVariant,
@@ -1689,7 +2217,11 @@ private fun detectInputSuspendNode(): String? {
     return null
 }
 
-private fun readBatterySnapshot(context: Context, suspendNodePath: String?): BatteryLiveSnapshot {
+private fun readBatterySnapshot(
+    context: Context,
+    suspendNodePath: String?,
+    fallbackDaemonState: DaemonRunState
+): BatteryLiveSnapshot {
     val intent = runCatching {
         context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }.getOrNull()
@@ -1715,19 +2247,63 @@ private fun readBatterySnapshot(context: Context, suspendNodePath: String?): Bat
     val rawCurrent = runCatching {
         bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
     }.getOrDefault(0)
-    val currentMa = if (rawCurrent == Int.MIN_VALUE || rawCurrent == 0) {
-        val sysCurrent = runSuCommand("cat /sys/class/power_supply/battery/current_now 2>/dev/null").trim().toLongOrNull() ?: 0L
-        val mag = abs(sysCurrent)
+    val needSysCurrent = rawCurrent == Int.MIN_VALUE || rawCurrent == 0
+
+    val probeCmd = buildString {
+        if (suspendNodePath != null) {
+            append("echo \"SUSP=$(cat ").append(shellSingleQuote(suspendNodePath)).append(" 2>/dev/null)\"; ")
+        }
+        if (needSysCurrent) {
+            append("echo \"CURR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)\"; ")
+        }
+        append("echo \"PID=$(pidof luminad 2>/dev/null || pgrep -x luminad 2>/dev/null)\"; ")
+        append("if [ -f ").append(DAEMON_DISABLED_FILE).append(" ]; then echo 'DIS=1'; else echo 'DIS=0'; fi")
+    }
+
+    val probeOut = runSuCommand(probeCmd)
+    var isSuspended = false
+    var sysCurrentRaw = 0L
+    var pidRaw = ""
+    var disabledFlag = false
+    var hasProbe = false
+
+    probeOut.lineSequence().forEach { line ->
+        when {
+            line.startsWith("SUSP=") -> {
+                hasProbe = true
+                isSuspended = line.removePrefix("SUSP=").trim() == "1"
+            }
+            line.startsWith("CURR=") -> {
+                hasProbe = true
+                sysCurrentRaw = line.removePrefix("CURR=").trim().toLongOrNull() ?: 0L
+            }
+            line.startsWith("PID=") -> {
+                hasProbe = true
+                pidRaw = line.removePrefix("PID=").trim()
+            }
+            line.startsWith("DIS=") -> {
+                hasProbe = true
+                disabledFlag = line.removePrefix("DIS=").trim() == "1"
+            }
+        }
+    }
+
+    val currentMa = if (needSysCurrent) {
+        val mag = abs(sysCurrentRaw)
         if (mag > 20_000L) (mag / 1000L).toInt() else mag.toInt()
     } else {
         val magnitude = abs(rawCurrent)
         if (magnitude > 20_000) magnitude / 1000 else magnitude
     }
 
-    val isSuspended = if (suspendNodePath != null) {
-        runSuCommand("cat ${shellSingleQuote(suspendNodePath)} 2>/dev/null").trim() == "1"
+    val daemonState = if (!hasProbe) {
+        fallbackDaemonState
+    } else if (pidRaw.isNotEmpty()) {
+        DaemonRunState.RUNNING
+    } else if (disabledFlag) {
+        DaemonRunState.DISABLED
     } else {
-        false
+        DaemonRunState.STOPPED
     }
 
     return BatteryLiveSnapshot(
@@ -1738,7 +2314,9 @@ private fun readBatterySnapshot(context: Context, suspendNodePath: String?): Bat
         isSuspended = isSuspended,
         voltageV = voltageV,
         tempC = tempC,
-        currentMa = currentMa
+        currentMa = currentMa,
+        daemonState = daemonState,
+        nowMinuteOfDay = currentMinuteOfDay()
     )
 }
 
