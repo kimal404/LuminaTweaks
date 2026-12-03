@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Storage
@@ -481,6 +482,9 @@ fun TweaksScreen(
                 }
             }
         ) { innerPadding ->
+            val outerRadius = LocalCornerRadius.current
+            val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -493,50 +497,7 @@ fun TweaksScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item(key = "lite_mode_master_capsule") {
-                    LiteModeMasterCapsule(
-                        title = stringResource(R.string.tweaks_lite_mode),
-                        subtitle = if (isGlobalLiteMode) {
-                            localizedLabel("Aktif · Batas daya CPU", "Active · CPU power limit")
-                        } else {
-                            localizedLabel("Hemat daya CPU", "CPU power limit")
-                        },
-                        checked = isGlobalLiteMode,
-                        onCheckedChange = { newState ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val previous = isGlobalLiteMode
-                            isGlobalLiteMode = newState
-                            coroutineScope.launch {
-                                applyTweakChange(
-                                    snackbarHostState = snackbarHostState,
-                                    errorMessage = applyFailedText,
-                                    revert = { isGlobalLiteMode = previous }
-                                ) { ConfigRepository.setGlobalLiteMode(newState) }
-                            }
-                        }
-                    )
-                }
-
-                item(key = "refresh_rate_hero_strip") {
-                    val stripShape = RoundedCornerShape(26.dp)
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        SharedBoundsAnchor(
-                            visible = !showRefreshRateDialog,
-                            sharedKey = "tweaks_shared_rr",
-                            shape = stripShape,
-                            modifier = Modifier.matchParentSize()
-                        )
-                        RefreshRateHeroStrip(
-                            label = stringResource(R.string.tweaks_refresh_rate),
-                            hzValue = "$liveRefreshRate Hz",
-                            statusText = rrModeSubtitle,
-                            shape = stripShape,
-                            onClick = { showRefreshRateDialog = true }
-                        )
-                    }
-                }
-
-                item(key = "overlay_slim_connected_pair") {
+                item(key = "performance_display_group") {
                     val telemetrySubtitle = if (fpsConfig.enabled) {
                         val count = fpsConfig.activeModuleCount.coerceAtLeast(1)
                         localizedLabel("Aktif · $count metrik", "Active · $count metrics")
@@ -550,70 +511,97 @@ fun TweaksScreen(
                         localizedLabel("Panel game cepat", "Quick game dock")
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ConnectedSectionGroup(
+                        title = localizedLabel("Performa & Tampilan", "Performance & Display")
                     ) {
-                        SlimOverlayConnectedButton(
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(
-                                    if (onRegisterSubpageBounds != null) {
-                                        Modifier.trackSubpageBounds(TweaksSubpage.FLOATING_HUD, onRegisterSubpageBounds)
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
-                            shape = RoundedCornerShape(
-                                topStart = 26.dp,
-                                bottomStart = 26.dp,
-                                topEnd = 6.dp,
-                                bottomEnd = 6.dp
-                            ),
-                            icon = Icons.Rounded.Speed,
-                            title = "Floating HUD",
-                            subtitle = telemetrySubtitle,
-                            active = fpsConfig.enabled,
-                            onClick = {
+                        LiteModeMasterCapsule(
+                            title = stringResource(R.string.tweaks_lite_mode),
+                            subtitle = if (isGlobalLiteMode) {
+                                localizedLabel("Aktif · Batas daya CPU", "Active · CPU power limit")
+                            } else {
+                                localizedLabel("Hemat daya CPU", "CPU power limit")
+                            },
+                            shape = connectedContainerShape(index = 0, count = 5),
+                            checked = isGlobalLiteMode,
+                            onCheckedChange = { newState ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                openSubpage(TweaksSubpage.FLOATING_HUD)
+                                val previous = isGlobalLiteMode
+                                isGlobalLiteMode = newState
+                                coroutineScope.launch {
+                                    applyTweakChange(
+                                        snackbarHostState = snackbarHostState,
+                                        errorMessage = applyFailedText,
+                                        revert = { isGlobalLiteMode = previous }
+                                    ) { ConfigRepository.setGlobalLiteMode(newState) }
+                                }
                             }
                         )
 
-                        SlimOverlayConnectedButton(
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(
-                                    if (onRegisterSubpageBounds != null) {
-                                        Modifier.trackSubpageBounds(TweaksSubpage.GAME_BAR, onRegisterSubpageBounds)
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
-                            shape = RoundedCornerShape(
-                                topStart = 6.dp,
-                                bottomStart = 6.dp,
-                                topEnd = 26.dp,
-                                bottomEnd = 26.dp
-                            ),
-                            icon = Icons.Rounded.SportsEsports,
-                            title = "Game Bar",
-                            subtitle = gameBarSubtitle,
-                            active = gameBarEnabled,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                openSubpage(TweaksSubpage.GAME_BAR)
-                            }
-                        )
-                    }
-                }
+                        val rrShape = connectedContainerShape(index = 1, count = 5)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SharedBoundsAnchor(
+                                visible = !showRefreshRateDialog,
+                                sharedKey = "tweaks_shared_rr",
+                                shape = rrShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            RefreshRateHeroStrip(
+                                label = stringResource(R.string.tweaks_refresh_rate),
+                                hzValue = "$liveRefreshRate Hz",
+                                statusText = rrModeSubtitle,
+                                shape = rrShape,
+                                onClick = { showRefreshRateDialog = true }
+                            )
+                        }
 
-                item(key = "performance_modules_group") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        val rendererShape = connectedContainerShape(index = 0, count = 2)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            SlimOverlayConnectedButton(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (onRegisterSubpageBounds != null) {
+                                            Modifier.trackSubpageBounds(TweaksSubpage.FLOATING_HUD, onRegisterSubpageBounds)
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                shape = RoundedCornerShape(innerRadius),
+                                icon = Icons.Rounded.Speed,
+                                title = "Floating HUD",
+                                subtitle = telemetrySubtitle,
+                                active = fpsConfig.enabled,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    openSubpage(TweaksSubpage.FLOATING_HUD)
+                                }
+                            )
+
+                            SlimOverlayConnectedButton(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (onRegisterSubpageBounds != null) {
+                                            Modifier.trackSubpageBounds(TweaksSubpage.GAME_BAR, onRegisterSubpageBounds)
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                shape = RoundedCornerShape(innerRadius),
+                                icon = Icons.Rounded.SportsEsports,
+                                title = "Game Bar",
+                                subtitle = gameBarSubtitle,
+                                active = gameBarEnabled,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    openSubpage(TweaksSubpage.GAME_BAR)
+                                }
+                            )
+                        }
+
+                        val rendererShape = connectedContainerShape(index = 3, count = 5)
                         Box(modifier = Modifier.fillMaxWidth()) {
                             SharedBoundsAnchor(
                                 visible = !showRenderDialog,
@@ -622,8 +610,8 @@ fun TweaksScreen(
                                 modifier = Modifier.matchParentSize()
                             )
                             ConnectedTweakActionRow(
-                                index = 0,
-                                count = 2,
+                                index = 3,
+                                count = 5,
                                 icon = if (isGlobalTextureEnabled) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
                                 title = stringResource(R.string.tweaks_renderer),
                                 subtitle = effectiveRendererText,
@@ -634,7 +622,7 @@ fun TweaksScreen(
                             )
                         }
 
-                        val ioShape = connectedContainerShape(index = 1, count = 2)
+                        val ioShape = connectedContainerShape(index = 4, count = 5)
                         Box(modifier = Modifier.fillMaxWidth()) {
                             SharedBoundsAnchor(
                                 visible = !showIoSchedulerDialog,
@@ -643,8 +631,8 @@ fun TweaksScreen(
                                 modifier = Modifier.matchParentSize()
                             )
                             ConnectedTweakActionRow(
-                                index = 1,
-                                count = 2,
+                                index = 4,
+                                count = 5,
                                 icon = Icons.Rounded.Storage,
                                 title = stringResource(R.string.tweak_io_scheduler),
                                 subtitle = currentIoScheduler,
@@ -766,6 +754,7 @@ fun TweaksScreen(
 private fun LiteModeMasterCapsule(
     title: String,
     subtitle: String,
+    shape: Shape,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -774,15 +763,6 @@ private fun LiteModeMasterCapsule(
     val context = LocalContext.current
     val hapticConfig = LocalHapticConfig.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val cornerRadius by animateDpAsState(
-        targetValue = if (pressed) 20.dp else 34.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 500f
-        ),
-        label = "liteModeCapsuleCorner"
-    )
     val containerColor by animateColorAsState(
         targetValue = if (checked) scheme.tertiaryContainer else scheme.surfaceContainerHigh,
         animationSpec = tween(220),
@@ -804,13 +784,11 @@ private fun LiteModeMasterCapsule(
         label = "liteModeCapsuleSub"
     )
 
-    val capsuleShape = RoundedCornerShape(cornerRadius)
-
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(pressScale(interactionSource, 0.975f))
-            .clip(capsuleShape)
+            .clip(shape)
             .background(containerColor)
             .clickable(
                 interactionSource = interactionSource,
@@ -825,8 +803,8 @@ private fun LiteModeMasterCapsule(
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(iconTint.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
@@ -834,7 +812,7 @@ private fun LiteModeMasterCapsule(
                 imageVector = Icons.Rounded.BatterySaver,
                 contentDescription = null,
                 tint = iconTint,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
 
@@ -926,10 +904,25 @@ private fun RefreshRateHeroStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.onSecondaryContainer.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = scheme.onSecondaryContainer,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -949,8 +942,8 @@ private fun RefreshRateHeroStrip(
                     value = hzValue,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontFamily = FontFamily.SansSerif,
-                        fontSize = 28.sp,
-                        lineHeight = 32.sp,
+                        fontSize = 26.sp,
+                        lineHeight = 30.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = (-0.8).sp
                     ),
@@ -1048,8 +1041,8 @@ private fun SlimOverlayConnectedButton(
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(iconColor.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
@@ -1057,7 +1050,7 @@ private fun SlimOverlayConnectedButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = iconColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
 
@@ -1131,12 +1124,15 @@ private fun TweaksFlexibleTopBar(
                     LuminaBackButton(onBack = onBackClick)
                 }
             },
+            actions = {
+                Spacer(modifier = Modifier.size(48.dp))
+            },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = Color.Transparent,
                 scrolledContainerColor = Color.Transparent
             ),
             scrollBehavior = scrollBehavior,
-            windowInsets = WindowInsets(0, 0, 0, 0)
+            windowInsets = TopAppBarDefaults.windowInsets
         )
     }
 }

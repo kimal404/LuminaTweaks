@@ -1154,6 +1154,9 @@ fun HomeDashboardContent(
                 )
             }
 
+            val outerRadius = LocalCornerRadius.current
+            val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -1176,7 +1179,7 @@ fun HomeDashboardContent(
                 }
 
                 item(key = "hero_status_strip") {
-                    val stripShape = RoundedCornerShape(26.dp)
+                    val stripShape = RoundedCornerShape(outerRadius)
                     val daemonTileVisible = !(showPowerDialog && activePowerSharedKey == "home_shared_power")
                     Box(modifier = Modifier.fillMaxWidth()) {
                         SharedBoundsAnchor(
@@ -1219,7 +1222,7 @@ fun HomeDashboardContent(
                     ) {
                         ThermalLiveStrip(
                             batteryTemp = batteryTemp,
-                            shape = getConnectedContainerShape(ContainerPosition.Top, outerRadius = 26.dp)
+                            shape = getConnectedContainerShape(ContainerPosition.Top)
                         )
 
                         Row(
@@ -1230,10 +1233,10 @@ fun HomeDashboardContent(
                                 modifier = Modifier.weight(1f),
                                 telemetry = telemetry,
                                 shape = RoundedCornerShape(
-                                    topStart = 4.dp,
-                                    topEnd = 4.dp,
-                                    bottomStart = 26.dp,
-                                    bottomEnd = 4.dp
+                                    topStart = innerRadius,
+                                    topEnd = innerRadius,
+                                    bottomStart = outerRadius,
+                                    bottomEnd = innerRadius
                                 )
                             )
 
@@ -1241,10 +1244,10 @@ fun HomeDashboardContent(
                                 modifier = Modifier.weight(1f),
                                 telemetry = telemetry,
                                 shape = RoundedCornerShape(
-                                    topStart = 4.dp,
-                                    topEnd = 4.dp,
-                                    bottomStart = 4.dp,
-                                    bottomEnd = 26.dp
+                                    topStart = innerRadius,
+                                    topEnd = innerRadius,
+                                    bottomStart = innerRadius,
+                                    bottomEnd = outerRadius
                                 )
                             )
                         }
@@ -1257,7 +1260,7 @@ fun HomeDashboardContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         DeviceSpecsCard(
-                            shape = getConnectedContainerShape(ContainerPosition.Top, outerRadius = 26.dp),
+                            shape = getConnectedContainerShape(ContainerPosition.Top),
                             deviceLabel = homeLocalizedLabel("Model perangkat", "Device model"),
                             deviceValue = deviceModel,
                             socLabel = "SoC",
@@ -1272,15 +1275,15 @@ fun HomeDashboardContent(
                         )
 
                         UptimeConnectedRow(
-                            shape = getConnectedContainerShape(ContainerPosition.Bottom, outerRadius = 26.dp)
+                            shape = getConnectedContainerShape(ContainerPosition.Bottom)
                         )
                     }
                 }
 
                 item(key = "community_links_group") {
-                    val tickerText = homeLocalizedLabel(
-                        "@MallArchiven  •  Rilis terbaru, changelog & diskusi komunitas LuminaTweaks",
-                        "@MallArchiven  •  Latest releases, changelogs & LuminaTweaks community"
+                    val telegramDesc = homeLocalizedLabel(
+                        "@MallArchiven • Rilis terbaru, changelog & diskusi komunitas LuminaTweaks",
+                        "@MallArchiven • Latest releases, changelogs & LuminaTweaks community"
                     )
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -1291,15 +1294,7 @@ fun HomeDashboardContent(
                             icon = Icons.Rounded.Send,
                             iconTint = scheme.primary,
                             title = homeLocalizedLabel("Channel Telegram", "Telegram Channel"),
-                            subtitleContent = {
-                                LuminaMicroTicker(
-                                    text = tickerText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    speed = 26.dp,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            },
+                            subtitle = telegramDesc,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 uriHandler.openUri("https://t.me/LuminaArchID")
@@ -1348,7 +1343,7 @@ private fun HomeCardBannerArtwork(
         modifier = Modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(scheme.surfaceContainerHigh)
             .clipToBounds()
     ) {
@@ -1490,18 +1485,18 @@ private fun DaemonStatusStrip(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(contentColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 when {
                     isChecking || isRestarting -> CircularWavyProgressIndicator(
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                         color = contentColor,
                         trackColor = contentColor.copy(alpha = 0.24f)
                     )
@@ -1635,28 +1630,19 @@ private fun ThermalLiveStrip(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(thermalAccent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Thermostat,
-                    contentDescription = null,
-                    tint = thermalAccent,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            HomeSquircleIcon(
+                icon = Icons.Rounded.Thermostat,
+                tint = thermalAccent,
+                containerColor = thermalAccent.copy(alpha = 0.14f)
+            )
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -1731,18 +1717,18 @@ private fun CompactRamCell(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            HomeSquircleIcon(
+                icon = Icons.Rounded.Memory,
+                tint = scheme.primary,
+                containerColor = scheme.primary.copy(alpha = 0.14f)
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Memory,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(15.dp)
-                )
                 Text(
                     text = "RAM",
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -1752,16 +1738,16 @@ private fun CompactRamCell(
                     color = scheme.primary,
                     maxLines = 1
                 )
+                Text(
+                    text = homeLocalizedLabel("$usedPct% terpakai", "$usedPct% used"),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-
-            Text(
-                text = "$usedPct%",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1
-            )
         }
 
         OdometerNumber(
@@ -1825,22 +1811,22 @@ private fun CompactBatteryCell(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            HomeSquircleIcon(
+                icon = if (telemetry.isCharging) {
+                    Icons.Rounded.BatteryChargingFull
+                } else {
+                    Icons.Rounded.BatteryStd
+                },
+                tint = accent,
+                containerColor = accent.copy(alpha = 0.14f)
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                Icon(
-                    imageVector = if (telemetry.isCharging) {
-                        Icons.Rounded.BatteryChargingFull
-                    } else {
-                        Icons.Rounded.BatteryStd
-                    },
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(15.dp)
-                )
                 Text(
                     text = homeLocalizedLabel("Baterai", "Battery"),
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -1850,17 +1836,16 @@ private fun CompactBatteryCell(
                     color = accent,
                     maxLines = 1
                 )
+                Text(
+                    text = metaText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-
-            Text(
-                text = metaText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
         OdometerNumber(
@@ -1911,18 +1896,17 @@ private fun UptimeConnectedRow(
             .background(scheme.surfaceContainerHigh)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Schedule,
-            contentDescription = null,
+        HomeSquircleIcon(
+            icon = Icons.Rounded.Schedule,
             tint = scheme.secondary,
-            modifier = Modifier.size(20.dp)
+            containerColor = scheme.secondary.copy(alpha = 0.14f)
         )
 
         Text(
             text = homeLocalizedLabel("Waktu aktif", "Device uptime"),
-            style = MaterialTheme.typography.labelMedium.copy(
+            style = MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -1955,7 +1939,7 @@ private fun HomeLinkActionRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = getConnectedContainerShape(position, outerRadius = 26.dp)
+    val shape = getConnectedContainerShape(position)
 
     Row(
         modifier = modifier
@@ -1998,7 +1982,7 @@ private fun HomeLinkActionRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -2128,11 +2112,10 @@ private fun HomeSpecRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
+        HomeSquircleIcon(
+            icon = icon,
             tint = scheme.primary,
-            modifier = Modifier.size(20.dp)
+            containerColor = scheme.primary.copy(alpha = 0.14f)
         )
 
         Column(
