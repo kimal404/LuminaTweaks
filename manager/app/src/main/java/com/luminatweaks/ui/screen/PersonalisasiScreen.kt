@@ -142,6 +142,7 @@ import com.luminatweaks.ui.theme.ColorMode
 import com.luminatweaks.ui.theme.HapticSettings
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalHapticConfig
+import com.luminatweaks.ui.theme.ArtworkBannerStyle
 import com.luminatweaks.ui.theme.ArtworkMediaSource
 import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LuminaArtworkManager
@@ -512,6 +513,10 @@ fun PersonalisasiScreen(
                             editorSourceUri = null
                             showArtworkEditor = true
                         },
+                        onBannerStyleChange = { style ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            LuminaArtworkManager.setBannerStyle(context, style)
+                        },
                         onClearImage = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             LuminaArtworkManager.clear(context)
@@ -654,6 +659,7 @@ private fun HeaderBannerStudioCard(
     onToggle: (Boolean) -> Unit,
     onPickImage: () -> Unit,
     onOpenEditor: () -> Unit,
+    onBannerStyleChange: (ArtworkBannerStyle) -> Unit,
     onClearImage: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -733,7 +739,48 @@ private fun HeaderBannerStudioCard(
             )
         }
 
-        AnimatedVisibility(visible = state.enabled && media != null) {
+        AnimatedVisibility(visible = state.enabled && state.hasImage) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+            ) {
+                ArtworkBannerStyle.entries.forEachIndexed { index, style ->
+                    val styleSource = remember { MutableInteractionSource() }
+                    val stylePress = pressScale(styleSource, 0.96f)
+                    ToggleButton(
+                        checked = state.bannerStyle == style,
+                        onCheckedChange = { checked ->
+                            if (checked && state.bannerStyle != style) {
+                                onBannerStyleChange(style)
+                            }
+                        },
+                        interactionSource = styleSource,
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(stylePress)
+                            .semantics { role = Role.RadioButton },
+                        shapes = when (index) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        }
+                    ) {
+                        Text(
+                            text = if (style == ArtworkBannerStyle.Backdrop) {
+                                "Backdrop"
+                            } else {
+                                persLocalizedLabel("Kartu Banner", "Card Banner")
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+                AnimatedVisibility(visible = state.enabled && media != null) {
             if (media != null) {
                 HeaderBannerCompactPreview(
                     media = media,
@@ -834,79 +881,141 @@ private fun HeaderBannerCompactPreview(
     val scheme = MaterialTheme.colorScheme
     val surfaceColor = scheme.background
     val isDark = surfaceColor.luminance() < 0.5f
-    val effectiveAlpha = if (isDark) state.alpha * 0.88f else state.alpha
-    val fade = state.fadeStrength.coerceIn(0.2f, 1.0f)
-    val clearStop = (0.48f - fade * 0.28f).coerceIn(0.15f, 0.45f)
-    val midStop = (0.78f - fade * 0.20f).coerceIn(clearStop + 0.12f, 0.76f)
-    val endStop = (0.98f - fade * 0.10f).coerceIn(midStop + 0.10f, 0.98f)
-    val previewHeightDp = (state.bannerHeightDp * 0.58f).coerceIn(124f, 192f).dp
     val previewRadius = (LocalCornerRadius.current - 4.dp).coerceAtLeast(4.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val scaleModifier = pressScale(interactionSource, 0.98f)
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(previewHeightDp)
-            .then(scaleModifier)
-            .clip(RoundedCornerShape(previewRadius))
-            .background(surfaceColor)
-            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(previewRadius))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .clipToBounds()
-    ) {
-        FullBleedArtworkLayer(
-            media = media,
-            effectiveAlpha = effectiveAlpha,
-            offsetX = state.offsetX,
-            offsetY = state.offsetY,
-            zoom = state.zoom,
-            rotationDegrees = state.rotationDegrees,
-            flipHorizontal = state.flipHorizontal,
-            flipVertical = state.flipVertical,
-            blurDp = state.blurDp * 0.75f,
-            isPlaying = isPlaying,
-            modifier = Modifier.fillMaxSize()
-        )
+    if (state.bannerStyle == ArtworkBannerStyle.Card) {
+        val cardHeightDp = (state.bannerHeightDp * 0.44f).coerceIn(96f, 152f).dp
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .then(scaleModifier)
+                .clip(RoundedCornerShape(previewRadius))
+                .background(surfaceColor)
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(previewRadius))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LuminaTweaks",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface
+                )
+                Icon(
+                    imageVector = Icons.Filled.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = scheme.onSurface,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(cardHeightDp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(scheme.surfaceContainerHigh)
+                    .clipToBounds()
+            ) {
+                FullBleedArtworkLayer(
+                    media = media,
+                    effectiveAlpha = state.alpha.coerceIn(0.15f, 1f),
+                    offsetX = state.offsetX,
+                    offsetY = state.offsetY,
+                    zoom = state.zoom,
+                    rotationDegrees = state.rotationDegrees,
+                    flipHorizontal = state.flipHorizontal,
+                    flipVertical = state.flipVertical,
+                    blurDp = state.blurDp * 0.75f,
+                    isPlaying = isPlaying,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    } else {
+        val effectiveAlpha = if (isDark) state.alpha * 0.88f else state.alpha
+        val fade = state.fadeStrength.coerceIn(0.2f, 1.0f)
+        val clearStop = (0.48f - fade * 0.28f).coerceIn(0.15f, 0.45f)
+        val midStop = (0.78f - fade * 0.20f).coerceIn(clearStop + 0.12f, 0.76f)
+        val endStop = (0.98f - fade * 0.10f).coerceIn(midStop + 0.10f, 0.98f)
+        val previewHeightDp = (state.bannerHeightDp * 0.58f).coerceIn(124f, 192f).dp
 
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to surfaceColor.copy(alpha = 0.22f),
-                        clearStop to Color.Transparent,
-                        midStop to surfaceColor.copy(alpha = 0.58f),
-                        endStop to surfaceColor.copy(alpha = 0.94f),
-                        1.0f to surfaceColor
-                    )
-                )
-        )
-
-        Row(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
-                .align(Alignment.TopStart)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .height(previewHeightDp)
+                .then(scaleModifier)
+                .clip(RoundedCornerShape(previewRadius))
+                .background(surfaceColor)
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(previewRadius))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick
+                )
+                .clipToBounds()
         ) {
-            Text(
-                text = "LuminaTweaks",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface
+            FullBleedArtworkLayer(
+                media = media,
+                effectiveAlpha = effectiveAlpha,
+                offsetX = state.offsetX,
+                offsetY = state.offsetY,
+                zoom = state.zoom,
+                rotationDegrees = state.rotationDegrees,
+                flipHorizontal = state.flipHorizontal,
+                flipVertical = state.flipVertical,
+                blurDp = state.blurDp * 0.75f,
+                isPlaying = isPlaying,
+                modifier = Modifier.fillMaxSize()
             )
-            Icon(
-                imageVector = Icons.Filled.PowerSettingsNew,
-                contentDescription = null,
-                tint = scheme.onSurface,
-                modifier = Modifier.size(16.dp)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to surfaceColor.copy(alpha = 0.22f),
+                            clearStop to Color.Transparent,
+                            midStop to surfaceColor.copy(alpha = 0.58f),
+                            endStop to surfaceColor.copy(alpha = 0.94f),
+                            1.0f to surfaceColor
+                        )
+                    )
             )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LuminaTweaks",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface
+                )
+                Icon(
+                    imageVector = Icons.Filled.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = scheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

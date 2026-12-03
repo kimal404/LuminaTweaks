@@ -49,6 +49,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
+enum class ArtworkBannerStyle(val id: String) {
+    Backdrop("backdrop"),
+    Card("card");
+
+    companion object {
+        fun fromId(raw: String?): ArtworkBannerStyle =
+            entries.firstOrNull { it.id == raw } ?: Backdrop
+    }
+}
+
 data class LuminaArtworkState(
     val enabled: Boolean = false,
     val hasImage: Boolean = false,
@@ -68,6 +78,7 @@ data class LuminaArtworkState(
     val bannerHeightDp: Float = LuminaArtworkManager.DEFAULT_HEIGHT_DP,
     val fadeStrength: Float = LuminaArtworkManager.DEFAULT_FADE,
     val blurDp: Float = 0f,
+    val bannerStyle: ArtworkBannerStyle = ArtworkBannerStyle.Backdrop,
     val revision: Int = 0
 )
 
@@ -118,6 +129,7 @@ object LuminaArtworkManager {
     private const val KEY_VIDEO_TRIM_END = "artwork_header_video_trim_end"
     private const val KEY_VIDEO_DURATION = "artwork_header_video_duration"
     private const val KEY_VIDEO_AUDIO = "artwork_header_video_audio"
+    private const val KEY_BANNER_STYLE = "artwork_header_banner_style"
     private const val KEY_REVISION = "artwork_revision"
 
     const val MAX_VIDEO_DURATION_MS = 15_000L
@@ -125,7 +137,7 @@ object LuminaArtworkManager {
 
     const val DEFAULT_ALPHA = 0.56f
     const val MIN_ALPHA = 0.15f
-    const val MAX_ALPHA = 0.92f
+    const val MAX_ALPHA = 1.0f
 
     const val DEFAULT_ZOOM = 1.0f
     const val MIN_ZOOM = 1.0f
@@ -219,6 +231,7 @@ object LuminaArtworkManager {
                 .coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP),
             fadeStrength = prefs.getFloat(KEY_FADE, DEFAULT_FADE).coerceIn(MIN_FADE, MAX_FADE),
             blurDp = prefs.getFloat(KEY_BLUR_DP, 0f).coerceIn(MIN_BLUR_DP, MAX_BLUR_DP),
+            bannerStyle = ArtworkBannerStyle.fromId(prefs.getString(KEY_BANNER_STYLE, null)),
             revision = prefs.getInt(KEY_REVISION, 0)
         )
     }
@@ -228,6 +241,15 @@ object LuminaArtworkManager {
         val nextRev = prefs.getInt(KEY_REVISION, 0) + 1
         prefs.edit()
             .putBoolean(KEY_ENABLED, enabled)
+            .putInt(KEY_REVISION, nextRev)
+            .apply()
+    }
+
+    fun setBannerStyle(context: Context, style: ArtworkBannerStyle) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val nextRev = prefs.getInt(KEY_REVISION, 0) + 1
+        prefs.edit()
+            .putString(KEY_BANNER_STYLE, style.id)
             .putInt(KEY_REVISION, nextRev)
             .apply()
     }
@@ -369,7 +391,8 @@ object LuminaArtworkManager {
         alpha: Float,
         bannerHeightDp: Float,
         fadeStrength: Float,
-        blurDp: Float
+        blurDp: Float,
+        bannerStyle: ArtworkBannerStyle = ArtworkBannerStyle.Backdrop
     ): Boolean {
         return runCatching {
             val vid = videoFile(context)
@@ -400,6 +423,7 @@ object LuminaArtworkManager {
                 bannerHeightDp = bannerHeightDp,
                 fadeStrength = fadeStrength,
                 blurDp = blurDp,
+                bannerStyle = bannerStyle,
                 videoTrimStartMs = 0L,
                 videoTrimEndMs = 0L,
                 videoDurationMs = 0L,
@@ -421,7 +445,8 @@ object LuminaArtworkManager {
         alpha: Float,
         bannerHeightDp: Float,
         fadeStrength: Float,
-        blurDp: Float
+        blurDp: Float,
+        bannerStyle: ArtworkBannerStyle = ArtworkBannerStyle.Backdrop
     ): Boolean {
         return runCatching {
             val webp = webpFile(context)
@@ -457,6 +482,7 @@ object LuminaArtworkManager {
                 bannerHeightDp = bannerHeightDp,
                 fadeStrength = fadeStrength,
                 blurDp = blurDp,
+                bannerStyle = bannerStyle,
                 videoTrimStartMs = 0L,
                 videoTrimEndMs = 0L,
                 videoDurationMs = 0L,
@@ -482,7 +508,8 @@ object LuminaArtworkManager {
         alpha: Float,
         bannerHeightDp: Float,
         fadeStrength: Float,
-        blurDp: Float
+        blurDp: Float,
+        bannerStyle: ArtworkBannerStyle = ArtworkBannerStyle.Backdrop
     ): Boolean {
         return runCatching {
             val webp = webpFile(context)
@@ -525,6 +552,7 @@ object LuminaArtworkManager {
                 bannerHeightDp = bannerHeightDp,
                 fadeStrength = fadeStrength,
                 blurDp = blurDp,
+                bannerStyle = bannerStyle,
                 videoTrimStartMs = safeStart,
                 videoTrimEndMs = safeEnd,
                 videoDurationMs = durationMs.coerceAtLeast(0L),
@@ -546,6 +574,7 @@ object LuminaArtworkManager {
         bannerHeightDp: Float,
         fadeStrength: Float,
         blurDp: Float,
+        bannerStyle: ArtworkBannerStyle = ArtworkBannerStyle.Backdrop,
         videoTrimStartMs: Long,
         videoTrimEndMs: Long,
         videoDurationMs: Long,
@@ -565,6 +594,7 @@ object LuminaArtworkManager {
             .putFloat(KEY_HEIGHT_DP, bannerHeightDp.coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP))
             .putFloat(KEY_FADE, fadeStrength.coerceIn(MIN_FADE, MAX_FADE))
             .putFloat(KEY_BLUR_DP, blurDp.coerceIn(MIN_BLUR_DP, MAX_BLUR_DP))
+            .putString(KEY_BANNER_STYLE, bannerStyle.id)
             .putLong(KEY_VIDEO_TRIM_START, videoTrimStartMs)
             .putLong(KEY_VIDEO_TRIM_END, videoTrimEndMs)
             .putLong(KEY_VIDEO_DURATION, videoDurationMs)

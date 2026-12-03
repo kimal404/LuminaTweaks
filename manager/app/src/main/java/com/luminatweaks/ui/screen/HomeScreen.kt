@@ -202,6 +202,7 @@ import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.ui.theme.LocalGlassBlurSettings
 import com.luminatweaks.ui.theme.LocalPageTransition
+import com.luminatweaks.ui.theme.ArtworkBannerStyle
 import com.luminatweaks.ui.theme.ArtworkMediaSource
 import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LuminaArtworkManager
@@ -1080,14 +1081,15 @@ fun HomeDashboardContent(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val hazeState = remember { HazeState() }
     val listState = rememberLazyListState()
-    val hasHeaderArtwork = headerMedia != null
+    val hasBackdropArtwork = headerMedia != null && artworkState.bannerStyle == ArtworkBannerStyle.Backdrop
+    val hasCardArtwork = headerMedia != null && artworkState.bannerStyle == ArtworkBannerStyle.Card
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             Box(modifier = Modifier.fillMaxWidth()) {
-                if (!hasHeaderArtwork) {
+                if (!hasBackdropArtwork) {
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -1136,14 +1138,14 @@ fun HomeDashboardContent(
                 .fillMaxSize()
                 .background(scheme.background)
                 .then(
-                    if (!hasHeaderArtwork) {
+                    if (!hasBackdropArtwork) {
                         Modifier.hazeSource(state = hazeState)
                     } else {
                         Modifier
                     }
                 )
         ) {
-            if (headerMedia != null) {
+            if (hasBackdropArtwork && headerMedia != null) {
                 HomeHeaderArtworkBackdrop(
                     media = headerMedia!!,
                     artwork = artworkState,
@@ -1163,6 +1165,16 @@ fun HomeDashboardContent(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (hasCardArtwork && headerMedia != null) {
+                    item(key = "hero_card_banner") {
+                        HomeCardBannerArtwork(
+                            media = headerMedia!!,
+                            artwork = artworkState,
+                            isPlaying = isTabActive
+                        )
+                    }
+                }
+
                 item(key = "hero_status_strip") {
                     val stripShape = RoundedCornerShape(26.dp)
                     val daemonTileVisible = !(showPowerDialog && activePowerSharedKey == "home_shared_power")
@@ -1321,6 +1333,38 @@ fun HomeDashboardContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeCardBannerArtwork(
+    media: ArtworkMediaSource,
+    artwork: LuminaArtworkState,
+    isPlaying: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cardHeight = (artwork.bannerHeightDp * 0.68f).coerceIn(132f, 248f).dp
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(cardHeight)
+            .clip(RoundedCornerShape(26.dp))
+            .background(scheme.surfaceContainerHigh)
+            .clipToBounds()
+    ) {
+        FullBleedArtworkLayer(
+            media = media,
+            effectiveAlpha = artwork.alpha.coerceIn(0.15f, 1f),
+            offsetX = artwork.offsetX,
+            offsetY = artwork.offsetY,
+            zoom = artwork.zoom,
+            rotationDegrees = artwork.rotationDegrees,
+            flipHorizontal = artwork.flipHorizontal,
+            flipVertical = artwork.flipVertical,
+            blurDp = artwork.blurDp,
+            isPlaying = isPlaying,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
