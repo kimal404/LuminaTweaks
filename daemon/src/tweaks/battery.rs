@@ -1,3 +1,4 @@
+use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -9,14 +10,29 @@ const ENABLED_FLAG: &str = "/data/adb/.config/lumina/charge_limit_enabled";
 const TARGET_FILE: &str = "/data/adb/.config/lumina/charge_limit_target";
 const SWITCH_FILE: &str = "/data/adb/.config/lumina/charge_switch";
 const RESTORE_STATE_FILE: &str = "/data/adb/.config/lumina/charge_restore_state";
+const RUNTIME_STATE_FILE: &str = "/data/adb/.config/lumina/charge_runtime_state";
+const CALIBRATE_CMD_FILE: &str = "/data/adb/.config/lumina/charge_calibrate_cmd";
+const CALIBRATE_STATUS_FILE: &str = "/data/adb/.config/lumina/charge_calibrate.json";
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3);
+const CALIBRATE_TICK: Duration = Duration::from_secs(1);
 const TOGGLE_COOLDOWN: Duration = Duration::from_secs(6);
 const SETTLE_WINDOW: Duration = Duration::from_secs(15);
+const STABLE_REASSERT_RESET: Duration = Duration::from_secs(30);
 const RISE_GRACE: Duration = Duration::from_secs(45);
 const UNPLUG_DEBOUNCE_TICKS: u8 = 3;
 const HYSTERESIS_DROP: u32 = 5;
 const MAX_REASSERTS: u8 = 1;
+
+const PRECHECK_SAMPLES: usize = 3;
+const PRECHECK_MAX_WAIT_TICKS: u8 = 5;
+const MIN_BASELINE_MA: i32 = 300;
+const PASS_THRESHOLD_MA: i32 = 100;
+const PASS_STREAK_TARGET: u8 = 2;
+const TREND_CHECK_SEC: u64 = 6;
+const MAX_TEST_SEC: u64 = 15;
+const RECOVERY_MIN_SEC: u64 = 2;
+const RECOVERY_MAX_SEC: u64 = 5;
 
 #[derive(Clone, Copy)]
 enum SwitchMode {
@@ -24,52 +40,100 @@ enum SwitchMode {
     DynamicZero,
 }
 
-const CHARGE_SWITCH_CANDIDATES: &[(&str, SwitchMode)] = &[
+/// (path, mode, label, mode_tag)
+const CHARGE_SWITCH_CANDIDATES: &[(&str, SwitchMode, &str, &str)] = &[
     (
         "/sys/class/power_supply/battery/input_suspend",
         SwitchMode::Static("1", "0"),
-    ),
-    (
-        "/sys/class/power_supply/battery/constant_charge_current",
-        SwitchMode::DynamicZero,
-    ),
-    (
-        "/sys/class/power_supply/usb/input_suspend",
-        SwitchMode::Static("1", "0"),
+        "Input Suspend",
+        "cut",
     ),
     (
         "/sys/class/qcom-battery/input_suspend",
         SwitchMode::Static("1", "0"),
+        "Qcom Input Suspend",
+        "cut",
+    ),
+    (
+        "/sys/class/power_supply/battery/constant_charge_current",
+        SwitchMode::DynamicZero,
+        "Constant Charge Current",
+        "bypass",
+    ),
+    (
+        "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max",
+        SwitchMode::DynamicZero,
+        "MTK Master FCC",
+        "bypass",
     ),
     (
         "/sys/class/power_supply/battery/charging_enabled",
         SwitchMode::Static("0", "1"),
+        "Charging Enabled",
+        "cut",
+    ),
+    (
+        "/sys/class/power_supply/usb/input_suspend",
+        SwitchMode::Static("1", "0"),
+        "USB Input Suspend",
+        "cut",
     ),
     (
         "/sys/class/power_supply/battery/battery_charging_enabled",
         SwitchMode::Static("0", "1"),
+        "Battery Charging Enabled",
+        "cut",
     ),
     (
         "/sys/class/power_supply/battery/mmi_charging_enable",
         SwitchMode::Static("0", "1"),
+        "MMI Charging Enable",
+        "cut",
     ),
     (
         "/sys/class/power_supply/battery/charge_disable",
         SwitchMode::Static("1", "0"),
+        "Charge Disable",
+        "cut",
     ),
     (
         "/sys/class/power_supply/mtk-master-charger/charging_enabled",
         SwitchMode::Static("0", "1"),
+        "MTK Charging Enabled",
+        "cut",
     ),
     (
         "/sys/devices/platform/charger/bypass_charger",
         SwitchMode::Static("1", "0"),
+        "Bypass Charger",
+        "bypass",
     ),
     (
         "/sys/class/power_supply/battery/store_mode",
         SwitchMode::Static("1", "0"),
+        "Store Mode",
+        "cut",
     ),
 ];
+
+fn write_atomic_file(path: &str, content: &str) -> bool {
+    if let Some(parent) = Path::new(path).parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    let tmp = format!("{}.tmp", path);
+    if fs::write(&tmp, content).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
 
 fn write_node_if_changed(path: &str, desired: &str) -> bool {
     let p = Path::new(path);
@@ -86,7 +150,33 @@ fn write_node_if_changed(path: &str, desired: &str) -> bool {
 }
 
 fn is_dynamic_current_node(path: &str) -> bool {
-    path.ends_with("/constant_charge_current")
+    path.ends_with("/constant_charge_current") || path.ends_with("/constant_charge_current_max")
+}
+
+fn switch_mode_tag(path: &str) -> &'static str {
+    for &(cand_path, _, _, mode_tag) in CHARGE_SWITCH_CANDIDATES {
+        if cand_path == path {
+            return mode_tag;
+        }
+    }
+    if is_dynamic_current_node(path) || path.contains("bypass") {
+        "bypass"
+    } else {
+        "cut"
+    }
+}
+
+fn switch_default_label(path: &str) -> &'static str {
+    for &(cand_path, _, label, _) in CHARGE_SWITCH_CANDIDATES {
+        if cand_path == path {
+            return label;
+        }
+    }
+    if is_dynamic_current_node(path) {
+        "Constant Charge Current"
+    } else {
+        "Charge Switch"
+    }
 }
 
 fn parse_restore_state_line(raw: &str) -> Option<(String, String)> {
@@ -100,10 +190,7 @@ fn parse_restore_state_line(raw: &str) -> Option<(String, String)> {
 }
 
 fn save_restore_state(path: &str, resume_val: &str) {
-    if let Some(parent) = Path::new(RESTORE_STATE_FILE).parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(RESTORE_STATE_FILE, format!("{}|{}\n", path, resume_val));
+    let _ = write_atomic_file(RESTORE_STATE_FILE, &format!("{}|{}\n", path, resume_val));
 }
 
 fn load_restore_state() -> Option<(String, String)> {
@@ -131,7 +218,7 @@ fn resolve_dynamic_resume(path: &str) -> Option<String> {
 }
 
 fn infer_switch_values(path: &str) -> (&'static str, &'static str) {
-    for &(cand_path, mode) in CHARGE_SWITCH_CANDIDATES {
+    for &(cand_path, mode, _, _) in CHARGE_SWITCH_CANDIDATES {
         if cand_path == path {
             if let SwitchMode::Static(stop_val, resume_val) = mode {
                 return (stop_val, resume_val);
@@ -155,30 +242,64 @@ fn infer_switch_values(path: &str) -> (&'static str, &'static str) {
     }
 }
 
+fn normalize_current_ma(raw: i64, unit_div: i64) -> i32 {
+    let div = if unit_div > 0 { unit_div } else { 1 };
+    (raw / div) as i32
+}
+
+fn read_raw_current() -> Option<i64> {
+    for path in [
+        "/sys/class/power_supply/battery/current_now",
+        "/sys/class/power_supply/bms/current_now",
+    ] {
+        if let Ok(raw) = fs::read_to_string(path) {
+            if let Ok(val) = raw.trim().parse::<i64>() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn format_runtime_state(paused: bool, path: Option<&str>, mode: &str) -> String {
+    format!(
+        "{}|{}|{}\n",
+        if paused { "1" } else { "0" },
+        path.unwrap_or(""),
+        mode
+    )
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct ChargeSwitch {
     path: String,
     stop_val: String,
     resume_val: String,
+    label: String,
+    mode_tag: String,
     dynamic_resume: bool,
 }
 
 impl ChargeSwitch {
-    fn new_static(path: &str, stop_val: &str, resume_val: &str) -> Self {
+    fn new_static(path: &str, stop_val: &str, resume_val: &str, label: &str, mode_tag: &str) -> Self {
         Self {
             path: path.to_string(),
             stop_val: stop_val.to_string(),
             resume_val: resume_val.to_string(),
+            label: label.to_string(),
+            mode_tag: mode_tag.to_string(),
             dynamic_resume: false,
         }
     }
 
-    fn new_dynamic(path: &str) -> Option<Self> {
+    fn new_dynamic(path: &str, label: &str, mode_tag: &str) -> Option<Self> {
         let resume_val = resolve_dynamic_resume(path)?;
         Some(Self {
             path: path.to_string(),
             stop_val: "0".to_string(),
             resume_val,
+            label: label.to_string(),
+            mode_tag: mode_tag.to_string(),
             dynamic_resume: true,
         })
     }
@@ -190,6 +311,14 @@ impl ChargeSwitch {
         if path.is_empty() || !Path::new(path).exists() {
             return None;
         }
+        let label = parts
+            .get(3)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| switch_default_label(path))
+            .to_string();
+        let mode_tag = switch_mode_tag(path).to_string();
+
         if is_dynamic_current_node(path) {
             if parts.len() >= 3
                 && parts[2]
@@ -202,10 +331,12 @@ impl ChargeSwitch {
                     path: path.to_string(),
                     stop_val: "0".to_string(),
                     resume_val: parts[2].trim().to_string(),
+                    label,
+                    mode_tag,
                     dynamic_resume: true,
                 });
             }
-            return Self::new_dynamic(path);
+            return Self::new_dynamic(path, &label, &mode_tag);
         }
         let (stop_val, resume_val) = if parts.len() >= 3
             && !parts[1].trim().is_empty()
@@ -220,6 +351,8 @@ impl ChargeSwitch {
             path: path.to_string(),
             stop_val,
             resume_val,
+            label,
+            mode_tag,
             dynamic_resume: false,
         })
     }
@@ -231,7 +364,7 @@ impl ChargeSwitch {
                 out.push(custom);
             }
         }
-        for &(path, mode) in CHARGE_SWITCH_CANDIDATES {
+        for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
             if failed.contains(path) || !Path::new(path).exists() {
                 continue;
             }
@@ -240,16 +373,50 @@ impl ChargeSwitch {
             }
             match mode {
                 SwitchMode::Static(stop_val, resume_val) => {
-                    out.push(Self::new_static(path, stop_val, resume_val));
+                    out.push(Self::new_static(path, stop_val, resume_val, label, mode_tag));
                 }
                 SwitchMode::DynamicZero => {
-                    if let Some(sw) = Self::new_dynamic(path) {
+                    if let Some(sw) = Self::new_dynamic(path, label, mode_tag) {
                         out.push(sw);
                     }
                 }
             }
         }
         out
+    }
+
+    fn calibration_candidates() -> Vec<Self> {
+        let mut out = Vec::new();
+        for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
+            if !Path::new(path).exists() {
+                continue;
+            }
+            if out.iter().any(|sw| sw.path == path) {
+                continue;
+            }
+            match mode {
+                SwitchMode::Static(stop_val, resume_val) => {
+                    out.push(Self::new_static(path, stop_val, resume_val, label, mode_tag));
+                }
+                SwitchMode::DynamicZero => {
+                    if let Some(sw) = Self::new_dynamic(path, label, mode_tag) {
+                        out.push(sw);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn to_switch_file_line(&self) -> String {
+        if self.dynamic_resume {
+            format!("{}|0|auto|{}\n", self.path, self.label)
+        } else {
+            format!(
+                "{}|{}|{}|{}\n",
+                self.path, self.stop_val, self.resume_val, self.label
+            )
+        }
     }
 
     fn apply_stop(&self) -> bool {
@@ -286,6 +453,124 @@ impl ChargeSwitch {
 
     fn stop_val(&self) -> &str {
         self.stop_val.as_str()
+    }
+
+    fn mode_tag(&self) -> &str {
+        self.mode_tag.as_str()
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct CalibResultItem {
+    node: String,
+    label: String,
+    mode: String,
+    outcome: String,
+    reason: String,
+    elapsed_sec: u64,
+}
+
+#[derive(Clone, Serialize)]
+struct CalibWinner {
+    node: String,
+    label: String,
+    mode: String,
+}
+
+#[derive(Serialize)]
+struct CalibStatusSnapshot {
+    state: String,
+    phase: String,
+    step: usize,
+    total: usize,
+    node: Option<String>,
+    label: Option<String>,
+    baseline_ma: i32,
+    live_ma: i32,
+    polarity: i32,
+    elapsed_sec: u64,
+    max_sec: u64,
+    winner: Option<CalibWinner>,
+    error: Option<String>,
+    results: Vec<CalibResultItem>,
+}
+
+enum CalibPhase {
+    Precheck {
+        wait_ticks: u8,
+        raw_samples: Vec<i64>,
+    },
+    Testing {
+        idx: usize,
+        started_at: Instant,
+        pass_streak: u8,
+        active: ChargeSwitch,
+    },
+    Recovering {
+        next_idx: usize,
+        started_at: Instant,
+    },
+}
+
+struct CalibrationSession {
+    candidates: Vec<ChargeSwitch>,
+    phase: CalibPhase,
+    baseline_ma: i32,
+    unit_div: i64,
+    polarity: i32,
+    unplugged_ticks: u8,
+    results: Vec<CalibResultItem>,
+}
+
+impl CalibrationSession {
+    fn write_snapshot(&self, state: &str, phase: &str, step: usize, node: Option<&str>, label: Option<&str>, live_ma: i32, elapsed_sec: u64, max_sec: u64, winner: Option<CalibWinner>, error: Option<&str>) {
+        let snapshot = CalibStatusSnapshot {
+            state: state.to_string(),
+            phase: phase.to_string(),
+            step,
+            total: self.candidates.len(),
+            node: node.map(|s| s.to_string()),
+            label: label.map(|s| s.to_string()),
+            baseline_ma: self.baseline_ma,
+            live_ma,
+            polarity: self.polarity,
+            elapsed_sec,
+            max_sec,
+            winner,
+            error: error.map(|s| s.to_string()),
+            results: self.results.clone(),
+        };
+        if let Ok(json) = serde_json::to_string(&snapshot) {
+            let _ = write_atomic_file(CALIBRATE_STATUS_FILE, &format!("{}\n", json));
+        }
+    }
+
+    fn inflow_ma(&self) -> Option<i32> {
+        let raw = read_raw_current()?;
+        let ma = normalize_current_ma(raw, self.unit_div);
+        Some(ma.saturating_mul(self.polarity))
+    }
+}
+
+fn write_terminal_calib_error(error: &str, results: Vec<CalibResultItem>, total: usize, baseline_ma: i32, polarity: i32) {
+    let snapshot = CalibStatusSnapshot {
+        state: "failed".to_string(),
+        phase: "failed".to_string(),
+        step: results.len(),
+        total,
+        node: None,
+        label: None,
+        baseline_ma,
+        live_ma: 0,
+        polarity,
+        elapsed_sec: 0,
+        max_sec: MAX_TEST_SEC,
+        winner: None,
+        error: Some(error.to_string()),
+        results,
+    };
+    if let Ok(json) = serde_json::to_string(&snapshot) {
+        let _ = write_atomic_file(CALIBRATE_STATUS_FILE, &format!("{}\n", json));
     }
 }
 
@@ -337,9 +622,9 @@ fn clear_latched_switches(active: Option<&ChargeSwitch>) -> bool {
     if let Some(custom) = ChargeSwitch::parse_switch_file() {
         try_clear(&custom);
     }
-    for &(path, mode) in CHARGE_SWITCH_CANDIDATES {
+    for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
         if let SwitchMode::Static(stop_val, resume_val) = mode {
-            let sw = ChargeSwitch::new_static(path, stop_val, resume_val);
+            let sw = ChargeSwitch::new_static(path, stop_val, resume_val, label, mode_tag);
             try_clear(&sw);
         }
     }
@@ -356,11 +641,14 @@ pub struct BatteryController {
     dirty: bool,
     exhausted: bool,
     last_switch_raw: Option<String>,
+    last_runtime_state: String,
     unplug_streak: u8,
     last_valid_target: u32,
     active_switch: Option<ChargeSwitch>,
     failed_switches: BTreeSet<String>,
+    calibration: Option<CalibrationSession>,
     last_check: Instant,
+    last_cal_tick: Instant,
     last_flip: Instant,
 }
 
@@ -368,6 +656,13 @@ impl BatteryController {
     pub fn new() -> Self {
         let now = Instant::now();
         let _ = clear_latched_switches(None);
+        let initial_sw = ChargeSwitch::parse_switch_file();
+        let initial_state = format_runtime_state(
+            false,
+            initial_sw.as_ref().map(|s| s.primary_path()),
+            initial_sw.as_ref().map(|s| s.mode_tag()).unwrap_or("cut"),
+        );
+        let _ = write_atomic_file(RUNTIME_STATE_FILE, &initial_state);
         Self {
             paused: false,
             paused_at_capacity: 0,
@@ -377,11 +672,14 @@ impl BatteryController {
             dirty: true,
             exhausted: false,
             last_switch_raw: fs::read_to_string(SWITCH_FILE).ok(),
+            last_runtime_state: initial_state,
             unplug_streak: 0,
             last_valid_target: 100,
-            active_switch: None,
+            active_switch: initial_sw,
             failed_switches: BTreeSet::new(),
+            calibration: None,
             last_check: now - CHECK_INTERVAL,
+            last_cal_tick: now - CALIBRATE_TICK,
             last_flip: now - TOGGLE_COOLDOWN,
         }
     }
@@ -391,14 +689,573 @@ impl BatteryController {
     }
 
     pub fn next_wake_in(&self) -> Option<Duration> {
-        if self.dirty {
+        if self.dirty || Path::new(CALIBRATE_CMD_FILE).exists() {
             return Some(Duration::ZERO);
+        }
+        if self.calibration.is_some() {
+            return Some(CALIBRATE_TICK.saturating_sub(self.last_cal_tick.elapsed()));
         }
         if (self.last_enabled && !self.exhausted) || self.paused {
             Some(CHECK_INTERVAL.saturating_sub(self.last_check.elapsed()))
         } else {
             None
         }
+    }
+
+    fn sync_runtime_state_file(&mut self) {
+        let fallback_sw = if self.active_switch.is_none() {
+            ChargeSwitch::parse_switch_file()
+        } else {
+            None
+        };
+        let sw_ref = self.active_switch.as_ref().or(fallback_sw.as_ref());
+        let payload = format_runtime_state(
+            self.paused,
+            sw_ref.map(|s| s.primary_path()),
+            sw_ref.map(|s| s.mode_tag()).unwrap_or("cut"),
+        );
+        if payload != self.last_runtime_state {
+            if write_atomic_file(RUNTIME_STATE_FILE, &payload) {
+                self.last_runtime_state = payload;
+            }
+        }
+    }
+
+    fn poll_calibrate_command(&mut self) {
+        let Ok(raw) = fs::read_to_string(CALIBRATE_CMD_FILE) else {
+            return;
+        };
+        let _ = fs::remove_file(CALIBRATE_CMD_FILE);
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "start" => self.start_calibration(),
+            "cancel" | "stop" => self.cancel_calibration("cancelled"),
+            _ => {}
+        }
+    }
+
+    fn start_calibration(&mut self) {
+        if self.calibration.is_some() {
+            return;
+        }
+        if self.paused {
+            let _ = clear_latched_switches(self.active_switch.as_ref());
+            self.paused = false;
+            self.settled_capacity = None;
+            self.reassert_count = 0;
+            self.sync_runtime_state_file();
+        }
+
+        if !Self::is_cable_plugged() {
+            write_terminal_calib_error("UNPLUGGED", Vec::new(), 0, 0, -1);
+            log!("[BATTERY] Calibration aborted: charger not connected");
+            return;
+        }
+        if let Some(cap) = Self::read_capacity() {
+            if cap >= 95 {
+                write_terminal_calib_error("SOC_TOO_HIGH", Vec::new(), 0, 0, -1);
+                log!("[BATTERY] Calibration aborted: battery {}% >= 95%", cap);
+                return;
+            }
+        }
+
+        let candidates = ChargeSwitch::calibration_candidates();
+        if candidates.is_empty() {
+            write_terminal_calib_error("NO_CANDIDATES", Vec::new(), 0, 0, -1);
+            log!("[BATTERY] Calibration aborted: no candidate nodes found");
+            return;
+        }
+
+        let session = CalibrationSession {
+            candidates,
+            phase: CalibPhase::Precheck {
+                wait_ticks: 0,
+                raw_samples: Vec::with_capacity(PRECHECK_SAMPLES),
+            },
+            baseline_ma: 0,
+            unit_div: 1000,
+            polarity: -1,
+            unplugged_ticks: 0,
+            results: Vec::new(),
+        };
+        session.write_snapshot(
+            "precheck",
+            "sampling_baseline",
+            0,
+            None,
+            None,
+            0,
+            0,
+            PRECHECK_SAMPLES as u64,
+            None,
+            None,
+        );
+        log!(
+            "[BATTERY] Calibration started ({} candidate node(s))",
+            session.candidates.len()
+        );
+        self.calibration = Some(session);
+        self.last_cal_tick = Instant::now() - CALIBRATE_TICK;
+        self.dirty = true;
+    }
+
+    fn cancel_calibration(&mut self, reason: &str) {
+        let Some(cal) = self.calibration.take() else {
+            return;
+        };
+        if let CalibPhase::Testing { ref active, .. } = cal.phase {
+            let _ = active.apply_resume();
+        }
+        let _ = clear_latched_switches(self.active_switch.as_ref());
+        cal.write_snapshot(
+            "cancelled",
+            "cancelled",
+            cal.results.len(),
+            None,
+            None,
+            0,
+            0,
+            MAX_TEST_SEC,
+            None,
+            Some(reason),
+        );
+        log!("[BATTERY] Calibration cancelled ({})", reason);
+        self.dirty = true;
+    }
+
+    fn begin_next_candidate(cal: &mut CalibrationSession, mut idx: usize) -> bool {
+        while idx < cal.candidates.len() {
+            let sw = cal.candidates[idx].clone();
+            let applied = sw.apply_stop() && sw.is_stopped_on_disk();
+            if !applied {
+                let _ = sw.apply_resume();
+                cal.results.push(CalibResultItem {
+                    node: sw.path.clone(),
+                    label: sw.label.clone(),
+                    mode: sw.mode_tag.clone(),
+                    outcome: "failed".to_string(),
+                    reason: "write_rejected".to_string(),
+                    elapsed_sec: 0,
+                });
+                log!(
+                    "[BATTERY] Calibrate skip {} (write_rejected)",
+                    sw.primary_path()
+                );
+                idx += 1;
+                continue;
+            }
+            let live = cal.inflow_ma().unwrap_or(cal.baseline_ma);
+            cal.write_snapshot(
+                "testing",
+                "fast_fail",
+                idx + 1,
+                Some(sw.primary_path()),
+                Some(sw.label.as_str()),
+                live,
+                0,
+                MAX_TEST_SEC,
+                None,
+                None,
+            );
+            log!(
+                "[BATTERY] Calibrate testing {}/{}: {}",
+                idx + 1,
+                cal.candidates.len(),
+                sw.primary_path()
+            );
+            cal.phase = CalibPhase::Testing {
+                idx,
+                started_at: Instant::now(),
+                pass_streak: 0,
+                active: sw,
+            };
+            return true;
+        }
+        false
+    }
+
+    fn tick_calibration(&mut self) {
+        let Some(mut cal) = self.calibration.take() else {
+            return;
+        };
+
+        if Self::is_usb_physically_absent() {
+            cal.unplugged_ticks = cal.unplugged_ticks.saturating_add(1);
+            if cal.unplugged_ticks >= 2 {
+                if let CalibPhase::Testing { ref active, .. } = cal.phase {
+                    let _ = active.apply_resume();
+                }
+                let _ = clear_latched_switches(None);
+                write_terminal_calib_error(
+                    "UNPLUGGED_MID_TEST",
+                    cal.results,
+                    cal.candidates.len(),
+                    cal.baseline_ma,
+                    cal.polarity,
+                );
+                log!("[BATTERY] Calibration aborted: cable unplugged mid-test");
+                self.dirty = true;
+                return;
+            }
+        } else {
+            cal.unplugged_ticks = 0;
+        }
+
+        let phase = std::mem::replace(
+            &mut cal.phase,
+            CalibPhase::Recovering {
+                next_idx: cal.candidates.len(),
+                started_at: Instant::now(),
+            },
+        );
+
+        match phase {
+            CalibPhase::Precheck {
+                mut wait_ticks,
+                mut raw_samples,
+            } => {
+                if let Some(cap) = Self::read_capacity() {
+                    if cap >= 95 {
+                        write_terminal_calib_error(
+                            "SOC_TOO_HIGH",
+                            cal.results,
+                            cal.candidates.len(),
+                            0,
+                            -1,
+                        );
+                        self.dirty = true;
+                        return;
+                    }
+                }
+                let charging = fs::read_to_string("/sys/class/power_supply/battery/status")
+                    .map(|s| s.trim().eq_ignore_ascii_case("Charging"))
+                    .unwrap_or(false);
+                if let Some(raw) = read_raw_current() {
+                    let tentative_div = if raw.abs() > 20_000 { 1000 } else { 1 };
+                    let tentative_ma = (raw.abs() / tentative_div) as i32;
+                    if charging && tentative_ma >= MIN_BASELINE_MA {
+                        raw_samples.push(raw);
+                    } else {
+                        wait_ticks = wait_ticks.saturating_add(1);
+                    }
+                    cal.write_snapshot(
+                        "precheck",
+                        "sampling_baseline",
+                        0,
+                        None,
+                        None,
+                        tentative_ma,
+                        raw_samples.len() as u64,
+                        PRECHECK_SAMPLES as u64,
+                        None,
+                        None,
+                    );
+                } else {
+                    wait_ticks = wait_ticks.saturating_add(1);
+                }
+
+                if raw_samples.len() >= PRECHECK_SAMPLES {
+                    let sum: i64 = raw_samples.iter().copied().sum();
+                    let avg_raw = sum / (raw_samples.len() as i64);
+                    let max_abs = raw_samples.iter().map(|v| v.abs()).max().unwrap_or(0);
+                    cal.unit_div = if max_abs > 20_000 { 1000 } else { 1 };
+                    cal.polarity = if avg_raw < 0 { -1 } else { 1 };
+                    cal.baseline_ma = normalize_current_ma(avg_raw, cal.unit_div)
+                        .saturating_mul(cal.polarity)
+                        .max(0);
+
+                    if cal.baseline_ma < MIN_BASELINE_MA {
+                        write_terminal_calib_error(
+                            "LOW_BASELINE_CURRENT",
+                            cal.results,
+                            cal.candidates.len(),
+                            cal.baseline_ma,
+                            cal.polarity,
+                        );
+                        log!(
+                            "[BATTERY] Calibration aborted: baseline {} mA < {} mA",
+                            cal.baseline_ma,
+                            MIN_BASELINE_MA
+                        );
+                        self.dirty = true;
+                        return;
+                    }
+
+                    log!(
+                        "[BATTERY] Calibration baseline={} mA (polarity={}, div={})",
+                        cal.baseline_ma,
+                        cal.polarity,
+                        cal.unit_div
+                    );
+                    if Self::begin_next_candidate(&mut cal, 0) {
+                        self.calibration = Some(cal);
+                    } else {
+                        write_terminal_calib_error(
+                            "NO_EFFECTIVE_SWITCH",
+                            cal.results,
+                            cal.candidates.len(),
+                            cal.baseline_ma,
+                            cal.polarity,
+                        );
+                        self.dirty = true;
+                    }
+                    return;
+                }
+
+                if wait_ticks >= PRECHECK_MAX_WAIT_TICKS {
+                    let err = if charging {
+                        "LOW_BASELINE_CURRENT"
+                    } else {
+                        "NOT_CHARGING"
+                    };
+                    write_terminal_calib_error(
+                        err,
+                        cal.results,
+                        cal.candidates.len(),
+                        0,
+                        cal.polarity,
+                    );
+                    log!("[BATTERY] Calibration precheck failed ({})", err);
+                    self.dirty = true;
+                    return;
+                }
+
+                cal.phase = CalibPhase::Precheck {
+                    wait_ticks,
+                    raw_samples,
+                };
+                self.calibration = Some(cal);
+            }
+
+            CalibPhase::Testing {
+                idx,
+                started_at,
+                mut pass_streak,
+                active,
+            } => {
+                let elapsed = started_at.elapsed().as_secs();
+                let inflow = cal.inflow_ma().unwrap_or(cal.baseline_ma);
+
+                if !active.is_stopped_on_disk() {
+                    let _ = active.apply_resume();
+                    cal.results.push(CalibResultItem {
+                        node: active.path.clone(),
+                        label: active.label.clone(),
+                        mode: active.mode_tag.clone(),
+                        outcome: "failed".to_string(),
+                        reason: "kernel_reverted".to_string(),
+                        elapsed_sec: elapsed,
+                    });
+                    log!(
+                        "[BATTERY] Calibrate {} failed: kernel_reverted at {}s",
+                        active.primary_path(),
+                        elapsed
+                    );
+                    Self::enter_recovery_or_finish(self, cal, idx + 1, inflow);
+                    return;
+                }
+
+                if inflow <= PASS_THRESHOLD_MA {
+                    pass_streak = pass_streak.saturating_add(1);
+                } else {
+                    pass_streak = 0;
+                }
+
+                if pass_streak >= PASS_STREAK_TARGET {
+                    let _ = active.apply_resume();
+                    let switch_line = active.to_switch_file_line();
+                    let _ = write_atomic_file(SWITCH_FILE, &switch_line);
+                    self.last_switch_raw = Some(switch_line);
+                    self.active_switch = Some(active.clone());
+                    self.failed_switches.clear();
+                    self.exhausted = false;
+                    self.last_flip = Instant::now() - TOGGLE_COOLDOWN;
+                    self.sync_runtime_state_file();
+
+                    cal.results.push(CalibResultItem {
+                        node: active.path.clone(),
+                        label: active.label.clone(),
+                        mode: active.mode_tag.clone(),
+                        outcome: "passed".to_string(),
+                        reason: "current_stopped".to_string(),
+                        elapsed_sec: elapsed,
+                    });
+                    let winner = CalibWinner {
+                        node: active.path.clone(),
+                        label: active.label.clone(),
+                        mode: active.mode_tag.clone(),
+                    };
+                    cal.write_snapshot(
+                        "done",
+                        "done",
+                        idx + 1,
+                        Some(active.primary_path()),
+                        Some(active.label.as_str()),
+                        inflow,
+                        elapsed,
+                        MAX_TEST_SEC,
+                        Some(winner),
+                        None,
+                    );
+                    log!(
+                        "[BATTERY] Calibration winner: {} ({}) in {}s (live={} mA)",
+                        active.primary_path(),
+                        active.mode_tag(),
+                        elapsed,
+                        inflow
+                    );
+                    self.dirty = true;
+                    return;
+                }
+
+                if elapsed >= TREND_CHECK_SEC && inflow > (cal.baseline_ma / 2) {
+                    let _ = active.apply_resume();
+                    cal.results.push(CalibResultItem {
+                        node: active.path.clone(),
+                        label: active.label.clone(),
+                        mode: active.mode_tag.clone(),
+                        outcome: "failed".to_string(),
+                        reason: "no_current_drop".to_string(),
+                        elapsed_sec: elapsed,
+                    });
+                    log!(
+                        "[BATTERY] Calibrate {} failed: no_current_drop at {}s ({} mA)",
+                        active.primary_path(),
+                        elapsed,
+                        inflow
+                    );
+                    Self::enter_recovery_or_finish(self, cal, idx + 1, inflow);
+                    return;
+                }
+
+                if elapsed >= MAX_TEST_SEC {
+                    let _ = active.apply_resume();
+                    cal.results.push(CalibResultItem {
+                        node: active.path.clone(),
+                        label: active.label.clone(),
+                        mode: active.mode_tag.clone(),
+                        outcome: "failed".to_string(),
+                        reason: "timeout_leak".to_string(),
+                        elapsed_sec: elapsed,
+                    });
+                    log!(
+                        "[BATTERY] Calibrate {} failed: timeout_leak at {}s ({} mA)",
+                        active.primary_path(),
+                        elapsed,
+                        inflow
+                    );
+                    Self::enter_recovery_or_finish(self, cal, idx + 1, inflow);
+                    return;
+                }
+
+                let sub_phase = if elapsed < 3 {
+                    "fast_fail"
+                } else if elapsed < TREND_CHECK_SEC {
+                    "trend_check"
+                } else {
+                    "settling"
+                };
+                cal.write_snapshot(
+                    "testing",
+                    sub_phase,
+                    idx + 1,
+                    Some(active.primary_path()),
+                    Some(active.label.as_str()),
+                    inflow,
+                    elapsed,
+                    MAX_TEST_SEC,
+                    None,
+                    None,
+                );
+                cal.phase = CalibPhase::Testing {
+                    idx,
+                    started_at,
+                    pass_streak,
+                    active,
+                };
+                self.calibration = Some(cal);
+            }
+
+            CalibPhase::Recovering {
+                next_idx,
+                started_at,
+            } => {
+                let elapsed = started_at.elapsed().as_secs();
+                let inflow = cal.inflow_ma().unwrap_or(0);
+                let recovered = elapsed >= RECOVERY_MIN_SEC
+                    && (inflow >= (cal.baseline_ma * 60 / 100) || elapsed >= RECOVERY_MAX_SEC);
+
+                if recovered {
+                    if Self::begin_next_candidate(&mut cal, next_idx) {
+                        self.calibration = Some(cal);
+                    } else {
+                        write_terminal_calib_error(
+                            "NO_EFFECTIVE_SWITCH",
+                            cal.results,
+                            cal.candidates.len(),
+                            cal.baseline_ma,
+                            cal.polarity,
+                        );
+                        log!("[BATTERY] Calibration failed: no effective switch found");
+                        self.dirty = true;
+                    }
+                } else {
+                    cal.write_snapshot(
+                        "recovering",
+                        "recovering",
+                        next_idx,
+                        None,
+                        None,
+                        inflow,
+                        elapsed,
+                        RECOVERY_MAX_SEC,
+                        None,
+                        None,
+                    );
+                    cal.phase = CalibPhase::Recovering {
+                        next_idx,
+                        started_at,
+                    };
+                    self.calibration = Some(cal);
+                }
+            }
+        }
+    }
+
+    fn enter_recovery_or_finish(
+        &mut self,
+        mut cal: CalibrationSession,
+        next_idx: usize,
+        inflow: i32,
+    ) {
+        if next_idx >= cal.candidates.len() {
+            write_terminal_calib_error(
+                "NO_EFFECTIVE_SWITCH",
+                cal.results,
+                cal.candidates.len(),
+                cal.baseline_ma,
+                cal.polarity,
+            );
+            log!("[BATTERY] Calibration failed: no effective switch found");
+            self.dirty = true;
+            return;
+        }
+        cal.write_snapshot(
+            "recovering",
+            "recovering",
+            next_idx,
+            None,
+            None,
+            inflow,
+            0,
+            RECOVERY_MAX_SEC,
+            None,
+            None,
+        );
+        cal.phase = CalibPhase::Recovering {
+            next_idx,
+            started_at: Instant::now(),
+        };
+        self.calibration = Some(cal);
     }
 
     fn try_stop_with_fallback(&mut self, capacity: u32, target: u32) -> bool {
@@ -423,6 +1280,7 @@ impl BatteryController {
                 self.reassert_count = 0;
                 self.exhausted = false;
                 self.last_flip = Instant::now();
+                self.sync_runtime_state_file();
                 return true;
             }
             let _ = sw.apply_resume();
@@ -438,6 +1296,7 @@ impl BatteryController {
             self.exhausted = true;
             log!("[BATTERY] No effective charge switch found; pausing limit until toggle/config change");
         }
+        self.sync_runtime_state_file();
         false
     }
 
@@ -454,10 +1313,22 @@ impl BatteryController {
         self.paused = false;
         self.settled_capacity = None;
         self.reassert_count = 0;
+        self.sync_runtime_state_file();
         self.try_stop_with_fallback(capacity, target);
     }
 
     pub fn tick(&mut self) {
+        self.poll_calibrate_command();
+
+        if self.calibration.is_some() {
+            if self.dirty || self.last_cal_tick.elapsed() >= CALIBRATE_TICK {
+                self.dirty = false;
+                self.last_cal_tick = Instant::now();
+                self.tick_calibration();
+            }
+            return;
+        }
+
         if !self.dirty
             && (!(self.last_enabled && !self.exhausted) && !self.paused
                 || self.last_check.elapsed() < CHECK_INTERVAL)
@@ -477,9 +1348,10 @@ impl BatteryController {
                 self.reassert_count = 0;
                 self.unplug_streak = 0;
             }
-            self.active_switch = None;
+            self.active_switch = ChargeSwitch::parse_switch_file();
             self.failed_switches.clear();
             self.exhausted = false;
+            self.sync_runtime_state_file();
         }
 
         let enabled = fs::read_to_string(ENABLED_FLAG)
@@ -538,11 +1410,15 @@ impl BatteryController {
                     );
                 }
             }
-            self.active_switch = None;
+            self.sync_runtime_state_file();
             return;
         }
 
         if self.exhausted {
+            if Self::is_usb_physically_absent() {
+                self.failed_switches.clear();
+                self.exhausted = false;
+            }
             return;
         }
 
@@ -555,6 +1431,7 @@ impl BatteryController {
         if self.paused {
             let Some(sw) = self.active_switch.clone() else {
                 self.paused = false;
+                self.sync_runtime_state_file();
                 return;
             };
 
@@ -566,7 +1443,10 @@ impl BatteryController {
                         self.settled_capacity = None;
                         self.reassert_count = 0;
                         self.unplug_streak = 0;
+                        self.failed_switches.clear();
+                        self.exhausted = false;
                         self.last_flip = Instant::now() - TOGGLE_COOLDOWN;
+                        self.sync_runtime_state_file();
                         log!(
                             "[BATTERY] Charger unplugged -> Restored {}",
                             sw.primary_path()
@@ -583,6 +1463,7 @@ impl BatteryController {
                     self.settled_capacity = None;
                     self.reassert_count = 0;
                     self.last_flip = Instant::now();
+                    self.sync_runtime_state_file();
                     log!(
                         "[BATTERY] Capacity dropped to {}% (<= {}%) -> Resumed charging",
                         capacity,
@@ -611,7 +1492,11 @@ impl BatteryController {
                 return;
             }
 
-            if !sw.is_stopped_on_disk() && self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
+            if sw.is_stopped_on_disk() {
+                if self.reassert_count > 0 && self.last_flip.elapsed() >= STABLE_REASSERT_RESET {
+                    self.reassert_count = 0;
+                }
+            } else if self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
                 if self.reassert_count >= MAX_REASSERTS {
                     let reason = format!("reverted {}x", self.reassert_count.saturating_add(1));
                     self.failover_active_switch(capacity, target, &reason);
@@ -640,6 +1525,9 @@ impl BatteryController {
                 }
             }
             let plugged = Self::is_cable_plugged();
+            if !plugged && !self.failed_switches.is_empty() {
+                self.failed_switches.clear();
+            }
             if plugged && capacity >= target && self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
                 self.try_stop_with_fallback(capacity, target);
             }
@@ -647,6 +1535,9 @@ impl BatteryController {
     }
 
     pub fn restore(&mut self) {
+        if self.calibration.is_some() {
+            self.cancel_calibration("daemon_shutdown");
+        }
         if clear_latched_switches(self.active_switch.as_ref()) && self.paused {
             log!("[BATTERY] Daemon restore -> Resumed charging");
         }
@@ -654,6 +1545,7 @@ impl BatteryController {
         self.settled_capacity = None;
         self.reassert_count = 0;
         self.unplug_streak = 0;
+        self.sync_runtime_state_file();
     }
 
     fn read_u32(path: &Path) -> Option<u32> {
@@ -759,7 +1651,10 @@ impl BatteryController {
 
 #[cfg(test)]
 mod tests {
-    use super::{infer_switch_values, is_dynamic_current_node, parse_restore_state_line};
+    use super::{
+        format_runtime_state, infer_switch_values, is_dynamic_current_node, normalize_current_ma,
+        parse_restore_state_line, switch_mode_tag,
+    };
 
     #[test]
     fn parses_restore_state() {
@@ -780,9 +1675,20 @@ mod tests {
         assert!(is_dynamic_current_node(
             "/sys/class/power_supply/battery/constant_charge_current"
         ));
+        assert!(is_dynamic_current_node(
+            "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max"
+        ));
         assert!(!is_dynamic_current_node(
             "/sys/class/power_supply/battery/input_suspend"
         ));
+        assert_eq!(
+            switch_mode_tag("/sys/class/power_supply/battery/constant_charge_current"),
+            "bypass"
+        );
+        assert_eq!(
+            switch_mode_tag("/sys/class/power_supply/battery/input_suspend"),
+            "cut"
+        );
         assert_eq!(
             infer_switch_values("/sys/class/power_supply/battery/input_suspend"),
             ("1", "0")
@@ -790,6 +1696,21 @@ mod tests {
         assert_eq!(
             infer_switch_values("/sys/class/power_supply/battery/charging_enabled"),
             ("0", "1")
+        );
+    }
+
+    #[test]
+    fn normalizes_current_and_formats_runtime_state() {
+        assert_eq!(normalize_current_ma(-1_950_000, 1000), -1950);
+        assert_eq!(normalize_current_ma(-15_000, 1000), -15);
+        assert_eq!(normalize_current_ma(1800, 1), 1800);
+        assert_eq!(
+            format_runtime_state(
+                true,
+                Some("/sys/class/power_supply/battery/constant_charge_current"),
+                "bypass"
+            ),
+            "1|/sys/class/power_supply/battery/constant_charge_current|bypass\n"
         );
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,18 +62,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -88,6 +94,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,11 +149,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private const val LUMINA_CONFIG_DIR = "/data/adb/.config/lumina"
 private const val CHARGE_LIMIT_ENABLED_FILE = "$LUMINA_CONFIG_DIR/charge_limit_enabled"
 private const val CHARGE_LIMIT_TARGET_FILE = "$LUMINA_CONFIG_DIR/charge_limit_target"
 private const val CHARGE_SWITCH_FILE = "$LUMINA_CONFIG_DIR/charge_switch"
+private const val CHARGE_RUNTIME_STATE_FILE = "$LUMINA_CONFIG_DIR/charge_runtime_state"
+private const val CHARGE_CALIBRATE_CMD_FILE = "$LUMINA_CONFIG_DIR/charge_calibrate_cmd"
+private const val CHARGE_CALIBRATE_STATUS_FILE = "$LUMINA_CONFIG_DIR/charge_calibrate.json"
 private const val DAEMON_DISABLED_FILE = "$LUMINA_CONFIG_DIR/daemon.disabled"
 
 private const val SLIDER_MIN_PERCENT = 20f
@@ -154,10 +165,57 @@ private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
 private const val WATT_HISTORY_CAPACITY = 28
 
-private val INPUT_SUSPEND_PATHS = listOf(
-    "/sys/class/power_supply/battery/input_suspend",
-    "/sys/class/power_supply/usb/input_suspend",
-    "/sys/class/qcom-battery/input_suspend"
+private data class ChargeNodeCandidate(
+    val path: String,
+    val stopVal: String,
+    val resumeVal: String,
+    val label: String,
+    val mode: String
+)
+
+private val XIAOMI_CHARGE_NODE_CANDIDATES = listOf(
+    ChargeNodeCandidate(
+        "/sys/class/power_supply/battery/input_suspend",
+        "1",
+        "0",
+        "Input Suspend",
+        "cut"
+    ),
+    ChargeNodeCandidate(
+        "/sys/class/qcom-battery/input_suspend",
+        "1",
+        "0",
+        "Qcom Input Suspend",
+        "cut"
+    ),
+    ChargeNodeCandidate(
+        "/sys/class/power_supply/battery/constant_charge_current",
+        "0",
+        "auto",
+        "Constant Charge Current",
+        "bypass"
+    ),
+    ChargeNodeCandidate(
+        "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max",
+        "0",
+        "auto",
+        "MTK Master FCC",
+        "bypass"
+    ),
+    ChargeNodeCandidate(
+        "/sys/class/power_supply/battery/charging_enabled",
+        "0",
+        "1",
+        "Charging Enabled",
+        "cut"
+    ),
+    ChargeNodeCandidate(
+        "/sys/class/power_supply/usb/input_suspend",
+        "1",
+        "0",
+        "USB Input Suspend",
+        "cut"
+    )
 )
 
 private enum class ChargeSupportState {
@@ -180,16 +238,51 @@ private data class BatteryLiveSnapshot(
     val isCharging: Boolean = false,
     val isFull: Boolean = false,
     val isSuspended: Boolean = false,
+    val runtimePaused: Boolean = false,
+    val runtimeNodePath: String? = null,
+    val runtimeMode: String = "cut",
+    val switchFilePath: String? = null,
     val voltageV: Float = 0f,
     val tempC: Float = 0f,
     val currentMa: Int = 0,
     val daemonState: DaemonRunState = DaemonRunState.CHECKING
 )
 
+private data class CalibrationResultItem(
+    val node: String,
+    val label: String,
+    val mode: String,
+    val outcome: String,
+    val reason: String,
+    val elapsedSec: Int
+)
+
+private data class CalibrationSnapshot(
+    val state: String = "idle",
+    val phase: String = "idle",
+    val step: Int = 0,
+    val total: Int = 0,
+    val node: String? = null,
+    val label: String? = null,
+    val baselineMa: Int = 0,
+    val liveMa: Int = 0,
+    val elapsedSec: Int = 0,
+    val maxSec: Int = 15,
+    val winnerNode: String? = null,
+    val winnerLabel: String? = null,
+    val winnerMode: String? = null,
+    val error: String? = null,
+    val results: List<CalibrationResultItem> = emptyList()
+) {
+    val isRunning: Boolean
+        get() = state == "precheck" || state == "testing" || state == "recovering"
+}
+
 private object BatteryUiCache {
     @Volatile var targetPercent: Int? = null
     @Volatile var supportState: ChargeSupportState? = null
     @Volatile var nodePath: String? = null
+    @Volatile var switchMode: String? = null
     @Volatile var lastSavedTarget: Int? = null
     @Volatile var daemonState: DaemonRunState? = null
 
@@ -225,6 +318,26 @@ private fun snapChargeTarget(raw: Float): Int {
     return ((raw / 10f).roundToInt() * 10).coerceIn(20, 100)
 }
 
+private fun inferModeForPath(path: String?): String {
+    if (path.isNullOrBlank()) return "cut"
+    return if (path.endsWith("/constant_charge_current") ||
+        path.endsWith("/constant_charge_current_max") ||
+        path.contains("bypass")
+    ) {
+        "bypass"
+    } else {
+        "cut"
+    }
+}
+
+private fun shortenNodePath(path: String?): String {
+    if (path.isNullOrBlank()) return "-"
+    return path
+        .removePrefix("/sys/class/power_supply/")
+        .removePrefix("/sys/class/")
+        .removePrefix("/sys/devices/platform/")
+}
+
 private fun computeChargingWatts(snapshot: BatteryLiveSnapshot, isPausedAtLimit: Boolean): Float {
     if (!snapshot.isCharging || isPausedAtLimit) return 0f
     if (snapshot.voltageV <= 0f || snapshot.currentMa <= 0) return 0f
@@ -236,11 +349,15 @@ fun BatteryScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var targetPercent by remember { mutableFloatStateOf((BatteryUiCache.targetPercent ?: 100).toFloat()) }
     var supportState by remember { mutableStateOf(BatteryUiCache.supportState ?: ChargeSupportState.CHECKING) }
     var nodePath by remember { mutableStateOf(BatteryUiCache.nodePath) }
+    var switchMode by remember { mutableStateOf(BatteryUiCache.switchMode ?: inferModeForPath(BatteryUiCache.nodePath)) }
     var showGuideSheet by remember { mutableStateOf(false) }
+    var showCalibrateSheet by remember { mutableStateOf(false) }
+    var calibrationSnapshot by remember { mutableStateOf(CalibrationSnapshot()) }
 
     var liveSnapshot by remember {
         mutableStateOf(
@@ -266,35 +383,37 @@ fun BatteryScreen(
                 runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo 0 > $CHARGE_LIMIT_ENABLED_FILE")
                 BatteryUiCache.supportState = ChargeSupportState.UNSUPPORTED_DEVICE
                 BatteryUiCache.nodePath = null
+                BatteryUiCache.switchMode = null
                 BatteryUiCache.targetPercent = 100
                 BatteryUiCache.lastSavedTarget = 100
                 withContext(Dispatchers.Main) {
                     supportState = ChargeSupportState.UNSUPPORTED_DEVICE
                     nodePath = null
+                    switchMode = "cut"
                     targetPercent = 100f
                 }
                 return@withContext
             }
 
-            val detectedPath = detectInputSuspendNode()
-            if (detectedPath == null) {
+            val resolvedNode = resolveOrInitXiaomiSwitch()
+            if (resolvedNode == null) {
                 runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo 0 > $CHARGE_LIMIT_ENABLED_FILE && rm -f $CHARGE_SWITCH_FILE")
                 BatteryUiCache.supportState = ChargeSupportState.MISSING_NODE
                 BatteryUiCache.nodePath = null
+                BatteryUiCache.switchMode = null
                 BatteryUiCache.targetPercent = 100
                 BatteryUiCache.lastSavedTarget = 100
                 withContext(Dispatchers.Main) {
                     supportState = ChargeSupportState.MISSING_NODE
                     nodePath = null
+                    switchMode = "cut"
                     targetPercent = 100f
                 }
                 return@withContext
             }
 
-            val payload = "$detectedPath|1|0|Input Suspend".replace("'", "")
             val initOut = runSuCommand(
-                "mkdir -p $LUMINA_CONFIG_DIR && printf '%s\n' '$payload' > $CHARGE_SWITCH_FILE && " +
-                    "echo \"LIM_EN=$(cat $CHARGE_LIMIT_ENABLED_FILE 2>/dev/null)\"; " +
+                "echo \"LIM_EN=$(cat $CHARGE_LIMIT_ENABLED_FILE 2>/dev/null)\"; " +
                     "echo \"LIM_TG=$(cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null)\""
             )
 
@@ -312,16 +431,24 @@ fun BatteryScreen(
             } else {
                 100
             }
+            val resolvedMode = inferModeForPath(resolvedNode)
 
             BatteryUiCache.supportState = ChargeSupportState.SUPPORTED
-            BatteryUiCache.nodePath = detectedPath
+            BatteryUiCache.nodePath = resolvedNode
+            BatteryUiCache.switchMode = resolvedMode
             BatteryUiCache.targetPercent = resolvedTarget
             BatteryUiCache.lastSavedTarget = resolvedTarget
 
+            val existingCal = readCalibrationSnapshot()
+
             withContext(Dispatchers.Main) {
                 supportState = ChargeSupportState.SUPPORTED
-                nodePath = detectedPath
+                nodePath = resolvedNode
+                switchMode = resolvedMode
                 targetPercent = resolvedTarget.toFloat()
+                if (existingCal != null) {
+                    calibrationSnapshot = existingCal
+                }
             }
         }
     }
@@ -337,17 +464,53 @@ fun BatteryScreen(
             }
             BatteryUiCache.daemonState = latest.daemonState
             liveSnapshot = latest
+
+            val activeNode = latest.runtimeNodePath?.takeIf { it.isNotBlank() }
+                ?: latest.switchFilePath?.takeIf { it.isNotBlank() }
+            if (activeNode != null && activeNode != nodePath) {
+                nodePath = activeNode
+                BatteryUiCache.nodePath = activeNode
+            }
+            val effectiveMode = if (!latest.runtimeNodePath.isNullOrBlank()) {
+                latest.runtimeMode
+            } else {
+                inferModeForPath(activeNode ?: nodePath)
+            }
+            if (effectiveMode != switchMode) {
+                switchMode = effectiveMode
+                BatteryUiCache.switchMode = effectiveMode
+            }
+
             val currentTarget = snapChargeTarget(targetPercent)
             val limitOn = supportState == ChargeSupportState.SUPPORTED && currentTarget < 100
-            val pausedNow = limitOn &&
-                !latest.isCharging &&
-                (latest.isSuspended || (latest.percent >= currentTarget && latest.isPlugged))
+            val pausedNow = limitOn && (
+                latest.runtimePaused ||
+                    (!latest.isCharging && (latest.isSuspended || (latest.percent >= currentTarget && latest.isPlugged)))
+                )
             val watts = computeChargingWatts(latest, pausedNow)
             if (wattHistory.size >= WATT_HISTORY_CAPACITY) {
                 wattHistory.removeAt(0)
             }
             wattHistory.add(watts)
             delay(1000L)
+        }
+    }
+
+    LaunchedEffect(showCalibrateSheet, calibrationSnapshot.isRunning) {
+        if (!showCalibrateSheet && !calibrationSnapshot.isRunning) return@LaunchedEffect
+        while (isActive) {
+            val latestCal = withContext(Dispatchers.IO) { readCalibrationSnapshot() }
+            if (latestCal != null) {
+                calibrationSnapshot = latestCal
+                if (latestCal.state == "done" && !latestCal.winnerNode.isNullOrBlank()) {
+                    nodePath = latestCal.winnerNode
+                    switchMode = latestCal.winnerMode ?: inferModeForPath(latestCal.winnerNode)
+                    BatteryUiCache.nodePath = nodePath
+                    BatteryUiCache.switchMode = switchMode
+                }
+            }
+            if (!showCalibrateSheet && !calibrationSnapshot.isRunning) break
+            delay(800L)
         }
     }
 
@@ -366,9 +529,11 @@ fun BatteryScreen(
     val isDaemonOffline = isSupported &&
         (liveSnapshot.daemonState == DaemonRunState.DISABLED || liveSnapshot.daemonState == DaemonRunState.STOPPED)
     val isLimitActive = isSupported && targetInt < 100
-    val isPausedAtLimit = isLimitActive &&
-        !liveSnapshot.isCharging &&
-        (liveSnapshot.isSuspended || (liveSnapshot.percent >= targetInt && liveSnapshot.isPlugged))
+    val isPausedAtLimit = isLimitActive && (
+        liveSnapshot.runtimePaused ||
+            (!liveSnapshot.isCharging &&
+                (liveSnapshot.isSuspended || (liveSnapshot.percent >= targetInt && liveSnapshot.isPlugged)))
+        )
     val liveWatts = computeChargingWatts(liveSnapshot, isPausedAtLimit)
 
     var pillPulse by remember { mutableStateOf(false) }
@@ -449,6 +614,38 @@ fun BatteryScreen(
         }
     }
 
+    if (showCalibrateSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCalibrateSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = scheme.surfaceContainerLow,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            ChargeCalibrationSheetContent(
+                liveSnapshot = liveSnapshot,
+                calibration = calibrationSnapshot,
+                isDaemonOffline = isDaemonOffline,
+                onStart = {
+                    calibrationSnapshot = CalibrationSnapshot(
+                        state = "precheck",
+                        phase = "sampling_baseline",
+                        maxSec = 3
+                    )
+                    scope.launch(Dispatchers.IO) {
+                        sendCalibrationCommand("start")
+                    }
+                },
+                onCancel = {
+                    scope.launch(Dispatchers.IO) {
+                        sendCalibrationCommand("cancel")
+                    }
+                }
+            )
+        }
+    }
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -522,7 +719,7 @@ fun BatteryScreen(
                     val titleText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
                         localizedLabel("Khusus perangkat Xiaomi", "Xiaomi devices only")
                     } else {
-                        localizedLabel("Node input_suspend tidak ditemukan", "input_suspend node not found")
+                        localizedLabel("Node kontrol pengisian tidak ditemukan", "Charge control node not found")
                     }
                     val descText = if (supportState == ChargeSupportState.UNSUPPORTED_DEVICE) {
                         localizedLabel(
@@ -531,8 +728,8 @@ fun BatteryScreen(
                         )
                     } else {
                         localizedLabel(
-                            "Kernel perangkat ini tidak menyediakan jalur sysfs input_suspend.",
-                            "This device kernel does not expose an input_suspend sysfs node."
+                            "Kernel perangkat ini tidak menyediakan jalur sysfs kontrol pengisian yang didukung.",
+                            "This device kernel does not expose a supported charge control sysfs node."
                         )
                     }
 
@@ -690,30 +887,41 @@ fun BatteryScreen(
                             }
                         }
 
-                        val shortNode = nodePath
-                            ?.removePrefix("/sys/class/power_supply/")
-                            ?.removePrefix("/sys/class/")
-                        val nodeSubtitle = when (supportState) {
-                            ChargeSupportState.CHECKING -> localizedLabel(
-                                "Memeriksa perangkat & node input_suspend...",
-                                "Checking device & input_suspend node..."
+                        val shortNode = shortenNodePath(nodePath)
+                        val modeLabel = if (switchMode == "bypass") " (Bypass)" else ""
+                        val nodeSubtitle = when {
+                            calibrationSnapshot.isRunning -> localizedLabel(
+                                "Mengkalibrasi (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})...",
+                                "Calibrating (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})..."
                             )
-                            ChargeSupportState.SUPPORTED -> localizedLabel(
-                                "Xiaomi • $shortNode",
-                                "Xiaomi • $shortNode"
+                            supportState == ChargeSupportState.CHECKING -> localizedLabel(
+                                "Memeriksa perangkat & node pengisian...",
+                                "Checking device & charge node..."
                             )
-                            ChargeSupportState.UNSUPPORTED_DEVICE -> localizedLabel(
+                            supportState == ChargeSupportState.SUPPORTED -> localizedLabel(
+                                "Xiaomi • $shortNode$modeLabel",
+                                "Xiaomi • $shortNode$modeLabel"
+                            )
+                            supportState == ChargeSupportState.UNSUPPORTED_DEVICE -> localizedLabel(
                                 "Tidak tersedia (Bukan perangkat Xiaomi)",
                                 "Unavailable (Non-Xiaomi device)"
                             )
-                            ChargeSupportState.MISSING_NODE -> localizedLabel(
-                                "Jalur input_suspend tidak ada di kernel",
-                                "input_suspend path missing in kernel"
+                            else -> localizedLabel(
+                                "Jalur kontrol pengisian tidak ada di kernel",
+                                "Charge control path missing in kernel"
                             )
                         }
 
                         Surface(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isSupported) {
+                                        Modifier.clickable { showCalibrateSheet = true }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             shape = connectedContainerShape(index = 1, count = 2),
                             color = controlCardBg
                         ) {
@@ -739,7 +947,9 @@ fun BatteryScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = if (isSupported) {
+                                        imageVector = if (calibrationSnapshot.isRunning) {
+                                            Icons.Rounded.Tune
+                                        } else if (isSupported) {
                                             Icons.Rounded.Verified
                                         } else {
                                             Icons.Rounded.ErrorOutline
@@ -751,9 +961,11 @@ fun BatteryScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = localizedLabel("Node Input Suspend", "Input Suspend Node"),
+                                        text = localizedLabel("Metode Pemutus Arus", "Charge Cut-off Method"),
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = scheme.onSurface
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
@@ -763,6 +975,36 @@ fun BatteryScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                if (isSupported) {
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (calibrationSnapshot.isRunning) {
+                                            scheme.tertiaryContainer
+                                        } else {
+                                            scheme.secondaryContainer
+                                        },
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { showCalibrateSheet = true }
+                                    ) {
+                                        Text(
+                                            text = if (calibrationSnapshot.isRunning) {
+                                                localizedLabel("Proses", "Running")
+                                            } else {
+                                                localizedLabel("Kalibrasi", "Calibrate")
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (calibrationSnapshot.isRunning) {
+                                                scheme.onTertiaryContainer
+                                            } else {
+                                                scheme.onSecondaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -779,6 +1021,367 @@ fun BatteryScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ChargeCalibrationSheetContent(
+    liveSnapshot: BatteryLiveSnapshot,
+    calibration: CalibrationSnapshot,
+    isDaemonOffline: Boolean,
+    onStart: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val canStart = liveSnapshot.isPlugged && liveSnapshot.percent < 95 && !isDaemonOffline
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = localizedLabel("Kalibrasi Pemutus Arus", "Charge Switch Calibration"),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = scheme.onSurface
+            )
+            Text(
+                text = localizedLabel(
+                    "Menguji node charger Xiaomi secara adaptif (2–15 detik) berdasarkan arus aktual untuk memilih metode paling stabil.",
+                    "Adaptively tests Xiaomi charger nodes (2–15s) using live current draw to lock the most reliable switch."
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = scheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CalibrationCheckRow(
+                    label = localizedLabel("Charger terhubung", "Charger connected"),
+                    ok = liveSnapshot.isPlugged
+                )
+                CalibrationCheckRow(
+                    label = localizedLabel(
+                        "Baterai di bawah 95% (${liveSnapshot.percent}%)",
+                        "Battery below 95% (${liveSnapshot.percent}%)"
+                    ),
+                    ok = liveSnapshot.percent < 95
+                )
+                CalibrationCheckRow(
+                    label = localizedLabel("Daemon luminad aktif", "luminad daemon active"),
+                    ok = !isDaemonOffline
+                )
+            }
+        }
+
+        if (calibration.isRunning) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.primaryContainer.copy(alpha = 0.45f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val phaseLabel = when (calibration.phase) {
+                        "sampling_baseline" -> localizedLabel("Mengukur arus dasar...", "Sampling baseline current...")
+                        "fast_fail" -> localizedLabel("Cek respons kernel...", "Checking kernel latch...")
+                        "trend_check" -> localizedLabel("Memantau penurunan arus...", "Checking current drop...")
+                        "settling" -> localizedLabel("Menunggu arus mencapai 0 mA...", "Waiting for current to settle...")
+                        "recovering" -> localizedLabel("Memulihkan arus sebelum kandidat berikutnya...", "Recovering current before next node...")
+                        else -> localizedLabel("Mengkalibrasi...", "Calibrating...")
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (calibration.step > 0 && calibration.total > 0) {
+                                localizedLabel(
+                                    "Kandidat ${calibration.step}/${calibration.total}",
+                                    "Candidate ${calibration.step}/${calibration.total}"
+                                )
+                            } else {
+                                localizedLabel("Persiapan", "Pre-check")
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary
+                        )
+                        Text(
+                            text = "${calibration.elapsedSec}s / ${calibration.maxSec}s",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (calibration.state == "testing" && calibration.maxSec > 0) {
+                        val frac = (calibration.elapsedSec.toFloat() / calibration.maxSec.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+
+                    Text(
+                        text = phaseLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurface
+                    )
+
+                    if (!calibration.node.isNullOrBlank()) {
+                        Text(
+                            text = shortenNodePath(calibration.node),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TelemetryMetricPill(
+                            label = localizedLabel("Arus Dasar", "Baseline"),
+                            value = if (calibration.baselineMa > 0) "${calibration.baselineMa} mA" else "—",
+                            modifier = Modifier.weight(1f)
+                        )
+                        TelemetryMetricPill(
+                            label = localizedLabel("Arus Aktual", "Live Draw"),
+                            value = "${calibration.liveMa} mA",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (calibration.state == "done" && !calibration.winnerNode.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.primaryContainer.copy(alpha = 0.6f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Verified,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = localizedLabel("Kalibrasi berhasil", "Calibration complete"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer
+                        )
+                        val modeText = if (calibration.winnerMode == "bypass") "Bypass" else "Cut"
+                        Text(
+                            text = "${shortenNodePath(calibration.winnerNode)} ($modeText)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onPrimaryContainer.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (calibration.state == "failed" && !calibration.error.isNullOrBlank()) {
+            BatteryWarningBanner(
+                title = localizedLabel("Kalibrasi gagal", "Calibration failed"),
+                description = localizeCalibrationError(calibration.error)
+            )
+        }
+
+        if (calibration.results.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = localizedLabel("Riwayat Uji Node", "Node Test Results"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.primary
+                )
+                calibration.results.forEach { item ->
+                    val passed = item.outcome == "passed"
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = shortenNodePath(item.node),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${localizeCalibrationReason(item.reason)} • ${item.elapsedSec}s",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (passed) {
+                                    localizedLabel("Lolos", "Passed")
+                                } else {
+                                    localizedLabel("Gagal", "Failed")
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (passed) scheme.primary else scheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (calibration.isRunning) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape
+                ) {
+                    Text(localizedLabel("Batalkan Kalibrasi", "Cancel Calibration"))
+                }
+            } else {
+                Button(
+                    onClick = onStart,
+                    enabled = canStart,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape
+                ) {
+                    Text(
+                        if (calibration.state == "done") {
+                            localizedLabel("Kalibrasi Ulang", "Recalibrate")
+                        } else {
+                            localizedLabel("Mulai Kalibrasi", "Start Calibration")
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalibrationCheckRow(
+    label: String,
+    ok: Boolean
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+            contentDescription = null,
+            tint = if (ok) scheme.primary else scheme.error,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (ok) scheme.onSurface else scheme.onSurfaceVariant
+        )
+    }
+}
+
+private fun localizeCalibrationReason(reason: String): String {
+    return when (reason) {
+        "current_stopped" -> localizedLabel("Arus berhenti", "Current stopped")
+        "write_rejected" -> localizedLabel("Ditolak kernel", "Rejected by kernel")
+        "kernel_reverted" -> localizedLabel("Direset ulang kernel", "Reverted by kernel")
+        "no_current_drop" -> localizedLabel("Arus tidak turun", "Current did not drop")
+        "timeout_leak" -> localizedLabel("Arus masih bocor (15s)", "Current still flowing (15s)")
+        else -> reason
+    }
+}
+
+private fun localizeCalibrationError(error: String): String {
+    return when (error) {
+        "UNPLUGGED" -> localizedLabel(
+            "Colokkan charger terlebih dahulu sebelum memulai kalibrasi.",
+            "Plug in a charger before starting calibration."
+        )
+        "UNPLUGGED_MID_TEST" -> localizedLabel(
+            "Kabel charger terlepas di tengah pengujian.",
+            "Charger cable was unplugged during calibration."
+        )
+        "SOC_TOO_HIGH" -> localizedLabel(
+            "Kapasitas baterai terlalu penuh (>= 95%). Uji saat baterai di bawah 95%.",
+            "Battery level is too high (>= 95%). Run calibration below 95%."
+        )
+        "NOT_CHARGING" -> localizedLabel(
+            "Status baterai tidak sedang mengisi daya.",
+            "Battery is not actively charging."
+        )
+        "LOW_BASELINE_CURRENT" -> localizedLabel(
+            "Arus masuk awal terlalu kecil (< 300 mA) untuk diukur secara akurat.",
+            "Initial charging current is too low (< 300 mA) for reliable measurement."
+        )
+        "NO_CANDIDATES", "NO_EFFECTIVE_SWITCH" -> localizedLabel(
+            "Tidak ditemukan node pemutus arus yang efektif pada kernel dan charger saat ini.",
+            "No effective charge cut-off node was found for this kernel and charger."
+        )
+        else -> error
     }
 }
 
@@ -820,27 +1423,27 @@ private fun BatteryGuideSheetContent() {
                         "Slide between 20%–90% to set a charge limit, or to 100% to disable it."
                     ),
                     localizedLabel(
-                        "Saat mencapai target, luminad mengaktifkan input_suspend agar arus USB berhenti masuk meskipun kabel masih terpasang.",
-                        "At your target, luminad enables input_suspend to stop incoming USB power while plugged in."
+                        "Saat mencapai target, luminad menahan arus melalui input_suspend atau constant_charge_current (mode Bypass pada HyperCharge/PD).",
+                        "At your target, luminad halts charging via input_suspend or constant_charge_current (Bypass mode on HyperCharge/PD)."
                     ),
                     localizedLabel(
-                        "Pengisian akan berlanjut saat baterai turun 5% di bawah target (misalnya 90% ke 85%) agar tidak terus terputus dan tersambung.",
+                        "Pengisian berlanjut saat baterai turun 5% di bawah target (misalnya 90% ke 85%) agar tidak terus terputus dan tersambung.",
                         "Charging resumes after a 5% drop below target (e.g. 90% to 85%) to avoid repeated on/off cycling."
                     )
                 )
             )
 
             BatteryGuideSection(
-                title = localizedLabel("Catatan", "Notes"),
-                subtitle = localizedLabel("Persyaratan", "Requirements"),
+                title = localizedLabel("Kalibrasi Otomatis", "Auto Calibration"),
+                subtitle = localizedLabel("Rekomendasi", "Recommendation"),
                 items = listOf(
                     localizedLabel(
-                        "Khusus perangkat Xiaomi, Redmi, dan POCO yang kernelnya memiliki node input_suspend.",
-                        "Supported on Xiaomi, Redmi, and POCO devices with an input_suspend kernel node."
+                        "Jalankan Kalibrasi saat charger harian terpasang dan baterai di bawah 95% agar daemon mengunci node tercepat yang memutus arus hingga 0 mA.",
+                        "Run Calibration with your regular charger plugged in below 95% so the daemon locks the fastest node that brings current to 0 mA."
                     ),
                     localizedLabel(
-                        "Daemon luminad harus tetap aktif agar pemutusan arus tetap terjaga di latar belakang.",
-                        "Keep the luminad daemon active so the cut-off remains enforced in the background."
+                        "Pada mode Bypass (constant_charge_current), ikon petir sistem tetap menyala karena VBUS aktif menyuplai daya perangkat, tetapi arus masuk ke sel baterai berhenti di 0 mA.",
+                        "In Bypass mode (constant_charge_current), the system charging icon stays on because VBUS powers the device, while battery cell current drops to 0 mA."
                     )
                 )
             )
@@ -854,8 +1457,8 @@ private fun BatteryGuideSheetContent() {
                         "Active: power is flowing into the battery."
                     ),
                     localizedLabel(
-                        "Terputus: arus USB sedang ditahan pada batas target.",
-                        "Cut-off: USB power is held at your target limit."
+                        "Terputus / Bypass: arus ke sel baterai ditahan pada batas target.",
+                        "Cut-off / Bypass: current into the battery cell is held at your target limit."
                     ),
                     localizedLabel(
                         "Siaga / Baterai: kabel terpasang tanpa arus masuk, atau perangkat sedang menggunakan daya baterai.",
@@ -998,6 +1601,7 @@ private fun LiveWattageSparklineCard(
     )
 
     val statusText = when {
+        isPausedAtLimit && snapshot.runtimeMode == "bypass" -> localizedLabel("Bypass", "Bypass")
         isPausedAtLimit -> localizedLabel("Terputus", "Cut-off")
         isFlowing -> localizedLabel("Aktif", "Active")
         snapshot.isPlugged -> localizedLabel("Siaga", "Standby")
@@ -1892,12 +2496,86 @@ private fun isXiaomiDevice(): Boolean {
     return runSuCommand("getprop ro.miui.ui.version.name").trim().isNotEmpty()
 }
 
-private fun detectInputSuspendNode(): String? {
-    for (path in INPUT_SUSPEND_PATHS) {
-        val exists = runSuCommand("[ -f ${shellSingleQuote(path)} ] && echo 1").trim()
-        if (exists == "1") return path
+private fun resolveOrInitXiaomiSwitch(): String? {
+    val existingRaw = runSuCommand("cat $CHARGE_SWITCH_FILE 2>/dev/null").trim()
+    val existingPath = existingRaw.substringBefore('|').trim()
+    if (existingPath.isNotEmpty()) {
+        val valid = runSuCommand("[ -f ${shellSingleQuote(existingPath)} ] && echo 1").trim()
+        if (valid == "1") {
+            return existingPath
+        }
+    }
+
+    for (cand in XIAOMI_CHARGE_NODE_CANDIDATES) {
+        val exists = runSuCommand("[ -f ${shellSingleQuote(cand.path)} ] && echo 1").trim()
+        if (exists == "1") {
+            val payload = "${cand.path}|${cand.stopVal}|${cand.resumeVal}|${cand.label}".replace("'", "")
+            runSuCommand(
+                "mkdir -p $LUMINA_CONFIG_DIR && printf '%s\\n' '$payload' > $CHARGE_SWITCH_FILE.tmp && " +
+                    "mv -f $CHARGE_SWITCH_FILE.tmp $CHARGE_SWITCH_FILE"
+            )
+            return cand.path
+        }
     }
     return null
+}
+
+private fun sendCalibrationCommand(command: String) {
+    val safeCmd = command.trim().lowercase(Locale.ROOT)
+    val shell = buildString {
+        append("mkdir -p ").append(LUMINA_CONFIG_DIR)
+        append(" && printf '%s\\n' '").append(safeCmd).append("' > ").append(CHARGE_CALIBRATE_CMD_FILE).append(".tmp")
+        append(" && chmod 644 ").append(CHARGE_CALIBRATE_CMD_FILE).append(".tmp")
+        append(" && mv -f ").append(CHARGE_CALIBRATE_CMD_FILE).append(".tmp ").append(CHARGE_CALIBRATE_CMD_FILE)
+        append(" && EN=$(cat ").append(CHARGE_LIMIT_ENABLED_FILE).append(" 2>/dev/null || echo 0)")
+        append(" && printf '%s\\n' \"$EN\" > ").append(CHARGE_LIMIT_ENABLED_FILE).append(".tmp")
+        append(" && mv -f ").append(CHARGE_LIMIT_ENABLED_FILE).append(".tmp ").append(CHARGE_LIMIT_ENABLED_FILE)
+    }
+    runSuCommand(shell)
+}
+
+private fun readCalibrationSnapshot(): CalibrationSnapshot? {
+    val raw = runSuCommand("cat $CHARGE_CALIBRATE_STATUS_FILE 2>/dev/null").trim()
+    if (raw.isEmpty()) return null
+    return runCatching {
+        val obj = JSONObject(raw)
+        val winnerObj = obj.optJSONObject("winner")
+        val resultsArr = obj.optJSONArray("results")
+        val results = buildList {
+            if (resultsArr != null) {
+                for (i in 0 until resultsArr.length()) {
+                    val item = resultsArr.optJSONObject(i) ?: continue
+                    add(
+                        CalibrationResultItem(
+                            node = item.optString("node"),
+                            label = item.optString("label"),
+                            mode = item.optString("mode", "cut"),
+                            outcome = item.optString("outcome", "failed"),
+                            reason = item.optString("reason", ""),
+                            elapsedSec = item.optInt("elapsed_sec", 0)
+                        )
+                    )
+                }
+            }
+        }
+        CalibrationSnapshot(
+            state = obj.optString("state", "idle"),
+            phase = obj.optString("phase", "idle"),
+            step = obj.optInt("step", 0),
+            total = obj.optInt("total", 0),
+            node = obj.optString("node").takeIf { it.isNotBlank() && !obj.isNull("node") },
+            label = obj.optString("label").takeIf { it.isNotBlank() && !obj.isNull("label") },
+            baselineMa = obj.optInt("baseline_ma", 0),
+            liveMa = obj.optInt("live_ma", 0),
+            elapsedSec = obj.optInt("elapsed_sec", 0),
+            maxSec = obj.optInt("max_sec", 15).coerceAtLeast(1),
+            winnerNode = winnerObj?.optString("node")?.takeIf { it.isNotBlank() },
+            winnerLabel = winnerObj?.optString("label")?.takeIf { it.isNotBlank() },
+            winnerMode = winnerObj?.optString("mode")?.takeIf { it.isNotBlank() },
+            error = obj.optString("error").takeIf { it.isNotBlank() && !obj.isNull("error") },
+            results = results
+        )
+    }.getOrNull()
 }
 
 private fun readBatterySnapshot(
@@ -1933,7 +2611,9 @@ private fun readBatterySnapshot(
     val needSysCurrent = rawCurrent == Int.MIN_VALUE || rawCurrent == 0
 
     val probeCmd = buildString {
-        if (suspendNodePath != null) {
+        append("echo \"RSTATE=$(cat ").append(CHARGE_RUNTIME_STATE_FILE).append(" 2>/dev/null)\"; ")
+        append("echo \"CSW=$(cat ").append(CHARGE_SWITCH_FILE).append(" 2>/dev/null)\"; ")
+        if (suspendNodePath != null && inferModeForPath(suspendNodePath) == "cut") {
             append("echo \"SUSP=$(cat ").append(shellSingleQuote(suspendNodePath)).append(" 2>/dev/null)\"; ")
         }
         if (needSysCurrent) {
@@ -1945,6 +2625,10 @@ private fun readBatterySnapshot(
 
     val probeOut = runSuCommand(probeCmd)
     var isSuspended = false
+    var runtimePaused = false
+    var runtimeNodePath: String? = null
+    var runtimeMode = inferModeForPath(suspendNodePath)
+    var switchFilePath: String? = null
     var sysCurrentRaw = 0L
     var pidRaw = ""
     var disabledFlag = false
@@ -1952,6 +2636,24 @@ private fun readBatterySnapshot(
 
     probeOut.lineSequence().forEach { line ->
         when {
+            line.startsWith("RSTATE=") -> {
+                hasProbe = true
+                val raw = line.removePrefix("RSTATE=").trim()
+                if (raw.isNotEmpty()) {
+                    val parts = raw.split('|')
+                    runtimePaused = parts.getOrNull(0)?.trim() == "1"
+                    runtimeNodePath = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+                    runtimeMode = parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: inferModeForPath(runtimeNodePath ?: suspendNodePath)
+                }
+            }
+            line.startsWith("CSW=") -> {
+                val raw = line.removePrefix("CSW=").trim()
+                val p = raw.substringBefore('|').trim()
+                if (p.isNotEmpty()) {
+                    switchFilePath = p
+                }
+            }
             line.startsWith("SUSP=") -> {
                 hasProbe = true
                 isSuspended = line.removePrefix("SUSP=").trim() == "1"
@@ -1991,10 +2693,14 @@ private fun readBatterySnapshot(
 
     return BatteryLiveSnapshot(
         percent = percent,
-        isPlugged = plugged || isCharging || isFull || isSuspended,
+        isPlugged = plugged || isCharging || isFull || isSuspended || runtimePaused,
         isCharging = isCharging,
         isFull = isFull,
         isSuspended = isSuspended,
+        runtimePaused = runtimePaused,
+        runtimeNodePath = runtimeNodePath,
+        runtimeMode = runtimeMode,
+        switchFilePath = switchFilePath,
         voltageV = voltageV,
         tempC = tempC,
         currentMa = currentMa,
