@@ -29,8 +29,21 @@ done
 sleep 3
 
 mkdir -p "$CONFIG_DIR"
-echo 0 > "$MODDIR/.bootcount"
-rm -f "$MODDIR/.bootloop_guard"
+
+isolate_bg_pid() {
+    target_pid="$1"
+    [ -n "$target_pid" ] || return 0
+    for cg in \
+        /dev/cpuset/background/cgroup.procs \
+        /sys/fs/cgroup/background/cgroup.procs \
+        /sys/fs/cgroup/cpuset/background/cgroup.procs \
+        /dev/cpuset/background/tasks; do
+        if [ -w "$cg" ]; then
+            echo "$target_pid" > "$cg" 2>/dev/null && return 0
+        fi
+    done
+    return 0
+}
 
 cmd appops set com.luminatweaks AUTO_START allow >/dev/null 2>&1
 cmd appops set com.luminatweaks RUN_IN_BACKGROUND allow >/dev/null 2>&1
@@ -100,6 +113,17 @@ if [ -f "$MODDIR/module.prop" ]; then
     sed -i "s|^description=.*|description=Daemon is starting.|" "$MODDIR/module.prop"
 fi
 
+# Clear bootloop counter only after daemon survives 40s post-launch.
+(
+    sleep 40
+    if [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; then
+        if [ -f "$STOP_FLAG" ] || pidof luminad >/dev/null 2>&1; then
+            echo 0 > "$MODDIR/.bootcount"
+            rm -f "$MODDIR/.bootloop_guard"
+        fi
+    fi
+) >/dev/null 2>&1 &
+
 (
     LAST_PID=""
     while true; do
@@ -144,6 +168,8 @@ fi
     done
 ) >/dev/null 2>&1 &
 
-echo $! > "$WATCHDOG_PID_FILE"
+WD_PID=$!
+echo "$WD_PID" > "$WATCHDOG_PID_FILE"
+isolate_bg_pid "$WD_PID"
 
 exit 0

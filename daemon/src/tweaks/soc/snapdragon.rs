@@ -21,8 +21,246 @@ use std::path::Path;
 const KGSL_CANDIDATES: &[&str] = &["/sys/class/kgsl/kgsl-3d0", "/sys/class/kgsl/kgsl-2d0"];
 const ADRENO_IDLER_DIR: &str = "/sys/module/adreno_idler/parameters";
 const LPM_SLEEP_DISABLED_PATH: &str = "/sys/module/lpm_levels/parameters/sleep_disabled";
+const LPM_PARAM_DIR: &str = "/sys/module/lpm_levels/parameters";
+const METIS_PARAM_DIR: &str = "/sys/module/metis/parameters";
+const PERFMGR_ENABLE_PATH: &str = "/sys/module/perfmgr/parameters/perfmgr_enable";
+const MSM_PERF_DIRS: &[&str] = &[
+    "/sys/module/msm_performance/parameters",
+    "/sys/kernel/msm_performance/parameters",
+];
+const METIS_NODES: &[&str] = &[
+    "cluaff_control",
+    "mi_fboost_enable",
+    "mi_freq_enable",
+    "mi_link_enable",
+    "mi_switch_enable",
+    "mi_viptask",
+    "mpc_fboost_enable",
+    "vip_link_enable",
+];
 const DDR_NEEDLES: &[&str] = &["memlat", "latfloor", "ddr-lat", "llcc-ddr", "cpu-ddr"];
 const BUS_COMPONENTS: &[&str] = &["DDR", "LLCC", "L3", "DDRQOS"];
+
+fn policy_cpu_id(base: &str) -> Option<u32> {
+    let last = base.rsplit('/').next()?;
+    if let Some(n) = last.strip_prefix("policy") {
+        return n.parse::<u32>().ok();
+    }
+    base.rsplit('/')
+        .nth(1)
+        .and_then(|seg| seg.strip_prefix("cpu"))
+        .and_then(|n| n.parse::<u32>().ok())
+}
+
+fn msm_perf_cpu(profile: SocProfile) -> usize {
+    let Some(dir) = MSM_PERF_DIRS
+        .iter()
+        .copied()
+        .find(|d| Path::new(d).join("cpu_max_freq").exists())
+    else {
+        return 0;
+    };
+    let max_path = format!("{}/cpu_max_freq", dir);
+    let min_path = format!("{}/cpu_min_freq", dir);
+    let mut max_pairs = Vec::new();
+    let mut min_pairs = Vec::new();
+
+    for base in crate::tweaks::engine::cpu_policy_dirs() {
+        let Some(cpu) = policy_cpu_id(&base) else {
+            continue;
+        };
+        let Some((hw_min, hw_max, freqs)) = crate::tweaks::engine::hardware_limits(&base) else {
+            continue;
+        };
+        match profile {
+            SocProfile::Performance => {
+                max_pairs.push(format!("{}:{}", cpu, hw_max));
+                min_pairs.push(format!("{}:{}", cpu, hw_max));
+            }
+            SocProfile::Lite => {
+                let target_cap = hw_max * 78 / 100;
+                let cap = crate::tweaks::devfreq::nearest_frequency(&freqs, target_cap)
+                    .unwrap_or(target_cap)
+                    .clamp(hw_min, hw_max);
+                let target_floor = cap * 55 / 100;
+                let floor = crate::tweaks::devfreq::nearest_frequency(&freqs, target_floor)
+                    .unwrap_or(target_floor)
+                    .clamp(hw_min, cap);
+                max_pairs.push(format!("{}:{}", cpu, cap));
+                min_pairs.push(format!("{}:{}", cpu, floor));
+            }
+            SocProfile::Balance => {
+                max_pairs.push(format!("{}:9999000", cpu));
+                min_pairs.push(format!("{}:0", cpu));
+            }
+            SocProfile::Eco => {
+                max_pairs.push(format!("{}:{}", cpu, hw_min));
+                min_pairs.push(format!("{}:0", cpu));
+            }
+        }
+    }
+    if max_pairs.is_empty() {
+        return 0;
+    }
+
+    let max_str = max_pairs.join(" ");
+    let min_str = min_pairs.join(" ");
+    let mut applied = 0;
+    if matches!(profile, SocProfile::Performance) {
+        if crate::tweaks::engine::shield_apply_quiet(&max_path, &max_str) {
+            applied += 1;
+        }
+        if crate::tweaks::engine::shield_apply_quiet(&min_path, &min_str) {
+            applied += 1;
+        }
+    } else {
+        crate::tweaks::engine::unshield_path(&max_path);
+        crate::tweaks::engine::unshield_path(&min_path);
+        if crate::tweaks::engine::write_sysfs_quiet(&max_path, &max_str, false) {
+            applied += 1;
+        }
+        if crate::tweaks::engine::write_sysfs_quiet(&min_path, &min_str, false) {
+            applied += 1;
+        }
+    }
+    applied
+}
+
+fn walt_and_vendor_hooks(performance: bool) -> usize {
+    let mut applied = 0;
+
+    for (name, perf_val) in [
+        ("lpm_ipi_prediction", "0"),
+        ("lpm_prediction", "0"),
+        ("bias_hyst", "2"),
+    ] {
+        let path = format!("{}/{}", LPM_PARAM_DIR, name);
+        if !Path::new(&path).exists() {
+            continue;
+        }
+        let ok = if performance {
+            crate::tweaks::state::write_tracked_quiet(&path, perf_val, true)
+        } else {
+            crate::tweaks::state::restore_path(&path)
+        };
+        if ok {
+            applied += 1;
+        }
+    }
+
+    for dir in ["/proc/sys/walt", "/proc/sys/kernel"] {
+        for (name, perf_val) in [
+            ("sched_busy_hysteresis_enable_cpus", "255"),
+            ("sched_busy_hyst_ns", "2000000"),
+            ("sched_force_lb_enable", "0"),
+        ] {
+            let path = format!("{}/{}", dir, name);
+            if !Path::new(&path).exists() {
+                continue;
+            }
+            let ok = if performance {
+                crate::tweaks::state::write_tracked_quiet(&path, perf_val, true)
+            } else {
+                crate::tweaks::state::restore_path(&path)
+            };
+            if ok {
+                applied += 1;
+            }
+        }
+    }
+
+    let walt_boost = "/proc/sys/walt/sched_boost";
+    if Path::new(walt_boost).exists() {
+        let ok = if performance {
+            crate::tweaks::engine::shield_apply_quiet(walt_boost, "0")
+        } else {
+            crate::tweaks::state::restore_path(walt_boost)
+        };
+        if ok {
+            applied += 1;
+        }
+    }
+
+    if let Ok(entries) = fs::read_dir("/proc/sys/walt/input_boost") {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let path = p.to_string_lossy().into_owned();
+            let ok = if performance {
+                crate::tweaks::state::write_tracked_quiet(&path, "0", true)
+            } else {
+                crate::tweaks::state::restore_path(&path)
+            };
+            if ok {
+                applied += 1;
+            }
+        }
+    }
+
+    if Path::new(METIS_PARAM_DIR).is_dir() {
+        for name in METIS_NODES {
+            let path = format!("{}/{}", METIS_PARAM_DIR, name);
+            if !Path::new(&path).exists() {
+                continue;
+            }
+            let ok = if performance {
+                crate::tweaks::engine::shield_apply_quiet(&path, "0")
+            } else {
+                crate::tweaks::state::restore_path(&path)
+            };
+            if ok {
+                applied += 1;
+            }
+        }
+    }
+
+    if Path::new(PERFMGR_ENABLE_PATH).exists() {
+        let ok = if performance {
+            crate::tweaks::engine::shield_apply_quiet(PERFMGR_ENABLE_PATH, "0")
+        } else {
+            crate::tweaks::state::restore_path(PERFMGR_ENABLE_PATH)
+        };
+        if ok {
+            applied += 1;
+        }
+    }
+
+    applied
+}
+
+fn bus_dcvs_subdirs_tune(base: &str, perf: bool) -> usize {
+    let Ok(entries) = fs::read_dir(base) else {
+        return 0;
+    };
+    let hw_max = super::read_node(&format!("{}/hw_max_freq", base)).or_else(|| {
+        let freqs = super::read_frequencies(&format!("{}/available_frequencies", base));
+        crate::tweaks::devfreq::max_frequency(&freqs).map(|v| v.to_string())
+    });
+    let mut applied = 0;
+    for entry in entries.flatten() {
+        let sub = entry.path();
+        if !sub.is_dir() {
+            continue;
+        }
+        let max_p = sub.join("max_freq");
+        if !max_p.exists() {
+            continue;
+        }
+        let path = max_p.to_string_lossy().into_owned();
+        if perf {
+            if let Some(ref max_val) = hw_max {
+                if crate::tweaks::state::write_tracked_quiet(&path, max_val, true) {
+                    applied += 1;
+                }
+            }
+        } else if crate::tweaks::state::restore_path(&path) {
+            applied += 1;
+        }
+    }
+    applied
+}
 
 fn kgsl_base() -> Option<&'static str> {
     KGSL_CANDIDATES.iter().copied().find(|base| {
@@ -147,6 +385,16 @@ fn kgsl_flags(profile: SocProfile) -> usize {
             }
         }
     }
+    if let Some(path) = kgsl_node("thermal_pwrlevel") {
+        let ok = if is_perf {
+            crate::tweaks::engine::shield_apply_quiet(&path, "0")
+        } else {
+            crate::tweaks::state::restore_path(&path)
+        };
+        if ok {
+            applied += 1;
+        }
+    }
     applied
 }
 
@@ -198,6 +446,7 @@ fn lpm_and_core_ctl(performance: bool) -> usize {
             applied += 1;
         }
     }
+    applied += walt_and_vendor_hooks(performance);
     applied
 }
 
@@ -232,6 +481,7 @@ fn ddr_profile(lite: bool) -> usize {
             super::apply_profile_cpudcvs(&base, SocProfile::Lite)
         } else {
             super::apply_profile_cpudcvs(&base, SocProfile::Performance)
+                + bus_dcvs_subdirs_tune(&base, true)
         };
     }
     applied
@@ -246,6 +496,7 @@ fn ddr_balance() -> usize {
         let base = format!("/sys/devices/system/cpu/bus_dcvs/{}", component);
         if Path::new(&base).is_dir() {
             applied += super::apply_profile_cpudcvs(&base, SocProfile::Balance);
+            applied += bus_dcvs_subdirs_tune(&base, false);
         }
     }
     applied
@@ -274,6 +525,7 @@ fn lite_profile() -> usize {
     applied += kgsl_flags(SocProfile::Lite);
     applied += adreno_idler(SocProfile::Lite);
     applied += lpm_and_core_ctl(false);
+    applied += msm_perf_cpu(SocProfile::Lite);
     applied
 }
 
@@ -286,6 +538,7 @@ fn performance_profile() -> usize {
     applied += kgsl_flags(SocProfile::Performance);
     applied += adreno_idler(SocProfile::Performance);
     applied += lpm_and_core_ctl(true);
+    applied += msm_perf_cpu(SocProfile::Performance);
     applied
 }
 
@@ -298,12 +551,13 @@ fn balance_profile() -> usize {
     applied += kgsl_flags(SocProfile::Balance);
     applied += adreno_idler(SocProfile::Balance);
     applied += lpm_and_core_ctl(false);
+    applied += msm_perf_cpu(SocProfile::Balance);
     applied
 }
 
 fn powersave_profile() -> usize {
     if crate::tweaks::mitigation::has("QCOM_NO_GPU_POWERSAVE") {
-        return ddr_eco() + lpm_and_core_ctl(false);
+        return ddr_eco() + lpm_and_core_ctl(false) + msm_perf_cpu(SocProfile::Eco);
     }
     let mut applied = ddr_eco() + gpu_devfreq_profile(SocProfile::Eco);
     if let Some(base) = kgsl_devfreq() {
@@ -313,6 +567,7 @@ fn powersave_profile() -> usize {
     applied += kgsl_flags(SocProfile::Eco);
     applied += adreno_idler(SocProfile::Eco);
     applied += lpm_and_core_ctl(false);
+    applied += msm_perf_cpu(SocProfile::Eco);
     applied
 }
 
@@ -340,9 +595,10 @@ pub(crate) fn enforce_performance_lock() {
 pub(crate) fn frame_boost() -> usize {
     let mut applied = ddr_profile(false) + gpu_devfreq_profile(SocProfile::Performance);
     if let Some(base) = kgsl_devfreq() {
-        applied += super::devfreq_max_perf(&base);
+        applied += super::devfreq_gpu_max_perf(&base);
     }
     applied += set_pwrlevels(SocProfile::Performance);
+    applied += msm_perf_cpu(SocProfile::Performance);
     applied
 }
 
@@ -352,6 +608,7 @@ pub(crate) fn frame_relax() -> usize {
         applied += super::devfreq_unlock(&base);
     }
     applied += set_pwrlevels(SocProfile::Balance);
+    applied += msm_perf_cpu(SocProfile::Balance);
     applied
 }
 
@@ -366,7 +623,7 @@ pub fn apply(profile: SocProfile) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{pwrlevel_bounds, SocProfile, BUS_COMPONENTS, DDR_NEEDLES};
+    use super::{policy_cpu_id, pwrlevel_bounds, SocProfile, BUS_COMPONENTS, DDR_NEEDLES};
 
     #[test]
     fn covers_qualcomm_bus_components() {
@@ -390,5 +647,13 @@ mod tests {
         assert_eq!(pwrlevel_bounds(8, SocProfile::Lite), Some((2, 0)));
         assert_eq!(pwrlevel_bounds(8, SocProfile::Balance), Some((7, 0)));
         assert_eq!(pwrlevel_bounds(8, SocProfile::Eco), Some((7, 4)));
+        assert_eq!(
+            policy_cpu_id("/sys/devices/system/cpu/cpufreq/policy4"),
+            Some(4)
+        );
+        assert_eq!(
+            policy_cpu_id("/sys/devices/system/cpu/cpu7/cpufreq"),
+            Some(7)
+        );
     }
 }

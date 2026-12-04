@@ -35,6 +35,7 @@ const GED_HAL_SAFE_NODES: &[&str] = &[
     "gpu_boost_level",
     "custom_upbound_gpu_freq",
     "custom_boost_gpu_freq",
+    "fastdvfs_mode",
 ];
 
 pub fn is_forbidden_node(path: &str) -> bool {

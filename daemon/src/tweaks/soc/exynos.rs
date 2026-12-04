@@ -15,6 +15,7 @@
  */
 
 use super::SocProfile;
+use std::fs;
 use std::path::Path;
 
 const GPU_DIRS: &[&str] = &["/sys/kernel/gpu", "/sys/devices/platform/gpu"];
@@ -25,6 +26,112 @@ const BUS_NEEDLES: &[&str] = &[
     "devfreq_disp",
     "devfreq_memlat",
 ];
+const EXYNOS_HOTPLUG_PATHS: &[&str] = &[
+    "/sys/power/cpuhotplug/enabled",
+    "/sys/devices/system/cpu/cpuhotplug/enabled",
+];
+const INPUT_BOOSTER_DIR: &str = "/sys/class/input_booster";
+
+fn epic_node_paths(cluster: usize) -> (String, String) {
+    (
+        format!("/dev/cluster{}_freq_min", cluster),
+        format!("/dev/cluster{}_freq_max", cluster),
+    )
+}
+
+fn write_epic_node(path: &str, freq: u64) -> bool {
+    if !Path::new(path).exists() {
+        return false;
+    }
+    fs::write(path, freq.to_string().as_bytes()).is_ok()
+}
+
+fn apply_epic_cpu(profile: SocProfile) -> usize {
+    let mut applied = 0;
+    for (cluster, base) in crate::tweaks::engine::cpu_policy_dirs().iter().enumerate() {
+        let (min_path, max_path) = epic_node_paths(cluster);
+        if !Path::new(&min_path).exists() && !Path::new(&max_path).exists() {
+            continue;
+        }
+        let Some((hw_min, hw_max, freqs)) = crate::tweaks::engine::hardware_limits(base) else {
+            continue;
+        };
+        let (floor, cap) = match profile {
+            SocProfile::Performance => (hw_max, hw_max),
+            SocProfile::Lite => {
+                let target_cap = hw_max * 78 / 100;
+                let cap = crate::tweaks::devfreq::nearest_frequency(&freqs, target_cap)
+                    .unwrap_or(target_cap)
+                    .clamp(hw_min, hw_max);
+                let target_floor = cap * 55 / 100;
+                let floor = crate::tweaks::devfreq::nearest_frequency(&freqs, target_floor)
+                    .unwrap_or(target_floor)
+                    .clamp(hw_min, cap);
+                (floor, cap)
+            }
+            SocProfile::Balance => (hw_min, hw_max),
+            SocProfile::Eco => (hw_min, hw_min),
+        };
+        if matches!(profile, SocProfile::Eco) {
+            applied += usize::from(write_epic_node(&min_path, floor));
+            applied += usize::from(write_epic_node(&max_path, cap));
+        } else {
+            applied += usize::from(write_epic_node(&max_path, cap));
+            applied += usize::from(write_epic_node(&min_path, floor));
+        }
+    }
+    applied
+}
+
+fn enforce_epic_lock() {
+    for (cluster, base) in crate::tweaks::engine::cpu_policy_dirs().iter().enumerate() {
+        let (min_path, max_path) = epic_node_paths(cluster);
+        if !Path::new(&min_path).exists() && !Path::new(&max_path).exists() {
+            continue;
+        }
+        let Some((_, hw_max, _)) = crate::tweaks::engine::hardware_limits(base) else {
+            continue;
+        };
+        let _ = write_epic_node(&max_path, hw_max);
+        let _ = write_epic_node(&min_path, hw_max);
+    }
+}
+
+fn apply_exynos_platform(perf: bool) -> usize {
+    let mut applied = 0;
+    for path in EXYNOS_HOTPLUG_PATHS {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        let ok = if perf {
+            crate::tweaks::state::write_tracked_quiet(path, "0", true)
+        } else {
+            crate::tweaks::state::restore_path(path)
+                || crate::tweaks::engine::write_sysfs_quiet(path, "1", false)
+        };
+        if ok {
+            applied += 1;
+        }
+    }
+    if let Ok(entries) = fs::read_dir(INPUT_BOOSTER_DIR) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let path = p.to_string_lossy().into_owned();
+            let ok = if perf {
+                crate::tweaks::state::write_tracked_quiet(&path, "0", false)
+            } else {
+                crate::tweaks::state::restore_path(&path)
+            };
+            if ok {
+                applied += 1;
+            }
+        }
+    }
+    applied
+}
 
 fn gpu_dir() -> Option<&'static str> {
     GPU_DIRS.iter().copied().find(|dir| Path::new(dir).is_dir())
@@ -110,6 +217,7 @@ fn apply_gpu(profile: SocProfile) -> usize {
 }
 
 pub(crate) fn enforce_performance_lock() {
+    enforce_epic_lock();
     let Some(dir) = gpu_dir() else {
         return;
     };
@@ -144,15 +252,21 @@ fn mif(profile: SocProfile) -> usize {
 }
 
 pub(crate) fn frame_boost() -> usize {
-    apply_gpu(SocProfile::Performance) + mif(SocProfile::Performance)
+    apply_epic_cpu(SocProfile::Performance)
+        + apply_gpu(SocProfile::Performance)
+        + mif(SocProfile::Performance)
 }
 
 pub(crate) fn frame_relax() -> usize {
-    apply_gpu(SocProfile::Balance) + mif(SocProfile::Balance)
+    apply_epic_cpu(SocProfile::Balance)
+        + apply_gpu(SocProfile::Balance)
+        + mif(SocProfile::Balance)
 }
 
 pub fn apply(profile: SocProfile) -> usize {
-    let mut applied = apply_gpu(profile);
+    let mut applied = apply_epic_cpu(profile);
+    applied += apply_exynos_platform(matches!(profile, SocProfile::Performance));
+    applied += apply_gpu(profile);
     applied += super::mali::apply_power_policy(profile);
     applied += mif(profile);
     applied
@@ -160,7 +274,7 @@ pub fn apply(profile: SocProfile) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUS_NEEDLES, FREQ_TABLES, GPU_DIRS};
+    use super::{epic_node_paths, BUS_NEEDLES, FREQ_TABLES, GPU_DIRS};
 
     #[test]
     fn has_exynos_gpu_nodes() {
@@ -169,5 +283,12 @@ mod tests {
         assert!(FREQ_TABLES.contains(&"gpu_freq_table"));
         assert!(BUS_NEEDLES.contains(&"devfreq_mif"));
         assert!(BUS_NEEDLES.contains(&"devfreq_int"));
+        assert_eq!(
+            epic_node_paths(0),
+            (
+                "/dev/cluster0_freq_min".to_string(),
+                "/dev/cluster0_freq_max".to_string()
+            )
+        );
     }
 }

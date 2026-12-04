@@ -688,6 +688,22 @@ impl EngineRuntime {
     }
 }
 
+fn isolate_process_cpuset() {
+    let pid = std::process::id();
+    let payload = format!("{}\n", pid);
+    for path in [
+        "/dev/cpuset/background/cgroup.procs",
+        "/sys/fs/cgroup/background/cgroup.procs",
+        "/sys/fs/cgroup/cpuset/background/cgroup.procs",
+        "/dev/cpuset/background/tasks",
+    ] {
+        if std::path::Path::new(path).exists() && std::fs::write(path, payload.as_bytes()).is_ok() {
+            log!("[SYSTEM] Isolated luminad (pid={}) -> {}", pid, path);
+            return;
+        }
+    }
+}
+
 fn main() {
     if std::env::args_os().any(|arg| arg == "--restore-all") {
         engine::unshield_all();
@@ -727,6 +743,7 @@ fn main() {
         kernel_release()
     );
     sched::tune_daemon();
+    isolate_process_cpuset();
     display::init_display_subsystem();
     renderer::init_renderer_subsystem();
     engine::unshield_all();

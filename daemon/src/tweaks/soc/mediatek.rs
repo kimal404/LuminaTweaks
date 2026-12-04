@@ -17,6 +17,7 @@
 use super::SocProfile;
 use std::fs;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 const FPSGO_COMMON_DIR: &str = "/sys/kernel/fpsgo/common";
 const FPSGO_FBT_DIR: &str = "/sys/kernel/fpsgo/fbt";
@@ -32,6 +33,7 @@ const GED_HAL_SAFE_NODES: &[&str] = &[
     "gpu_boost_level",
     "custom_upbound_gpu_freq",
     "custom_boost_gpu_freq",
+    "fastdvfs_mode",
 ];
 const CCI_MODE_PATH: &str = "/proc/cpufreq/cpufreq_cci_mode";
 const POWER_MODE_PATH: &str = "/proc/cpufreq/cpufreq_power_mode";
@@ -64,6 +66,20 @@ const COBRA_LIMIT_PATH: &str = "/proc/ppm/cobra_limit_to_budget";
 const COBRA_BUDGET_PATH: &str = "/proc/ppm/cobra_budget_to_limit";
 const MTK_CORE_CTL_POLICY_PATH: &str = "/sys/module/mtk_core_ctl/parameters/policy_enable";
 const GPU_AGING_MODE_PATH: &str = "/proc/gpufreqv2/aging_mode";
+const GPU_LIMIT_TABLE_V2_PATH: &str = "/proc/gpufreqv2/limit_table";
+const GPU_LIMIT_TABLE_V1_PATH: &str = "/proc/gpufreq/gpufreq_limit_table";
+const USRTCH_PATH: &str = "/proc/perfmgr/tchbst/user/usrtch";
+const GPU_LIMIT_DISABLE_NAMES: &[&str] = &[
+    "THERMAL_AP",
+    "THERMAL_EB",
+    "THERMAL_PROTECT",
+    "BATT_OC",
+    "BATT_PERCENT",
+    "LOW_BATT",
+    "PBM",
+    "POWERHAL",
+    "PEAK_POWER",
+];
 const PPM_LIMIT_POLICIES: &[&str] = &[
     "PTPOD",
     "UT",
@@ -212,6 +228,111 @@ fn ppm_policies(enabled: bool) -> usize {
     applied
 }
 
+fn saved_gpu_limits() -> &'static Mutex<Vec<(String, usize, u8, u8)>> {
+    static SAVED: OnceLock<Mutex<Vec<(String, usize, u8, u8)>>> = OnceLock::new();
+    SAVED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn parse_gpu_limit_table(content: &str) -> Vec<(usize, String, u8, u8)> {
+    let mut rows = Vec::new();
+    for line in content.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 7 {
+            continue;
+        }
+        let Ok(id) = parts[0]
+            .trim_matches(|c| c == '[' || c == ']')
+            .parse::<usize>()
+        else {
+            continue;
+        };
+        let name = parts[1].to_ascii_uppercase();
+        let c_en = parts[5].parse::<u8>().unwrap_or(1);
+        let f_en = parts[6].parse::<u8>().unwrap_or(1);
+        rows.push((id, name, c_en, f_en));
+    }
+    rows
+}
+
+fn active_gpu_limit_table_path() -> Option<&'static str> {
+    if Path::new(GPU_LIMIT_TABLE_V2_PATH).exists() {
+        Some(GPU_LIMIT_TABLE_V2_PATH)
+    } else if Path::new(GPU_LIMIT_TABLE_V1_PATH).exists() {
+        Some(GPU_LIMIT_TABLE_V1_PATH)
+    } else {
+        None
+    }
+}
+
+fn gpu_limit_table(restore: bool) -> usize {
+    let Some(path) = active_gpu_limit_table_path() else {
+        return 0;
+    };
+    crate::tweaks::engine::unshield_path(path);
+    let Ok(content) = fs::read_to_string(path) else {
+        return 0;
+    };
+    let rows = parse_gpu_limit_table(&content);
+    if rows.is_empty() {
+        return 0;
+    }
+
+    if !restore {
+        let mut cmds = Vec::new();
+        {
+            let mut saved = saved_gpu_limits()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (id, name, c_en, f_en) in &rows {
+                if !GPU_LIMIT_DISABLE_NAMES.iter().any(|k| name == k) {
+                    continue;
+                }
+                if !saved.iter().any(|(p, sid, _, _)| p == path && *sid == *id) {
+                    saved.push((path.to_string(), *id, *c_en, *f_en));
+                }
+                cmds.push(format!("{} 0 0", id));
+            }
+        }
+        return crate::tweaks::engine::shield_write_multi_raw(path, &cmds);
+    }
+
+    let entries: Vec<(usize, u8, u8)> = {
+        let mut saved = saved_gpu_limits()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        saved.retain(|(p, id, c_en, f_en)| {
+            if p == path {
+                out.push((*id, *c_en, *f_en));
+                false
+            } else {
+                true
+            }
+        });
+        out
+    };
+
+    let mut applied = 0;
+    if !entries.is_empty() {
+        for (id, c_en, f_en) in entries {
+            let cmd = format!("{} {} {}", id, c_en, f_en);
+            if crate::tweaks::engine::write_sysfs_quiet(path, &cmd, false) {
+                applied += 1;
+            }
+        }
+    } else {
+        for (id, name, c_en, f_en) in &rows {
+            if GPU_LIMIT_DISABLE_NAMES.iter().any(|k| name == k) && (*c_en == 0 || *f_en == 0) {
+                let cmd = format!("{} 1 1", id);
+                if crate::tweaks::engine::write_sysfs_quiet(path, &cmd, false) {
+                    applied += 1;
+                }
+            }
+        }
+    }
+    applied
+}
+
 fn mtk_extra_limiters(perf: bool) -> usize {
     let mut applied = 0;
     let writer: fn(&str, &str) -> bool = if perf {
@@ -232,6 +353,18 @@ fn mtk_extra_limiters(perf: bool) -> usize {
     if perf && Path::new(GPU_AGING_MODE_PATH).exists() && super::apply_node(GPU_AGING_MODE_PATH, "disable") {
         applied += 1;
     }
+    if Path::new(USRTCH_PATH).exists() {
+        let val = if perf { "enable 0" } else { "enable 1" };
+        let ok = if perf {
+            crate::tweaks::state::write_tracked_quiet(USRTCH_PATH, val, true)
+        } else {
+            crate::tweaks::engine::write_sysfs_quiet(USRTCH_PATH, val, false)
+        };
+        if ok {
+            applied += 1;
+        }
+    }
+    applied += gpu_limit_table(!perf);
     let ctl_val = if perf { "0" } else { "1" };
     for cpu in 0..16 {
         let path = format!("/sys/devices/system/cpu/cpu{}/core_ctl/enable", cpu);
@@ -363,6 +496,7 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
                 ("ultra_rescue", "1"),
                 ("rescue_enhance_f", "1"),
                 ("bhr_opp", "1"),
+                ("switch_idleprefer", "0"),
             ],
             "0",
             "1",
@@ -378,6 +512,7 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
                 ("ultra_rescue", "1"),
                 ("rescue_enhance_f", "0"),
                 ("bhr_opp", "3"),
+                ("switch_idleprefer", "1"),
             ],
             "0",
             "1",
@@ -393,6 +528,7 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
                 ("ultra_rescue", "0"),
                 ("rescue_enhance_f", "0"),
                 ("bhr_opp", "5"),
+                ("switch_idleprefer", "1"),
             ],
             "1",
             "0",
@@ -408,6 +544,7 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
                 ("ultra_rescue", "0"),
                 ("rescue_enhance_f", "0"),
                 ("bhr_opp", "8"),
+                ("switch_idleprefer", "1"),
             ],
             "1",
             "0",
@@ -668,6 +805,13 @@ fn performance_base_profile(lite: bool) -> usize {
             }
         }
     }
+    if !lite {
+        if let Some(path) = ged_hal_node("fastdvfs_mode") {
+            if super::apply_node(&path, "0") {
+                applied += 1;
+            }
+        }
+    }
     applied += ged_gpu_opp_bounds(profile);
     applied += ged_parameters(profile);
     for (path, value) in [
@@ -827,11 +971,11 @@ pub(crate) fn enforce_performance_lock() {
 }
 
 pub(crate) fn frame_boost() -> usize {
-    ddr_performance(false) + gpu_performance_or_devfreq()
+    gpu_limit_table(false) + ddr_performance(false) + gpu_performance_or_devfreq()
 }
 
 pub(crate) fn frame_relax() -> usize {
-    ddr_balance() + gpu_balance_or_devfreq()
+    gpu_limit_table(true) + ddr_balance() + gpu_balance_or_devfreq()
 }
 
 pub fn apply(profile: SocProfile) -> usize {
@@ -846,8 +990,8 @@ pub fn apply(profile: SocProfile) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{
-        first_opp_freq, last_opp_freq, min_opp_index, parse_opp_table, sustained_opp_index,
-        BUS_NEEDLES, GPU_DEVFREQ_NEEDLES,
+        first_opp_freq, last_opp_freq, min_opp_index, parse_gpu_limit_table, parse_opp_table,
+        sustained_opp_index, BUS_NEEDLES, GPU_DEVFREQ_NEEDLES, GPU_LIMIT_DISABLE_NAMES,
     };
 
     fn sample_table(name: &str) -> String {
@@ -883,5 +1027,26 @@ mod tests {
         assert!(GPU_DEVFREQ_NEEDLES.contains(&"mali"));
         assert!(BUS_NEEDLES.contains(&"ddr"));
         assert!(BUS_NEEDLES.contains(&"emc"));
+    }
+
+    #[test]
+    fn parses_gpufreqv2_limit_table_and_protects_critical_rows() {
+        let sample = "\
+[id]          [name]  [priority]  [ceiling]  [floor]  [c_enable]  [f_enable]
+   0         SEGMENT           9          0       40           1           1
+   2         GPM_3.0           7         -1       -1           1           1
+   4      THERMAL_AP           6         21       -1           1           1
+   6          SRAMRC           5         -1       -1           1           1
+  12        POWERHAL           2         -1       40           1           1
+  13          FIXCMD           2         -1       -1           1           1
+";
+        let rows = parse_gpu_limit_table(sample);
+        assert_eq!(rows.len(), 6);
+        let disabled: Vec<String> = rows
+            .into_iter()
+            .filter(|(_, name, _, _)| GPU_LIMIT_DISABLE_NAMES.contains(&name.as_str()))
+            .map(|(_, name, _, _)| name)
+            .collect();
+        assert_eq!(disabled, vec!["THERMAL_AP", "POWERHAL"]);
     }
 }

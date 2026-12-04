@@ -42,6 +42,22 @@ fn acquire_lock() -> bool {
     true
 }
 
+fn isolate_process_cpuset() {
+    let pid = std::process::id();
+    let payload = format!("{}\n", pid);
+    for path in [
+        "/dev/cpuset/background/cgroup.procs",
+        "/sys/fs/cgroup/background/cgroup.procs",
+        "/sys/fs/cgroup/cpuset/background/cgroup.procs",
+        "/dev/cpuset/background/tasks",
+    ] {
+        if std::path::Path::new(path).exists() && std::fs::write(path, payload.as_bytes()).is_ok() {
+            luminad_core::log!("[SYSTEM] Isolated lumina-binder (pid={}) -> {}", pid, path);
+            return;
+        }
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     if let Some(arg) = args.next() {
@@ -61,6 +77,7 @@ fn main() {
         "[SYSTEM] Binder helper starting (pid={})",
         std::process::id()
     );
+    isolate_process_cpuset();
 
     let shared = Arc::new(Shared::new());
 

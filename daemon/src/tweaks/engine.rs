@@ -205,6 +205,25 @@ pub(crate) fn shield_apply(target: &str, value: &str) -> bool {
     ok
 }
 
+pub(crate) fn shield_apply_quiet(target: &str, value: &str) -> bool {
+    if !Path::new(target).exists() {
+        return false;
+    }
+    if is_shielded(target) {
+        unshield_path(target);
+    }
+    let already = read_string(target).as_deref() == Some(value);
+    let ok = if already {
+        true
+    } else {
+        crate::tweaks::state::write_tracked_quiet(target, value, true)
+    };
+    if ok {
+        let _ = bind_shield(target, value);
+    }
+    ok
+}
+
 pub(crate) fn shield_write_multi(target: &str, values: &[String]) -> usize {
     if !Path::new(target).exists() || values.is_empty() {
         return 0;
@@ -222,6 +241,124 @@ pub(crate) fn shield_write_multi(target: &str, values: &[String]) -> usize {
         let _ = bind_shield(target, "");
     }
     applied
+}
+
+pub(crate) fn shield_write_multi_raw(target: &str, values: &[String]) -> usize {
+    if !Path::new(target).exists() || values.is_empty() {
+        return 0;
+    }
+    if is_shielded(target) {
+        unshield_path(target);
+    }
+    let mut applied = 0;
+    for val in values {
+        if write_sysfs_quiet(target, val, true) {
+            applied += 1;
+        }
+    }
+    if applied > 0 {
+        let _ = bind_shield(target, "");
+    }
+    applied
+}
+
+fn zero_like_current(current: &str) -> String {
+    let trimmed = current.trim();
+    if trimmed.is_empty() {
+        return "0".to_string();
+    }
+    if trimmed.contains(':') {
+        let pairs: Vec<String> = trimmed
+            .split_whitespace()
+            .filter_map(|tok| tok.split_once(':').map(|(k, _)| format!("{}:0", k)))
+            .collect();
+        if !pairs.is_empty() {
+            return pairs.join(" ");
+        }
+    }
+    if trimmed.contains(',') {
+        let count = trimmed.split(',').filter(|s| !s.trim().is_empty()).count().max(1);
+        return vec!["0"; count].join(",");
+    }
+    let count = trimmed.split_whitespace().count().max(1);
+    vec!["0"; count].join(" ")
+}
+
+fn apply_migt_shield() -> usize {
+    let mut shielded = 0;
+
+    let migt_param_dir = "/sys/module/migt/parameters";
+    if Path::new(migt_param_dir).is_dir() {
+        for (node, val) in [
+            ("enable_pkg_monitor", "0"),
+            ("glk_disable", "1"),
+            ("glk_fbreak_enable", "0"),
+            ("glk_freq_limit_start", "0"),
+            ("glk_freq_limit_walt", "0"),
+            ("mi_freq_enable", "0"),
+            ("flw_enable", "0"),
+            ("flw_freq_enable", "0"),
+            ("ceiling_from_user", "0"),
+            ("force_stask_to_big", "0"),
+            ("force_reset_runtime", "0"),
+            ("need_reset_runtime_everytime", "0"),
+            ("gtask_override_schedboost", "0"),
+        ] {
+            let path = format!("{}/{}", migt_param_dir, node);
+            if shield_apply_quiet(&path, val) {
+                shielded += 1;
+            }
+        }
+        for node in ["migt_freq", "migt_ceiling_freq", "glk_maxfreq", "glk_minfreq"] {
+            let path = format!("{}/{}", migt_param_dir, node);
+            if let Some(cur) = read_string(&path) {
+                let zeroed = zero_like_current(&cur);
+                if shield_apply_quiet(&path, &zeroed) {
+                    shielded += 1;
+                }
+            }
+        }
+    }
+
+    let proc_migt_dir = "/proc/sys/migt";
+    if Path::new(proc_migt_dir).is_dir() {
+        for (node, val) in [
+            ("enable_pkg_monitor", "0"),
+            ("force_stask_tob", "0"),
+            ("boost_pid", "0"),
+        ] {
+            let path = format!("{}/{}", proc_migt_dir, node);
+            if shield_apply_quiet(&path, val) {
+                shielded += 1;
+            }
+        }
+    }
+
+    for glk_dir in ["/proc/sys/migt/glk", "/proc/sys/glk"] {
+        if !Path::new(glk_dir).is_dir() {
+            continue;
+        }
+        for (node, val) in [("glk_disable", "1"), ("freq_break_enable", "0")] {
+            let path = format!("{}/{}", glk_dir, node);
+            if shield_apply_quiet(&path, val) {
+                shielded += 1;
+            }
+        }
+        for node in ["game_minfreq_limit", "game_maxfreq_limit"] {
+            let path = format!("{}/{}", glk_dir, node);
+            if let Some(cur) = read_string(&path) {
+                let zeroed = zero_like_current(&cur);
+                if shield_apply_quiet(&path, &zeroed) {
+                    shielded += 1;
+                }
+            }
+        }
+    }
+
+    if shielded > 0 {
+        log!("[ENGINE] Shielded {} MIUI migt/glk node(s)", shielded);
+    }
+    shielded
 }
 
 pub fn get_zen_mode() -> String {
@@ -931,6 +1068,9 @@ pub fn performance_profile(lite: bool) {
     } else {
         SocProfile::Performance
     });
+    if !lite {
+        apply_migt_shield();
+    }
     apply_performance_governor(lite);
     cpufreq_performance(lite);
     if ppm_available() {
@@ -1522,7 +1662,7 @@ pub fn sync_global_tweaks() {
 
 #[cfg(test)]
 mod tests {
-    use super::{performance_cap, performance_floor, selected_algorithm};
+    use super::{performance_cap, performance_floor, selected_algorithm, zero_like_current};
 
     #[test]
     fn selects_bracketed_compression_algorithm() {
@@ -1541,5 +1681,16 @@ mod tests {
         assert_eq!(lite_cap, 1_560_000);
         assert_eq!(performance_floor(300_000, hw_max, false, &[]), hw_max);
         assert_eq!(performance_floor(300_000, lite_cap, true, &[]), 858_000);
+    }
+
+    #[test]
+    fn formats_zero_like_current_for_migt() {
+        assert_eq!(zero_like_current("0,0,0"), "0,0,0");
+        assert_eq!(zero_like_current("1800000,2400000,3000000"), "0,0,0");
+        assert_eq!(
+            zero_like_current("0:0 1:1200000 2:0 7:3250000"),
+            "0:0 1:0 2:0 7:0"
+        );
+        assert_eq!(zero_like_current("100 200 300"), "0 0 0");
     }
 }
