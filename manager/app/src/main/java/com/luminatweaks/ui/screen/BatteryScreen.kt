@@ -2528,7 +2528,7 @@ private fun sendCalibrationCommand(command: String) {
         append(" && chmod 644 ").append(CHARGE_CALIBRATE_CMD_FILE).append(".tmp")
         append(" && mv -f ").append(CHARGE_CALIBRATE_CMD_FILE).append(".tmp ").append(CHARGE_CALIBRATE_CMD_FILE)
         append(" && EN=$(cat ").append(CHARGE_LIMIT_ENABLED_FILE).append(" 2>/dev/null || echo 0)")
-        append(" && printf '%s\\n' \"$EN\" > ").append(CHARGE_LIMIT_ENABLED_FILE).append(".tmp")
+        append(" && printf '%s\\n' \"\$EN\" > ").append(CHARGE_LIMIT_ENABLED_FILE).append(".tmp")
         append(" && mv -f ").append(CHARGE_LIMIT_ENABLED_FILE).append(".tmp ").append(CHARGE_LIMIT_ENABLED_FILE)
     }
     runSuCommand(shell)
