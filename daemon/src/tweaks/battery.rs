@@ -24,10 +24,12 @@ const UNPLUG_DEBOUNCE_TICKS: u8 = 3;
 const HYSTERESIS_DROP: u32 = 5;
 const MAX_REASSERTS: u8 = 1;
 
-const PRECHECK_SAMPLES: usize = 3;
-const PRECHECK_MAX_WAIT_TICKS: u8 = 5;
+const PRECHECK_MIN_SAMPLES: usize = 3;
+const PRECHECK_MAX_SAMPLES: usize = 5;
+const PRECHECK_MAX_WAIT_TICKS: u8 = 7;
 const MIN_BASELINE_MA: i32 = 300;
 const PASS_THRESHOLD_MA: i32 = 100;
+const TREND_PLATEAU_FLOOR_MA: i32 = 350;
 const PASS_STREAK_TARGET: u8 = 2;
 const TREND_CHECK_SEC: u64 = 6;
 const MAX_TEST_SEC: u64 = 15;
@@ -247,6 +249,13 @@ fn normalize_current_ma(raw: i64, unit_div: i64) -> i32 {
     (raw / div) as i32
 }
 
+fn should_fail_trend_check(elapsed: u64, inflow: i32, baseline_ma: i32, saw_low_inflow: bool) -> bool {
+    elapsed >= TREND_CHECK_SEC
+        && !saw_low_inflow
+        && inflow > (baseline_ma * 55 / 100)
+        && inflow > TREND_PLATEAU_FLOOR_MA
+}
+
 fn read_raw_current() -> Option<i64> {
     for path in [
         "/sys/class/power_supply/battery/current_now",
@@ -358,7 +367,7 @@ impl ChargeSwitch {
     }
 
     fn candidates(failed: &BTreeSet<String>) -> Vec<Self> {
-        let mut out = Vec::new();
+        let mut out: Vec<Self> = Vec::new();
         if let Some(custom) = Self::parse_switch_file() {
             if !failed.contains(&custom.path) {
                 out.push(custom);
@@ -504,6 +513,7 @@ enum CalibPhase {
         idx: usize,
         started_at: Instant,
         pass_streak: u8,
+        saw_low_inflow: bool,
         active: ChargeSwitch,
     },
     Recovering {
@@ -523,7 +533,19 @@ struct CalibrationSession {
 }
 
 impl CalibrationSession {
-    fn write_snapshot(&self, state: &str, phase: &str, step: usize, node: Option<&str>, label: Option<&str>, live_ma: i32, elapsed_sec: u64, max_sec: u64, winner: Option<CalibWinner>, error: Option<&str>) {
+    fn write_snapshot(
+        &self,
+        state: &str,
+        phase: &str,
+        step: usize,
+        node: Option<&str>,
+        label: Option<&str>,
+        live_ma: i32,
+        elapsed_sec: u64,
+        max_sec: u64,
+        winner: Option<CalibWinner>,
+        error: Option<&str>,
+    ) {
         let snapshot = CalibStatusSnapshot {
             state: state.to_string(),
             phase: phase.to_string(),
@@ -532,7 +554,7 @@ impl CalibrationSession {
             node: node.map(|s| s.to_string()),
             label: label.map(|s| s.to_string()),
             baseline_ma: self.baseline_ma,
-            live_ma,
+            live_ma: live_ma.max(0),
             polarity: self.polarity,
             elapsed_sec,
             max_sec,
@@ -552,7 +574,13 @@ impl CalibrationSession {
     }
 }
 
-fn write_terminal_calib_error(error: &str, results: Vec<CalibResultItem>, total: usize, baseline_ma: i32, polarity: i32) {
+fn write_terminal_calib_error(
+    error: &str,
+    results: Vec<CalibResultItem>,
+    total: usize,
+    baseline_ma: i32,
+    polarity: i32,
+) {
     let snapshot = CalibStatusSnapshot {
         state: "failed".to_string(),
         phase: "failed".to_string(),
@@ -769,7 +797,7 @@ impl BatteryController {
             candidates,
             phase: CalibPhase::Precheck {
                 wait_ticks: 0,
-                raw_samples: Vec::with_capacity(PRECHECK_SAMPLES),
+                raw_samples: Vec::with_capacity(PRECHECK_MAX_SAMPLES),
             },
             baseline_ma: 0,
             unit_div: 1000,
@@ -785,7 +813,7 @@ impl BatteryController {
             None,
             0,
             0,
-            PRECHECK_SAMPLES as u64,
+            PRECHECK_MAX_SAMPLES as u64,
             None,
             None,
         );
@@ -843,7 +871,7 @@ impl BatteryController {
                 idx += 1;
                 continue;
             }
-            let live = cal.inflow_ma().unwrap_or(cal.baseline_ma);
+            let live = cal.inflow_ma().unwrap_or(cal.baseline_ma).max(0);
             cal.write_snapshot(
                 "testing",
                 "fast_fail",
@@ -866,6 +894,7 @@ impl BatteryController {
                 idx,
                 started_at: Instant::now(),
                 pass_streak: 0,
+                saw_low_inflow: false,
                 active: sw,
             };
             return true;
@@ -943,9 +972,9 @@ impl BatteryController {
                         0,
                         None,
                         None,
-                        tentative_ma,
+                        tentative_ma.max(0),
                         raw_samples.len() as u64,
-                        PRECHECK_SAMPLES as u64,
+                        PRECHECK_MAX_SAMPLES as u64,
                         None,
                         None,
                     );
@@ -953,11 +982,22 @@ impl BatteryController {
                     wait_ticks = wait_ticks.saturating_add(1);
                 }
 
-                if raw_samples.len() >= PRECHECK_SAMPLES {
-                    let sum: i64 = raw_samples.iter().copied().sum();
-                    let avg_raw = sum / (raw_samples.len() as i64);
+                let ready = if raw_samples.len() >= PRECHECK_MIN_SAMPLES {
+                    let max_abs = raw_samples.iter().map(|v| v.abs()).max().unwrap_or(0);
+                    let unit_div = if max_abs > 20_000 { 1000 } else { 1 };
+                    let last_ma = (raw_samples[raw_samples.len() - 1].abs() / unit_div) as i32;
+                    let prev_ma = (raw_samples[raw_samples.len() - 2].abs() / unit_div) as i32;
+                    let stable = (last_ma - prev_ma).abs() <= (last_ma / 5).max(120);
+                    stable || raw_samples.len() >= PRECHECK_MAX_SAMPLES
+                } else {
+                    false
+                };
+
+                if ready {
                     let max_abs = raw_samples.iter().map(|v| v.abs()).max().unwrap_or(0);
                     cal.unit_div = if max_abs > 20_000 { 1000 } else { 1 };
+                    let tail = &raw_samples[raw_samples.len() - 2..];
+                    let avg_raw = (tail[0] + tail[1]) / 2;
                     cal.polarity = if avg_raw < 0 { -1 } else { 1 };
                     cal.baseline_ma = normalize_current_ma(avg_raw, cal.unit_div)
                         .saturating_mul(cal.polarity)
@@ -981,10 +1021,11 @@ impl BatteryController {
                     }
 
                     log!(
-                        "[BATTERY] Calibration baseline={} mA (polarity={}, div={})",
+                        "[BATTERY] Calibration baseline={} mA (polarity={}, div={}, samples={})",
                         cal.baseline_ma,
                         cal.polarity,
-                        cal.unit_div
+                        cal.unit_div,
+                        raw_samples.len()
                     );
                     if Self::begin_next_candidate(&mut cal, 0) {
                         self.calibration = Some(cal);
@@ -1030,6 +1071,7 @@ impl BatteryController {
                 idx,
                 started_at,
                 mut pass_streak,
+                mut saw_low_inflow,
                 active,
             } => {
                 let elapsed = started_at.elapsed().as_secs();
@@ -1055,6 +1097,7 @@ impl BatteryController {
                 }
 
                 if inflow <= PASS_THRESHOLD_MA {
+                    saw_low_inflow = true;
                     pass_streak = pass_streak.saturating_add(1);
                 } else {
                     pass_streak = 0;
@@ -1090,7 +1133,7 @@ impl BatteryController {
                         idx + 1,
                         Some(active.primary_path()),
                         Some(active.label.as_str()),
-                        inflow,
+                        inflow.max(0),
                         elapsed,
                         MAX_TEST_SEC,
                         Some(winner),
@@ -1101,13 +1144,13 @@ impl BatteryController {
                         active.primary_path(),
                         active.mode_tag(),
                         elapsed,
-                        inflow
+                        inflow.max(0)
                     );
                     self.dirty = true;
                     return;
                 }
 
-                if elapsed >= TREND_CHECK_SEC && inflow > (cal.baseline_ma / 2) {
+                if should_fail_trend_check(elapsed, inflow, cal.baseline_ma, saw_low_inflow) {
                     let _ = active.apply_resume();
                     cal.results.push(CalibResultItem {
                         node: active.path.clone(),
@@ -1160,7 +1203,7 @@ impl BatteryController {
                     idx + 1,
                     Some(active.primary_path()),
                     Some(active.label.as_str()),
-                    inflow,
+                    inflow.max(0),
                     elapsed,
                     MAX_TEST_SEC,
                     None,
@@ -1170,6 +1213,7 @@ impl BatteryController {
                     idx,
                     started_at,
                     pass_streak,
+                    saw_low_inflow,
                     active,
                 };
                 self.calibration = Some(cal);
@@ -1205,7 +1249,7 @@ impl BatteryController {
                         next_idx,
                         None,
                         None,
-                        inflow,
+                        inflow.max(0),
                         elapsed,
                         RECOVERY_MAX_SEC,
                         None,
@@ -1245,7 +1289,7 @@ impl BatteryController {
             next_idx,
             None,
             None,
-            inflow,
+            inflow.max(0),
             0,
             RECOVERY_MAX_SEC,
             None,
@@ -1653,7 +1697,7 @@ impl BatteryController {
 mod tests {
     use super::{
         format_runtime_state, infer_switch_values, is_dynamic_current_node, normalize_current_ma,
-        parse_restore_state_line, switch_mode_tag,
+        parse_restore_state_line, should_fail_trend_check, switch_mode_tag,
     };
 
     #[test]
@@ -1700,10 +1744,16 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_current_and_formats_runtime_state() {
+    fn normalizes_current_and_trend_check_plateau() {
         assert_eq!(normalize_current_ma(-1_950_000, 1000), -1950);
         assert_eq!(normalize_current_ma(-15_000, 1000), -15);
         assert_eq!(normalize_current_ma(1800, 1), 1800);
+        // Plateau 285 mA with low baseline 460 mA must NOT fail at 6s
+        assert!(!should_fail_trend_check(6, 285, 460, false));
+        // Previously dipped below 100 mA must NOT fail at 6s
+        assert!(!should_fail_trend_check(6, 500, 750, true));
+        // Unresponsive node staying at 1800 mA out of 1900 mA MUST fail at 6s
+        assert!(should_fail_trend_check(6, 1800, 1900, false));
         assert_eq!(
             format_runtime_state(
                 true,
