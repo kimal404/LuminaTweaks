@@ -969,17 +969,6 @@ fn main() {
                 }
             }
         }
-        let launcher_focus = focused
-            .as_deref()
-            .map(detector::is_launcher_package)
-            .unwrap_or(true);
-        let transient_focus = screen_awake
-            && !launcher_focus
-            && focused
-                .as_deref()
-                .map(detector::is_ignored_package)
-                .unwrap_or(false);
-
         let current_target = if is_master_enabled() {
             let newly_focused_target = focused.as_deref().filter(|pkg| is_app_enabled(pkg));
 
@@ -1031,28 +1020,8 @@ fn main() {
                         runtime.left_foreground_at = None;
                         None
                     } else {
-                        let grace = if transient_focus {
-                            TRANSIENT_FOCUS_GRACE
-                        } else {
-                            FOCUS_RELEASE_GRACE
-                        };
-                        if runtime.left_foreground_at.is_none() {
-                            log!("[SYSTEM] Focus lost -> {} grace {:?}", saved_pkg, grace);
-                            runtime.left_foreground_at = Some(Instant::now());
-                        }
-                        let expired = runtime
-                            .left_foreground_at
-                            .map(|left_time| left_time.elapsed() >= grace)
-                            .unwrap_or(true);
-                        if expired {
-                            log!("[SYSTEM] Grace expired -> {} BALANCED", saved_pkg);
-                            runtime.active_target_pkg = None;
-                            runtime.target_game_pid = 0;
-                            runtime.left_foreground_at = None;
-                            None
-                        } else {
-                            Some(saved_pkg.clone())
-                        }
+                        runtime.left_foreground_at = None;
+                        Some(saved_pkg.clone())
                     }
                 } else {
                     log!("[SYSTEM] Process {} gone -> BALANCED", saved_pkg);
