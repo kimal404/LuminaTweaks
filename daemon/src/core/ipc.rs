@@ -16,7 +16,21 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::raw::{c_int, c_void};
 use std::os::unix::fs::PermissionsExt;
+
+const EFD_NONBLOCK: c_int = 0o4000;
+const EFD_CLOEXEC: c_int = 0o2000000;
+
+extern "C" {
+    fn eventfd(initval: u32, flags: c_int) -> c_int;
+    #[link_name = "read"]
+    fn ipc_read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+    #[link_name = "write"]
+    fn ipc_write(fd: c_int, buf: *const c_void, count: usize) -> isize;
+    #[link_name = "close"]
+    fn ipc_close(fd: c_int) -> c_int;
+}
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -45,29 +59,84 @@ pub struct SharedState {
     pub profile_override_request: std::sync::Mutex<Option<ProfileOverrideRequest>>,
     pub reload_flag: AtomicBool,
     pub fps_preview_until_ms: AtomicU64,
+    wake_fd: c_int,
 }
 
 impl SharedState {
     pub fn new() -> Self {
+        let wake_fd = unsafe { eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC) };
         Self {
             current_profile: std::sync::Mutex::new("Balanced".to_string()),
             active_package: std::sync::Mutex::new(None),
             profile_override_request: std::sync::Mutex::new(None),
             reload_flag: AtomicBool::new(false),
             fps_preview_until_ms: AtomicU64::new(0),
+            wake_fd,
         }
+    }
+
+    pub fn wake_fd(&self) -> Option<c_int> {
+        (self.wake_fd >= 0).then_some(self.wake_fd)
+    }
+
+    pub fn wake(&self) {
+        if self.wake_fd >= 0 {
+            let val: u64 = 1;
+            unsafe {
+                let _ = ipc_write(
+                    self.wake_fd,
+                    &val as *const u64 as *const c_void,
+                    std::mem::size_of::<u64>(),
+                );
+            }
+        }
+    }
+
+    pub fn drain_wake(&self) {
+        if self.wake_fd >= 0 {
+            let mut buf: u64 = 0;
+            loop {
+                let n = unsafe {
+                    ipc_read(
+                        self.wake_fd,
+                        &mut buf as *mut u64 as *mut c_void,
+                        std::mem::size_of::<u64>(),
+                    )
+                };
+                if n <= 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn has_pending_work(&self) -> bool {
+        if self.reload_flag.load(Ordering::Relaxed) {
+            return true;
+        }
+        self.profile_override_request
+            .lock()
+            .map(|slot| slot.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn request_reload(&self) {
+        self.reload_flag.store(true, Ordering::Relaxed);
+        self.wake();
     }
 
     pub fn request_profile_override(&self, name: &str) {
         if let Ok(mut slot) = self.profile_override_request.lock() {
             *slot = Some(ProfileOverrideRequest::Set(name.trim().to_string()));
         }
+        self.wake();
     }
 
     pub fn request_profile_override_clear(&self) {
         if let Ok(mut slot) = self.profile_override_request.lock() {
             *slot = Some(ProfileOverrideRequest::Clear);
         }
+        self.wake();
     }
 
     pub fn take_profile_override_request(&self) -> Option<ProfileOverrideRequest> {
@@ -81,14 +150,26 @@ impl SharedState {
         let seconds = seconds.clamp(1, 3600);
         let until = now_ms().saturating_add(seconds.saturating_mul(1000));
         self.fps_preview_until_ms.store(until, Ordering::Relaxed);
+        self.wake();
     }
 
     pub fn stop_fps_preview(&self) {
         self.fps_preview_until_ms.store(0, Ordering::Relaxed);
+        self.wake();
     }
 
     pub fn fps_preview_active(&self) -> bool {
         self.fps_preview_until_ms.load(Ordering::Relaxed) > now_ms()
+    }
+}
+
+impl Drop for SharedState {
+    fn drop(&mut self) {
+        if self.wake_fd >= 0 {
+            unsafe {
+                let _ = ipc_close(self.wake_fd);
+            }
+        }
     }
 }
 
@@ -251,7 +332,7 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
                     let _ = writer.write_all(b"OK\n");
                     let _ = writer.flush();
                 } else if trimmed == "RELOAD" || trimmed == "RELOAD_CONFIG" {
-                    shared_state.reload_flag.store(true, Ordering::Relaxed);
+                    shared_state.request_reload();
                     let writer = reader.get_mut();
                     let _ = writer.write_all(b"OK\n");
                     let _ = writer.flush();

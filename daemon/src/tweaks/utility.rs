@@ -42,8 +42,11 @@ const GMS_TELEMETRY_SERVICES: &[&str] = &[
 static SCREEN_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 pub struct UtilityController {
+    initialized: bool,
+    dirty: bool,
     was_screen_on: bool,
     screen_off_since: Option<Instant>,
+    last_doze_enabled: bool,
     doze_constants_applied: bool,
     doze_stepped: bool,
     last_gms_state: Option<bool>,
@@ -57,8 +60,11 @@ impl UtilityController {
     pub fn new() -> Self {
         let now = Instant::now();
         Self {
+            initialized: false,
+            dirty: true,
             was_screen_on: true,
             screen_off_since: None,
+            last_doze_enabled: false,
             doze_constants_applied: false,
             doze_stepped: false,
             last_gms_state: None,
@@ -69,10 +75,41 @@ impl UtilityController {
         }
     }
 
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+        self.battery_ctrl.mark_dirty();
+    }
+
+    pub fn next_wake_in(&self, screen_awake: bool) -> Option<Duration> {
+        if !self.initialized || self.dirty {
+            return Some(Duration::ZERO);
+        }
+        let mut soonest = self.battery_ctrl.next_wake_in();
+        if !screen_awake {
+            let need_idle = (self.last_doze_enabled && !self.doze_stepped)
+                || (self.last_gms_state == Some(true) && !self.gms_bg_restricted);
+            if need_idle {
+                let wait = self
+                    .screen_off_since
+                    .map(|since| {
+                        let elapsed = since.elapsed();
+                        if elapsed < SCREEN_OFF_GRACE {
+                            SCREEN_OFF_GRACE - elapsed
+                        } else {
+                            Duration::from_secs(15)
+                        }
+                    })
+                    .unwrap_or(SCREEN_OFF_GRACE);
+                soonest = Some(soonest.map_or(wait, |cur| cur.min(wait)));
+            }
+        }
+        soonest
+    }
+
     pub fn tick(&mut self, screen_awake: bool) {
         self.battery_ctrl.tick();
 
-        let woke_up = !self.was_screen_on && screen_awake;
+        let screen_changed = self.was_screen_on != screen_awake;
         self.was_screen_on = screen_awake;
 
         if screen_awake {
@@ -81,8 +118,22 @@ impl UtilityController {
             self.screen_off_since = Some(Instant::now());
         }
 
-        let doze_due = woke_up || self.last_doze_check.elapsed() >= Duration::from_millis(3000);
-        let gms_due = woke_up || self.last_gms_check.elapsed() >= Duration::from_millis(5000);
+        let init = !self.initialized;
+        self.initialized = true;
+        let dirty = std::mem::take(&mut self.dirty);
+
+        let doze_pending = !screen_awake && self.last_doze_enabled && !self.doze_stepped;
+        let gms_pending =
+            !screen_awake && self.last_gms_state == Some(true) && !self.gms_bg_restricted;
+
+        let doze_due = init
+            || dirty
+            || screen_changed
+            || (doze_pending && self.last_doze_check.elapsed() >= Duration::from_millis(3000));
+        let gms_due = init
+            || dirty
+            || screen_changed
+            || (gms_pending && self.last_gms_check.elapsed() >= Duration::from_millis(5000));
         if !doze_due && !gms_due {
             return;
         }
@@ -204,6 +255,7 @@ impl UtilityController {
         let is_doze_enabled = fs::read_to_string(DOZE_FLAG)
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
+        self.last_doze_enabled = is_doze_enabled;
 
         if !is_doze_enabled {
             if self.doze_constants_applied || self.doze_stepped {

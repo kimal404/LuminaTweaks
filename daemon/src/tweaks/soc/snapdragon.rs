@@ -45,7 +45,7 @@ fn gpu_devfreq_profile(profile: SocProfile) -> usize {
         return 0;
     }
     super::find_devfreq(&["gpu", "kgsl"])
-        .map(|base| super::devfreq_profile(&base, profile))
+        .map(|base| super::devfreq_gpu_profile(&base, profile))
         .unwrap_or(0)
 }
 
@@ -90,6 +90,18 @@ fn set_pwrlevels(profile: SocProfile) -> usize {
     let min_path = format!("{}/min_pwrlevel", base);
     let max_str = max_value.to_string();
     let min_str = min_value.to_string();
+    if matches!(profile, SocProfile::Performance) {
+        let mut applied = usize::from(crate::tweaks::engine::shield_apply(&max_path, &max_str));
+        let actual_max = super::read_node(&max_path)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(max_value);
+        let effective_min = min_value.max(actual_max);
+        applied += usize::from(crate::tweaks::engine::shield_apply(
+            &min_path,
+            &effective_min.to_string(),
+        ));
+        return applied;
+    }
     let mut applied = 0;
     if matches!(profile, SocProfile::Eco) {
         if writer(&min_path, &min_str) {
@@ -268,7 +280,7 @@ fn lite_profile() -> usize {
 fn performance_profile() -> usize {
     let mut applied = ddr_profile(false) + gpu_devfreq_profile(SocProfile::Performance);
     if let Some(base) = kgsl_devfreq() {
-        applied += super::devfreq_max_perf(&base);
+        applied += super::devfreq_gpu_max_perf(&base);
     }
     applied += set_pwrlevels(SocProfile::Performance);
     applied += kgsl_flags(SocProfile::Performance);
@@ -306,10 +318,17 @@ fn powersave_profile() -> usize {
 
 pub(crate) fn enforce_performance_lock() {
     if let Some(base) = kgsl_base() {
-        for node in ["max_pwrlevel", "min_pwrlevel"] {
-            let path = format!("{}/{}", base, node);
-            if super::read_node(&path).as_deref() != Some("0") {
-                crate::tweaks::engine::write_sysfs_quiet(&path, "0", true);
+        let max_path = format!("{}/max_pwrlevel", base);
+        if !crate::tweaks::engine::is_shielded(&max_path)
+            && super::read_node(&max_path).as_deref() != Some("0")
+        {
+            crate::tweaks::engine::write_sysfs_quiet(&max_path, "0", true);
+        }
+        let min_path = format!("{}/min_pwrlevel", base);
+        if !crate::tweaks::engine::is_shielded(&min_path) {
+            let target_min = super::read_node(&max_path).unwrap_or_else(|| "0".to_string());
+            if super::read_node(&min_path).as_deref() != Some(target_min.as_str()) {
+                crate::tweaks::engine::write_sysfs_quiet(&min_path, &target_min, true);
             }
         }
     }

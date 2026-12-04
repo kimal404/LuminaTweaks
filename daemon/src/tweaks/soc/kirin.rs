@@ -36,7 +36,7 @@ fn gpu_devfreq() -> Option<String> {
 
 fn gpu(profile: SocProfile) -> usize {
     gpu_devfreq()
-        .map(|base| super::devfreq_profile(&base, profile))
+        .map(|base| super::devfreq_gpu_profile(&base, profile))
         .unwrap_or(0)
 }
 

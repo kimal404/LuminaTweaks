@@ -45,6 +45,14 @@ const CONFIG_FILES: [&str; 6] = [
     "lite_mode.conf",
 ];
 
+const UTILITY_FILES: [&str; 5] = [
+    "aggressive_doze",
+    "gms_limit",
+    "charge_limit_enabled",
+    "charge_limit_target",
+    "charge_switch",
+];
+
 const EVENT_HEADER_SIZE: usize = 16;
 
 extern "C" {
@@ -100,9 +108,21 @@ impl ConfigWatcher {
         }
     }
 
+    pub fn raw_fd(&self) -> Option<c_int> {
+        (self.fd >= 0).then_some(self.fd)
+    }
+
+    pub fn is_watching_config(&self) -> bool {
+        self.fd >= 0 && self.config_wd >= 0
+    }
+
     pub fn poll_changed(&mut self) -> bool {
+        self.poll_events().0
+    }
+
+    pub fn poll_events(&mut self) -> (bool, bool) {
         if self.fd < 0 {
-            return false;
+            return (false, false);
         }
         if self.config_wd < 0 || self.module_wd < 0 {
             self.ensure_watch();
@@ -110,6 +130,7 @@ impl ConfigWatcher {
 
         let mut buf = [0u8; 4096];
         let mut changed = false;
+        let mut utility_changed = false;
 
         loop {
             let n = unsafe { c_read(self.fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
@@ -165,11 +186,13 @@ impl ConfigWatcher {
 
                 if mask & IN_Q_OVERFLOW != 0 {
                     changed = true;
-                } else if wd == self.config_wd {
-                    if mask & WATCH_MASK != 0
-                        && (name.is_empty() || CONFIG_FILES.contains(&name))
-                    {
+                    utility_changed = true;
+                } else if wd == self.config_wd && mask & WATCH_MASK != 0 {
+                    if name.is_empty() || CONFIG_FILES.contains(&name) {
                         changed = true;
+                    }
+                    if name.is_empty() || UTILITY_FILES.contains(&name) {
+                        utility_changed = true;
                     }
                 } else if wd == self.module_wd {
                     if name == "update" && !self.update_notified {
@@ -199,7 +222,7 @@ impl ConfigWatcher {
             );
         }
 
-        changed
+        (changed, utility_changed)
     }
 }
 

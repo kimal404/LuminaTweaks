@@ -13,9 +13,29 @@
  */
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::os::raw::{c_int, c_uint, c_void};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
+
+const POLLIN: i16 = 0x0001;
+const MSG_DONTWAIT: c_int = 0x40;
+const MAX_RX_BUF: usize = 16384;
+
+extern "C" {
+    #[link_name = "recv"]
+    fn sys_recv(sockfd: c_int, buf: *mut c_void, len: usize, flags: c_int) -> isize;
+    #[link_name = "poll"]
+    fn sys_poll(fds: *mut PollFd, nfds: c_uint, timeout: c_int) -> c_int;
+}
 
 use crate::binder::protocol as binder_protocol;
 
@@ -43,6 +63,7 @@ pub struct Died {
 pub struct BinderClient {
     stream: Option<UnixStream>,
     reader: Option<BufReader<UnixStream>>,
+    rx_buf: Vec<u8>,
     next_retry: Instant,
     connected_once: bool,
     push: bool,
@@ -58,6 +79,7 @@ impl BinderClient {
         Self {
             stream: None,
             reader: None,
+            rx_buf: Vec::new(),
             next_retry: Instant::now(),
             connected_once: false,
             push: false,
@@ -70,11 +92,83 @@ impl BinderClient {
     }
 
     pub fn is_push(&self) -> bool {
-        self.push
+        self.push && self.stream.is_some()
     }
 
     pub fn is_connected(&self) -> bool {
         self.stream.is_some()
+    }
+
+    pub fn push_fd(&self) -> Option<c_int> {
+        if self.push {
+            self.stream.as_ref().map(|s| s.as_raw_fd())
+        } else {
+            None
+        }
+    }
+
+    pub fn has_pending_rx(&self) -> bool {
+        self.rx_buf.contains(&b'\n')
+    }
+
+    pub fn ensure_connected(&mut self) -> bool {
+        self.stream.is_some() || self.connect()
+    }
+
+    pub fn reconnect_wait(&self) -> Option<Duration> {
+        if self.stream.is_some() {
+            None
+        } else {
+            Some(self.next_retry.saturating_duration_since(Instant::now()))
+        }
+    }
+
+    fn drain_rx_lines(&mut self) -> bool {
+        let mut had_event = false;
+        while let Some(pos) = self.rx_buf.iter().position(|&b| b == b'\n') {
+            let raw: Vec<u8> = self.rx_buf.drain(..=pos).collect();
+            if let Ok(line) = std::str::from_utf8(&raw) {
+                if self.handle_line(line.trim()) {
+                    had_event = true;
+                }
+            }
+        }
+        if self.rx_buf.len() > MAX_RX_BUF {
+            self.rx_buf.clear();
+        }
+        had_event
+    }
+
+    pub fn drain_push(&mut self) -> bool {
+        let mut had_event = self.drain_rx_lines();
+        let Some(fd) = self.push_fd() else {
+            return had_event;
+        };
+
+        let mut chunk = [0u8; 2048];
+        loop {
+            let n = unsafe { sys_recv(fd, chunk.as_mut_ptr() as *mut c_void, chunk.len(), MSG_DONTWAIT) };
+            if n > 0 {
+                self.rx_buf.extend_from_slice(&chunk[..n as usize]);
+                if self.drain_rx_lines() {
+                    had_event = true;
+                }
+            } else if n == 0 {
+                self.disconnect();
+                break;
+            } else {
+                let kind = std::io::Error::last_os_error().kind();
+                if kind == ErrorKind::WouldBlock {
+                    break;
+                } else if kind == ErrorKind::Interrupted {
+                    continue;
+                } else {
+                    self.disconnect();
+                    break;
+                }
+            }
+        }
+        had_event
     }
 
     pub fn ping(&mut self) -> bool {
@@ -144,54 +238,23 @@ impl BinderClient {
     }
 
     fn poll_push(&mut self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        let mut had_event = false;
-
-        loop {
-            let Some(reader) = self.reader.as_mut() else {
-                self.disconnect();
-                return had_event;
-            };
-
-            let wait = if had_event {
-                Duration::from_millis(1)
-            } else {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return false;
-                }
-                remaining
-            };
-            let _ = reader.get_ref().set_read_timeout(Some(wait));
-
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) => {
-                    self.disconnect();
-                    return had_event;
-                }
-                Ok(_) => {
-                    if self.handle_line(line.trim()) {
-                        had_event = true;
-                    }
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    return had_event;
-                }
-                Err(_) => {
-                    self.disconnect();
-                    return had_event;
-                }
-            }
-
-            if Instant::now() >= deadline {
-                return had_event;
-            }
+        if self.drain_push() {
+            return true;
+        }
+        let Some(fd) = self.push_fd() else {
+            return false;
+        };
+        let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as c_int;
+        let mut pfd = PollFd {
+            fd,
+            events: POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { sys_poll(&mut pfd as *mut PollFd, 1, timeout_ms) };
+        if rc > 0 {
+            self.drain_push()
+        } else {
+            false
         }
     }
 
@@ -333,6 +396,8 @@ impl BinderClient {
     fn disconnect(&mut self) {
         self.stream = None;
         self.reader = None;
+        self.rx_buf.clear();
+        self.push = false;
         self.focus = None;
         self.screen = None;
         self.power_save = None;
@@ -422,15 +487,18 @@ impl BinderClient {
                         crate::log!("[SYSTEM] Binder Unsupported helper protocol {}", version);
                         continue;
                     }
+                    let leftover = reader.buffer().to_vec();
                     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
                     self.push = true;
                     self.last_seq = 0;
                     self.focus = None;
                     self.screen = None;
                     self.power_save = None;
+                    self.rx_buf = leftover;
                     self.stream = Some(stream);
-                    self.reader = Some(reader);
+                    self.reader = None;
                     self.connected_once = true;
+                    let _ = self.drain_rx_lines();
                     return true;
                 }
                 Ok(_) => {

@@ -460,17 +460,28 @@ fn task_turbo(profile: SocProfile) -> usize {
     if !Path::new(TASK_TURBO_FEATS_PATH).exists() {
         return 0;
     }
+    if matches!(profile, SocProfile::Balance) {
+        if crate::tweaks::state::restore_path(TASK_TURBO_FEATS_PATH) {
+            return 1;
+        }
+        return usize::from(crate::tweaks::engine::write_sysfs_quiet(
+            TASK_TURBO_FEATS_PATH,
+            "3",
+            false,
+        ));
+    }
     let feats = match profile {
         SocProfile::Performance => "15",
         SocProfile::Lite => "11",
-        SocProfile::Balance => "3",
         SocProfile::Eco => "0",
+        SocProfile::Balance => "3",
     };
-    let writer: fn(&str, &str) -> bool = match profile {
-        SocProfile::Performance | SocProfile::Eco => super::apply_node,
-        SocProfile::Balance | SocProfile::Lite => super::write_node,
-    };
-    usize::from(writer(TASK_TURBO_FEATS_PATH, feats))
+    let lock = matches!(profile, SocProfile::Performance | SocProfile::Eco);
+    usize::from(crate::tweaks::state::write_tracked_quiet(
+        TASK_TURBO_FEATS_PATH,
+        feats,
+        lock,
+    ))
 }
 
 fn power_limited(value: &str) -> usize {
@@ -570,7 +581,7 @@ fn ddr_eco() -> usize {
 
 fn gpu_devfreq_profile(profile: SocProfile) -> usize {
     super::find_devfreq(GPU_DEVFREQ_NEEDLES)
-        .map(|base| super::devfreq_profile(&base, profile))
+        .map(|base| super::devfreq_gpu_profile(&base, profile))
         .unwrap_or(0)
 }
 

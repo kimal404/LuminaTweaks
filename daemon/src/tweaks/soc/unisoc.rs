@@ -21,7 +21,7 @@ const BUS_NEEDLES: &[&str] = &["ddr", "emc", "memlat", "mif"];
 
 fn gpu(profile: SocProfile) -> usize {
     super::find_devfreq(GPU_NEEDLES)
-        .map(|base| super::devfreq_profile(&base, profile))
+        .map(|base| super::devfreq_gpu_profile(&base, profile))
         .unwrap_or(0)
 }
 

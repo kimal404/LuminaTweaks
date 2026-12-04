@@ -122,14 +122,24 @@ pub(crate) fn enforce_devfreq_max(base: &str) {
     let Some(max) = devfreq::max_frequency(&values) else {
         return;
     };
+    let min_hw = devfreq::min_frequency(&values).unwrap_or(0);
     let max_str = max.to_string();
     let max_path = format!("{}/max_freq", base);
     let min_path = format!("{}/min_freq", base);
-    if read_node(&max_path).as_deref() != Some(max_str.as_str())
-        || read_node(&min_path).as_deref() != Some(max_str.as_str())
+    if !crate::tweaks::engine::is_shielded(&max_path)
+        && read_node(&max_path).as_deref() != Some(max_str.as_str())
     {
         crate::tweaks::engine::write_sysfs_quiet(&max_path, &max_str, true);
-        crate::tweaks::engine::write_sysfs_quiet(&min_path, &max_str, true);
+    }
+    if !crate::tweaks::engine::is_shielded(&min_path) {
+        let effective_max = read_node(&max_path)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(max)
+            .min(max);
+        let effective_min = max.min(effective_max).max(min_hw).to_string();
+        if read_node(&min_path).as_deref() != Some(effective_min.as_str()) {
+            crate::tweaks::engine::write_sysfs_quiet(&min_path, &effective_min, true);
+        }
     }
 }
 
@@ -263,6 +273,7 @@ pub(crate) fn devfreq_max_perf(base: &str) -> usize {
     let Some(max) = devfreq::max_frequency(&values) else {
         return 0;
     };
+    let min_hw = devfreq::min_frequency(&values).unwrap_or(0);
     let mut applied = 0;
     let gov_avail = read_node(&format!("{}/available_governors", base)).unwrap_or_default();
     if gov_avail.split_whitespace().any(|g| g == "performance") {
@@ -272,10 +283,52 @@ pub(crate) fn devfreq_max_perf(base: &str) -> usize {
             true,
         ));
     }
+    let max_path = format!("{}/max_freq", base);
+    let min_path = format!("{}/min_freq", base);
     let value = max.to_string();
-    applied
-        + usize::from(apply_node(&format!("{}/max_freq", base), &value))
-        + usize::from(apply_node(&format!("{}/min_freq", base), &value))
+    applied += usize::from(apply_node(&max_path, &value));
+    let effective_max = read_node(&max_path)
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(max)
+        .min(max);
+    let effective_min = max.min(effective_max).max(min_hw);
+    applied + usize::from(apply_node(&min_path, &effective_min.to_string()))
+}
+
+pub(crate) fn devfreq_gpu_max_perf(base: &str) -> usize {
+    let values = read_frequencies(&format!("{}/available_frequencies", base));
+    let Some(max) = devfreq::max_frequency(&values) else {
+        return 0;
+    };
+    let min_hw = devfreq::min_frequency(&values).unwrap_or(0);
+    let mut applied = 0;
+    let gov_avail = read_node(&format!("{}/available_governors", base)).unwrap_or_default();
+    if gov_avail.split_whitespace().any(|g| g == "performance") {
+        applied += usize::from(crate::tweaks::engine::shield_apply(
+            &format!("{}/governor", base),
+            "performance",
+        ));
+    }
+    let max_path = format!("{}/max_freq", base);
+    let min_path = format!("{}/min_freq", base);
+    let value = max.to_string();
+    applied += usize::from(crate::tweaks::engine::shield_apply(&max_path, &value));
+    let effective_max = read_node(&max_path)
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(max)
+        .min(max);
+    let effective_min = max.min(effective_max).max(min_hw);
+    applied + usize::from(crate::tweaks::engine::shield_apply(
+        &min_path,
+        &effective_min.to_string(),
+    ))
+}
+
+pub(crate) fn devfreq_gpu_profile(base: &str, profile: SocProfile) -> usize {
+    match profile {
+        SocProfile::Performance => devfreq_gpu_max_perf(base),
+        _ => devfreq_profile(base, profile),
+    }
 }
 
 pub(crate) fn devfreq_mid_perf(base: &str) -> usize {
@@ -623,7 +676,11 @@ fn classify(value: &str) -> Option<Vendor> {
         return Some(Vendor::Exynos);
     }
 
-    if value.contains("google") || value.contains("tensor") || value.starts_with("gs") {
+    if value.contains("google")
+        || value.contains("tensor")
+        || value.starts_with("gs")
+        || value.contains("zuma")
+    {
         return Some(Vendor::Tensor);
     }
 

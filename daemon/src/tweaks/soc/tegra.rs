@@ -51,7 +51,25 @@ fn gpu(profile: SocProfile) -> usize {
         SocProfile::Performance => (max, max),
     };
 
-    let lock = matches!(profile, SocProfile::Performance | SocProfile::Eco);
+    if matches!(profile, SocProfile::Performance) {
+        let cap_path = format!("{}/gpu_cap_rate", dir);
+        let floor_path = format!("{}/gpu_floor_rate", dir);
+        let mut applied = usize::from(crate::tweaks::engine::shield_apply(
+            &cap_path,
+            &cap.to_string(),
+        ));
+        let effective_max = super::read_node(&cap_path)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(cap)
+            .min(cap);
+        let effective_min = floor.min(effective_max).max(min);
+        applied += usize::from(crate::tweaks::engine::shield_apply(
+            &floor_path,
+            &effective_min.to_string(),
+        ));
+        return applied;
+    }
+    let lock = matches!(profile, SocProfile::Eco);
     let mut applied = 0;
     if matches!(profile, SocProfile::Eco) {
         applied += set_rate(dir, "gpu_floor_rate", floor, lock);
@@ -74,7 +92,10 @@ pub(crate) fn enforce_performance_lock() {
     let max_str = max.to_string();
     for node in ["gpu_cap_rate", "gpu_floor_rate"] {
         let path = format!("{}/{}", dir, node);
-        if Path::new(&path).exists() && super::read_node(&path).as_deref() != Some(max_str.as_str()) {
+        if Path::new(&path).exists()
+            && !crate::tweaks::engine::is_shielded(&path)
+            && super::read_node(&path).as_deref() != Some(max_str.as_str())
+        {
             crate::tweaks::engine::write_sysfs_quiet(&path, &max_str, true);
         }
     }

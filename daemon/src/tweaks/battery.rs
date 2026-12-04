@@ -1,7 +1,6 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,14 +27,8 @@ const INPUT_SUSPEND_CANDIDATES: [&str; 3] = [
 static XIAOMI_CACHE: AtomicU8 = AtomicU8::new(XIAOMI_STATE_UNKNOWN);
 
 fn run_getprop(prop: &str) -> Option<String> {
-    for bin in ["/system/bin/getprop", "/vendor/bin/getprop", "getprop"] {
-        if let Ok(out) = Command::new(bin).arg(prop).output() {
-            if out.status.success() {
-                return Some(String::from_utf8_lossy(&out.stdout).trim().to_string());
-            }
-        }
-    }
-    None
+    let val = crate::core::detector::get_system_prop(prop);
+    (!val.is_empty()).then_some(val)
 }
 
 fn is_xiaomi_device() -> bool {
@@ -204,6 +197,8 @@ impl ChargeSwitch {
 
 pub struct BatteryController {
     paused: bool,
+    last_enabled: bool,
+    dirty: bool,
     unplug_streak: u8,
     last_valid_target: u32,
     active_switch: Option<ChargeSwitch>,
@@ -217,6 +212,8 @@ impl BatteryController {
         let _ = clear_all_latched_suspends(None);
         Self {
             paused: false,
+            last_enabled: false,
+            dirty: true,
             unplug_streak: 0,
             last_valid_target: 100,
             active_switch: None,
@@ -225,15 +222,32 @@ impl BatteryController {
         }
     }
 
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn next_wake_in(&self) -> Option<Duration> {
+        if self.dirty {
+            return Some(Duration::ZERO);
+        }
+        if self.last_enabled || self.paused {
+            Some(CHECK_INTERVAL.saturating_sub(self.last_check.elapsed()))
+        } else {
+            None
+        }
+    }
+
     pub fn tick(&mut self) {
-        if self.last_check.elapsed() < CHECK_INTERVAL {
+        if !self.dirty && (!self.last_enabled && !self.paused || self.last_check.elapsed() < CHECK_INTERVAL) {
             return;
         }
+        self.dirty = false;
         self.last_check = Instant::now();
 
         let enabled = fs::read_to_string(ENABLED_FLAG)
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
+        self.last_enabled = enabled;
 
         let parsed_target = fs::read_to_string(TARGET_FILE)
             .ok()

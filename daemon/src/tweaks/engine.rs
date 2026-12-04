@@ -16,9 +16,27 @@
 
 use crate::tweaks::soc::{self, SocProfile};
 use std::collections::BTreeSet;
+use std::ffi::CString;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::raw::{c_char, c_int, c_ulong, c_void};
 use std::os::unix::fs::PermissionsExt;
+
+const MS_BIND: c_ulong = 4096;
+const MNT_DETACH: c_int = 2;
+
+extern "C" {
+    #[link_name = "mount"]
+    fn sys_mount(
+        source: *const c_char,
+        target: *const c_char,
+        filesystemtype: *const c_char,
+        mountflags: c_ulong,
+        data: *const c_void,
+    ) -> c_int;
+    #[link_name = "umount2"]
+    fn sys_umount2(target: *const c_char, flags: c_int) -> c_int;
+}
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,7 +57,7 @@ fn shielded_paths() -> &'static Mutex<BTreeSet<String>> {
     SHIELDED.get_or_init(|| Mutex::new(BTreeSet::new()))
 }
 
-fn is_shielded(path: &str) -> bool {
+pub(crate) fn is_shielded(path: &str) -> bool {
     shielded_paths()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -47,31 +65,56 @@ fn is_shielded(path: &str) -> bool {
 }
 
 fn needs_init_ns() -> bool {
-    let self_ns = fs::read_link("/proc/self/ns/mnt").ok();
-    let init_ns = fs::read_link("/proc/1/ns/mnt").ok();
-    match (self_ns, init_ns) {
-        (Some(a), Some(b)) => a != b,
-        _ => false,
-    }
+    static DIFF_NS: OnceLock<bool> = OnceLock::new();
+    *DIFF_NS.get_or_init(|| {
+        let self_ns = fs::read_link("/proc/self/ns/mnt").ok();
+        let init_ns = fs::read_link("/proc/1/ns/mnt").ok();
+        match (self_ns, init_ns) {
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        }
+    })
 }
 
-fn run_mount_cmd(args: &[&str]) -> bool {
-    let local = Command::new(args[0])
-        .args(&args[1..])
+fn run_nsenter_cmd(args: &[&str]) -> bool {
+    Command::new("nsenter")
+        .args(["-t", "1", "-m", "--"])
+        .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
-        .unwrap_or(false);
+        .unwrap_or(false)
+}
+
+fn mount_bind_direct(src: &str, dst: &str) -> bool {
+    let local = match (CString::new(src), CString::new(dst)) {
+        (Ok(c_src), Ok(c_dst)) => unsafe {
+            sys_mount(
+                c_src.as_ptr(),
+                c_dst.as_ptr(),
+                std::ptr::null(),
+                MS_BIND,
+                std::ptr::null(),
+            ) == 0
+        },
+        _ => false,
+    };
     let global = if needs_init_ns() {
-        Command::new("nsenter")
-            .args(["-t", "1", "-m", "--"])
-            .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        run_nsenter_cmd(&["mount", "--bind", src, dst])
+    } else {
+        false
+    };
+    local || global
+}
+
+fn umount_detach_direct(dst: &str) -> bool {
+    let local = match CString::new(dst) {
+        Ok(c_dst) => unsafe { sys_umount2(c_dst.as_ptr(), MNT_DETACH) == 0 },
+        Err(_) => false,
+    };
+    let global = if needs_init_ns() {
+        run_nsenter_cmd(&["umount", "-l", dst])
     } else {
         false
     };
@@ -85,7 +128,7 @@ fn shield_backing_path(target: &str) -> String {
 
 pub(crate) fn unshield_path(target: &str) {
     for _ in 0..8 {
-        if !run_mount_cmd(&["umount", "-l", target]) {
+        if !umount_detach_direct(target) {
             break;
         }
     }
@@ -129,14 +172,14 @@ fn bind_shield(target: &str, fallback_content: &str) -> bool {
             return false;
         }
     }
-    let snapshot = fs::read_to_string(target).unwrap_or_else(|_| format!("{}
-", fallback_content));
+    let snapshot =
+        fs::read_to_string(target).unwrap_or_else(|_| format!("{}\n", fallback_content));
     let _ = fs::set_permissions(&backing, fs::Permissions::from_mode(0o644));
     if fs::write(&backing, snapshot).is_err() {
         return false;
     }
     let _ = fs::set_permissions(&backing, fs::Permissions::from_mode(0o444));
-    if run_mount_cmd(&["mount", "--bind", &backing, target]) {
+    if mount_bind_direct(&backing, target) {
         shielded_paths()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -648,6 +691,66 @@ fn apply_ufs_antistall(lock: bool) {
 static FIXED_PERF_ACTIVE: AtomicBool = AtomicBool::new(false);
 static THERMAL_OVERRIDE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+enum FrameworkCmd {
+    FixedPerf(bool),
+    ThermalOverride(bool),
+    GameMode { pkg: String, mode: &'static str },
+    Flush(mpsc::Sender<()>),
+}
+
+fn fw_cmd_sender() -> &'static mpsc::Sender<FrameworkCmd> {
+    static TX: OnceLock<mpsc::Sender<FrameworkCmd>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<FrameworkCmd>();
+        let _ = std::thread::Builder::new()
+            .name("fw-cmd".to_string())
+            .spawn(move || {
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        FrameworkCmd::FixedPerf(enabled) => {
+                            let arg = if enabled { "true" } else { "false" };
+                            let _ = Command::new("cmd")
+                                .args(["power", "set-fixed-performance-mode-enabled", arg])
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                        }
+                        FrameworkCmd::ThermalOverride(enabled) => {
+                            let args: &[&str] = if enabled {
+                                &["thermalservice", "override-status", "0"]
+                            } else {
+                                &["thermalservice", "reset"]
+                            };
+                            let _ = Command::new("cmd")
+                                .args(args)
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                        }
+                        FrameworkCmd::GameMode { pkg, mode } => {
+                            let _ = Command::new("cmd")
+                                .args(["game", "mode", mode, &pkg])
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                        }
+                        FrameworkCmd::Flush(ack) => {
+                            let _ = ack.send(());
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
+
+pub fn flush_framework_cmds() {
+    let (ack_tx, ack_rx) = mpsc::channel();
+    if fw_cmd_sender().send(FrameworkCmd::Flush(ack_tx)).is_ok() {
+        let _ = ack_rx.recv_timeout(Duration::from_millis(1500));
+    }
+}
+
 fn active_game_mode_pkg() -> &'static Mutex<Option<String>> {
     static PKG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     PKG.get_or_init(|| Mutex::new(None))
@@ -655,32 +758,18 @@ fn active_game_mode_pkg() -> &'static Mutex<Option<String>> {
 
 fn set_fixed_performance_mode(enabled: bool) {
     let prev = FIXED_PERF_ACTIVE.swap(enabled, Ordering::Relaxed);
-    if prev == enabled && !enabled {
+    if prev == enabled {
         return;
     }
-    let arg = if enabled { "true" } else { "false" };
-    let _ = Command::new("cmd")
-        .args(["power", "set-fixed-performance-mode-enabled", arg])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let _ = fw_cmd_sender().send(FrameworkCmd::FixedPerf(enabled));
 }
 
 fn set_thermal_service_override(enabled: bool) {
     let prev = THERMAL_OVERRIDE_ACTIVE.swap(enabled, Ordering::Relaxed);
-    if prev == enabled && !enabled {
+    if prev == enabled {
         return;
     }
-    let args: &[&str] = if enabled {
-        &["thermalservice", "override-status", "0"]
-    } else {
-        &["thermalservice", "reset"]
-    };
-    let _ = Command::new("cmd")
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let _ = fw_cmd_sender().send(FrameworkCmd::ThermalOverride(enabled));
 }
 
 fn apply_workqueue_power_efficient(efficient: bool) {
@@ -709,28 +798,25 @@ pub fn sync_game_boost(pkg: Option<&str>, _pid: i32, enable: bool) {
         .unwrap_or_else(|e| e.into_inner());
     if !enable {
         if let Some(prev) = slot.take() {
-            let _ = Command::new("cmd")
-                .args(["game", "mode", "standard", &prev])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            let _ = fw_cmd_sender().send(FrameworkCmd::GameMode {
+                pkg: prev,
+                mode: "standard",
+            });
         }
         return;
     }
     if let Some(pkg) = pkg.filter(|s| !s.is_empty()) {
         if slot.as_deref() != Some(pkg) {
             if let Some(prev) = slot.take() {
-                let _ = Command::new("cmd")
-                    .args(["game", "mode", "standard", &prev])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
+                let _ = fw_cmd_sender().send(FrameworkCmd::GameMode {
+                    pkg: prev,
+                    mode: "standard",
+                });
             }
-            let _ = Command::new("cmd")
-                .args(["game", "mode", "performance", pkg])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            let _ = fw_cmd_sender().send(FrameworkCmd::GameMode {
+                pkg: pkg.to_string(),
+                mode: "performance",
+            });
             *slot = Some(pkg.to_string());
         }
     }

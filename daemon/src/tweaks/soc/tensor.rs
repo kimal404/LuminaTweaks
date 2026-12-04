@@ -72,14 +72,39 @@ fn apply_gpu(profile: SocProfile) -> usize {
         SocProfile::Performance => (max, max),
     };
 
-    let lock = matches!(profile, SocProfile::Performance | SocProfile::Eco);
     let mut applied = 0;
-    if matches!(profile, SocProfile::Eco) {
-        applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor, lock);
-        applied += write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap, lock);
+    if matches!(profile, SocProfile::Performance) {
+        let max_p = format!("{}/scaling_max_freq", base);
+        let max_path = if Path::new(&max_p).exists() {
+            max_p
+        } else {
+            format!("{}/gpu_max_clock", base)
+        };
+        let min_p = format!("{}/scaling_min_freq", base);
+        let min_path = if Path::new(&min_p).exists() {
+            min_p
+        } else {
+            format!("{}/gpu_min_clock", base)
+        };
+        applied += usize::from(crate::tweaks::engine::shield_apply(
+            &max_path,
+            &cap.to_string(),
+        ));
+        let effective_max = super::read_node(&max_path)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(cap)
+            .min(cap);
+        let effective_min = floor.min(effective_max).max(min);
+        applied += usize::from(crate::tweaks::engine::shield_apply(
+            &min_path,
+            &effective_min.to_string(),
+        ));
+    } else if matches!(profile, SocProfile::Eco) {
+        applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor, true);
+        applied += write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap, true);
     } else {
-        applied += write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap, lock);
-        applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor, lock);
+        applied += write_clock(&base, "scaling_max_freq", "gpu_max_clock", cap, false);
+        applied += write_clock(&base, "scaling_min_freq", "gpu_min_clock", floor, false);
     }
     applied += super::mali::apply_power_policy(profile);
     applied
@@ -105,7 +130,10 @@ pub(crate) fn enforce_performance_lock() {
     ] {
         let p = format!("{}/{}", base, primary);
         let path = if Path::new(&p).exists() { p } else { format!("{}/{}", base, fallback) };
-        if Path::new(&path).exists() && super::read_node(&path).as_deref() != Some(max_str.as_str()) {
+        if Path::new(&path).exists()
+            && !crate::tweaks::engine::is_shielded(&path)
+            && super::read_node(&path).as_deref() != Some(max_str.as_str())
+        {
             crate::tweaks::engine::write_sysfs_quiet(&path, &max_str, true);
         }
     }

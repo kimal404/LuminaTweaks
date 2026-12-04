@@ -69,7 +69,35 @@ fn apply_gpu(profile: SocProfile) -> usize {
         SocProfile::Performance => (max, max),
     };
 
-    let lock = matches!(profile, SocProfile::Performance | SocProfile::Eco);
+    if matches!(profile, SocProfile::Performance) {
+        let max_p = format!("{}/gpu_max_clock", dir);
+        let max_path = if Path::new(&max_p).exists() {
+            max_p
+        } else {
+            format!("{}/scaling_max_freq", dir)
+        };
+        let min_p = format!("{}/gpu_min_clock", dir);
+        let min_path = if Path::new(&min_p).exists() {
+            min_p
+        } else {
+            format!("{}/scaling_min_freq", dir)
+        };
+        let mut applied = usize::from(crate::tweaks::engine::shield_apply(
+            &max_path,
+            &max_target.to_string(),
+        ));
+        let effective_max = super::read_node(&max_path)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(max_target)
+            .min(max_target);
+        let effective_min = min_target.min(effective_max).max(min);
+        applied += usize::from(crate::tweaks::engine::shield_apply(
+            &min_path,
+            &effective_min.to_string(),
+        ));
+        return applied;
+    }
+    let lock = matches!(profile, SocProfile::Eco);
     let mut applied = 0;
     if matches!(profile, SocProfile::Eco) {
         applied += write_clock(dir, "gpu_min_clock", "scaling_min_freq", min_target, lock);
@@ -99,7 +127,10 @@ pub(crate) fn enforce_performance_lock() {
     ] {
         let p = format!("{}/{}", dir, primary);
         let path = if Path::new(&p).exists() { p } else { format!("{}/{}", dir, fallback) };
-        if Path::new(&path).exists() && super::read_node(&path).as_deref() != Some(max_str.as_str()) {
+        if Path::new(&path).exists()
+            && !crate::tweaks::engine::is_shielded(&path)
+            && super::read_node(&path).as_deref() != Some(max_str.as_str())
+        {
             crate::tweaks::engine::write_sysfs_quiet(&path, &max_str, true);
         }
     }

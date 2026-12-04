@@ -31,10 +31,10 @@ use core::{capability, detector, notify, perf, watcher};
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{File, OpenOptions};
 use std::hash::{Hash, Hasher};
+use std::os::raw::{c_int, c_uint, c_void};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::AsRawFd;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -43,10 +43,24 @@ use tweaks::utility::UtilityController;
 use tweaks::{display, engine, fps, renderer, sched, soc};
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
+
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
+
+const POLLIN: i16 = 0x0001;
 
 extern "C" {
     fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
     fn flock(fd: i32, operation: i32) -> i32;
+    #[link_name = "poll"]
+    fn sys_poll(fds: *mut PollFd, nfds: c_uint, timeout: c_int) -> c_int;
+    #[link_name = "write"]
+    fn sys_write(fd: c_int, buf: *const c_void, count: usize) -> isize;
 }
 
 const SIGINT: i32 = 2;
@@ -63,14 +77,24 @@ const PROFILE_FILE_PATH: &str = "/data/adb/.config/lumina/current_profile";
 const LEGACY_PROFILE_FILE_PATH: &str = "/data/local/tmp/lumina.profile";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
-const FOCUS_RELEASE_GRACE: Duration = Duration::from_secs(5);
-const TRANSIENT_FOCUS_GRACE: Duration = Duration::from_secs(20);
+const SCREEN_OFF_RELEASE_GRACE: Duration = Duration::from_secs(10);
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 const PERF_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(3);
 const LEGACY_PROFILE_STATE_PATH: &str = "/data/adb/.config/lumina/profile.conf";
 
 extern "C" fn handle_signal(_: i32) {
     SHUTDOWN.store(true, Ordering::Relaxed);
+    let fd = WAKE_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let val: u64 = 1;
+        unsafe {
+            let _ = sys_write(
+                fd,
+                &val as *const u64 as *const c_void,
+                std::mem::size_of::<u64>(),
+            );
+        }
+    }
 }
 
 fn acquire_instance_lock() -> Option<File> {
@@ -316,6 +340,7 @@ struct EngineRuntime {
     current_applied_renderer: String,
     last_config_hash: Option<u64>,
     left_foreground_at: Option<Instant>,
+    screen_off_at: Option<Instant>,
     dnd_override: bool,
     prev_zen_mode: String,
     last_config_poll: Instant,
@@ -341,6 +366,7 @@ impl EngineRuntime {
             current_applied_renderer: renderer::get_saved_renderer(),
             last_config_hash: Some(config_hash()),
             left_foreground_at: None,
+            screen_off_at: None,
             dnd_override: false,
             prev_zen_mode: "0".to_string(),
             last_config_poll: Instant::now(),
@@ -631,6 +657,7 @@ impl EngineRuntime {
         self.current_profile = Some(Profile::Balance);
         self.current_lite = false;
         self.left_foreground_at = None;
+        self.screen_off_at = None;
         self.active_target_pkg = None;
         self.last_notified_target = None;
         self.active_target_pid = 0;
@@ -713,6 +740,7 @@ fn main() {
     }
 
     let shared_state = Arc::new(SharedState::new());
+    WAKE_FD.store(shared_state.wake_fd().unwrap_or(-1), Ordering::Relaxed);
     IpcServer::start(Arc::clone(&shared_state));
 
     let mut utility_ctrl = UtilityController::new();
@@ -748,6 +776,7 @@ fn main() {
             log!("[SYSTEM] Shutdown signal | Restoring baseline");
             runtime.reset_to_balance(&mut binder_client);
             engine::restore_balance();
+            engine::flush_framework_cmds();
             utility_ctrl.restore();
             TextureController::restore();
             fps_monitor.stop();
@@ -806,7 +835,10 @@ fn main() {
             .unwrap_or_else(is_low_power_active);
 
         let reload_requested = shared_state.reload_flag.swap(false, Ordering::Relaxed);
-        let files_changed = config_watcher.poll_changed();
+        let (files_changed, utility_changed) = config_watcher.poll_events();
+        if utility_changed {
+            utility_ctrl.mark_dirty();
+        }
         if reload_requested || files_changed {
             reload_pending_at = Some(Instant::now() + Duration::from_millis(80));
             reload_force |= reload_requested;
@@ -829,9 +861,11 @@ fn main() {
             }
             reload_force = false;
         } else if reload_pending_at.is_none()
+            && !config_watcher.is_watching_config()
             && runtime.last_config_poll.elapsed() >= CONFIG_FALLBACK_INTERVAL
         {
             runtime.last_config_poll = Instant::now();
+            utility_ctrl.mark_dirty();
             let hash = config_hash();
             if runtime.last_config_hash != Some(hash) {
                 runtime.last_config_hash = Some(hash);
@@ -974,10 +1008,8 @@ fn main() {
 
             let target = if let Some(pkg) = newly_focused_target {
                 let pkg_str = pkg.to_string();
-                if runtime.left_foreground_at.is_some() {
-                    log!("[SYSTEM] Focus restored -> {}", pkg_str);
-                    runtime.left_foreground_at = None;
-                }
+                runtime.left_foreground_at = None;
+                runtime.screen_off_at = None;
                 if active_pid > 0 {
                     runtime.active_target_pid = active_pid;
                 }
@@ -995,42 +1027,61 @@ fn main() {
                     detector::find_pid_for_pkg(saved_pkg)
                 };
 
-                if verified_pid.is_none() && focused.is_none() && screen_awake {
-                    runtime.left_foreground_at = None;
-                    Some(saved_pkg.clone())
-                } else if let Some(pid) = verified_pid {
-                    runtime.target_game_pid = pid;
-                    if !is_app_enabled(saved_pkg) {
+                if !screen_awake {
+                    if runtime.screen_off_at.is_none() {
+                        runtime.screen_off_at = Some(Instant::now());
+                    }
+                    let expired = runtime
+                        .screen_off_at
+                        .map(|since| since.elapsed() >= SCREEN_OFF_RELEASE_GRACE)
+                        .unwrap_or(true);
+                    if expired || verified_pid.is_none() {
+                        log!("[SYSTEM] Screen off grace expired -> {} BALANCED", saved_pkg);
                         runtime.active_target_pkg = None;
                         runtime.target_game_pid = 0;
                         runtime.left_foreground_at = None;
-                        None
-                    } else if focused.is_none() {
-                        runtime.left_foreground_at = None;
-                        Some(saved_pkg.clone())
-                    } else if focused
-                        .as_deref()
-                        .map(detector::is_launcher_package)
-                        .unwrap_or(false)
-                        && !detector::package_has_task(saved_pkg)
-                    {
-                        log!("[SYSTEM] Task removed -> {} BALANCED", saved_pkg);
-                        runtime.active_target_pkg = None;
-                        runtime.target_game_pid = 0;
-                        runtime.left_foreground_at = None;
+                        runtime.screen_off_at = None;
                         None
                     } else {
-                        runtime.left_foreground_at = None;
                         Some(saved_pkg.clone())
                     }
                 } else {
-                    log!("[SYSTEM] Process {} gone -> BALANCED", saved_pkg);
-                    runtime.active_target_pkg = None;
-                    runtime.target_game_pid = 0;
-                    runtime.left_foreground_at = None;
-                    None
+                    runtime.screen_off_at = None;
+                    if verified_pid.is_none() && focused.is_none() {
+                        runtime.left_foreground_at = None;
+                        Some(saved_pkg.clone())
+                    } else if let Some(pid) = verified_pid {
+                        runtime.target_game_pid = pid;
+                        if !is_app_enabled(saved_pkg) {
+                            runtime.active_target_pkg = None;
+                            runtime.target_game_pid = 0;
+                            runtime.left_foreground_at = None;
+                            None
+                        } else if focused
+                            .as_deref()
+                            .map(detector::is_launcher_package)
+                            .unwrap_or(false)
+                            && !detector::package_has_task(saved_pkg)
+                        {
+                            log!("[SYSTEM] Task removed -> {} BALANCED", saved_pkg);
+                            runtime.active_target_pkg = None;
+                            runtime.target_game_pid = 0;
+                            runtime.left_foreground_at = None;
+                            None
+                        } else {
+                            runtime.left_foreground_at = None;
+                            Some(saved_pkg.clone())
+                        }
+                    } else {
+                        log!("[SYSTEM] Process {} gone -> BALANCED", saved_pkg);
+                        runtime.active_target_pkg = None;
+                        runtime.target_game_pid = 0;
+                        runtime.left_foreground_at = None;
+                        None
+                    }
                 }
             } else {
+                runtime.screen_off_at = None;
                 None
             };
 
@@ -1095,33 +1146,100 @@ fn main() {
         }
 
         fps_monitor.observe(fps_package.as_deref(), fps_game_active, fps_pid);
-        let sleep_ms = if binder_client.is_push() {
-            if current_target.is_some() {
-                250
-            } else {
-                1000
-            }
-        } else if current_target.is_some() {
-            400
-        } else {
-            1200
-        };
-
         perf::record(loop_started.elapsed());
 
-        let timeout = Duration::from_millis(sleep_ms);
-        let poll_started = Instant::now();
-        let had_event = binder_client.poll(timeout);
-        if !had_event && !binder_client.is_push() {
-            let mut remaining = timeout.saturating_sub(poll_started.elapsed());
-            while remaining > Duration::from_millis(0) {
-                if shared_state.reload_flag.load(Ordering::Relaxed) {
-                    break;
-                }
-                let step = remaining.min(Duration::from_millis(100));
-                thread::sleep(step);
-                remaining = timeout.saturating_sub(poll_started.elapsed());
+        let now = Instant::now();
+        let mut wait_timeout = HEARTBEAT_INTERVAL.saturating_sub(last_heartbeat.elapsed());
+
+        if let Some(deadline) = reload_pending_at {
+            wait_timeout = wait_timeout.min(deadline.saturating_duration_since(now));
+        }
+        if !config_watcher.is_watching_config() {
+            wait_timeout = wait_timeout.min(
+                CONFIG_FALLBACK_INTERVAL.saturating_sub(runtime.last_config_poll.elapsed()),
+            );
+        }
+        if screen_awake
+            && runtime.current_profile == Some(Profile::Performance)
+            && !runtime.current_lite
+        {
+            wait_timeout = wait_timeout.min(
+                PERF_LOCK_REASSERT_INTERVAL.saturating_sub(last_perf_lock.elapsed()),
+            );
+        }
+        if !screen_awake && runtime.active_target_pkg.is_some() {
+            let rem = runtime
+                .screen_off_at
+                .map(|since| SCREEN_OFF_RELEASE_GRACE.saturating_sub(since.elapsed()))
+                .unwrap_or(SCREEN_OFF_RELEASE_GRACE);
+            wait_timeout = wait_timeout.min(rem);
+        }
+        if let Some(util_wait) = utility_ctrl.next_wake_in(screen_awake) {
+            wait_timeout = wait_timeout.min(util_wait);
+        }
+        if screen_awake
+            && !suppress_fallback
+            && !game_in_top_cgroup
+            && (!binder_push || !has_binder_focus)
+        {
+            wait_timeout = wait_timeout.min(
+                FOCUS_VERIFY_INTERVAL.saturating_sub(last_focus_verify.elapsed()),
+            );
+        }
+        if let Some(reconnect_wait) = binder_client.reconnect_wait() {
+            wait_timeout = wait_timeout.min(reconnect_wait);
+        }
+        if !binder_client.is_push() {
+            let fallback_sleep = Duration::from_millis(if current_target.is_some() {
+                400
+            } else {
+                1200
+            });
+            wait_timeout = wait_timeout.min(fallback_sleep);
+        }
+
+        let immediate = SHUTDOWN.load(Ordering::Relaxed)
+            || binder_client.has_pending_rx()
+            || shared_state.has_pending_work();
+
+        if !immediate {
+            let mut fds = [
+                PollFd { fd: -1, events: POLLIN, revents: 0 },
+                PollFd { fd: -1, events: POLLIN, revents: 0 },
+                PollFd { fd: -1, events: POLLIN, revents: 0 },
+            ];
+            let mut nfds = 0usize;
+            if let Some(fd) = binder_client.push_fd() {
+                fds[nfds].fd = fd;
+                nfds += 1;
             }
+            if let Some(fd) = config_watcher.raw_fd() {
+                fds[nfds].fd = fd;
+                nfds += 1;
+            }
+            if let Some(fd) = shared_state.wake_fd() {
+                fds[nfds].fd = fd;
+                nfds += 1;
+            }
+
+            let timeout_ms = wait_timeout.as_millis().min(i32::MAX as u128) as c_int;
+            if nfds > 0 {
+                unsafe {
+                    let _ = sys_poll(fds.as_mut_ptr(), nfds as c_uint, timeout_ms);
+                }
+            } else if timeout_ms > 0 {
+                thread::sleep(wait_timeout);
+            }
+        }
+
+        shared_state.drain_wake();
+        if !binder_client.is_connected() {
+            let _ = binder_client.ensure_connected();
+        }
+        if binder_client.is_push() {
+            let _ = binder_client.drain_push();
+        } else if binder_client.is_connected() {
+            let _ = binder_client.poll(Duration::from_millis(50));
         }
     }
 }
