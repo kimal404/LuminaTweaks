@@ -386,7 +386,7 @@ impl ChargeSwitch {
     }
 
     fn calibration_candidates() -> Vec<Self> {
-        let mut out = Vec::new();
+        let mut out: Vec<Self> = Vec::new();
         for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
             if !Path::new(path).exists() {
                 continue;
