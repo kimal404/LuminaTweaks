@@ -873,16 +873,8 @@ fn main() {
                 && (died.pid <= 0 || main_proc_gone || died_is_main_pid);
 
             if matches_target && confirmed_dead {
-                log!(
-                    "[RESET]  {} ({}) \u{2794} BALANCED [Trigger: Died 0ms | uid {}]",
-                    active_pkg
-                        .as_deref()
-                        .or(died.package.as_deref())
-                        .unwrap_or("-"),
-                    died.pid,
-                    died.uid
-                );
-                runtime.reset_to_balance_triggered("Died 0ms", &mut binder_client);
+                let trigger = format!("Died 0ms | uid {}", died.uid);
+                runtime.reset_to_balance_triggered(&trigger, &mut binder_client);
                 fps_monitor.observe(None, false, 0);
                 TextureController::sync_config(None);
                 last_pkg_for_texture = None;
@@ -899,14 +891,17 @@ fn main() {
 
         let binder_push = binder_client.is_push();
         let raw_binder_focus = binder_client.focused_package();
+        let has_binder_focus = raw_binder_focus.is_some();
         let verify_top = binder_push
             && screen_awake
             && runtime.active_target_pkg.is_some()
             && raw_binder_focus
                 .as_deref()
                 .map(detector::is_launcher_package)
-                .unwrap_or(true);
+                .unwrap_or(true)
+            && last_focus_verify.elapsed() >= FOCUS_VERIFY_INTERVAL;
         let top_resumed = if verify_top {
+            last_focus_verify = Instant::now();
             detector::get_top_resumed_package_cached()
         } else {
             None
@@ -933,7 +928,7 @@ fn main() {
                     }
                     Some(package)
                 }
-                Some(_) if binder_push => None,
+                Some(package) if binder_push => Some(package),
                 None if binder_push => None,
                 Some(_) | None if suppress_fallback => None,
                 Some(_) | None => get_focused_package(),
@@ -959,6 +954,7 @@ fn main() {
         if screen_awake
             && !suppress_fallback
             && !game_in_top_cgroup
+            && (!binder_push || !has_binder_focus)
             && last_focus_verify.elapsed() >= FOCUS_VERIFY_INTERVAL
         {
             last_focus_verify = Instant::now();
@@ -1131,7 +1127,11 @@ fn main() {
 
         fps_monitor.observe(fps_package.as_deref(), fps_game_active, fps_pid);
         let sleep_ms = if binder_client.is_push() {
-            250
+            if current_target.is_some() {
+                250
+            } else {
+                1000
+            }
         } else if current_target.is_some() {
             400
         } else {

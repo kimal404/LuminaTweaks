@@ -566,7 +566,9 @@ fn cpufreq_performance(lite: bool) {
             profile_write(&min_path, &floor.to_string());
         } else {
             shield_apply(&max_path, &cap.to_string());
-            shield_apply(&min_path, &floor.to_string());
+            let effective_max = read_u64(&max_path).unwrap_or(cap).min(cap);
+            let effective_floor = floor.min(effective_max).max(hw_min);
+            shield_apply(&min_path, &effective_floor.to_string());
         }
     }
 }
@@ -697,7 +699,7 @@ fn apply_workqueue_power_efficient(efficient: bool) {
     if efficient {
         write_sysfs_quiet(path, val, false);
     } else {
-        profile_apply(path, val);
+        let _ = crate::tweaks::state::write_tracked_quiet(path, val, false);
     }
 }
 

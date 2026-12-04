@@ -250,22 +250,6 @@ fn mtk_extra_limiters(perf: bool) -> usize {
             applied += 1;
         }
     }
-    if let Ok(entries) = fs::read_dir(FPSGO_FBT_DIR) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("limit_") {
-                continue;
-            }
-            let path = format!("{}/{}", FPSGO_FBT_DIR, name);
-            if perf {
-                if super::apply_node(&path, "9999000") {
-                    applied += 1;
-                }
-            } else if crate::tweaks::state::restore_path(&path) {
-                applied += 1;
-            }
-        }
-    }
     applied
 }
 
