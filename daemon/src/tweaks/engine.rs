@@ -736,6 +736,62 @@ pub fn sync_game_boost(pkg: Option<&str>, _pid: i32, enable: bool) {
     }
 }
 
+pub(crate) fn set_ppm_hard_max(cluster: usize, freq: u64) -> bool {
+    profile_write(PPM_MAX_PATH, &format!("{} {}", cluster, freq))
+}
+
+fn cpufreq_unlock() {
+    for base in cpu_policy_dirs() {
+        let Some((hw_min, hw_max, _)) = hardware_limits(&base) else {
+            continue;
+        };
+        profile_write(&format!("{}/scaling_max_freq", base), &hw_max.to_string());
+        profile_write(&format!("{}/scaling_min_freq", base), &hw_min.to_string());
+    }
+}
+
+fn cpufreq_ppm_unlock() {
+    for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
+        let Some((hw_min, hw_max, _)) = hardware_limits(base) else {
+            continue;
+        };
+        let max_val = format!("{} {}", cluster, hw_max);
+        let min_val = format!("{} {}", cluster, hw_min);
+        profile_write(PPM_MAX_PATH, &max_val);
+        profile_write(PPM_MIN_PATH, &min_val);
+        let _ = write_sysfs_quiet(PPM_USER_MAX_PATH, &max_val, false);
+        let _ = write_sysfs_quiet(PPM_USER_MIN_PATH, &min_val, false);
+    }
+}
+
+fn ppm_available() -> bool {
+    Path::new("/proc/ppm").is_dir()
+}
+
+fn apply_battery_saver(enabled: bool) {
+    let path = "/sys/module/battery_saver/parameters/enabled";
+    let Some(content) = read_string(path) else {
+        return;
+    };
+    let numeric = content.chars().any(|value| value.is_ascii_digit());
+    let value = if numeric {
+        if enabled {
+            "1"
+        } else {
+            "0"
+        }
+    } else if enabled {
+        "Y"
+    } else {
+        "N"
+    };
+    profile_apply(path, value);
+}
+
+fn apply_vfs_cache_pressure(value: &str) {
+    profile_apply("/proc/sys/vm/vfs_cache_pressure", value);
+}
+
 fn apply_io_latency(perf: bool) {
     let read_ahead = if perf { "256" } else { "128" };
 
