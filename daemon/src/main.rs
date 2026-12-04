@@ -1210,10 +1210,17 @@ fn main() {
                 PERF_LOCK_REASSERT_INTERVAL.saturating_sub(last_perf_lock.elapsed()),
             );
         }
-        if screen_awake && runtime.active_target_pkg.is_none() && binder_push {
-            wait_timeout = wait_timeout.min(
-                CGROUP_SCAN_INTERVAL.saturating_sub(last_cgroup_scan.elapsed()),
-            );
+        if screen_awake && is_master_enabled() && runtime.active_target_pkg.is_none() && binder_push {
+            if suppress_fallback {
+                let unblock_in = fallback_blocked_until.saturating_duration_since(now);
+                if !unblock_in.is_zero() {
+                    wait_timeout = wait_timeout.min(unblock_in);
+                }
+            } else {
+                wait_timeout = wait_timeout.min(
+                    CGROUP_SCAN_INTERVAL.saturating_sub(last_cgroup_scan.elapsed()),
+                );
+            }
         }
         if !screen_awake && runtime.active_target_pkg.is_some() {
             let rem = runtime
@@ -1286,7 +1293,7 @@ fn main() {
                     nfds += 1;
                 }
 
-                let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as c_int;
+                let timeout_ms = remaining.as_millis().max(1).min(i32::MAX as u128) as c_int;
                 if nfds == 0 {
                     if timeout_ms > 0 {
                         thread::sleep(remaining);
