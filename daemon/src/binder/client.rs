@@ -302,11 +302,12 @@ impl BinderClient {
                 else {
                     return false;
                 };
-                if !self.accept_seq(seq) || !valid_package(package) || pid <= 0 {
+                let pkg = package.split_once(':').map(|(base, _)| base).unwrap_or(package);
+                if !self.accept_seq(seq) || !valid_package(pkg) || pid <= 0 {
                     return false;
                 }
                 self.focus = Some(Focus {
-                    package: package.to_string(),
+                    package: pkg.to_string(),
                     pid,
                     uid,
                 });
@@ -326,10 +327,11 @@ impl BinderClient {
                 if !self.accept_seq(seq) || pid <= 0 {
                     return false;
                 }
-                let package = if package == "-" || !valid_package(package) {
+                let pkg_clean = package.split_once(':').map(|(base, _)| base).unwrap_or(package);
+                let package = if package == "-" || !valid_package(pkg_clean) {
                     None
                 } else {
-                    Some(package.to_string())
+                    Some(pkg_clean.to_string())
                 };
                 if self
                     .focus

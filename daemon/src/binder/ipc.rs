@@ -393,16 +393,19 @@ fn send_snapshot(inner: &Inner, shared: &Shared) -> std::io::Result<()> {
     }
 
     if let Some(focus) = focus {
-        let seq = shared.next_seq();
-        let line = format!(
-            "APP_FOCUS {} {} {} {} {}\n",
-            focus.package,
-            focus.pid,
-            focus.uid,
-            seq,
-            monotonic_ms()
-        );
-        write_shared(inner, &line)?;
+        let pkg = normalize_package(&focus.package);
+        if valid_package(pkg) {
+            let seq = shared.next_seq();
+            let line = format!(
+                "APP_FOCUS {} {} {} {} {}\n",
+                pkg,
+                focus.pid,
+                focus.uid,
+                seq,
+                monotonic_ms()
+            );
+            write_shared(inner, &line)?;
+        }
     }
     Ok(())
 }
@@ -412,15 +415,19 @@ fn send_event(inner: &Inner, shared: &Shared, event: Event) -> std::io::Result<(
     let ts = monotonic_ms();
     let line = match event {
         Event::Focus(Focus { package, pid, uid }) => {
-            if !valid_package(&package) {
+            let pkg = normalize_package(&package);
+            if !valid_package(pkg) {
                 return Ok(());
             }
-            format!("APP_FOCUS {} {} {} {} {}\n", package, pid, uid, seq, ts)
+            format!("APP_FOCUS {} {} {} {} {}\n", pkg, pid, uid, seq, ts)
         }
         Event::Died(death) => {
             let package = death
                 .package
+                .as_deref()
+                .map(normalize_package)
                 .filter(|value| valid_package(value))
+                .map(str::to_string)
                 .unwrap_or_else(|| "-".to_string());
             format!(
                 "APP_DIED {} {} {} {} {}\n",
@@ -436,6 +443,15 @@ fn send_event(inner: &Inner, shared: &Shared, event: Event) -> std::io::Result<(
         ),
     };
     write_shared(inner, &line)
+}
+
+fn normalize_package(package: &str) -> &str {
+    let clean = package.trim_matches('\0').trim();
+    clean
+        .split_once(':')
+        .map(|(base, _)| base)
+        .unwrap_or(clean)
+        .trim()
 }
 
 fn valid_package(package: &str) -> bool {

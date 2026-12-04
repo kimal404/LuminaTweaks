@@ -193,8 +193,13 @@ static APP_JSON_CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 static PROC_CACHE: Mutex<Option<(Instant, HashSet<String>)>> = Mutex::new(None);
 static FOCUS_FALLBACK_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
 static TOP_RESUMED_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+static TOP_CGROUP_GAME_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+const TOP_CGROUP_GAME_TTL: Duration = Duration::from_millis(400);
 
 pub fn invalidate_config_cache() {
+    if let Ok(mut guard) = TOP_CGROUP_GAME_CACHE.lock() {
+        *guard = None;
+    }
     if let Ok(mut guard) = GLOBAL_JSON_CACHE.lock() {
         *guard = None;
     }
@@ -1132,8 +1137,7 @@ pub fn pid_matches_package(pid: i32, pkg: &str) -> bool {
     let Ok(raw) = std::str::from_utf8(first) else {
         return false;
     };
-    let name = raw.trim_matches('\0').trim();
-    name == target
+    sanitize_pkg_name(raw) == target
 }
 
 pub fn find_pid_for_pkg(pkg: &str) -> Option<i32> {
@@ -1142,6 +1146,7 @@ pub fn find_pid_for_pkg(pkg: &str) -> Option<i32> {
         return None;
     }
     let entries = std::fs::read_dir("/proc").ok()?;
+    let mut sub_match: Option<i32> = None;
 
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -1165,9 +1170,12 @@ pub fn find_pid_for_pkg(pkg: &str) -> Option<i32> {
         if proc_name == target {
             return Some(pid);
         }
+        if sub_match.is_none() && sanitize_pkg_name(proc_name) == target {
+            sub_match = Some(pid);
+        }
     }
 
-    None
+    sub_match
 }
 
 fn focused_package_uncached() -> Option<String> {
@@ -1222,6 +1230,57 @@ pub fn get_focused_package_cached() -> Option<String> {
         *guard = Some((Instant::now(), pkg.clone()));
     }
     pkg
+}
+
+pub fn find_enabled_app_in_top_cgroup() -> Option<String> {
+    if let Ok(guard) = TOP_CGROUP_GAME_CACHE.lock() {
+        if let Some((at, pkg)) = guard.as_ref() {
+            if at.elapsed() < TOP_CGROUP_GAME_TTL {
+                return pkg.clone();
+            }
+        }
+    }
+
+    let mut found: Option<String> = None;
+    'outer: for &cgroup_path in CGROUP_TOP_APP_CANDIDATES {
+        if !Path::new(cgroup_path).exists() {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(cgroup_path) else {
+            continue;
+        };
+        for line in content.lines().rev() {
+            let pid_str = line.trim();
+            if pid_str.is_empty() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(format!("/proc/{}/cmdline", pid_str)) else {
+                continue;
+            };
+            let raw_slice = match bytes.iter().position(|&b| b == 0) {
+                Some(pos) => &bytes[..pos],
+                None => &bytes[..],
+            };
+            let Ok(raw) = std::str::from_utf8(raw_slice) else {
+                continue;
+            };
+            let pkg = sanitize_pkg_name(raw);
+            if !pkg.is_empty()
+                && !pkg.starts_with('/')
+                && pkg.contains('.')
+                && !is_ignored_package(pkg)
+                && is_app_enabled(pkg)
+            {
+                found = Some(pkg.to_string());
+                break 'outer;
+            }
+        }
+    }
+
+    if let Ok(mut guard) = TOP_CGROUP_GAME_CACHE.lock() {
+        *guard = Some((Instant::now(), found.clone()));
+    }
+    found
 }
 
 fn parse_top_resumed_package(output: &str) -> Option<String> {
