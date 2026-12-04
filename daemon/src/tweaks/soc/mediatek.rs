@@ -17,6 +17,7 @@
 use super::SocProfile;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 const FPSGO_COMMON_DIR: &str = "/sys/kernel/fpsgo/common";
@@ -264,7 +265,12 @@ fn active_gpu_limit_table_path() -> Option<&'static str> {
     }
 }
 
+static GPU_LIMIT_TABLE_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
+
 fn gpu_limit_table(restore: bool) -> usize {
+    if GPU_LIMIT_TABLE_UNSUPPORTED.load(Ordering::Relaxed) {
+        return 0;
+    }
     let Some(path) = active_gpu_limit_table_path() else {
         return 0;
     };
@@ -278,17 +284,43 @@ fn gpu_limit_table(restore: bool) -> usize {
     }
 
     if !restore {
+        let targets: Vec<(usize, u8, u8)> = rows
+            .iter()
+            .filter(|(_, name, _, _)| GPU_LIMIT_DISABLE_NAMES.iter().any(|k| name == k))
+            .map(|(id, _, c_en, f_en)| (*id, *c_en, *f_en))
+            .collect();
+        if targets.is_empty() {
+            return 0;
+        }
+
+        if let Some((probe_id, _, _)) = targets.iter().copied().find(|(_, c, f)| *c != 0 || *f != 0) {
+            let probe_cmd = format!("{} 0 0", probe_id);
+            if !crate::tweaks::engine::write_sysfs_quiet(path, &probe_cmd, false) {
+                GPU_LIMIT_TABLE_UNSUPPORTED.store(true, Ordering::Relaxed);
+                return 0;
+            }
+            let effective = fs::read_to_string(path)
+                .ok()
+                .map(|after| {
+                    parse_gpu_limit_table(&after)
+                        .into_iter()
+                        .any(|(id, _, c, f)| id == probe_id && (c == 0 || f == 0))
+                })
+                .unwrap_or(false);
+            if !effective {
+                GPU_LIMIT_TABLE_UNSUPPORTED.store(true, Ordering::Relaxed);
+                return 0;
+            }
+        }
+
         let mut cmds = Vec::new();
         {
             let mut saved = saved_gpu_limits()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            for (id, name, c_en, f_en) in &rows {
-                if !GPU_LIMIT_DISABLE_NAMES.iter().any(|k| name == k) {
-                    continue;
-                }
-                if !saved.iter().any(|(p, sid, _, _)| p == path && *sid == *id) {
-                    saved.push((path.to_string(), *id, *c_en, *f_en));
+            for (id, c_en, f_en) in targets {
+                if !saved.iter().any(|(p, sid, _, _)| p == path && *sid == id) {
+                    saved.push((path.to_string(), id, c_en, f_en));
                 }
                 cmds.push(format!("{} 0 0", id));
             }
