@@ -21,7 +21,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -30,6 +30,156 @@ const BASELINE_GOVERNOR_PATH: &str = "/data/adb/.config/lumina/baseline_governor
 const BOOT_BACKUP_PATH: &str = "/data/adb/.config/lumina/boot_backup.json";
 const PPM_MAX_PATH: &str = "/proc/ppm/policy/hard_userlimit_max_cpu_freq";
 const PPM_MIN_PATH: &str = "/proc/ppm/policy/hard_userlimit_min_cpu_freq";
+const PPM_USER_MAX_PATH: &str = "/proc/ppm/policy/userlimit_max_cpu_freq";
+const PPM_USER_MIN_PATH: &str = "/proc/ppm/policy/userlimit_min_cpu_freq";
+const SHIELD_ROOT: &str = "/dev/.lumina_shield";
+
+fn shielded_paths() -> &'static Mutex<BTreeSet<String>> {
+    static SHIELDED: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
+    SHIELDED.get_or_init(|| Mutex::new(BTreeSet::new()))
+}
+
+fn is_shielded(path: &str) -> bool {
+    shielded_paths()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(path)
+}
+
+fn needs_init_ns() -> bool {
+    let self_ns = fs::read_link("/proc/self/ns/mnt").ok();
+    let init_ns = fs::read_link("/proc/1/ns/mnt").ok();
+    match (self_ns, init_ns) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
+fn run_mount_cmd(args: &[&str]) -> bool {
+    let local = Command::new(args[0])
+        .args(&args[1..])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let global = if needs_init_ns() {
+        Command::new("nsenter")
+            .args(["-t", "1", "-m", "--"])
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    local || global
+}
+
+fn shield_backing_path(target: &str) -> String {
+    let trimmed = target.trim_start_matches('/');
+    format!("{}/{}", SHIELD_ROOT, trimmed)
+}
+
+pub(crate) fn unshield_path(target: &str) {
+    for _ in 0..8 {
+        if !run_mount_cmd(&["umount", "-l", target]) {
+            break;
+        }
+    }
+    let backing = shield_backing_path(target);
+    let _ = fs::remove_file(&backing);
+    shielded_paths()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(target);
+}
+
+pub fn unshield_all() {
+    let mut targets: BTreeSet<String> = {
+        let mut guard = shielded_paths()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    };
+    for mountinfo in ["/proc/self/mountinfo", "/proc/1/mountinfo"] {
+        if let Ok(content) = fs::read_to_string(mountinfo) {
+            for line in content.lines() {
+                if !line.contains(".lumina_shield") {
+                    continue;
+                }
+                if let Some(mp) = line.split_whitespace().nth(4) {
+                    targets.insert(mp.to_string());
+                }
+            }
+        }
+    }
+    for target in targets {
+        unshield_path(&target);
+    }
+    let _ = fs::remove_dir_all(SHIELD_ROOT);
+}
+
+fn bind_shield(target: &str, fallback_content: &str) -> bool {
+    let backing = shield_backing_path(target);
+    if let Some(parent) = Path::new(&backing).parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    let snapshot = fs::read_to_string(target).unwrap_or_else(|_| format!("{}
+", fallback_content));
+    let _ = fs::set_permissions(&backing, fs::Permissions::from_mode(0o644));
+    if fs::write(&backing, snapshot).is_err() {
+        return false;
+    }
+    let _ = fs::set_permissions(&backing, fs::Permissions::from_mode(0o444));
+    if run_mount_cmd(&["mount", "--bind", &backing, target]) {
+        shielded_paths()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(target.to_string());
+        true
+    } else {
+        let _ = fs::remove_file(&backing);
+        false
+    }
+}
+
+pub(crate) fn shield_apply(target: &str, value: &str) -> bool {
+    if !Path::new(target).exists() {
+        return false;
+    }
+    if is_shielded(target) {
+        unshield_path(target);
+    }
+    let ok = profile_apply(target, value);
+    if ok {
+        let _ = bind_shield(target, value);
+    }
+    ok
+}
+
+pub(crate) fn shield_write_multi(target: &str, values: &[String]) -> usize {
+    if !Path::new(target).exists() || values.is_empty() {
+        return 0;
+    }
+    if is_shielded(target) {
+        unshield_path(target);
+    }
+    let mut applied = 0;
+    for val in values {
+        if crate::tweaks::state::write_tracked_quiet(target, val, true) {
+            applied += 1;
+        }
+    }
+    if applied > 0 {
+        let _ = bind_shield(target, "");
+    }
+    applied
+}
 
 pub fn get_zen_mode() -> String {
     match Command::new("settings")
@@ -375,7 +525,7 @@ fn apply_performance_governor(lite: bool) {
             if lite {
                 profile_write(&path, &governor);
             } else {
-                profile_apply(&path, &governor);
+                shield_apply(&path, &governor);
             }
         }
     }
@@ -415,13 +565,15 @@ fn cpufreq_performance(lite: bool) {
             profile_write(&max_path, &cap.to_string());
             profile_write(&min_path, &floor.to_string());
         } else {
-            profile_apply(&max_path, &cap.to_string());
-            profile_apply(&min_path, &floor.to_string());
+            shield_apply(&max_path, &cap.to_string());
+            shield_apply(&min_path, &floor.to_string());
         }
     }
 }
 
 fn cpufreq_ppm_performance(lite: bool) {
+    let mut max_cmds = Vec::new();
+    let mut min_cmds = Vec::new();
     for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
         let Some((hw_min, hw_max, freqs)) = hardware_limits(base) else {
             continue;
@@ -433,10 +585,18 @@ fn cpufreq_ppm_performance(lite: bool) {
         if lite {
             profile_write(PPM_MIN_PATH, &min_val);
             profile_write(PPM_MAX_PATH, &max_val);
+            let _ = crate::tweaks::state::write_tracked_quiet(PPM_USER_MIN_PATH, &min_val, false);
+            let _ = crate::tweaks::state::write_tracked_quiet(PPM_USER_MAX_PATH, &max_val, false);
         } else {
-            profile_apply(PPM_MAX_PATH, &max_val);
-            profile_apply(PPM_MIN_PATH, &min_val);
+            max_cmds.push(max_val);
+            min_cmds.push(min_val);
         }
+    }
+    if !lite {
+        shield_write_multi(PPM_MAX_PATH, &max_cmds);
+        shield_write_multi(PPM_MIN_PATH, &min_cmds);
+        shield_write_multi(PPM_USER_MAX_PATH, &max_cmds);
+        shield_write_multi(PPM_USER_MIN_PATH, &min_cmds);
     }
 }
 
@@ -484,6 +644,13 @@ fn apply_ufs_antistall(lock: bool) {
 }
 
 static FIXED_PERF_ACTIVE: AtomicBool = AtomicBool::new(false);
+static THERMAL_OVERRIDE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static BOOSTED_GAME_PID: AtomicI32 = AtomicI32::new(0);
+
+fn active_game_mode_pkg() -> &'static Mutex<Option<String>> {
+    static PKG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    PKG.get_or_init(|| Mutex::new(None))
+}
 
 fn set_fixed_performance_mode(enabled: bool) {
     let prev = FIXED_PERF_ACTIVE.swap(enabled, Ordering::Relaxed);
@@ -496,6 +663,123 @@ fn set_fixed_performance_mode(enabled: bool) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+fn set_thermal_service_override(enabled: bool) {
+    let prev = THERMAL_OVERRIDE_ACTIVE.swap(enabled, Ordering::Relaxed);
+    if prev == enabled && !enabled {
+        return;
+    }
+    let args: &[&str] = if enabled {
+        &["thermalservice", "override-status", "0"]
+    } else {
+        &["thermalservice", "reset"]
+    };
+    let _ = Command::new("cmd")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn apply_workqueue_power_efficient(efficient: bool) {
+    let path = "/sys/module/workqueue/parameters/power_efficient";
+    let Some(content) = read_string(path) else {
+        return;
+    };
+    let numeric = content.chars().any(|c| c.is_ascii_digit());
+    let val = if numeric {
+        if efficient { "1" } else { "0" }
+    } else if efficient {
+        "Y"
+    } else {
+        "N"
+    };
+    if efficient {
+        write_sysfs_quiet(path, val, false);
+    } else {
+        profile_apply(path, val);
+    }
+}
+
+fn boost_game_threads(pid: i32) {
+    if pid <= 0 {
+        return;
+    }
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, -10);
+        libc::syscall(libc::SYS_ioprio_set, 1, pid, 2i32 << 13);
+    }
+    let task_dir = format!("/proc/{}/task", pid);
+    let Ok(entries) = fs::read_dir(&task_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(tid) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        if tid <= 0 || tid == pid {
+            continue;
+        }
+        let comm = fs::read_to_string(entry.path().join("comm"))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if comm.contains("render")
+            || comm.contains("unity")
+            || comm.contains("game")
+            || comm.contains("glthread")
+            || comm.contains("vulkan")
+            || comm.contains("mali")
+            || comm.contains("adreno")
+            || comm.contains("ue4")
+            || comm.contains("ue5")
+            || comm.contains("rhi")
+        {
+            unsafe {
+                libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, -10);
+                libc::syscall(libc::SYS_ioprio_set, 1, tid, 2i32 << 13);
+            }
+        }
+    }
+}
+
+pub fn sync_game_boost(pkg: Option<&str>, pid: i32, enable: bool) {
+    let mut slot = active_game_mode_pkg()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !enable {
+        if let Some(prev) = slot.take() {
+            let _ = Command::new("cmd")
+                .args(["game", "mode", "standard", &prev])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        BOOSTED_GAME_PID.store(0, Ordering::Relaxed);
+        return;
+    }
+    if let Some(pkg) = pkg.filter(|s| !s.is_empty()) {
+        if slot.as_deref() != Some(pkg) {
+            if let Some(prev) = slot.take() {
+                let _ = Command::new("cmd")
+                    .args(["game", "mode", "standard", &prev])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            let _ = Command::new("cmd")
+                .args(["game", "mode", "performance", pkg])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            *slot = Some(pkg.to_string());
+        }
+    }
+    drop(slot);
+    if pid > 0 && BOOSTED_GAME_PID.swap(pid, Ordering::Relaxed) != pid {
+        boost_game_threads(pid);
+    }
 }
 
 pub(crate) fn set_ppm_hard_max(cluster: usize, freq: u64) -> bool {
@@ -517,8 +801,12 @@ fn cpufreq_ppm_unlock() {
         let Some((hw_min, hw_max, _)) = hardware_limits(base) else {
             continue;
         };
-        profile_write(PPM_MAX_PATH, &format!("{} {}", cluster, hw_max));
-        profile_write(PPM_MIN_PATH, &format!("{} {}", cluster, hw_min));
+        let max_val = format!("{} {}", cluster, hw_max);
+        let min_val = format!("{} {}", cluster, hw_min);
+        profile_write(PPM_MAX_PATH, &max_val);
+        profile_write(PPM_MIN_PATH, &min_val);
+        let _ = write_sysfs_quiet(PPM_USER_MAX_PATH, &max_val, false);
+        let _ = write_sysfs_quiet(PPM_USER_MIN_PATH, &min_val, false);
     }
 }
 
@@ -583,20 +871,19 @@ fn apply_io_latency(perf: bool) {
 }
 
 pub fn performance_profile(lite: bool) {
+    unshield_all();
     apply_battery_saver(false);
+    apply_workqueue_power_efficient(lite);
     set_fixed_performance_mode(!lite);
+    set_thermal_service_override(!lite);
     if lite {
+        sync_game_boost(None, 0, false);
         crate::tweaks::sched::apply_balance();
     } else {
         crate::tweaks::sched::apply_performance();
     }
     apply_vfs_cache_pressure("80");
     crate::tweaks::thermal::set_thermal_bypass(!lite);
-    apply_performance_governor(lite);
-    cpufreq_performance(lite);
-    if ppm_available() {
-        cpufreq_ppm_performance(lite);
-    }
     apply_io_latency(!lite);
     apply_ufs_antistall(!lite);
     soc::apply(if lite {
@@ -604,6 +891,11 @@ pub fn performance_profile(lite: bool) {
     } else {
         SocProfile::Performance
     });
+    apply_performance_governor(lite);
+    cpufreq_performance(lite);
+    if ppm_available() {
+        cpufreq_ppm_performance(lite);
+    }
     crate::tweaks::state::flush();
 }
 
@@ -611,23 +903,31 @@ pub fn enforce_performance_lock() {
     let has_ppm = ppm_available();
     for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
         let gov_path = format!("{}/scaling_governor", base);
-        let target_gov = performance_governor(base, false);
-        if !target_gov.is_empty() && read_string(&gov_path).as_deref() != Some(target_gov.as_str()) {
-            write_sysfs_quiet(&gov_path, &target_gov, true);
+        if !is_shielded(&gov_path) {
+            let target_gov = performance_governor(base, false);
+            if !target_gov.is_empty()
+                && read_string(&gov_path).as_deref() != Some(target_gov.as_str())
+            {
+                write_sysfs_quiet(&gov_path, &target_gov, true);
+            }
         }
         let Some((_, hw_max, _)) = hardware_limits(base) else {
             continue;
         };
         let max_path = format!("{}/scaling_max_freq", base);
         let min_path = format!("{}/scaling_min_freq", base);
-        if read_u64(&max_path) != Some(hw_max) || read_u64(&min_path) != Some(hw_max) {
+        if (!is_shielded(&max_path) && read_u64(&max_path) != Some(hw_max))
+            || (!is_shielded(&min_path) && read_u64(&min_path) != Some(hw_max))
+        {
             let max_str = hw_max.to_string();
             write_sysfs_quiet(&max_path, &max_str, true);
             write_sysfs_quiet(&min_path, &max_str, true);
-            if has_ppm {
+            if has_ppm && !is_shielded(PPM_MAX_PATH) {
                 let ppm_val = format!("{} {}", cluster, hw_max);
                 write_sysfs_quiet(PPM_MAX_PATH, &ppm_val, true);
                 write_sysfs_quiet(PPM_MIN_PATH, &ppm_val, true);
+                write_sysfs_quiet(PPM_USER_MAX_PATH, &ppm_val, true);
+                write_sysfs_quiet(PPM_USER_MIN_PATH, &ppm_val, true);
             }
         }
     }
@@ -656,10 +956,14 @@ pub fn performance_safety_relax() -> bool {
 }
 
 pub fn balance_profile() {
+    unshield_all();
     set_fixed_performance_mode(false);
+    set_thermal_service_override(false);
+    sync_game_boost(None, 0, false);
     crate::tweaks::state::restore_all();
     crate::tweaks::thermal::set_thermal_bypass(false);
     apply_battery_saver(false);
+    apply_workqueue_power_efficient(true);
     crate::tweaks::sched::apply_balance();
     write_sysfs_quiet("/proc/sys/vm/vfs_cache_pressure", "120", false);
     change_cpu_governor(&default_governor());

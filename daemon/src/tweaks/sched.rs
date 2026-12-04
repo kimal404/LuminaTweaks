@@ -20,6 +20,14 @@ const UCLAMP_DIRS: &[&str] = &[
     "/dev/cpuctl/top-app",
     "/sys/fs/cgroup/cpu/top-app",
 ];
+const UCLAMP_BG_DIRS: &[&str] = &[
+    "/sys/fs/cgroup/background",
+    "/sys/fs/cgroup/system-background",
+    "/dev/cpuctl/background",
+    "/dev/cpuctl/system-background",
+    "/sys/fs/cgroup/cpu/background",
+    "/sys/fs/cgroup/cpu/system-background",
+];
 const SCHED_FEATURES_PATH: &str = "/sys/kernel/debug/sched_features";
 const SPLIT_LOCK_PATH: &str = "/proc/sys/kernel/split_lock_mitigate";
 const TOUCHPANEL_DIR: &str = "/proc/touchpanel";
@@ -243,10 +251,39 @@ fn restore_cpuset() {
     }
 }
 
+fn tune_bg_uclamp(max_cap: Option<&str>) {
+    for dir in UCLAMP_BG_DIRS {
+        if !exists(dir) {
+            continue;
+        }
+        let max_path = format!("{}/cpu.uclamp.max", dir);
+        let min_path = format!("{}/cpu.uclamp.min", dir);
+        let lat_path = format!("{}/cpu.uclamp.latency_sensitive", dir);
+        if let Some(cap) = max_cap {
+            if exists(&min_path) {
+                let _ = crate::tweaks::state::write_tracked_quiet(&min_path, "0", false);
+            }
+            if exists(&max_path) {
+                let _ = crate::tweaks::state::write_tracked_quiet(&max_path, cap, false);
+            }
+            if exists(&lat_path) {
+                let _ = crate::tweaks::state::write_tracked_quiet(&lat_path, "0", false);
+            }
+        } else {
+            for path in [&min_path, &max_path, &lat_path] {
+                if exists(path) && !crate::tweaks::state::restore_path(path) && path == &max_path {
+                    let _ = crate::tweaks::engine::write_sysfs_quiet(path, "max", false);
+                }
+            }
+        }
+    }
+}
+
 pub fn apply_performance() {
     set_split_lock(false);
     set_sched_features(&["NEXT_BUDDY", "NO_TTWU_QUEUE"]);
     tune_top_app("100", "1", "1", Some(("1024", "max", "1")));
+    tune_bg_uclamp(Some("50"));
     apply_cpuset_isolation();
     tune_touchpanel(true);
 }
@@ -255,15 +292,17 @@ pub fn apply_balance() {
     set_split_lock(true);
     set_sched_features(&["NEXT_BUDDY", "TTWU_QUEUE"]);
     tune_top_app("0", "0", "0", None);
+    tune_bg_uclamp(None);
     restore_cpuset();
     tune_touchpanel(false);
 }
 
 pub fn apply_powersave() {
     set_split_lock(true);
-    set_sched_features(&["NEXT_BUDDY", "TTWU_QUEUE"]);
+    set_sched_features(&["NO_NEXT_BUDDY", "NO_TTWU_QUEUE"]);
     tune_top_app("0", "1", "0", None);
-    restore_cpuset();
+    tune_bg_uclamp(Some("50"));
+    apply_cpuset_isolation();
     tune_touchpanel(false);
 }
 

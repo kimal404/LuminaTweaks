@@ -58,7 +58,31 @@ const POWER_LIMIT_KEYS: &[&str] = &[
     "ignore_thermal_protect",
     "ignore_pbm_limited",
 ];
-const PPM_LIMIT_POLICIES: &[&str] = &["PWR_THRO", "THERMAL"];
+const PPM_ENABLED_PATH: &str = "/proc/ppm/enabled";
+const SYSLIMITER_DISABLE_PATH: &str = "/proc/perfmgr/syslimiter/syslimiter_force_disable";
+const COBRA_LIMIT_PATH: &str = "/proc/ppm/cobra_limit_to_budget";
+const COBRA_BUDGET_PATH: &str = "/proc/ppm/cobra_budget_to_limit";
+const MTK_CORE_CTL_POLICY_PATH: &str = "/sys/module/mtk_core_ctl/parameters/policy_enable";
+const GPU_AGING_MODE_PATH: &str = "/proc/gpufreqv2/aging_mode";
+const PPM_LIMIT_POLICIES: &[&str] = &[
+    "PTPOD",
+    "UT",
+    "FORCE_LIMIT",
+    "PWR_THRO",
+    "THERMAL",
+    "DLPT",
+    "USER_LIMIT",
+    "LCM_OFF",
+    "SYS_BOOST",
+];
+const PPM_DEFAULT_POLICIES: &[&str] = &[
+    "FORCE_LIMIT",
+    "PWR_THRO",
+    "THERMAL",
+    "DLPT",
+    "HARD_USER_LIMIT",
+    "USER_LIMIT",
+];
 const GPU_DEVFREQ_NEEDLES: &[&str] = &["mali", "gpufreq"];
 const BUS_NEEDLES: &[&str] = &["ddr", "emi", "emc", "memlat"];
 
@@ -142,16 +166,34 @@ fn last_opp_freq(table: &str) -> Option<u64> {
 }
 
 fn ppm_policies(enabled: bool) -> usize {
+    crate::tweaks::engine::unshield_path(PPM_STATUS_PATH);
     let Ok(content) = fs::read_to_string(PPM_STATUS_PATH) else {
         return 0;
     };
-    let value = if enabled { "1" } else { "0" };
+    let _ = crate::tweaks::engine::write_sysfs_quiet(PPM_ENABLED_PATH, "1", false);
+    if !enabled {
+        let mut cmds = Vec::new();
+        for line in content.lines() {
+            let Some(index) = line
+                .split('[')
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            else {
+                continue;
+            };
+            if line.contains("HARD_USER_LIMIT") {
+                cmds.push(format!("{} 1", index));
+            } else if PPM_LIMIT_POLICIES.iter().any(|p| line.contains(p)) {
+                cmds.push(format!("{} 0", index));
+            }
+        }
+        return crate::tweaks::engine::shield_write_multi(PPM_STATUS_PATH, &cmds);
+    }
     let mut applied = 0;
     for line in content.lines() {
-        if !PPM_LIMIT_POLICIES
-            .iter()
-            .any(|policy| line.contains(policy))
-        {
+        if !PPM_DEFAULT_POLICIES.iter().any(|p| line.contains(p)) {
             continue;
         }
         let Some(index) = line
@@ -159,12 +201,69 @@ fn ppm_policies(enabled: bool) -> usize {
             .nth(1)
             .and_then(|rest| rest.split(']').next())
             .map(str::trim)
-            .filter(|value| !value.is_empty())
+            .filter(|v| !v.is_empty())
         else {
             continue;
         };
-        if super::write_node(PPM_STATUS_PATH, &format!("{} {}", index, value)) {
+        if super::write_node(PPM_STATUS_PATH, &format!("{} 1", index)) {
             applied += 1;
+        }
+    }
+    applied
+}
+
+fn mtk_extra_limiters(perf: bool) -> usize {
+    let mut applied = 0;
+    let writer: fn(&str, &str) -> bool = if perf {
+        super::apply_node
+    } else {
+        super::write_node
+    };
+    for (path, val) in [
+        (SYSLIMITER_DISABLE_PATH, if perf { "1" } else { "0" }),
+        (COBRA_LIMIT_PATH, if perf { "0" } else { "1" }),
+        (COBRA_BUDGET_PATH, if perf { "0" } else { "1" }),
+        (MTK_CORE_CTL_POLICY_PATH, if perf { "0" } else { "1" }),
+    ] {
+        if Path::new(path).exists() && writer(path, val) {
+            applied += 1;
+        }
+    }
+    if perf && Path::new(GPU_AGING_MODE_PATH).exists() && super::apply_node(GPU_AGING_MODE_PATH, "disable") {
+        applied += 1;
+    }
+    let ctl_val = if perf { "0" } else { "1" };
+    for cpu in 0..16 {
+        let path = format!("/sys/devices/system/cpu/cpu{}/core_ctl/enable", cpu);
+        if Path::new(&path).exists() && writer(&path, ctl_val) {
+            applied += 1;
+        }
+    }
+    for (name, val) in [
+        ("thrm_enable", if perf { "0" } else { "1" }),
+        ("thrm_temp_th", if perf { "300000" } else { "65" }),
+        ("thrm_limit_cpu", "-1"),
+        ("thrm_sub_cpu", "-1"),
+    ] {
+        let path = format!("{}/{}", FPSGO_FBT_DIR, name);
+        if Path::new(&path).exists() && writer(&path, val) {
+            applied += 1;
+        }
+    }
+    if let Ok(entries) = fs::read_dir(FPSGO_FBT_DIR) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("limit_") {
+                continue;
+            }
+            let path = format!("{}/{}", FPSGO_FBT_DIR, name);
+            if perf {
+                if super::apply_node(&path, "9999000") {
+                    applied += 1;
+                }
+            } else if crate::tweaks::state::restore_path(&path) {
+                applied += 1;
+            }
         }
     }
     applied
@@ -592,6 +691,7 @@ fn performance_base_profile(lite: bool) -> usize {
         }
     }
     applied += power_limited(if lite { "0" } else { "1" });
+    applied += mtk_extra_limiters(!lite);
     applied += ddr_performance(lite);
     applied += apply_sugov_ext(profile);
     applied
@@ -658,6 +758,7 @@ fn balance_profile() -> usize {
     if super::write_node(BATOC_PATH, "stop 0") {
         applied += 1;
     }
+    applied += mtk_extra_limiters(false);
     applied += ddr_balance();
     applied += apply_sugov_ext(SocProfile::Balance);
     if super::write_node(EARA_THERMAL_PATH, "1") {
@@ -679,6 +780,7 @@ fn powersave_profile() -> usize {
     applied += usize::from(super::apply_node(EARA_THERMAL_PATH, "1"));
     applied += gpu_eco_or_devfreq();
     applied += super::mali::apply_power_policy(SocProfile::Eco);
+    applied += mtk_extra_limiters(false);
     applied += ddr_eco();
     applied += apply_sugov_ext(SocProfile::Eco);
     applied

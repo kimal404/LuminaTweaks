@@ -391,6 +391,11 @@ impl EngineRuntime {
         self.current_profile = Some(profile);
         self.current_lite = lite;
         self.last_notified_target = self.active_target_pkg.clone();
+        engine::sync_game_boost(
+            self.active_target_pkg.as_deref(),
+            self.target_game_pid.max(self.active_target_pid),
+            profile == Profile::Performance && !lite,
+        );
         set_system_profile_prop(profile.display_name(lite));
         self.update_shared_state(profile, lite, self.active_target_pkg.as_deref());
         if had_profile {
@@ -538,6 +543,14 @@ impl EngineRuntime {
             }
         }
 
+        let perf_boost_active =
+            self.current_profile == Some(Profile::Performance) && !self.current_lite;
+        engine::sync_game_boost(
+            target_pkg,
+            self.target_game_pid.max(self.active_target_pid),
+            perf_boost_active,
+        );
+
         let global_rr = display::get_saved_mode_id();
         let desired_rr = if let Some(ref cfg) = target_cfg {
             if cfg.refresh_rate != "default" && !cfg.refresh_rate.is_empty() {
@@ -644,6 +657,7 @@ impl EngineRuntime {
 
 fn main() {
     if std::env::args_os().any(|arg| arg == "--restore-all") {
+        engine::unshield_all();
         tweaks::state::restore_all();
         engine::restore_boot_profile();
         capability::log_summary("restore_boot");
@@ -682,6 +696,7 @@ fn main() {
     sched::tune_daemon();
     display::init_display_subsystem();
     renderer::init_renderer_subsystem();
+    engine::unshield_all();
     tweaks::state::restore_all();
     engine::init_baseline_governor();
     engine::sync_global_tweaks();
