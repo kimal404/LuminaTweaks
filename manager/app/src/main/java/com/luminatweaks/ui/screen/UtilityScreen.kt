@@ -18,6 +18,7 @@
 
 package com.luminatweaks.ui.screen
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SyncDisabled
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -52,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +70,7 @@ import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,11 +86,14 @@ fun UtilityScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val isFloating = LocalFloatingNavBar.current
     var isDozeActive by remember { mutableStateOf(UtilityUiCache.aggressiveDoze ?: false) }
     var isGmsLimitActive by remember { mutableStateOf(UtilityUiCache.gmsLimit ?: false) }
+    var isDroppingCaches by remember { mutableStateOf(false) }
+    var isTrimmingStorage by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -194,6 +202,78 @@ fun UtilityScreen(
                                             )
                                         )
                                     }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            item(key = "maintenance_group") {
+                Column {
+                    AospSectionHeader(title = stringResource(R.string.memory_section_maintenance))
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        ConnectedTweakActionRow(
+                            index = 0,
+                            count = 2,
+                            icon = Icons.Rounded.CleaningServices,
+                            title = stringResource(R.string.memory_action_drop_caches),
+                            subtitle = if (isDroppingCaches) {
+                                localizedLabel("Membersihkan cache...", "Clearing caches...")
+                            } else {
+                                stringResource(R.string.memory_action_drop_caches_desc)
+                            },
+                            enabled = !isDroppingCaches,
+                            onClick = {
+                                isDroppingCaches = true
+                                coroutineScope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val proc = Runtime.getRuntime()
+                                                .exec(arrayOf("su", "-c", "echo 3 > /proc/sys/vm/drop_caches"))
+                                            if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()
+                                        }
+                                    }
+                                    isDroppingCaches = false
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.toast_drop_caches_success),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+
+                        ConnectedTweakActionRow(
+                            index = 1,
+                            count = 2,
+                            icon = Icons.Rounded.Storage,
+                            title = stringResource(R.string.memory_action_fstrim),
+                            subtitle = if (isTrimmingStorage) {
+                                localizedLabel("Menjalankan FSTRIM...", "Running FSTRIM...")
+                            } else {
+                                stringResource(R.string.memory_action_fstrim_desc)
+                            },
+                            enabled = !isTrimmingStorage,
+                            onClick = {
+                                isTrimmingStorage = true
+                                coroutineScope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val proc = Runtime.getRuntime()
+                                                .exec(arrayOf("su", "-c", "fstrim -v /data"))
+                                            if (!proc.waitFor(15, TimeUnit.SECONDS)) proc.destroyForcibly()
+                                        }
+                                    }
+                                    isTrimmingStorage = false
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.toast_fstrim_success),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
                         )

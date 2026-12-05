@@ -59,9 +59,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -73,6 +76,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -87,7 +92,9 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -133,6 +140,7 @@ import com.luminatweaks.ui.component.luminaDialogBoundsTransform
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.component.rememberSliderHaptics
 import com.luminatweaks.ui.component.trackSubpageBounds
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
@@ -143,7 +151,10 @@ import com.luminatweaks.ui.theme.LuminaHapticPulse
 import com.luminatweaks.util.DeviceUtil
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -155,7 +166,6 @@ import kotlinx.coroutines.withContext
 enum class TweaksSubpage(val key: String) {
     FLOATING_HUD("tweaks_floating_hud"),
     GAME_BAR("tweaks_game_bar"),
-    MEMORY_ZRAM("tweaks_memory_zram"),
     HARDWARE("tweaks_hardware"),
     BATTERY("tweaks_battery"),
     UTILITY("tweaks_utility")
@@ -260,6 +270,15 @@ fun TweaksScreen(
     var currentIoScheduler by remember { mutableStateOf(cached?.currentIoScheduler ?: "mq-deadline") }
     var availableIoSchedulers by remember { mutableStateOf(emptyList<String>()) }
 
+    var physicalRamGb by remember { mutableIntStateOf(8) }
+    var zramSizeGb by remember { mutableIntStateOf(cached?.zramSizeGb?.takeIf { it > 0 } ?: 4) }
+    var kernelZramBytes by remember { mutableLongStateOf(0L) }
+    var selectedZramAlgo by remember { mutableStateOf(cached?.zramAlgorithm?.takeIf { it.isNotBlank() } ?: "lz4") }
+    var availableZramAlgos by remember { mutableStateOf(listOf("zstd", "lz4", "lzo-rle", "lzo")) }
+    var swappinessValue by remember { mutableFloatStateOf((cached?.swappiness?.takeIf { it in 0..200 } ?: 60).toFloat()) }
+    var zramOemDefault by remember { mutableStateOf<InlineZramOemDefault?>(null) }
+    var zramUsage by remember { mutableStateOf(readInlineZramUsage()) }
+
     var fpsConfig by remember { mutableStateOf(FloatingFpsPrefs.load(context)) }
     var gameBarEnabled by remember { mutableStateOf(GameDeckPrefs.load(context).enabled) }
     val updateFpsConfig: (FloatingFpsConfig) -> Unit = { updated ->
@@ -294,6 +313,8 @@ fun TweaksScreen(
     var showRefreshRateDialog by rememberSaveable { mutableStateOf(false) }
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
     var showIoSchedulerDialog by rememberSaveable { mutableStateOf(false) }
+    var showZramSizeDialog by rememberSaveable { mutableStateOf(false) }
+    var showZramAlgoDialog by rememberSaveable { mutableStateOf(false) }
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
 
@@ -330,8 +351,49 @@ fun TweaksScreen(
         currentRrId = state.currentRrId
         currentRendererId = normalizeRendererId(state.currentRendererId)
         currentIoScheduler = state.currentIoScheduler
-        availableIoSchedulers = withContext(Dispatchers.IO) {
-            DeviceUtil.getAvailableIoSchedulers()
+
+        val loaded = withContext(Dispatchers.IO) {
+            val ioScheds = DeviceUtil.getAvailableIoSchedulers()
+            val totalRam = DeviceUtil.getTotalRamGb(context)
+            val dynMax = (totalRam * 1.5).roundToInt().coerceAtLeast(4)
+            val currentZram = DeviceUtil.getCurrentZramDisksizeGb()
+            val diskBytes = readInlineZramDisksizeBytes()
+            val currentSwap = DeviceUtil.getSwappiness()
+            val activeAlgo = DeviceUtil.getActiveZramAlgorithm()
+            val algos = DeviceUtil.getAvailableZramAlgorithms()
+            val oem = readInlineZramOemDefault(dynMax)
+            val usage = readInlineZramUsage()
+            InlineZramInit(
+                ioSchedulers = ioScheds,
+                physicalRamGb = totalRam,
+                zramSizeGb = (if (state.zramSizeGb > 0) state.zramSizeGb else currentZram).coerceIn(1, dynMax),
+                diskBytes = diskBytes,
+                algorithm = if (state.zramAlgorithm.isNotBlank()) state.zramAlgorithm else activeAlgo,
+                algorithms = algos,
+                swappiness = (if (state.swappiness in 0..200) state.swappiness else currentSwap).coerceIn(0, 200),
+                oemDefault = oem,
+                usage = usage
+            )
+        }
+        availableIoSchedulers = loaded.ioSchedulers
+        physicalRamGb = loaded.physicalRamGb
+        zramSizeGb = loaded.zramSizeGb
+        kernelZramBytes = loaded.diskBytes
+        selectedZramAlgo = loaded.algorithm
+        if (loaded.algorithms.isNotEmpty()) {
+            availableZramAlgos = loaded.algorithms
+        }
+        swappinessValue = loaded.swappiness.toFloat()
+        zramOemDefault = loaded.oemDefault
+        zramUsage = loaded.usage
+    }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(3000L)
+            if (pagerState?.isScrollInProgress != true) {
+                zramUsage = withContext(Dispatchers.IO) { readInlineZramUsage() }
+            }
         }
     }
 
@@ -383,6 +445,22 @@ fun TweaksScreen(
         (availableIoSchedulers + currentIoScheduler)
             .filter { it.isNotBlank() }
             .distinct()
+    }
+
+    val maxZramLimit = remember(physicalRamGb) {
+        (physicalRamGb * 1.5).roundToInt().coerceAtLeast(4)
+    }
+    val zramSizeDisplay = remember(kernelZramBytes, zramSizeGb) {
+        if (kernelZramBytes > 0L) formatInlineZramBytesGb(kernelZramBytes) else "$zramSizeGb GB"
+    }
+    val zramSizeOptions = remember(maxZramLimit) {
+        (1..maxZramLimit).map { gb -> TweakDialogOption(gb, "$gb GB") }
+    }
+    val zramAlgoOptions = remember(availableZramAlgos, selectedZramAlgo) {
+        (availableZramAlgos + selectedZramAlgo)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .map { TweakDialogOption(it, it) }
     }
 
     RootAppDialog(key = "tweaks_option_dialogs") {
@@ -445,6 +523,59 @@ fun TweaksScreen(
                         errorMessage = applyFailedText,
                         revert = { currentIoScheduler = previous }
                     ) { ConfigRepository.setIoScheduler(scheduler) }
+                }
+            }
+        )
+
+        TweakMorphOptionDialog(
+            visible = showZramSizeDialog,
+            sharedKey = "tweaks_shared_zram_size",
+            onDismiss = { showZramSizeDialog = false },
+            title = localizedLabel("Ukuran zRAM", "zRAM size"),
+            options = zramSizeOptions,
+            isSelected = { it == zramSizeGb },
+            onSelect = { sizeGb ->
+                val prevSize = zramSizeGb
+                val prevBytes = kernelZramBytes
+                zramSizeGb = sizeGb
+                kernelZramBytes = sizeGb.toLong() * 1024L * 1024L * 1024L
+                showZramSizeDialog = false
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = {
+                            zramSizeGb = prevSize
+                            kernelZramBytes = prevBytes
+                        }
+                    ) { ConfigRepository.setZramConfig(sizeGb = sizeGb) }
+                    delay(800L)
+                    val refreshed = withContext(Dispatchers.IO) {
+                        readInlineZramUsage() to readInlineZramDisksizeBytes()
+                    }
+                    zramUsage = refreshed.first
+                    if (refreshed.second > 0L) kernelZramBytes = refreshed.second
+                }
+            }
+        )
+
+        TweakMorphOptionDialog(
+            visible = showZramAlgoDialog,
+            sharedKey = "tweaks_shared_zram_algo",
+            onDismiss = { showZramAlgoDialog = false },
+            title = stringResource(R.string.dialog_select_compression),
+            options = zramAlgoOptions,
+            isSelected = { it.equals(selectedZramAlgo, ignoreCase = true) },
+            onSelect = { algo ->
+                val previous = selectedZramAlgo
+                selectedZramAlgo = algo
+                showZramAlgoDialog = false
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { selectedZramAlgo = previous }
+                    ) { ConfigRepository.setZramConfig(algorithm = algo) }
                 }
             }
         )
@@ -643,32 +774,161 @@ fun TweaksScreen(
                     }
                 }
 
+                item(key = "zram_inline_group") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "zRAM",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.primary,
+                                maxLines = 1
+                            )
+                            if (zramUsage.totalMb > 0L) {
+                                Text(
+                                    text = "${zramUsage.percent}% · ${zramUsage.usedMb} / ${zramUsage.totalMb} MB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            val sizeShape = connectedContainerShape(index = 0, count = 4)
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                SharedBoundsAnchor(
+                                    visible = !showZramSizeDialog,
+                                    sharedKey = "tweaks_shared_zram_size",
+                                    shape = sizeShape,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                                ConnectedTweakActionRow(
+                                    index = 0,
+                                    count = 4,
+                                    icon = Icons.Rounded.DataSaverOn,
+                                    title = localizedLabel("Ukuran zRAM", "zRAM size"),
+                                    subtitle = zramSizeDisplay,
+                                    highlightSubtitle = true,
+                                    onClick = { showZramSizeDialog = true }
+                                )
+                            }
+
+                            val algoShape = connectedContainerShape(index = 1, count = 4)
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                SharedBoundsAnchor(
+                                    visible = !showZramAlgoDialog,
+                                    sharedKey = "tweaks_shared_zram_algo",
+                                    shape = algoShape,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                                ConnectedTweakActionRow(
+                                    index = 1,
+                                    count = 4,
+                                    icon = Icons.Rounded.Layers,
+                                    title = stringResource(R.string.memory_zram_compression),
+                                    subtitle = selectedZramAlgo,
+                                    highlightSubtitle = true,
+                                    onClick = { showZramAlgoDialog = true }
+                                )
+                            }
+
+                            SimpleSwappinessRow(
+                                shape = connectedContainerShape(index = 2, count = 4),
+                                value = swappinessValue,
+                                onValueChange = { swappinessValue = it },
+                                onValueChangeFinished = {
+                                    val snapped = ((swappinessValue / 5f).roundToInt() * 5).coerceIn(0, 200)
+                                    val previous = swappinessValue
+                                    swappinessValue = snapped.toFloat()
+                                    coroutineScope.launch {
+                                        applyTweakChange(
+                                            snackbarHostState = snackbarHostState,
+                                            errorMessage = applyFailedText,
+                                            revert = { swappinessValue = previous }
+                                        ) { ConfigRepository.setZramConfig(swappiness = snapped) }
+                                    }
+                                }
+                            )
+
+                            val oem = zramOemDefault
+                            val oemSubtitle = if (oem != null) {
+                                "${formatInlineZramBytesGb(oem.disksizeBytes)} · ${oem.algorithm} · Swappiness ${oem.swappiness}"
+                            } else {
+                                localizedLabel(
+                                    "Reboot sekali untuk deteksi bawaan ROM",
+                                    "Reboot once to detect ROM defaults"
+                                )
+                            }
+
+                            ConnectedTweakActionRow(
+                                index = 3,
+                                count = 4,
+                                icon = Icons.Rounded.RestartAlt,
+                                title = localizedLabel("Default bawaan", "OEM default"),
+                                subtitle = oemSubtitle,
+                                enabled = oem != null,
+                                onClick = {
+                                    val target = oem ?: return@ConnectedTweakActionRow
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val prevSize = zramSizeGb
+                                    val prevBytes = kernelZramBytes
+                                    val prevAlgo = selectedZramAlgo
+                                    val prevSwap = swappinessValue
+                                    zramSizeGb = target.sizeGb
+                                    kernelZramBytes = target.sizeGb.toLong() * 1024L * 1024L * 1024L
+                                    selectedZramAlgo = target.algorithm
+                                    swappinessValue = target.swappiness.toFloat()
+                                    coroutineScope.launch {
+                                        applyTweakChange(
+                                            snackbarHostState = snackbarHostState,
+                                            errorMessage = applyFailedText,
+                                            revert = {
+                                                zramSizeGb = prevSize
+                                                kernelZramBytes = prevBytes
+                                                selectedZramAlgo = prevAlgo
+                                                swappinessValue = prevSwap
+                                            }
+                                        ) {
+                                            ConfigRepository.setZramConfig(
+                                                sizeGb = target.sizeGb,
+                                                algorithm = target.algorithm,
+                                                swappiness = target.swappiness
+                                            )
+                                        }
+                                        delay(800L)
+                                        val refreshed = withContext(Dispatchers.IO) {
+                                            readInlineZramUsage() to readInlineZramDisksizeBytes()
+                                        }
+                                        zramUsage = refreshed.first
+                                        if (refreshed.second > 0L) kernelZramBytes = refreshed.second
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
                 item(key = "system_modules_group") {
                     ConnectedSectionGroup(
                         title = localizedLabel("Sistem", "System")
                     ) {
                         ConnectedTweakActionRow(
                             modifier = if (onRegisterSubpageBounds != null) {
-                                Modifier.trackSubpageBounds(TweaksSubpage.MEMORY_ZRAM, onRegisterSubpageBounds)
-                            } else {
-                                Modifier
-                            },
-                            index = 0,
-                            count = 4,
-                            icon = Icons.Rounded.Memory,
-                            title = stringResource(R.string.tweak_memory_zram),
-                            subtitle = stringResource(R.string.tweak_memory_zram_desc),
-                            onClick = { openSubpage(TweaksSubpage.MEMORY_ZRAM) }
-                        )
-
-                        ConnectedTweakActionRow(
-                            modifier = if (onRegisterSubpageBounds != null) {
                                 Modifier.trackSubpageBounds(TweaksSubpage.HARDWARE, onRegisterSubpageBounds)
                             } else {
                                 Modifier
                             },
-                            index = 1,
-                            count = 4,
+                            index = 0,
+                            count = 3,
                             icon = Icons.Rounded.DeveloperBoard,
                             title = stringResource(R.string.hardware_diag_title),
                             subtitle = stringResource(R.string.hardware_diag_desc),
@@ -681,8 +941,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 2,
-                            count = 4,
+                            index = 1,
+                            count = 3,
                             icon = Icons.Rounded.BatteryChargingFull,
                             title = localizedLabel("Baterai", "Battery"),
                             subtitle = localizedLabel(
@@ -698,8 +958,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 3,
-                            count = 4,
+                            index = 2,
+                            count = 3,
                             icon = Icons.Rounded.Widgets,
                             title = stringResource(R.string.utility_screen_title),
                             subtitle = stringResource(R.string.utility_screen_desc),
@@ -731,9 +991,6 @@ fun TweaksScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.GAME_BAR -> GameDeckSettingsScreen(
-                    onBack = { fallbackSubpage = null }
-                )
-                TweaksSubpage.MEMORY_ZRAM -> MemoryZramScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
@@ -1860,4 +2117,162 @@ internal fun NestedTweakCompactCard(
         enabled = enabled,
         onClick = onClick
     )
+}
+
+private const val ZRAM_OEM_DEFAULT_PATH = "/data/adb/.config/lumina/zram_oem_default"
+
+private data class InlineZramUsage(
+    val totalMb: Long = 0L,
+    val usedMb: Long = 0L
+) {
+    val percent: Int
+        get() = if (totalMb > 0L) ((usedMb * 100L) / totalMb).toInt().coerceIn(0, 100) else 0
+}
+
+private data class InlineZramOemDefault(
+    val disksizeBytes: Long,
+    val sizeGb: Int,
+    val algorithm: String,
+    val swappiness: Int
+)
+
+private data class InlineZramInit(
+    val ioSchedulers: List<String>,
+    val physicalRamGb: Int,
+    val zramSizeGb: Int,
+    val diskBytes: Long,
+    val algorithm: String,
+    val algorithms: List<String>,
+    val swappiness: Int,
+    val oemDefault: InlineZramOemDefault?,
+    val usage: InlineZramUsage
+)
+
+@Composable
+private fun SimpleSwappinessRow(
+    shape: Shape,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sliderHaptics = rememberSliderHaptics()
+    val displayed = ((value / 5f).roundToInt() * 5).coerceIn(0, 200)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TweakSquircleIcon(icon = Icons.Rounded.Tune)
+            Spacer(modifier = Modifier.width(16.dp))
+            Text(
+                text = "Swappiness",
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$displayed",
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold
+                ),
+                color = scheme.primary
+            )
+        }
+
+        Slider(
+            value = value.coerceIn(0f, 200f),
+            onValueChange = { raw ->
+                sliderHaptics(raw, 0f..200f, 0)
+                onValueChange(raw)
+            },
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = 0f..200f,
+            colors = SliderDefaults.colors(
+                thumbColor = scheme.primary,
+                activeTrackColor = scheme.primary
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+private fun formatInlineZramBytesGb(bytes: Long): String {
+    val gb = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+    val rounded = gb.roundToInt()
+    return if (abs(gb - rounded.toDouble()) < 0.05) {
+        "$rounded GB"
+    } else {
+        String.format(Locale.US, "%.1f GB", gb)
+    }
+}
+
+private fun readInlineZramUsage(): InlineZramUsage {
+    var swapTotalKb = 0L
+    var swapFreeKb = 0L
+    runCatching {
+        File("/proc/meminfo").forEachLine { line ->
+            when {
+                line.startsWith("SwapTotal:") ->
+                    swapTotalKb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0L
+                line.startsWith("SwapFree:") ->
+                    swapFreeKb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0L
+            }
+        }
+    }
+    val totalMb = (swapTotalKb / 1024L).coerceAtLeast(0L)
+    val usedMb = ((swapTotalKb - swapFreeKb).coerceAtLeast(0L) / 1024L).coerceAtLeast(0L)
+    return InlineZramUsage(totalMb = totalMb, usedMb = usedMb)
+}
+
+private fun readInlineZramDisksizeBytes(): Long {
+    val direct = runCatching {
+        File("/sys/block/zram0/disksize").readText().trim().toLongOrNull()
+    }.getOrNull()
+    if (direct != null && direct > 0L) return direct
+    return runInlineZramSu("cat /sys/block/zram0/disksize 2>/dev/null").trim().toLongOrNull() ?: 0L
+}
+
+private fun readInlineZramOemDefault(maxGb: Int): InlineZramOemDefault? {
+    val raw = runInlineZramSu("cat $ZRAM_OEM_DEFAULT_PATH 2>/dev/null").trim()
+    if (raw.isEmpty()) return null
+    var bytes = 0L
+    var algo = ""
+    var swap = -1
+    raw.lineSequence().forEach { line ->
+        when {
+            line.startsWith("disksize_bytes=") -> bytes = line.removePrefix("disksize_bytes=").trim().toLongOrNull() ?: 0L
+            line.startsWith("algorithm=") -> algo = line.removePrefix("algorithm=").trim()
+            line.startsWith("swappiness=") -> swap = line.removePrefix("swappiness=").trim().toIntOrNull() ?: -1
+        }
+    }
+    if (bytes <= 0L || algo.isBlank() || swap !in 0..200) return null
+    val sizeGb = (bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)).roundToInt().coerceIn(1, maxGb)
+    return InlineZramOemDefault(
+        disksizeBytes = bytes,
+        sizeGb = sizeGb,
+        algorithm = algo,
+        swappiness = swap
+    )
+}
+
+private fun runInlineZramSu(cmd: String): String {
+    return runCatching {
+        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+        val output = proc.inputStream.bufferedReader().use { it.readText() }
+        if (!proc.waitFor(5, TimeUnit.SECONDS)) {
+            proc.destroyForcibly()
+        }
+        output
+    }.getOrDefault("")
 }

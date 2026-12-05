@@ -765,9 +765,6 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         TweaksSubpage.GAME_BAR -> GameDeckSettingsScreen(
                             onBack = { activeTweaksSubpage = null }
                         )
-                        TweaksSubpage.MEMORY_ZRAM -> MemoryZramScreen(
-                            onBack = { activeTweaksSubpage = null }
-                        )
                         TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
                             onBack = { activeTweaksSubpage = null }
                         )
