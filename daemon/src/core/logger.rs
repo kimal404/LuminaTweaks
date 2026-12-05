@@ -52,26 +52,50 @@ fn get_timestamp() -> String {
         time(&mut now);
         let mut tm = std::mem::zeroed::<Tm>();
         if !localtime_r(&now, &mut tm).is_null() {
-            return format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec);
+            return format!(
+                "{:02}-{:02} {:02}:{:02}:{:02}",
+                tm.tm_mon + 1,
+                tm.tm_mday,
+                tm.tm_hour,
+                tm.tm_min,
+                tm.tm_sec
+            );
         }
     }
     String::new()
 }
 
+fn format_tagged_message(msg: &str) -> String {
+    let trimmed = msg.trim_start();
+    if let Some(end) = trimmed.find(']') {
+        if trimmed.starts_with('[') && end <= 16 {
+            let tag = &trimmed[..=end];
+            let body = trimmed[end + 1..].trim_start();
+            if body.is_empty() {
+                return tag.to_string();
+            }
+            return format!("{:<9} {}", tag, body);
+        }
+    }
+    trimmed.to_string()
+}
+
 pub fn init_logger() {
     INIT_LOGGER_ONCE.call_once(|| {
         let _guard = LOG_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        if fs::metadata(LOG_FILE)
-            .map(|meta| meta.len() > 0)
-            .unwrap_or(false)
-        {
-            if Path::new(LOG_FILE_OLD).exists() {
-                let _ = fs::remove_file(LOG_FILE_OLD);
+        if let Ok(meta) = fs::metadata(LOG_FILE) {
+            if meta.len() >= MAX_BYTES {
+                if Path::new(LOG_FILE_OLD).exists() {
+                    let _ = fs::remove_file(LOG_FILE_OLD);
+                }
+                let _ = fs::rename(LOG_FILE, LOG_FILE_OLD);
             }
-            let _ = fs::rename(LOG_FILE, LOG_FILE_OLD);
         }
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(LOG_FILE) {
-            let _ = writeln!(file, "{} [SYSTEM] Session started", get_timestamp());
+            if file.metadata().map(|meta| meta.len() > 0).unwrap_or(false) {
+                let _ = writeln!(file);
+            }
+            let _ = writeln!(file, "--- {} [SYSTEM]  Session started ---", get_timestamp());
         }
     });
 }
@@ -116,10 +140,11 @@ pub fn write_log(msg: &str) {
     init_logger();
 
     let timestamp = get_timestamp();
+    let body = format_tagged_message(msg);
     let formatted = if timestamp.is_empty() {
-        msg.to_string()
+        body
     } else {
-        format!("{} {}", timestamp, msg)
+        format!("{} {}", timestamp, body)
     };
 
     println!("{}", formatted);
@@ -146,4 +171,25 @@ macro_rules! log {
     ($($arg:tt)*) => {
         $crate::core::logger::write_log(&format!($($arg)*))
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_tagged_message;
+
+    #[test]
+    fn aligns_bracket_tags_without_pipes() {
+        assert_eq!(
+            format_tagged_message("[SOC] Detected MediaTek"),
+            "[SOC]     Detected MediaTek"
+        );
+        assert_eq!(
+            format_tagged_message("[POWER]  Screen ON"),
+            "[POWER]   Screen ON"
+        );
+        assert_eq!(
+            format_tagged_message("[BATTERY] Paused"),
+            "[BATTERY] Paused"
+        );
+    }
 }

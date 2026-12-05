@@ -23,6 +23,7 @@ const RISE_GRACE: Duration = Duration::from_secs(45);
 const UNPLUG_DEBOUNCE_TICKS: u8 = 3;
 const HYSTERESIS_DROP: u32 = 5;
 const MAX_REASSERTS: u8 = 1;
+const EXHAUSTED_RETRY_DELAY: Duration = Duration::from_secs(20);
 
 const PRECHECK_MIN_SAMPLES: usize = 3;
 const PRECHECK_MAX_SAMPLES: usize = 5;
@@ -216,6 +217,15 @@ fn resolve_dynamic_resume(path: &str) -> Option<String> {
             return Some(saved_val);
         }
     }
+    if path.ends_with("/constant_charge_current") {
+        let max_path = format!("{}_max", path);
+        if let Ok(raw) = fs::read_to_string(&max_path) {
+            let trimmed = raw.trim();
+            if trimmed.parse::<u64>().map(|v| v > 0).unwrap_or(false) {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
     None
 }
 
@@ -254,6 +264,12 @@ fn should_fail_trend_check(elapsed: u64, inflow: i32, baseline_ma: i32, saw_low_
         && !saw_low_inflow
         && inflow > (baseline_ma * 55 / 100)
         && inflow > TREND_PLATEAU_FLOOR_MA
+}
+
+fn read_current_ma_approx() -> Option<i32> {
+    let raw = read_raw_current()?;
+    let div = if raw.abs() > 20_000 { 1000 } else { 1 };
+    Some((raw / div) as i32)
 }
 
 fn read_raw_current() -> Option<i64> {
@@ -667,7 +683,7 @@ pub struct BatteryController {
     reassert_count: u8,
     last_enabled: bool,
     dirty: bool,
-    exhausted: bool,
+    exhausted_until: Option<Instant>,
     last_switch_raw: Option<String>,
     last_runtime_state: String,
     unplug_streak: u8,
@@ -698,7 +714,7 @@ impl BatteryController {
             reassert_count: 0,
             last_enabled: false,
             dirty: true,
-            exhausted: false,
+            exhausted_until: None,
             last_switch_raw: fs::read_to_string(SWITCH_FILE).ok(),
             last_runtime_state: initial_state,
             unplug_streak: 0,
@@ -723,7 +739,12 @@ impl BatteryController {
         if self.calibration.is_some() {
             return Some(CALIBRATE_TICK.saturating_sub(self.last_cal_tick.elapsed()));
         }
-        if (self.last_enabled && !self.exhausted) || self.paused {
+        if let Some(until) = self.exhausted_until {
+            if self.last_enabled {
+                return Some(until.saturating_duration_since(Instant::now()));
+            }
+        }
+        if (self.last_enabled && self.exhausted_until.is_none()) || self.paused {
             Some(CHECK_INTERVAL.saturating_sub(self.last_check.elapsed()))
         } else {
             None
@@ -1110,7 +1131,7 @@ impl BatteryController {
                     self.last_switch_raw = Some(switch_line);
                     self.active_switch = Some(active.clone());
                     self.failed_switches.clear();
-                    self.exhausted = false;
+                    self.exhausted_until = None;
                     self.last_flip = Instant::now() - TOGGLE_COOLDOWN;
                     self.sync_runtime_state_file();
 
@@ -1310,10 +1331,13 @@ impl BatteryController {
                 continue;
             }
             if sw.is_stopped_on_disk() {
+                let cur_ma = read_current_ma_approx().unwrap_or(0);
                 log!(
-                    "[BATTERY] Reached target {}% (limit {}%) -> Paused charging via {}={}",
+                    "[BATTERY] Paused cap={}% limit={}% cur={}mA mode={} via {}={}",
                     capacity,
                     target,
+                    cur_ma,
+                    sw.mode_tag(),
                     sw.primary_path(),
                     sw.stop_val()
                 );
@@ -1322,7 +1346,7 @@ impl BatteryController {
                 self.paused_at_capacity = capacity;
                 self.settled_capacity = None;
                 self.reassert_count = 0;
-                self.exhausted = false;
+                self.exhausted_until = None;
                 self.last_flip = Instant::now();
                 self.sync_runtime_state_file();
                 return true;
@@ -1336,9 +1360,12 @@ impl BatteryController {
             );
         }
 
-        if !self.exhausted {
-            self.exhausted = true;
-            log!("[BATTERY] No effective charge switch found; pausing limit until toggle/config change");
+        if self.exhausted_until.is_none() {
+            self.exhausted_until = Some(Instant::now() + EXHAUSTED_RETRY_DELAY);
+            log!(
+                "[BATTERY] No effective charge switch found; retrying in {}s",
+                EXHAUSTED_RETRY_DELAY.as_secs()
+            );
         }
         self.sync_runtime_state_file();
         false
@@ -1373,8 +1400,13 @@ impl BatteryController {
             return;
         }
 
+        let retry_due = self
+            .exhausted_until
+            .map(|until| Instant::now() >= until)
+            .unwrap_or(false);
         if !self.dirty
-            && (!(self.last_enabled && !self.exhausted) && !self.paused
+            && !retry_due
+            && (!(self.last_enabled && self.exhausted_until.is_none()) && !self.paused
                 || self.last_check.elapsed() < CHECK_INTERVAL)
         {
             return;
@@ -1394,7 +1426,7 @@ impl BatteryController {
             }
             self.active_switch = ChargeSwitch::parse_switch_file();
             self.failed_switches.clear();
-            self.exhausted = false;
+            self.exhausted_until = None;
             self.sync_runtime_state_file();
         }
 
@@ -1403,7 +1435,7 @@ impl BatteryController {
             .unwrap_or(false);
         if enabled && !self.last_enabled {
             self.failed_switches.clear();
-            self.exhausted = false;
+            self.exhausted_until = None;
         }
         self.last_enabled = enabled;
 
@@ -1432,7 +1464,7 @@ impl BatteryController {
             self.reassert_count = 0;
             self.settled_capacity = None;
             self.failed_switches.clear();
-            self.exhausted = false;
+            self.exhausted_until = None;
             let needs_resume = self.paused
                 || self
                     .active_switch
@@ -1458,12 +1490,13 @@ impl BatteryController {
             return;
         }
 
-        if self.exhausted {
-            if Self::is_usb_physically_absent() {
+        if let Some(until) = self.exhausted_until {
+            if Self::is_usb_physically_absent() || Instant::now() >= until {
                 self.failed_switches.clear();
-                self.exhausted = false;
+                self.exhausted_until = None;
+            } else {
+                return;
             }
-            return;
         }
 
         let Some(capacity) = Self::read_capacity() else {
@@ -1488,7 +1521,7 @@ impl BatteryController {
                         self.reassert_count = 0;
                         self.unplug_streak = 0;
                         self.failed_switches.clear();
-                        self.exhausted = false;
+                        self.exhausted_until = None;
                         self.last_flip = Instant::now() - TOGGLE_COOLDOWN;
                         self.sync_runtime_state_file();
                         log!(
@@ -1539,6 +1572,23 @@ impl BatteryController {
             if sw.is_stopped_on_disk() {
                 if self.reassert_count > 0 && self.last_flip.elapsed() >= STABLE_REASSERT_RESET {
                     self.reassert_count = 0;
+                }
+            } else if sw.dynamic_resume {
+                let observed = fs::read_to_string(sw.primary_path())
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or_else(|_| "?".to_string());
+                if sw.apply_stop() && sw.is_stopped_on_disk() {
+                    let cur_ma = read_current_ma_approx().unwrap_or(0);
+                    log!(
+                        "[BATTERY] Re-asserted bypass {}={} (was {}, cap={}%, cur={}mA)",
+                        sw.primary_path(),
+                        sw.stop_val(),
+                        observed,
+                        capacity,
+                        cur_ma
+                    );
+                } else {
+                    self.failover_active_switch(capacity, target, "did not latch");
                 }
             } else if self.last_flip.elapsed() >= TOGGLE_COOLDOWN {
                 if self.reassert_count >= MAX_REASSERTS {
