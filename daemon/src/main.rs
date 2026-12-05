@@ -706,7 +706,6 @@ fn isolate_process_cpuset() {
 
 fn main() {
     if std::env::args_os().any(|arg| arg == "--restore-all") {
-        engine::unshield_all();
         tweaks::state::restore_all();
         engine::restore_boot_profile();
         capability::log_summary("restore_boot");
@@ -746,7 +745,6 @@ fn main() {
     isolate_process_cpuset();
     display::init_display_subsystem();
     renderer::init_renderer_subsystem();
-    engine::unshield_all();
     tweaks::state::restore_all();
     engine::init_baseline_governor();
     engine::sync_global_tweaks();

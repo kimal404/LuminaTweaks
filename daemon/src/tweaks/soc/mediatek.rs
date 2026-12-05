@@ -183,7 +183,6 @@ fn last_opp_freq(table: &str) -> Option<u64> {
 }
 
 fn ppm_policies(enabled: bool) -> usize {
-    crate::tweaks::engine::unshield_path(PPM_STATUS_PATH);
     let Ok(content) = fs::read_to_string(PPM_STATUS_PATH) else {
         return 0;
     };
@@ -206,7 +205,7 @@ fn ppm_policies(enabled: bool) -> usize {
                 cmds.push(format!("{} 0", index));
             }
         }
-        return crate::tweaks::engine::shield_write_multi(PPM_STATUS_PATH, &cmds);
+        return crate::tweaks::engine::write_tracked_multi(PPM_STATUS_PATH, &cmds);
     }
     let mut applied = 0;
     for line in content.lines() {
@@ -274,7 +273,6 @@ fn gpu_limit_table(restore: bool) -> usize {
     let Some(path) = active_gpu_limit_table_path() else {
         return 0;
     };
-    crate::tweaks::engine::unshield_path(path);
     let Ok(content) = fs::read_to_string(path) else {
         return 0;
     };
@@ -325,7 +323,7 @@ fn gpu_limit_table(restore: bool) -> usize {
                 cmds.push(format!("{} 0 0", id));
             }
         }
-        return crate::tweaks::engine::shield_write_multi_raw(path, &cmds);
+        return crate::tweaks::engine::write_sysfs_multi(path, &cmds);
     }
 
     let entries: Vec<(usize, u8, u8)> = {

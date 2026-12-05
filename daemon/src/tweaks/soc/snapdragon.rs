@@ -107,15 +107,13 @@ fn msm_perf_cpu(profile: SocProfile) -> usize {
     let min_str = min_pairs.join(" ");
     let mut applied = 0;
     if matches!(profile, SocProfile::Performance) {
-        if crate::tweaks::engine::shield_apply_quiet(&max_path, &max_str) {
+        if crate::tweaks::engine::apply_tracked_quiet(&max_path, &max_str) {
             applied += 1;
         }
-        if crate::tweaks::engine::shield_apply_quiet(&min_path, &min_str) {
+        if crate::tweaks::engine::apply_tracked_quiet(&min_path, &min_str) {
             applied += 1;
         }
     } else {
-        crate::tweaks::engine::unshield_path(&max_path);
-        crate::tweaks::engine::unshield_path(&min_path);
         if crate::tweaks::engine::write_sysfs_quiet(&max_path, &max_str, false) {
             applied += 1;
         }
@@ -172,7 +170,7 @@ fn walt_and_vendor_hooks(performance: bool) -> usize {
     let walt_boost = "/proc/sys/walt/sched_boost";
     if Path::new(walt_boost).exists() {
         let ok = if performance {
-            crate::tweaks::engine::shield_apply_quiet(walt_boost, "0")
+            crate::tweaks::engine::apply_tracked_quiet(walt_boost, "0")
         } else {
             crate::tweaks::state::restore_path(walt_boost)
         };
@@ -206,7 +204,7 @@ fn walt_and_vendor_hooks(performance: bool) -> usize {
                 continue;
             }
             let ok = if performance {
-                crate::tweaks::engine::shield_apply_quiet(&path, "0")
+                crate::tweaks::engine::apply_tracked_quiet(&path, "0")
             } else {
                 crate::tweaks::state::restore_path(&path)
             };
@@ -218,7 +216,7 @@ fn walt_and_vendor_hooks(performance: bool) -> usize {
 
     if Path::new(PERFMGR_ENABLE_PATH).exists() {
         let ok = if performance {
-            crate::tweaks::engine::shield_apply_quiet(PERFMGR_ENABLE_PATH, "0")
+            crate::tweaks::engine::apply_tracked_quiet(PERFMGR_ENABLE_PATH, "0")
         } else {
             crate::tweaks::state::restore_path(PERFMGR_ENABLE_PATH)
         };
@@ -329,12 +327,12 @@ fn set_pwrlevels(profile: SocProfile) -> usize {
     let max_str = max_value.to_string();
     let min_str = min_value.to_string();
     if matches!(profile, SocProfile::Performance) {
-        let mut applied = usize::from(crate::tweaks::engine::shield_apply(&max_path, &max_str));
+        let mut applied = usize::from(crate::tweaks::engine::apply_tracked(&max_path, &max_str));
         let actual_max = super::read_node(&max_path)
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(max_value);
         let effective_min = min_value.max(actual_max);
-        applied += usize::from(crate::tweaks::engine::shield_apply(
+        applied += usize::from(crate::tweaks::engine::apply_tracked(
             &min_path,
             &effective_min.to_string(),
         ));
@@ -387,7 +385,7 @@ fn kgsl_flags(profile: SocProfile) -> usize {
     }
     if let Some(path) = kgsl_node("thermal_pwrlevel") {
         let ok = if is_perf {
-            crate::tweaks::engine::shield_apply_quiet(&path, "0")
+            crate::tweaks::engine::apply_tracked_quiet(&path, "0")
         } else {
             crate::tweaks::state::restore_path(&path)
         };
@@ -574,17 +572,14 @@ fn powersave_profile() -> usize {
 pub(crate) fn enforce_performance_lock() {
     if let Some(base) = kgsl_base() {
         let max_path = format!("{}/max_pwrlevel", base);
-        if !crate::tweaks::engine::is_shielded(&max_path)
-            && super::read_node(&max_path).as_deref() != Some("0")
+        if super::read_node(&max_path).as_deref() != Some("0")
         {
             crate::tweaks::engine::write_sysfs_quiet(&max_path, "0", true);
         }
         let min_path = format!("{}/min_pwrlevel", base);
-        if !crate::tweaks::engine::is_shielded(&min_path) {
-            let target_min = super::read_node(&max_path).unwrap_or_else(|| "0".to_string());
-            if super::read_node(&min_path).as_deref() != Some(target_min.as_str()) {
-                crate::tweaks::engine::write_sysfs_quiet(&min_path, &target_min, true);
-            }
+        let target_min = super::read_node(&max_path).unwrap_or_else(|| "0".to_string());
+        if super::read_node(&min_path).as_deref() != Some(target_min.as_str()) {
+            crate::tweaks::engine::write_sysfs_quiet(&min_path, &target_min, true);
         }
     }
     if let Some(base) = kgsl_devfreq().or_else(|| super::find_devfreq(&["gpu", "kgsl"])) {

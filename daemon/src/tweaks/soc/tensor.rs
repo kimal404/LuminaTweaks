@@ -86,7 +86,7 @@ fn apply_gpu(profile: SocProfile) -> usize {
         } else {
             format!("{}/gpu_min_clock", base)
         };
-        applied += usize::from(crate::tweaks::engine::shield_apply(
+        applied += usize::from(crate::tweaks::engine::apply_tracked(
             &max_path,
             &cap.to_string(),
         ));
@@ -95,7 +95,7 @@ fn apply_gpu(profile: SocProfile) -> usize {
             .unwrap_or(cap)
             .min(cap);
         let effective_min = floor.min(effective_max).max(min);
-        applied += usize::from(crate::tweaks::engine::shield_apply(
+        applied += usize::from(crate::tweaks::engine::apply_tracked(
             &min_path,
             &effective_min.to_string(),
         ));
@@ -131,7 +131,6 @@ pub(crate) fn enforce_performance_lock() {
         let p = format!("{}/{}", base, primary);
         let path = if Path::new(&p).exists() { p } else { format!("{}/{}", base, fallback) };
         if Path::new(&path).exists()
-            && !crate::tweaks::engine::is_shielded(&path)
             && super::read_node(&path).as_deref() != Some(max_str.as_str())
         {
             crate::tweaks::engine::write_sysfs_quiet(&path, &max_str, true);

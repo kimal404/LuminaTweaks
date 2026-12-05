@@ -34,27 +34,14 @@ const PPM_MIN_PATH: &str = "/proc/ppm/policy/hard_userlimit_min_cpu_freq";
 const PPM_USER_MAX_PATH: &str = "/proc/ppm/policy/userlimit_max_cpu_freq";
 const PPM_USER_MIN_PATH: &str = "/proc/ppm/policy/userlimit_min_cpu_freq";
 
-#[allow(dead_code)]
-pub(crate) fn is_shielded(_path: &str) -> bool {
-    false
-}
-
-#[allow(dead_code)]
-pub(crate) fn unshield_path(_target: &str) {}
-
-#[allow(dead_code)]
-pub fn unshield_all() {}
-
-#[allow(dead_code)]
-pub(crate) fn shield_apply(target: &str, value: &str) -> bool {
+pub(crate) fn apply_tracked(target: &str, value: &str) -> bool {
     if !Path::new(target).exists() {
         return false;
     }
     profile_write(target, value)
 }
 
-#[allow(dead_code)]
-pub(crate) fn shield_apply_quiet(target: &str, value: &str) -> bool {
+pub(crate) fn apply_tracked_quiet(target: &str, value: &str) -> bool {
     if !Path::new(target).exists() {
         return false;
     }
@@ -64,8 +51,7 @@ pub(crate) fn shield_apply_quiet(target: &str, value: &str) -> bool {
     crate::tweaks::state::write_tracked_quiet(target, value, false)
 }
 
-#[allow(dead_code)]
-pub(crate) fn shield_write_multi(target: &str, values: &[String]) -> usize {
+pub(crate) fn write_tracked_multi(target: &str, values: &[String]) -> usize {
     if !Path::new(target).exists() || values.is_empty() {
         return 0;
     }
@@ -78,8 +64,7 @@ pub(crate) fn shield_write_multi(target: &str, values: &[String]) -> usize {
     applied
 }
 
-#[allow(dead_code)]
-pub(crate) fn shield_write_multi_raw(target: &str, values: &[String]) -> usize {
+pub(crate) fn write_sysfs_multi(target: &str, values: &[String]) -> usize {
     if !Path::new(target).exists() || values.is_empty() {
         return 0;
     }
@@ -114,8 +99,8 @@ fn zero_like_current(current: &str) -> String {
     vec!["0"; count].join(" ")
 }
 
-fn apply_migt_shield() -> usize {
-    let mut shielded = 0;
+fn apply_migt_tuning() -> usize {
+    let mut tuned = 0;
 
     let migt_param_dir = "/sys/module/migt/parameters";
     if Path::new(migt_param_dir).is_dir() {
@@ -135,16 +120,16 @@ fn apply_migt_shield() -> usize {
             ("gtask_override_schedboost", "0"),
         ] {
             let path = format!("{}/{}", migt_param_dir, node);
-            if shield_apply_quiet(&path, val) {
-                shielded += 1;
+            if apply_tracked_quiet(&path, val) {
+                tuned += 1;
             }
         }
         for node in ["migt_freq", "migt_ceiling_freq", "glk_maxfreq", "glk_minfreq"] {
             let path = format!("{}/{}", migt_param_dir, node);
             if let Some(cur) = read_string(&path) {
                 let zeroed = zero_like_current(&cur);
-                if shield_apply_quiet(&path, &zeroed) {
-                    shielded += 1;
+                if apply_tracked_quiet(&path, &zeroed) {
+                    tuned += 1;
                 }
             }
         }
@@ -158,8 +143,8 @@ fn apply_migt_shield() -> usize {
             ("boost_pid", "0"),
         ] {
             let path = format!("{}/{}", proc_migt_dir, node);
-            if shield_apply_quiet(&path, val) {
-                shielded += 1;
+            if apply_tracked_quiet(&path, val) {
+                tuned += 1;
             }
         }
     }
@@ -170,25 +155,25 @@ fn apply_migt_shield() -> usize {
         }
         for (node, val) in [("glk_disable", "1"), ("freq_break_enable", "0")] {
             let path = format!("{}/{}", glk_dir, node);
-            if shield_apply_quiet(&path, val) {
-                shielded += 1;
+            if apply_tracked_quiet(&path, val) {
+                tuned += 1;
             }
         }
         for node in ["game_minfreq_limit", "game_maxfreq_limit"] {
             let path = format!("{}/{}", glk_dir, node);
             if let Some(cur) = read_string(&path) {
                 let zeroed = zero_like_current(&cur);
-                if shield_apply_quiet(&path, &zeroed) {
-                    shielded += 1;
+                if apply_tracked_quiet(&path, &zeroed) {
+                    tuned += 1;
                 }
             }
         }
     }
 
-    if shielded > 0 {
-        log!("[ENGINE] Tuned {} MIUI migt/glk node(s)", shielded);
+    if tuned > 0 {
+        log!("[ENGINE] Tuned {} MIUI migt/glk node(s)", tuned);
     }
-    shielded
+    tuned
 }
 
 pub fn get_zen_mode() -> String {
@@ -888,7 +873,7 @@ pub fn performance_profile(lite: bool) {
         SocProfile::Performance
     });
     if !lite {
-        apply_migt_shield();
+        apply_migt_tuning();
     }
     apply_performance_governor(lite);
     cpufreq_performance(lite);

@@ -126,20 +126,17 @@ pub(crate) fn enforce_devfreq_max(base: &str) {
     let max_str = max.to_string();
     let max_path = format!("{}/max_freq", base);
     let min_path = format!("{}/min_freq", base);
-    if !crate::tweaks::engine::is_shielded(&max_path)
-        && read_node(&max_path).as_deref() != Some(max_str.as_str())
+    if read_node(&max_path).as_deref() != Some(max_str.as_str())
     {
         crate::tweaks::engine::write_sysfs_quiet(&max_path, &max_str, true);
     }
-    if !crate::tweaks::engine::is_shielded(&min_path) {
-        let effective_max = read_node(&max_path)
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(max)
-            .min(max);
-        let effective_min = max.min(effective_max).max(min_hw).to_string();
-        if read_node(&min_path).as_deref() != Some(effective_min.as_str()) {
-            crate::tweaks::engine::write_sysfs_quiet(&min_path, &effective_min, true);
-        }
+    let effective_max = read_node(&max_path)
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(max)
+        .min(max);
+    let effective_min = max.min(effective_max).max(min_hw).to_string();
+    if read_node(&min_path).as_deref() != Some(effective_min.as_str()) {
+        crate::tweaks::engine::write_sysfs_quiet(&min_path, &effective_min, true);
     }
 }
 
@@ -304,7 +301,7 @@ pub(crate) fn devfreq_gpu_max_perf(base: &str) -> usize {
     let mut applied = 0;
     let gov_avail = read_node(&format!("{}/available_governors", base)).unwrap_or_default();
     if gov_avail.split_whitespace().any(|g| g == "performance") {
-        applied += usize::from(crate::tweaks::engine::shield_apply(
+        applied += usize::from(crate::tweaks::engine::apply_tracked(
             &format!("{}/governor", base),
             "performance",
         ));
@@ -312,13 +309,13 @@ pub(crate) fn devfreq_gpu_max_perf(base: &str) -> usize {
     let max_path = format!("{}/max_freq", base);
     let min_path = format!("{}/min_freq", base);
     let value = max.to_string();
-    applied += usize::from(crate::tweaks::engine::shield_apply(&max_path, &value));
+    applied += usize::from(crate::tweaks::engine::apply_tracked(&max_path, &value));
     let effective_max = read_node(&max_path)
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(max)
         .min(max);
     let effective_min = max.min(effective_max).max(min_hw);
-    applied + usize::from(crate::tweaks::engine::shield_apply(
+    applied + usize::from(crate::tweaks::engine::apply_tracked(
         &min_path,
         &effective_min.to_string(),
     ))
