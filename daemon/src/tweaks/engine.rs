@@ -16,27 +16,9 @@
 
 use crate::tweaks::soc::{self, SocProfile};
 use std::collections::BTreeSet;
-use std::ffi::CString;
 use std::fs;
 use std::io::ErrorKind;
-use std::os::raw::{c_char, c_int, c_ulong, c_void};
 use std::os::unix::fs::PermissionsExt;
-
-const MS_BIND: c_ulong = 4096;
-const MNT_DETACH: c_int = 2;
-
-extern "C" {
-    #[link_name = "mount"]
-    fn sys_mount(
-        source: *const c_char,
-        target: *const c_char,
-        filesystemtype: *const c_char,
-        mountflags: c_ulong,
-        data: *const c_void,
-    ) -> c_int;
-    #[link_name = "umount2"]
-    fn sys_umount2(target: *const c_char, flags: c_int) -> c_int;
-}
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,214 +33,61 @@ const PPM_MAX_PATH: &str = "/proc/ppm/policy/hard_userlimit_max_cpu_freq";
 const PPM_MIN_PATH: &str = "/proc/ppm/policy/hard_userlimit_min_cpu_freq";
 const PPM_USER_MAX_PATH: &str = "/proc/ppm/policy/userlimit_max_cpu_freq";
 const PPM_USER_MIN_PATH: &str = "/proc/ppm/policy/userlimit_min_cpu_freq";
-const SHIELD_ROOT: &str = "/dev/.lumina_shield";
 
-fn shielded_paths() -> &'static Mutex<BTreeSet<String>> {
-    static SHIELDED: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
-    SHIELDED.get_or_init(|| Mutex::new(BTreeSet::new()))
+#[allow(dead_code)]
+pub(crate) fn is_shielded(_path: &str) -> bool {
+    false
 }
 
-pub(crate) fn is_shielded(path: &str) -> bool {
-    shielded_paths()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(path)
-}
+#[allow(dead_code)]
+pub(crate) fn unshield_path(_target: &str) {}
 
-fn needs_init_ns() -> bool {
-    static DIFF_NS: OnceLock<bool> = OnceLock::new();
-    *DIFF_NS.get_or_init(|| {
-        let self_ns = fs::read_link("/proc/self/ns/mnt").ok();
-        let init_ns = fs::read_link("/proc/1/ns/mnt").ok();
-        match (self_ns, init_ns) {
-            (Some(a), Some(b)) => a != b,
-            _ => false,
-        }
-    })
-}
+#[allow(dead_code)]
+pub fn unshield_all() {}
 
-fn run_nsenter_cmd(args: &[&str]) -> bool {
-    Command::new("nsenter")
-        .args(["-t", "1", "-m", "--"])
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-fn mount_bind_direct(src: &str, dst: &str) -> bool {
-    let local = match (CString::new(src), CString::new(dst)) {
-        (Ok(c_src), Ok(c_dst)) => unsafe {
-            sys_mount(
-                c_src.as_ptr(),
-                c_dst.as_ptr(),
-                std::ptr::null(),
-                MS_BIND,
-                std::ptr::null(),
-            ) == 0
-        },
-        _ => false,
-    };
-    let global = if needs_init_ns() {
-        run_nsenter_cmd(&["mount", "--bind", src, dst])
-    } else {
-        false
-    };
-    local || global
-}
-
-fn umount_detach_direct(dst: &str) -> bool {
-    let local = match CString::new(dst) {
-        Ok(c_dst) => unsafe { sys_umount2(c_dst.as_ptr(), MNT_DETACH) == 0 },
-        Err(_) => false,
-    };
-    let global = if needs_init_ns() {
-        run_nsenter_cmd(&["umount", "-l", dst])
-    } else {
-        false
-    };
-    local || global
-}
-
-fn shield_backing_path(target: &str) -> String {
-    let trimmed = target.trim_start_matches('/');
-    format!("{}/{}", SHIELD_ROOT, trimmed)
-}
-
-pub(crate) fn unshield_path(target: &str) {
-    for _ in 0..8 {
-        if !umount_detach_direct(target) {
-            break;
-        }
-    }
-    let backing = shield_backing_path(target);
-    let _ = fs::remove_file(&backing);
-    shielded_paths()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(target);
-}
-
-pub fn unshield_all() {
-    let mut targets: BTreeSet<String> = {
-        let mut guard = shielded_paths()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *guard)
-    };
-    for mountinfo in ["/proc/self/mountinfo", "/proc/1/mountinfo"] {
-        if let Ok(content) = fs::read_to_string(mountinfo) {
-            for line in content.lines() {
-                if !line.contains(".lumina_shield") {
-                    continue;
-                }
-                if let Some(mp) = line.split_whitespace().nth(4) {
-                    targets.insert(mp.to_string());
-                }
-            }
-        }
-    }
-    for target in targets {
-        unshield_path(&target);
-    }
-    let _ = fs::remove_dir_all(SHIELD_ROOT);
-}
-
-fn bind_shield(target: &str, fallback_content: &str) -> bool {
-    let backing = shield_backing_path(target);
-    if let Some(parent) = Path::new(&backing).parent() {
-        if fs::create_dir_all(parent).is_err() {
-            return false;
-        }
-    }
-    let snapshot =
-        fs::read_to_string(target).unwrap_or_else(|_| format!("{}\n", fallback_content));
-    let _ = fs::set_permissions(&backing, fs::Permissions::from_mode(0o644));
-    if fs::write(&backing, snapshot).is_err() {
-        return false;
-    }
-    let _ = fs::set_permissions(&backing, fs::Permissions::from_mode(0o444));
-    if mount_bind_direct(&backing, target) {
-        shielded_paths()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(target.to_string());
-        true
-    } else {
-        let _ = fs::remove_file(&backing);
-        false
-    }
-}
-
+#[allow(dead_code)]
 pub(crate) fn shield_apply(target: &str, value: &str) -> bool {
     if !Path::new(target).exists() {
         return false;
     }
-    if is_shielded(target) {
-        unshield_path(target);
-    }
-    let ok = profile_apply(target, value);
-    if ok {
-        let _ = bind_shield(target, value);
-    }
-    ok
+    profile_write(target, value)
 }
 
+#[allow(dead_code)]
 pub(crate) fn shield_apply_quiet(target: &str, value: &str) -> bool {
     if !Path::new(target).exists() {
         return false;
     }
-    if is_shielded(target) {
-        unshield_path(target);
+    if read_string(target).as_deref() == Some(value) {
+        return true;
     }
-    let already = read_string(target).as_deref() == Some(value);
-    let ok = if already {
-        true
-    } else {
-        crate::tweaks::state::write_tracked_quiet(target, value, true)
-    };
-    if ok {
-        let _ = bind_shield(target, value);
-    }
-    ok
+    crate::tweaks::state::write_tracked_quiet(target, value, false)
 }
 
+#[allow(dead_code)]
 pub(crate) fn shield_write_multi(target: &str, values: &[String]) -> usize {
     if !Path::new(target).exists() || values.is_empty() {
         return 0;
     }
-    if is_shielded(target) {
-        unshield_path(target);
-    }
     let mut applied = 0;
     for val in values {
-        if crate::tweaks::state::write_tracked_quiet(target, val, true) {
+        if crate::tweaks::state::write_tracked_quiet(target, val, false) {
             applied += 1;
         }
-    }
-    if applied > 0 {
-        let _ = bind_shield(target, "");
     }
     applied
 }
 
+#[allow(dead_code)]
 pub(crate) fn shield_write_multi_raw(target: &str, values: &[String]) -> usize {
     if !Path::new(target).exists() || values.is_empty() {
         return 0;
     }
-    if is_shielded(target) {
-        unshield_path(target);
-    }
     let mut applied = 0;
     for val in values {
-        if write_sysfs_quiet(target, val, true) {
+        if write_sysfs_quiet(target, val, false) {
             applied += 1;
         }
-    }
-    if applied > 0 {
-        let _ = bind_shield(target, "");
     }
     applied
 }
@@ -357,7 +186,7 @@ fn apply_migt_shield() -> usize {
     }
 
     if shielded > 0 {
-        log!("[ENGINE] Shielded {} MIUI migt/glk node(s)", shielded);
+        log!("[ENGINE] Tuned {} MIUI migt/glk node(s)", shielded);
     }
     shielded
 }
@@ -428,7 +257,15 @@ fn record_write_error(path: &str, val: &str, err: &std::io::Error) {
     }
 }
 
-pub fn write_sysfs(path: &str, val: &str, lock: bool) -> bool {
+fn unlock_if_readonly(path: &str) {
+    if let Ok(meta) = fs::metadata(path) {
+        if (meta.permissions().mode() & 0o777) == 0o444 {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
+        }
+    }
+}
+
+pub fn write_sysfs(path: &str, val: &str, _lock: bool) -> bool {
     if crate::tweaks::state::is_forbidden_node(path) || is_write_blacklisted(path, val) {
         return false;
     }
@@ -436,7 +273,7 @@ pub fn write_sysfs(path: &str, val: &str, lock: bool) -> bool {
         crate::core::capability::record_write(path, val, false);
         return false;
     }
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
+    unlock_if_readonly(path);
     let res = match fs::write(path, val.as_bytes()) {
         Ok(_) => true,
         Err(e) => {
@@ -445,15 +282,11 @@ pub fn write_sysfs(path: &str, val: &str, lock: bool) -> bool {
             false
         }
     };
-    if res {
-        let mode = if lock { 0o444 } else { 0o644 };
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
-    }
     crate::core::capability::record_write(path, val, res);
     res
 }
 
-pub fn write_sysfs_quiet(path: &str, val: &str, lock: bool) -> bool {
+pub fn write_sysfs_quiet(path: &str, val: &str, _lock: bool) -> bool {
     if crate::tweaks::state::is_forbidden_node(path) || is_write_blacklisted(path, val) {
         return false;
     }
@@ -461,7 +294,7 @@ pub fn write_sysfs_quiet(path: &str, val: &str, lock: bool) -> bool {
         crate::core::capability::record_write(path, val, false);
         return false;
     }
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
+    unlock_if_readonly(path);
     let res = match fs::write(path, val.as_bytes()) {
         Ok(_) => true,
         Err(e) => {
@@ -469,10 +302,6 @@ pub fn write_sysfs_quiet(path: &str, val: &str, lock: bool) -> bool {
             false
         }
     };
-    if res {
-        let mode = if lock { 0o444 } else { 0o644 };
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
-    }
     crate::core::capability::record_write(path, val, res);
     res
 }
@@ -482,7 +311,7 @@ fn profile_write(path: &str, value: &str) -> bool {
 }
 
 fn profile_apply(path: &str, value: &str) -> bool {
-    crate::tweaks::state::write_tracked(path, value, true)
+    crate::tweaks::state::write_tracked(path, value, false)
 }
 
 fn read_u64(path: &str) -> Option<u64> {
@@ -703,11 +532,7 @@ fn apply_performance_governor(lite: bool) {
         let governor = performance_governor(&base, lite);
         if !governor.is_empty() {
             let path = format!("{}/scaling_governor", base);
-            if lite {
-                profile_write(&path, &governor);
-            } else {
-                shield_apply(&path, &governor);
-            }
+            profile_write(&path, &governor);
         }
     }
 }
@@ -746,17 +571,15 @@ fn cpufreq_performance(lite: bool) {
             profile_write(&max_path, &cap.to_string());
             profile_write(&min_path, &floor.to_string());
         } else {
-            shield_apply(&max_path, &cap.to_string());
+            profile_write(&max_path, &cap.to_string());
             let effective_max = read_u64(&max_path).unwrap_or(cap).min(cap);
             let effective_floor = floor.min(effective_max).max(hw_min);
-            shield_apply(&min_path, &effective_floor.to_string());
+            profile_write(&min_path, &effective_floor.to_string());
         }
     }
 }
 
 fn cpufreq_ppm_performance(lite: bool) {
-    let mut max_cmds = Vec::new();
-    let mut min_cmds = Vec::new();
     for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
         let Some((hw_min, hw_max, freqs)) = hardware_limits(base) else {
             continue;
@@ -771,15 +594,11 @@ fn cpufreq_ppm_performance(lite: bool) {
             let _ = crate::tweaks::state::write_tracked_quiet(PPM_USER_MIN_PATH, &min_val, false);
             let _ = crate::tweaks::state::write_tracked_quiet(PPM_USER_MAX_PATH, &max_val, false);
         } else {
-            max_cmds.push(max_val);
-            min_cmds.push(min_val);
+            profile_write(PPM_MAX_PATH, &max_val);
+            profile_write(PPM_MIN_PATH, &min_val);
+            let _ = crate::tweaks::state::write_tracked_quiet(PPM_USER_MAX_PATH, &max_val, false);
+            let _ = crate::tweaks::state::write_tracked_quiet(PPM_USER_MIN_PATH, &min_val, false);
         }
-    }
-    if !lite {
-        shield_write_multi(PPM_MAX_PATH, &max_cmds);
-        shield_write_multi(PPM_MIN_PATH, &min_cmds);
-        shield_write_multi(PPM_USER_MAX_PATH, &max_cmds);
-        shield_write_multi(PPM_USER_MIN_PATH, &min_cmds);
     }
 }
 
@@ -1035,9 +854,9 @@ fn apply_io_latency(perf: bool) {
         let ra_path = format!("{}/queue/read_ahead_kb", base);
         let nr_path = format!("{}/queue/nr_requests", base);
         if perf {
-            profile_apply(&ra_path, read_ahead);
-            if !crate::tweaks::state::write_tracked_quiet(&nr_path, "128", true) {
-                crate::tweaks::state::write_tracked_quiet(&nr_path, "64", true);
+            profile_write(&ra_path, read_ahead);
+            if !crate::tweaks::state::write_tracked_quiet(&nr_path, "128", false) {
+                crate::tweaks::state::write_tracked_quiet(&nr_path, "64", false);
             }
         } else {
             write_sysfs_quiet(&ra_path, read_ahead, false);
@@ -1049,7 +868,6 @@ fn apply_io_latency(perf: bool) {
 }
 
 pub fn performance_profile(lite: bool) {
-    unshield_all();
     apply_battery_saver(false);
     apply_workqueue_power_efficient(lite);
     set_fixed_performance_mode(!lite);
@@ -1084,31 +902,27 @@ pub fn enforce_performance_lock() {
     let has_ppm = ppm_available();
     for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
         let gov_path = format!("{}/scaling_governor", base);
-        if !is_shielded(&gov_path) {
-            let target_gov = performance_governor(base, false);
-            if !target_gov.is_empty()
-                && read_string(&gov_path).as_deref() != Some(target_gov.as_str())
-            {
-                write_sysfs_quiet(&gov_path, &target_gov, true);
-            }
+        let target_gov = performance_governor(base, false);
+        if !target_gov.is_empty()
+            && read_string(&gov_path).as_deref() != Some(target_gov.as_str())
+        {
+            write_sysfs_quiet(&gov_path, &target_gov, false);
         }
         let Some((_, hw_max, _)) = hardware_limits(base) else {
             continue;
         };
         let max_path = format!("{}/scaling_max_freq", base);
         let min_path = format!("{}/scaling_min_freq", base);
-        if (!is_shielded(&max_path) && read_u64(&max_path) != Some(hw_max))
-            || (!is_shielded(&min_path) && read_u64(&min_path) != Some(hw_max))
-        {
+        if read_u64(&max_path) != Some(hw_max) || read_u64(&min_path) != Some(hw_max) {
             let max_str = hw_max.to_string();
-            write_sysfs_quiet(&max_path, &max_str, true);
-            write_sysfs_quiet(&min_path, &max_str, true);
-            if has_ppm && !is_shielded(PPM_MAX_PATH) {
+            write_sysfs_quiet(&max_path, &max_str, false);
+            write_sysfs_quiet(&min_path, &max_str, false);
+            if has_ppm {
                 let ppm_val = format!("{} {}", cluster, hw_max);
-                write_sysfs_quiet(PPM_MAX_PATH, &ppm_val, true);
-                write_sysfs_quiet(PPM_MIN_PATH, &ppm_val, true);
-                write_sysfs_quiet(PPM_USER_MAX_PATH, &ppm_val, true);
-                write_sysfs_quiet(PPM_USER_MIN_PATH, &ppm_val, true);
+                write_sysfs_quiet(PPM_MAX_PATH, &ppm_val, false);
+                write_sysfs_quiet(PPM_MIN_PATH, &ppm_val, false);
+                write_sysfs_quiet(PPM_USER_MAX_PATH, &ppm_val, false);
+                write_sysfs_quiet(PPM_USER_MIN_PATH, &ppm_val, false);
             }
         }
     }
@@ -1137,7 +951,6 @@ pub fn performance_safety_relax() -> bool {
 }
 
 pub fn balance_profile() {
-    unshield_all();
     set_fixed_performance_mode(false);
     set_thermal_service_override(false);
     sync_game_boost(None, 0, false);
