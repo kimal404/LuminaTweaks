@@ -6,9 +6,11 @@
 
 package com.luminatweaks.ui.screen
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -57,6 +59,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.DataSaverOn
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeveloperBoard
@@ -73,6 +80,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -87,6 +96,7 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,9 +108,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -133,6 +146,7 @@ import com.luminatweaks.ui.component.luminaDialogBoundsTransform
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.component.rememberSliderHaptics
 import com.luminatweaks.ui.component.trackSubpageBounds
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
@@ -143,6 +157,7 @@ import com.luminatweaks.ui.theme.LuminaHapticPulse
 import com.luminatweaks.util.DeviceUtil
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -260,6 +275,15 @@ fun TweaksScreen(
     var currentIoScheduler by remember { mutableStateOf(cached?.currentIoScheduler ?: "mq-deadline") }
     var availableIoSchedulers by remember { mutableStateOf(emptyList<String>()) }
 
+    var physicalRamGb by remember { mutableIntStateOf(8) }
+    var zramSizeGb by remember { mutableIntStateOf(cached?.zramSizeGb?.takeIf { it > 0 } ?: 4) }
+    var selectedZramAlgo by remember { mutableStateOf(cached?.zramAlgorithm?.takeIf { it.isNotBlank() } ?: "zstd") }
+    var availableZramAlgos by remember { mutableStateOf(listOf("zstd", "lz4", "lzo-rle", "lzo")) }
+    var swappinessValue by remember { mutableFloatStateOf((cached?.swappiness?.takeIf { it in 0..200 } ?: 100).toFloat()) }
+    var memoryUsage by remember { mutableStateOf(readMemoryUsageSnapshot(context)) }
+    var isDroppingCaches by remember { mutableStateOf(false) }
+    var isTrimmingStorage by remember { mutableStateOf(false) }
+
     var fpsConfig by remember { mutableStateOf(FloatingFpsPrefs.load(context)) }
     var gameBarEnabled by remember { mutableStateOf(GameDeckPrefs.load(context).enabled) }
     val updateFpsConfig: (FloatingFpsConfig) -> Unit = { updated ->
@@ -294,6 +318,8 @@ fun TweaksScreen(
     var showRefreshRateDialog by rememberSaveable { mutableStateOf(false) }
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
     var showIoSchedulerDialog by rememberSaveable { mutableStateOf(false) }
+    var showZramSizeDialog by rememberSaveable { mutableStateOf(false) }
+    var showZramAlgoDialog by rememberSaveable { mutableStateOf(false) }
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
 
@@ -330,8 +356,45 @@ fun TweaksScreen(
         currentRrId = state.currentRrId
         currentRendererId = normalizeRendererId(state.currentRendererId)
         currentIoScheduler = state.currentIoScheduler
-        availableIoSchedulers = withContext(Dispatchers.IO) {
-            DeviceUtil.getAvailableIoSchedulers()
+
+        val sysInfo = withContext(Dispatchers.IO) {
+            val ioScheds = DeviceUtil.getAvailableIoSchedulers()
+            val totalRam = DeviceUtil.getTotalRamGb(context)
+            val currentZram = DeviceUtil.getCurrentZramDisksizeGb()
+            val currentSwap = DeviceUtil.getSwappiness()
+            val activeAlgo = DeviceUtil.getActiveZramAlgorithm()
+            val availableAlgos = DeviceUtil.getAvailableZramAlgorithms()
+            val usage = readMemoryUsageSnapshot(context)
+            TweaksZramSnapshot(
+                ioSchedulers = ioScheds,
+                physicalRamGb = totalRam,
+                zramSizeGb = if (state.zramSizeGb > 0) state.zramSizeGb else currentZram,
+                algorithm = if (state.zramAlgorithm.isNotBlank()) state.zramAlgorithm else activeAlgo,
+                algorithms = availableAlgos,
+                swappiness = if (state.swappiness in 0..200) state.swappiness else currentSwap,
+                usage = usage
+            )
+        }
+        availableIoSchedulers = sysInfo.ioSchedulers
+        physicalRamGb = sysInfo.physicalRamGb
+        val dynMax = (sysInfo.physicalRamGb * 1.5).roundToInt().coerceAtLeast(4)
+        zramSizeGb = sysInfo.zramSizeGb.coerceIn(1, dynMax)
+        selectedZramAlgo = sysInfo.algorithm
+        if (sysInfo.algorithms.isNotEmpty()) {
+            availableZramAlgos = sysInfo.algorithms
+        }
+        swappinessValue = sysInfo.swappiness.coerceIn(0, 200).toFloat()
+        memoryUsage = sysInfo.usage
+    }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(3000L)
+            if (pagerState?.isScrollInProgress != true) {
+                memoryUsage = withContext(Dispatchers.IO) {
+                    readMemoryUsageSnapshot(context)
+                }
+            }
         }
     }
 
@@ -383,6 +446,22 @@ fun TweaksScreen(
         (availableIoSchedulers + currentIoScheduler)
             .filter { it.isNotBlank() }
             .distinct()
+    }
+
+    val maxZramLimit = remember(physicalRamGb) {
+        (physicalRamGb * 1.5).roundToInt().coerceAtLeast(4)
+    }
+    val defaultZramGb = remember(physicalRamGb, maxZramLimit) {
+        physicalRamGb.coerceIn(1, maxZramLimit)
+    }
+    val zramSizeOptions = remember(maxZramLimit) {
+        (1..maxZramLimit).map { gb -> TweakDialogOption(gb, "$gb GB") }
+    }
+    val zramAlgoOptions = remember(availableZramAlgos, selectedZramAlgo) {
+        (availableZramAlgos + selectedZramAlgo)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .map { TweakDialogOption(it, it) }
     }
 
     RootAppDialog(key = "tweaks_option_dialogs") {
@@ -445,6 +524,49 @@ fun TweaksScreen(
                         errorMessage = applyFailedText,
                         revert = { currentIoScheduler = previous }
                     ) { ConfigRepository.setIoScheduler(scheduler) }
+                }
+            }
+        )
+
+        TweakMorphOptionDialog(
+            visible = showZramSizeDialog,
+            sharedKey = "tweaks_shared_zram_size",
+            onDismiss = { showZramSizeDialog = false },
+            title = stringResource(R.string.memory_zram_size),
+            options = zramSizeOptions,
+            isSelected = { it == zramSizeGb },
+            onSelect = { sizeGb ->
+                val previous = zramSizeGb
+                zramSizeGb = sizeGb
+                showZramSizeDialog = false
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { zramSizeGb = previous }
+                    ) { ConfigRepository.setZramConfig(sizeGb = sizeGb) }
+                    memoryUsage = withContext(Dispatchers.IO) { readMemoryUsageSnapshot(context) }
+                }
+            }
+        )
+
+        TweakMorphOptionDialog(
+            visible = showZramAlgoDialog,
+            sharedKey = "tweaks_shared_zram_algo",
+            onDismiss = { showZramAlgoDialog = false },
+            title = stringResource(R.string.dialog_select_compression),
+            options = zramAlgoOptions,
+            isSelected = { it.equals(selectedZramAlgo, ignoreCase = true) },
+            onSelect = { algo ->
+                val previous = selectedZramAlgo
+                selectedZramAlgo = algo
+                showZramAlgoDialog = false
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { selectedZramAlgo = previous }
+                    ) { ConfigRepository.setZramConfig(algorithm = algo) }
                 }
             }
         )
@@ -643,32 +765,201 @@ fun TweaksScreen(
                     }
                 }
 
+                item(key = "memory_zram_group") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        TweaksSectionHeader(title = localizedLabel("Memori & zRAM", "Memory & zRAM"))
+                        MemoryUsageOverviewCard(usage = memoryUsage)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            val zramSizeShape = connectedContainerShape(index = 0, count = 5)
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                SharedBoundsAnchor(
+                                    visible = !showZramSizeDialog,
+                                    sharedKey = "tweaks_shared_zram_size",
+                                    shape = zramSizeShape,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                                ConnectedTweakActionRow(
+                                    index = 0,
+                                    count = 5,
+                                    icon = Icons.Rounded.DataSaverOn,
+                                    title = stringResource(R.string.memory_zram_size),
+                                    subtitle = "$zramSizeGb GB",
+                                    highlightSubtitle = true,
+                                    onClick = { showZramSizeDialog = true }
+                                )
+                            }
+
+                            val zramAlgoShape = connectedContainerShape(index = 1, count = 5)
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                SharedBoundsAnchor(
+                                    visible = !showZramAlgoDialog,
+                                    sharedKey = "tweaks_shared_zram_algo",
+                                    shape = zramAlgoShape,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                                ConnectedTweakActionRow(
+                                    index = 1,
+                                    count = 5,
+                                    icon = Icons.Rounded.Layers,
+                                    title = stringResource(R.string.memory_zram_compression),
+                                    subtitle = selectedZramAlgo,
+                                    highlightSubtitle = true,
+                                    onClick = { showZramAlgoDialog = true }
+                                )
+                            }
+
+                            ZramSwappinessSliderRow(
+                                shape = connectedContainerShape(index = 2, count = 5),
+                                value = swappinessValue,
+                                onValueChange = { swappinessValue = it },
+                                onValueChangeFinished = {
+                                    val snapped = ((swappinessValue / 10f).roundToInt() * 10).coerceIn(0, 200)
+                                    val previous = swappinessValue
+                                    swappinessValue = snapped.toFloat()
+                                    coroutineScope.launch {
+                                        applyTweakChange(
+                                            snackbarHostState = snackbarHostState,
+                                            errorMessage = applyFailedText,
+                                            revert = { swappinessValue = previous }
+                                        ) { ConfigRepository.setZramConfig(swappiness = snapped) }
+                                    }
+                                }
+                            )
+
+                            ConnectedTweakActionRow(
+                                index = 3,
+                                count = 5,
+                                icon = Icons.Rounded.RestartAlt,
+                                title = localizedLabel("Default Bawaan", "OEM Default"),
+                                subtitle = "$defaultZramGb GB · Swappiness 100",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val prevSize = zramSizeGb
+                                    val prevSwap = swappinessValue
+                                    zramSizeGb = defaultZramGb
+                                    swappinessValue = 100f
+                                    coroutineScope.launch {
+                                        applyTweakChange(
+                                            snackbarHostState = snackbarHostState,
+                                            errorMessage = applyFailedText,
+                                            revert = {
+                                                zramSizeGb = prevSize
+                                                swappinessValue = prevSwap
+                                            }
+                                        ) {
+                                            ConfigRepository.setZramConfig(
+                                                sizeGb = defaultZramGb,
+                                                swappiness = 100
+                                            )
+                                        }
+                                        memoryUsage = withContext(Dispatchers.IO) {
+                                            readMemoryUsageSnapshot(context)
+                                        }
+                                    }
+                                }
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                SlimMaintenanceButton(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(
+                                        topStart = innerRadius,
+                                        topEnd = innerRadius,
+                                        bottomStart = outerRadius,
+                                        bottomEnd = innerRadius
+                                    ),
+                                    icon = Icons.Rounded.CleaningServices,
+                                    title = stringResource(R.string.memory_action_drop_caches),
+                                    subtitle = if (isDroppingCaches) {
+                                        localizedLabel("Membersihkan...", "Cleaning...")
+                                    } else {
+                                        localizedLabel("Kosongkan cache RAM", "Clear RAM cache")
+                                    },
+                                    enabled = !isDroppingCaches,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        isDroppingCaches = true
+                                        coroutineScope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    Runtime.getRuntime()
+                                                        .exec(arrayOf("su", "-c", "echo 3 > /proc/sys/vm/drop_caches"))
+                                                        .waitFor()
+                                                }
+                                            }
+                                            memoryUsage = withContext(Dispatchers.IO) {
+                                                readMemoryUsageSnapshot(context)
+                                            }
+                                            isDroppingCaches = false
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.toast_drop_caches_success),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+
+                                SlimMaintenanceButton(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(
+                                        topStart = innerRadius,
+                                        topEnd = innerRadius,
+                                        bottomStart = innerRadius,
+                                        bottomEnd = outerRadius
+                                    ),
+                                    icon = Icons.Rounded.Storage,
+                                    title = stringResource(R.string.memory_action_fstrim),
+                                    subtitle = if (isTrimmingStorage) {
+                                        localizedLabel("Menjalankan...", "Trimming...")
+                                    } else {
+                                        localizedLabel("Optimasi blok /data", "Trim /data blocks")
+                                    },
+                                    enabled = !isTrimmingStorage,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        isTrimmingStorage = true
+                                        coroutineScope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    Runtime.getRuntime()
+                                                        .exec(arrayOf("su", "-c", "fstrim -v /data"))
+                                                        .waitFor()
+                                                }
+                                            }
+                                            isTrimmingStorage = false
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.toast_fstrim_success),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item(key = "system_modules_group") {
                     ConnectedSectionGroup(
                         title = localizedLabel("Sistem", "System")
                     ) {
                         ConnectedTweakActionRow(
                             modifier = if (onRegisterSubpageBounds != null) {
-                                Modifier.trackSubpageBounds(TweaksSubpage.MEMORY_ZRAM, onRegisterSubpageBounds)
-                            } else {
-                                Modifier
-                            },
-                            index = 0,
-                            count = 4,
-                            icon = Icons.Rounded.Memory,
-                            title = stringResource(R.string.tweak_memory_zram),
-                            subtitle = stringResource(R.string.tweak_memory_zram_desc),
-                            onClick = { openSubpage(TweaksSubpage.MEMORY_ZRAM) }
-                        )
-
-                        ConnectedTweakActionRow(
-                            modifier = if (onRegisterSubpageBounds != null) {
                                 Modifier.trackSubpageBounds(TweaksSubpage.HARDWARE, onRegisterSubpageBounds)
                             } else {
                                 Modifier
                             },
-                            index = 1,
-                            count = 4,
+                            index = 0,
+                            count = 3,
                             icon = Icons.Rounded.DeveloperBoard,
                             title = stringResource(R.string.hardware_diag_title),
                             subtitle = stringResource(R.string.hardware_diag_desc),
@@ -681,8 +972,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 2,
-                            count = 4,
+                            index = 1,
+                            count = 3,
                             icon = Icons.Rounded.BatteryChargingFull,
                             title = localizedLabel("Baterai", "Battery"),
                             subtitle = localizedLabel(
@@ -698,8 +989,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 3,
-                            count = 4,
+                            index = 2,
+                            count = 3,
                             icon = Icons.Rounded.Widgets,
                             title = stringResource(R.string.utility_screen_title),
                             subtitle = stringResource(R.string.utility_screen_desc),
@@ -1860,4 +2151,352 @@ internal fun NestedTweakCompactCard(
         enabled = enabled,
         onClick = onClick
     )
+}
+
+private data class MemoryUsageSnapshot(
+    val ramTotalMb: Long = 0L,
+    val ramUsedMb: Long = 0L,
+    val zramTotalMb: Long = 0L,
+    val zramUsedMb: Long = 0L
+) {
+    val ramPercent: Int
+        get() = if (ramTotalMb > 0L) ((ramUsedMb * 100L) / ramTotalMb).toInt().coerceIn(0, 100) else 0
+
+    val zramPercent: Int
+        get() = if (zramTotalMb > 0L) ((zramUsedMb * 100L) / zramTotalMb).toInt().coerceIn(0, 100) else 0
+}
+
+private data class TweaksZramSnapshot(
+    val ioSchedulers: List<String>,
+    val physicalRamGb: Int,
+    val zramSizeGb: Int,
+    val algorithm: String,
+    val algorithms: List<String>,
+    val swappiness: Int,
+    val usage: MemoryUsageSnapshot
+)
+
+private fun readMemoryUsageSnapshot(context: Context): MemoryUsageSnapshot {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val memInfo = ActivityManager.MemoryInfo()
+    am?.getMemoryInfo(memInfo)
+    val mbDiv = 1024L * 1024L
+    val ramTotalMb = (memInfo.totalMem / mbDiv).coerceAtLeast(0L)
+    val ramAvailMb = (memInfo.availMem / mbDiv).coerceIn(0L, ramTotalMb)
+    val ramUsedMb = (ramTotalMb - ramAvailMb).coerceAtLeast(0L)
+
+    var swapTotalKb = 0L
+    var swapFreeKb = 0L
+    runCatching {
+        File("/proc/meminfo").forEachLine { line ->
+            when {
+                line.startsWith("SwapTotal:") ->
+                    swapTotalKb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0L
+                line.startsWith("SwapFree:") ->
+                    swapFreeKb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0L
+            }
+        }
+    }
+    val zramTotalMb = (swapTotalKb / 1024L).coerceAtLeast(0L)
+    val zramUsedMb = ((swapTotalKb - swapFreeKb).coerceAtLeast(0L) / 1024L).coerceAtLeast(0L)
+
+    return MemoryUsageSnapshot(
+        ramTotalMb = ramTotalMb,
+        ramUsedMb = ramUsedMb,
+        zramTotalMb = zramTotalMb,
+        zramUsedMb = zramUsedMb
+    )
+}
+
+@Composable
+private fun MemoryUsageOverviewCard(
+    usage: MemoryUsageSnapshot,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MemoryUsageRingItem(
+            label = "RAM",
+            percent = usage.ramPercent,
+            totalMb = usage.ramTotalMb,
+            usedMb = usage.ramUsedMb,
+            accentColor = scheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+        MemoryUsageRingItem(
+            label = "zRAM",
+            percent = usage.zramPercent,
+            totalMb = usage.zramTotalMb,
+            usedMb = usage.zramUsedMb,
+            accentColor = scheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun MemoryUsageRingItem(
+    label: String,
+    percent: Int,
+    totalMb: Long,
+    usedMb: Long,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val animatedSweep by animateFloatAsState(
+        targetValue = (percent.coerceIn(0, 100) / 100f) * 360f,
+        animationSpec = spring(stiffness = 280f),
+        label = "memRingSweep"
+    )
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(54.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 5.5.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                    drawArc(
+                        color = accentColor.copy(alpha = 0.18f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                    if (animatedSweep > 0.5f) {
+                        drawArc(
+                            color = accentColor,
+                            startAngle = -90f,
+                            sweepAngle = animatedSweep,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "Total",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = accentColor,
+                    maxLines = 1
+                )
+                Text(
+                    text = "$totalMb MB",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = localizedLabel("Terpakai", "Used"),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = accentColor,
+                    maxLines = 1
+                )
+                Text(
+                    text = "$usedMb MB",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZramSwappinessSliderRow(
+    shape: Shape,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sliderHaptics = rememberSliderHaptics()
+    val displayed = ((value / 10f).roundToInt() * 10).coerceIn(0, 200)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TweakSquircleIcon(icon = Icons.Rounded.Tune)
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = stringResource(R.string.memory_swappiness_title),
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$displayed",
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold
+                ),
+                color = scheme.primary
+            )
+        }
+
+        Slider(
+            value = value.coerceIn(0f, 200f),
+            onValueChange = { raw ->
+                sliderHaptics(raw, 0f..200f, 19)
+                onValueChange(raw)
+            },
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = 0f..200f,
+            steps = 19,
+            colors = SliderDefaults.colors(
+                thumbColor = scheme.primary,
+                activeTrackColor = scheme.primary
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "0",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant
+            )
+            Text(
+                text = "200",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SlimMaintenanceButton(
+    shape: Shape,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Row(
+        modifier = modifier
+            .height(64.dp)
+            .then(pressScale(interactionSource, 0.965f, enabled))
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .alpha(if (enabled) 1f else 0.55f)
+            .padding(horizontal = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        TweakSquircleIcon(icon = icon, enabled = enabled)
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
