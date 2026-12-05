@@ -1464,7 +1464,7 @@ private fun DaemonStatusStrip(
         targetValue = when {
             isChecking || isRestarting -> scheme.surfaceContainerHighest
             !isRootGranted -> scheme.errorContainer
-            isAlive -> scheme.secondaryContainer
+            isAlive -> scheme.primaryContainer
             isRebootRequired -> scheme.tertiaryContainer
             else -> scheme.errorContainer
         },
@@ -1475,7 +1475,7 @@ private fun DaemonStatusStrip(
         targetValue = when {
             isChecking || isRestarting -> scheme.onSurfaceVariant
             !isRootGranted -> scheme.onErrorContainer
-            isAlive -> scheme.onSecondaryContainer
+            isAlive -> scheme.onPrimaryContainer
             isRebootRequired -> scheme.onTertiaryContainer
             else -> scheme.onErrorContainer
         },

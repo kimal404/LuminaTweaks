@@ -473,7 +473,7 @@ internal fun TelemetryOverlayScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(connectedContainerShape(index = 0, count = 4))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -555,7 +555,7 @@ internal fun TelemetryOverlayScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(connectedContainerShape(index = 3, count = 4))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -702,7 +702,7 @@ private fun HudSwitchRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -783,7 +783,7 @@ private fun HudSliderRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {

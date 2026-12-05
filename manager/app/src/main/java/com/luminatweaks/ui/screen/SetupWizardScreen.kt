@@ -421,7 +421,7 @@ private fun WizardBackButton(
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.size(44.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -964,7 +964,7 @@ private fun DiagnosticRow(
 
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1115,7 +1115,7 @@ private fun GroupedOptionRow(
     val container = if (selected) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
-        MaterialTheme.colorScheme.surfaceContainer
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
     val content = if (selected) {
         MaterialTheme.colorScheme.onPrimaryContainer
@@ -1167,7 +1167,7 @@ private fun ToggleHeroCard(
 ) {
     Surface(
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1310,7 +1310,7 @@ private fun GamesPage(isRootGranted: Boolean) {
     ) {
         Surface(
             shape = CardShape,
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize()
@@ -1485,7 +1485,7 @@ private fun StatusHeroCard(
 ) {
     Surface(
         shape = CardShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

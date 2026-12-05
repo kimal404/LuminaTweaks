@@ -225,7 +225,7 @@ fun AboutScreen(
                             ) { openExternalUrl(context, GITHUB_PROFILE_URL) },
                         shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = scheme.surfaceContainerHigh
+                            containerColor = scheme.surfaceContainerLow
                         )
                     ) {
                         Row(
@@ -396,7 +396,7 @@ private fun HeroPillButton(
                 onClick = onClick
             ),
         shape = CircleShape,
-        color = scheme.surfaceContainerHigh
+        color = scheme.surfaceContainerLow
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
@@ -487,7 +487,7 @@ private fun AboutActionRow(
             ),
         shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = scheme.surfaceContainerHigh
+            containerColor = scheme.surfaceContainerLow
         )
     ) {
         Row(

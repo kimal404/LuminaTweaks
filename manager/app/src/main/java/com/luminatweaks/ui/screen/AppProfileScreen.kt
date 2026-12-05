@@ -317,7 +317,7 @@ fun AppProfileScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(26.dp))
-                                .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 .padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -578,7 +578,7 @@ private fun ProfileSwitchRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -660,7 +660,7 @@ private fun ProfileActionRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

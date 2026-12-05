@@ -440,7 +440,7 @@ fun HeaderArtworkEditorOverlay(
                                 .padding(horizontal = 16.dp)
                                 .height(cardHeight)
                                 .clip(RoundedCornerShape(26.dp))
-                                .background(scheme.surfaceContainerHigh)
+                                .background(scheme.surfaceContainerLow)
                                 .clipToBounds(),
                             isVideoSource = isVideoSource,
                             isGifSource = isGifSource,
@@ -492,7 +492,7 @@ fun HeaderArtworkEditorOverlay(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(scheme.surfaceContainerHigh)
+                    .background(scheme.surfaceContainerLow)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1161,7 +1161,7 @@ private fun EditorHomePreviewCards(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(26.dp))
-                .background(scheme.secondaryContainer.copy(alpha = 0.88f))
+                .background(scheme.primaryContainer.copy(alpha = 0.88f))
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1170,13 +1170,13 @@ private fun EditorHomePreviewCards(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .background(scheme.onSecondaryContainer.copy(alpha = 0.14f)),
+                    .background(scheme.onPrimaryContainer.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.CheckCircle,
                     contentDescription = null,
-                    tint = scheme.onSecondaryContainer,
+                    tint = scheme.onPrimaryContainer,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -1191,7 +1191,7 @@ private fun EditorHomePreviewCards(
                         fontWeight = FontWeight.Black,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = scheme.onSecondaryContainer,
+                    color = scheme.onPrimaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1201,7 +1201,7 @@ private fun EditorHomePreviewCards(
                         fontWeight = FontWeight.Medium,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = scheme.onSecondaryContainer.copy(alpha = 0.80f),
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.80f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1210,7 +1210,7 @@ private fun EditorHomePreviewCards(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(scheme.onSecondaryContainer.copy(alpha = 0.14f))
+                    .background(scheme.onPrimaryContainer.copy(alpha = 0.14f))
                     .padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1218,7 +1218,7 @@ private fun EditorHomePreviewCards(
                 Icon(
                     imageVector = Icons.Rounded.Speed,
                     contentDescription = null,
-                    tint = scheme.onSecondaryContainer,
+                    tint = scheme.onPrimaryContainer,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
@@ -1227,7 +1227,7 @@ private fun EditorHomePreviewCards(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = scheme.onSecondaryContainer,
+                    color = scheme.onPrimaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1242,7 +1242,7 @@ private fun EditorHomePreviewCards(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
-                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                    .background(scheme.surfaceContainerLow.copy(alpha = 0.88f))
                     .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1320,7 +1320,7 @@ private fun EditorHomePreviewCards(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 26.dp, bottomEnd = 4.dp))
-                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                        .background(scheme.surfaceContainerLow.copy(alpha = 0.88f))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1387,7 +1387,7 @@ private fun EditorHomePreviewCards(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 4.dp, bottomEnd = 26.dp))
-                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f))
+                        .background(scheme.surfaceContainerLow.copy(alpha = 0.88f))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

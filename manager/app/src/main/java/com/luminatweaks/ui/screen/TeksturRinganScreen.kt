@@ -221,7 +221,7 @@ fun TextureComparisonPreview(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(outerRadius),
-        color = MaterialTheme.colorScheme.surfaceContainer
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
@@ -490,7 +490,7 @@ fun TeksturRinganScreen(
 
                 Surface(
                     shape = RoundedCornerShape(outerRadius),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -619,7 +619,7 @@ fun TeksturRinganScreen(
 
                 Surface(
                     shape = RoundedCornerShape(outerRadius),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -677,7 +677,7 @@ fun TeksturRinganScreen(
             item(key = "info_card") {
                 Surface(
                     shape = RoundedCornerShape(outerRadius),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -735,7 +735,7 @@ fun TeksturRinganScreen(
                             }
                         },
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         interactionSource = resetSource,
                         modifier = Modifier
                             .weight(1f)

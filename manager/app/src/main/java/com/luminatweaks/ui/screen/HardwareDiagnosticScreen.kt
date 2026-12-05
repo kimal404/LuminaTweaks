@@ -115,7 +115,7 @@ fun HardwareDiagnosticScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .padding(16.dp)
             ) {
                 if (!state.hasScanned && !state.isScanning) {

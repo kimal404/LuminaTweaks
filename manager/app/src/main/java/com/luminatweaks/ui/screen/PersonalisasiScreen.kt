@@ -672,7 +672,7 @@ private fun HeaderBannerStudioCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(cardRadius))
-            .background(scheme.surfaceColorAtElevation(1.dp))
+            .background(scheme.surfaceContainerLow)
             .padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -926,7 +926,7 @@ private fun HeaderBannerCompactPreview(
                     .fillMaxWidth()
                     .height(cardHeightDp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(scheme.surfaceContainerHigh)
+                    .background(scheme.surfaceContainerLow)
                     .clipToBounds()
             ) {
                 FullBleedArtworkLayer(
@@ -1160,7 +1160,7 @@ private fun AccentIntensityCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(LocalCornerRadius.current))
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1271,7 +1271,7 @@ private fun PersGlassBlurRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -1463,7 +1463,7 @@ private fun PersFloatingNavRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -1540,7 +1540,7 @@ private fun PersCornerRadiusRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1625,7 +1625,7 @@ private fun PersHapticFeedbackCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(cardRadius))
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {

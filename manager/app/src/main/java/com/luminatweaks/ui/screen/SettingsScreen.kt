@@ -700,7 +700,7 @@ private fun MonetPersonalizationTile(
             .fillMaxWidth()
             .then(scaleModifier)
             .clip(RoundedCornerShape(26.dp))
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -768,7 +768,7 @@ private fun DeviceSpecsOverviewTile(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1001,7 +1001,7 @@ private fun SettingsSwitchRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1124,7 +1124,7 @@ private fun SettingsActionRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

@@ -563,9 +563,9 @@ fun BatteryScreen(
     )
     val controlCardBg by animateColorAsState(
         targetValue = if (isUnsupported) {
-            scheme.surfaceContainerLowest
+            scheme.surfaceContainer
         } else {
-            scheme.surfaceContainerHigh
+            scheme.surfaceContainerLow
         },
         animationSpec = tween(220),
         label = "controlCardBg"
@@ -1733,7 +1733,7 @@ private fun LiveWattageSparklineCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1806,7 +1806,7 @@ private fun LiveWattageSparklineCard(
                 .fillMaxWidth()
                 .height(84.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(scheme.surfaceContainerLow)
+                .background(scheme.surfaceContainer)
                 .padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1932,7 +1932,7 @@ private fun TelemetryMetricPill(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(scheme.surfaceContainerLow)
+            .background(scheme.surfaceContainer)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
