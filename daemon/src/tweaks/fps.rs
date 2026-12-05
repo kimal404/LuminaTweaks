@@ -31,14 +31,18 @@ pub const PUBLIC_STATUS_PATH: &str = "/data/local/tmp/lumina.fps";
 
 const APP_FPS_PATH: &str = "/data/data/com.luminatweaks/files/lumina.fps";
 const APP_PACKAGE_DIR: &str = "/data/data/com.luminatweaks";
+const FAST_INTERVAL: Duration = Duration::from_millis(200);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const SLOW_INTERVAL: Duration = Duration::from_millis(1000);
 const IDLE_INTERVAL: Duration = Duration::from_secs(20);
+const LOAD_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const RETRY_SOURCE_AFTER: Duration = Duration::from_secs(10);
 const MAX_CONSECUTIVE_MISSES: u32 = 3;
-const WINDOW_NS: u64 = 1_000_000_000;
-const EBPF_WINDOW: Duration = Duration::from_secs(1);
-const EBPF_STALE_AFTER: Duration = Duration::from_millis(1500);
+const WINDOW_NS: u64 = 500_000_000;
+const STALE_NS: u64 = 1_000_000_000;
+const EBPF_WINDOW: Duration = Duration::from_millis(300);
+const EBPF_MAX_AGE: Duration = Duration::from_millis(1000);
+const EBPF_STALE_AFTER: Duration = Duration::from_millis(1000);
 const EBPF_RETRY_AFTER: Duration = Duration::from_secs(30);
 const EBPF_MAX_HISTORY: usize = 144;
 const EBPF_MAX_FRAME_TIME: Duration = Duration::from_secs(2);
@@ -100,6 +104,7 @@ struct LoadSampler {
     gpu_clock_sources: Vec<(String, String)>,
     last_cpu: f32,
     last_gpu: f32,
+    last_sampled: Option<Instant>,
 }
 
 impl LoadSampler {
@@ -110,17 +115,27 @@ impl LoadSampler {
             gpu_clock_sources: discover_gpu_clock_sources(),
             last_cpu: 0.0,
             last_gpu: 0.0,
+            last_sampled: None,
         }
     }
 
-    fn sample(&mut self) -> (f32, f32) {
+    fn sample(&mut self) -> (f32, f32, bool) {
+        let now = Instant::now();
+        if self
+            .last_sampled
+            .map(|at| now.saturating_duration_since(at) < LOAD_SAMPLE_INTERVAL)
+            .unwrap_or(false)
+        {
+            return (self.last_cpu, self.last_gpu, false);
+        }
+        self.last_sampled = Some(now);
         if let Some(value) = self.sample_cpu() {
             self.last_cpu = value;
         }
         if let Some(value) = self.sample_gpu() {
             self.last_gpu = value;
         }
-        (self.last_cpu, self.last_gpu)
+        (self.last_cpu, self.last_gpu, true)
     }
 
     fn sample_cpu(&mut self) -> Option<f32> {
@@ -319,17 +334,17 @@ fn parse_leading_number(text: &str) -> Option<f32> {
     rest[..end].parse::<f32>().ok()
 }
 
-fn sample_load() -> (f32, f32) {
+fn sample_load() -> (f32, f32, bool) {
     static SAMPLER: OnceLock<Mutex<LoadSampler>> = OnceLock::new();
     let sampler = SAMPLER.get_or_init(|| Mutex::new(LoadSampler::new()));
     match sampler.lock() {
         Ok(mut guard) => guard.sample(),
-        Err(_) => (0.0, 0.0),
+        Err(_) => (0.0, 0.0, false),
     }
 }
 
 fn write_status(fps: f32, frametime_ms: f32, game_active: bool, package: Option<&str>) {
-    let (cpu, gpu) = sample_load();
+    let (cpu, gpu, load_updated) = sample_load();
     let frame = format!(
         "{:.1} {} {:.1} {} {} {:.1} {:.1}",
         fps,
@@ -346,7 +361,9 @@ fn write_status(fps: f32, frametime_ms: f32, game_active: bool, package: Option<
         write_status_file(APP_FPS_PATH, &frame);
     }
     publish_property(&frame);
-    publish_load(cpu, gpu);
+    if load_updated {
+        publish_load(cpu, gpu);
+    }
 }
 
 fn publish_load(cpu: f32, gpu: f32) {
@@ -552,7 +569,7 @@ fn query_latency(package: &str) -> Option<(f32, f32)> {
     timestamps.dedup();
     let newest = *timestamps.last()?;
     let now = monotonic_ns();
-    if now > 0 && now.saturating_sub(newest) > WINDOW_NS {
+    if now > 0 && now.saturating_sub(newest) > STALE_NS {
         return None;
     }
     let cutoff = newest.saturating_sub(WINDOW_NS);
@@ -602,7 +619,7 @@ fn query_gfxinfo(package: &str) -> Option<(f32, f32)> {
     timestamps.sort_unstable();
     let newest = *timestamps.last()?;
     let now = monotonic_ns();
-    if now > 0 && now.saturating_sub(newest) > WINDOW_NS {
+    if now > 0 && now.saturating_sub(newest) > STALE_NS {
         return None;
     }
     let cutoff = newest.saturating_sub(WINDOW_NS);
@@ -718,11 +735,14 @@ impl EbpfSource {
         let mut count = 0usize;
         let mut total = Duration::ZERO;
         for (at, frametime) in self.frames.iter().rev() {
-            if now.saturating_duration_since(*at) > EBPF_WINDOW {
+            if now.saturating_duration_since(*at) > EBPF_MAX_AGE {
                 break;
             }
             total = total.saturating_add(*frametime);
             count += 1;
+            if count >= 2 && total >= EBPF_WINDOW {
+                break;
+            }
         }
         if count < 2 {
             return None;
@@ -873,8 +893,15 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             return;
         }
 
+        let ebpf_active = ebpf
+            .as_ref()
+            .map(|s| s.has_recent_frames() || s.warming_up())
+            .unwrap_or(false);
+
         let wait = if package.is_some() {
-            if slow {
+            if ebpf_active || source == Source::Vendor {
+                FAST_INTERVAL
+            } else if slow {
                 SLOW_INTERVAL
             } else {
                 SAMPLE_INTERVAL
@@ -1031,7 +1058,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
         match reading {
             Some((fps, frametime)) => {
                 missing = 0;
-                slow = fps < 1.0 || source != Source::Vendor;
+                slow = fps < 1.0;
                 write_status(fps, frametime, game_active, package.as_deref());
             }
             None => {
@@ -1044,7 +1071,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         timestats_ready = false;
                     }
                     source = next;
-                    slow = next != Source::Vendor;
+                    slow = false;
                     if source == Source::Unavailable {
                         unavailable_at = Some(Instant::now());
                     }

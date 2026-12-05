@@ -97,6 +97,13 @@ class FloatingFpsService : Service() {
         private const val HUD_LEASE_SECONDS = 1800
         private const val HUD_LEASE_RENEW_MS = 10 * 60 * 1000L
 
+        private val sysPropGetMethod by lazy {
+            runCatching {
+                Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String::class.java, String::class.java)
+            }.getOrNull()
+        }
+
         const val ACTION_SYNC = "com.luminatweaks.action.FPS_OVERLAY_SYNC"
         const val ACTION_PREVIEW_BURST = "com.luminatweaks.action.FPS_OVERLAY_PREVIEW_BURST"
         const val ACTION_STOP = "com.luminatweaks.action.FPS_OVERLAY_STOP"
@@ -193,6 +200,11 @@ class FloatingFpsService : Service() {
     private var cachedProfile = "Balanced"
     private var sensorStampMs = 0L
     private var cacheStampMs = 0L
+    private var fgCheckStampMs = 0L
+    private var cachedFgGame = false
+    private var cachedLauncherPkg: String? = null
+    private var launcherStampMs = 0L
+    private var lastAppliedConfig: FloatingFpsConfig? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -312,7 +324,20 @@ class FloatingFpsService : Service() {
 
                 val (feed, fgGame) = withContext(Dispatchers.IO) {
                     val f = readFeed()
-                    val g = if (cfg.autoGame && screenAwake) isForegroundGameActive(now, f) else false
+                    val daemonFreshGame = f != null && now - f.epochMs <= FEED_MAX_AGE_MS && f.gameActive
+                    val g = if (!cfg.autoGame || !screenAwake) {
+                        false
+                    } else if (daemonFreshGame) {
+                        cachedFgGame = true
+                        fgCheckStampMs = now
+                        true
+                    } else if (now - fgCheckStampMs >= 1_000L) {
+                        fgCheckStampMs = now
+                        cachedFgGame = isForegroundGameActive(now, f)
+                        cachedFgGame
+                    } else {
+                        cachedFgGame
+                    }
                     f to g
                 }
 
@@ -373,7 +398,7 @@ class FloatingFpsService : Service() {
                     overlayView?.setPalette(ThemeController.overlayPalette(this@FloatingFpsService))
                 }
 
-                liveTelemetry = LiveFpsTelemetry(
+                val nextTelemetry = LiveFpsTelemetry(
                     fps = if (fps > 0f) fps.roundToInt().coerceIn(1, max(cachedHz, 60)) else 0,
                     targetHz = cachedHz,
                     frametimeMs = if (fps > 0f) frametime.coerceIn(0f, 250f) else 0f,
@@ -383,16 +408,22 @@ class FloatingFpsService : Service() {
                     profileLabel = cachedProfile,
                     gameActive = detectedGame || inBurst
                 )
+                val telemetryChanged = nextTelemetry != liveTelemetry || lastAppliedConfig != cfg
+                liveTelemetry = nextTelemetry
 
-                if (!isOverlayAttached) {
+                val justAttached = !isOverlayAttached
+                if (justAttached) {
                     attachOverlay()
                 }
                 if (lastNotifShownState != isOverlayAttached) {
                     updateNotification(isShowing = isOverlayAttached)
                 }
-                overlayView?.applyState(cfg, liveTelemetry)
+                if (justAttached || telemetryChanged) {
+                    lastAppliedConfig = cfg
+                    overlayView?.applyState(cfg, liveTelemetry)
+                }
 
-                delay(cfg.intervalMs.toLong().coerceIn(250L, 2_000L))
+                delay(cfg.intervalMs.toLong().coerceIn(100L, 2_000L))
             }
         }
     }
@@ -508,11 +539,16 @@ class FloatingFpsService : Service() {
     }
 
     private fun isLauncherPackage(pkg: String): Boolean {
-        return runCatching {
-            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            val resolved = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-            resolved?.activityInfo?.packageName == pkg
-        }.getOrDefault(false)
+        val now = System.currentTimeMillis()
+        if (cachedLauncherPkg == null || now - launcherStampMs >= 60_000L) {
+            launcherStampMs = now
+            cachedLauncherPkg = runCatching {
+                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                val resolved = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                resolved?.activityInfo?.packageName
+            }.getOrNull()
+        }
+        return cachedLauncherPkg == pkg
     }
 
     private data class Feed(
@@ -605,9 +641,7 @@ class FloatingFpsService : Service() {
     @SuppressLint("PrivateApi")
     private fun readSystemProperty(key: String): String? {
         return try {
-            val spClass = Class.forName("android.os.SystemProperties")
-            val getMethod = spClass.getMethod("get", String::class.java, String::class.java)
-            val value = getMethod.invoke(null, key, "") as? String
+            val value = sysPropGetMethod?.invoke(null, key, "") as? String
             value?.trim()?.takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             null
@@ -838,12 +872,14 @@ private class FpsOverlayView(context: Context) : View(context) {
     private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fpsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        fontFeatureSettings = "tnum"
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     private val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        fontFeatureSettings = "tnum"
     }
     private val rect = RectF()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -868,7 +904,7 @@ private class FpsOverlayView(context: Context) : View(context) {
         labelPaint.textSize = 9f * scale * scaledDensity
         extraPaint.textSize = 11f * scale * scaledDensity
         val items = metricItems()
-        val sig = "$scale|${config.showFps}|${fpsLabel()}|${items.joinToString("|")}"
+        val sig = "$scale|${config.showFps}|${fpsLabel().length.coerceAtLeast(3)}|${items.joinToString("|") { it.length.toString() }}"
         contentDescription = buildList {
             if (config.showFps) add("FPS ${fpsLabel()}")
             addAll(items)

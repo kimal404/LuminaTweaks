@@ -44,18 +44,23 @@ object LiveSessionFeed {
     private val PERCENT_NUMBER = Regex("""-?\d+(?:\.\d+)?""")
 
     fun read(context: Context): LiveFeedSample? {
-        val candidates = ArrayList<LiveFeedSample>(4)
-        parse(DeviceUtil.readSystemProperty("sys.lumina.fps"))?.let(candidates::add)
-        for (path in listOf(
-            File(context.filesDir, "lumina.fps").absolutePath,
-            PUBLIC_FPS_PATH,
-            LEGACY_FPS_PATH
-        )) {
-            parse(readText(path))?.let(candidates::add)
+        val now = System.currentTimeMillis()
+        val propSample = parse(DeviceUtil.readSystemProperty("sys.lumina.fps"))
+        val newest = if (propSample != null && now - propSample.epochMs <= FRESH_AGE_MS) {
+            propSample
+        } else {
+            val candidates = ArrayList<LiveFeedSample>(4)
+            propSample?.let(candidates::add)
+            for (path in listOf(
+                File(context.filesDir, "lumina.fps").absolutePath,
+                PUBLIC_FPS_PATH,
+                LEGACY_FPS_PATH
+            )) {
+                parse(readText(path))?.let(candidates::add)
+            }
+            candidates.maxByOrNull { it.epochMs } ?: return null
         }
-        val newest = candidates.maxByOrNull { it.epochMs } ?: return null
-        val fresh = System.currentTimeMillis() - newest.epochMs <= FRESH_AGE_MS
-        if (!fresh) return null
+        if (now - newest.epochMs > FRESH_AGE_MS) return null
         val cpu = newest.cpuPercent
             ?: parsePercent(DeviceUtil.readSystemProperty("sys.lumina.cpu"))
         val gpu = newest.gpuPercent

@@ -4161,6 +4161,9 @@ private fun FloatingHudDeckCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        HudConfigChip(label = "150 ms", selected = config.intervalMs == 150) {
+                            onChange(config.copy(intervalMs = 150))
+                        }
                         HudConfigChip(label = "250 ms", selected = config.intervalMs == 250) {
                             onChange(config.copy(intervalMs = 250))
                         }

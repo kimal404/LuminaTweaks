@@ -112,7 +112,7 @@ data class FloatingFpsConfig(
     val showProfile: Boolean = false,
     val scale: Float = 1.0f,
     val bgAlpha: Float = 0.88f,
-    val intervalMs: Int = 500
+    val intervalMs: Int = 150
 ) {
     val activeModuleCount: Int
         get() = listOf(
@@ -141,7 +141,7 @@ object FloatingFpsPrefs {
             showProfile = sp.getBoolean("show_profile", false),
             scale = sp.getFloat("scale", 1.0f).coerceIn(0.8f, 1.3f),
             bgAlpha = sp.getFloat("bg_alpha", 0.88f).coerceIn(0.25f, 1.0f),
-            intervalMs = sp.getInt("interval_ms", 500).takeIf { it in listOf(250, 500, 1000) } ?: 500
+            intervalMs = sp.getInt("interval_ms", 150).takeIf { it in listOf(150, 250, 500, 1000) } ?: 150
         )
     }
 
@@ -564,7 +564,7 @@ internal fun TelemetryOverlayScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            val intervals = listOf(250, 500, 1000)
+                            val intervals = listOf(150, 250, 500, 1000)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
