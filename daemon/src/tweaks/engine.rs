@@ -46,6 +46,7 @@ use std::time::Duration;
 
 const BASELINE_GOVERNOR_PATH: &str = "/data/adb/.config/lumina/baseline_governor";
 const BOOT_BACKUP_PATH: &str = "/data/adb/.config/lumina/boot_backup.json";
+const ZRAM_OEM_DEFAULT_PATH: &str = "/data/adb/.config/lumina/zram_oem_default";
 const PPM_MAX_PATH: &str = "/proc/ppm/policy/hard_userlimit_max_cpu_freq";
 const PPM_MIN_PATH: &str = "/proc/ppm/policy/hard_userlimit_min_cpu_freq";
 const PPM_USER_MAX_PATH: &str = "/proc/ppm/policy/userlimit_max_cpu_freq";
@@ -1283,6 +1284,7 @@ pub fn restore_boot_profile() {
 }
 
 pub fn apply_boot_profile() {
+    capture_zram_oem_default();
     if !Path::new(BOOT_BACKUP_PATH).exists() {
         let snapshot = snapshot_boot_settings();
         if !snapshot.is_empty() {
@@ -1368,6 +1370,73 @@ pub fn apply_boot_profile() {
     let zones = crate::tweaks::thermal::apply_kernel_governor();
     log!("[BOOT] Thermal governor step_wise on {} zone(s)", zones);
     log!("[BOOT] Boot performance tuning applied");
+}
+
+fn zram_oem_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn current_boot_id() -> String {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+pub fn capture_zram_oem_default() {
+    let _guard = zram_oem_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let boot = current_boot_id();
+    if let Ok(existing) = fs::read_to_string(ZRAM_OEM_DEFAULT_PATH) {
+        let same_boot = existing
+            .lines()
+            .find_map(|line| line.strip_prefix("boot_id="))
+            .map(|id| id.trim() == boot)
+            .unwrap_or(false);
+        if same_boot {
+            return;
+        }
+    }
+
+    let Some((sysfs, _)) = zram_device() else {
+        return;
+    };
+    let disksize_bytes = fs::read_to_string(format!("{}/disksize", sysfs))
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if disksize_bytes == 0 {
+        return;
+    }
+    let available = fs::read_to_string(format!("{}/comp_algorithm", sysfs)).unwrap_or_default();
+    let algorithm = selected_algorithm(&available).unwrap_or("lz4").to_string();
+    let swappiness = fs::read_to_string("/proc/sys/vm/swappiness")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(60);
+
+    if let Some(parent) = Path::new(ZRAM_OEM_DEFAULT_PATH).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let content = format!(
+        "boot_id={}\ndisksize_bytes={}\nalgorithm={}\nswappiness={}\n",
+        boot, disksize_bytes, algorithm, swappiness
+    );
+    let tmp = format!("{}.tmp", ZRAM_OEM_DEFAULT_PATH);
+    if fs::write(&tmp, &content).is_ok() {
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+        if fs::rename(&tmp, ZRAM_OEM_DEFAULT_PATH).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return;
+        }
+        log!(
+            "[ZRAM] Captured OEM default ({} MB, {}, swappiness={})",
+            disksize_bytes / (1024 * 1024),
+            algorithm,
+            swappiness
+        );
+    }
 }
 
 static ZRAM_TX: OnceLock<mpsc::Sender<(u32, String)>> = OnceLock::new();
@@ -1483,6 +1552,7 @@ pub fn apply_zram(size_gb: u32, algorithm: &str) {
     if size_gb == 0 {
         return;
     }
+    capture_zram_oem_default();
     let Some((sysfs, zram_block)) = zram_device() else {
         log!("[ZRAM] No zram device found on system");
         return;
@@ -1596,6 +1666,7 @@ pub fn apply_zram(size_gb: u32, algorithm: &str) {
 }
 
 pub fn apply_swappiness(val: u32) {
+    capture_zram_oem_default();
     let s = val.clamp(0, 200).to_string();
     if fs::read_to_string("/proc/sys/vm/swappiness")
         .map(|current| current.trim() == s)
@@ -1648,6 +1719,7 @@ pub fn apply_io_scheduler(scheduler: &str) {
 }
 
 pub fn sync_global_tweaks() {
+    capture_zram_oem_default();
     let (zram_size, zram_algo, swappiness) = crate::core::detector::get_global_zram_config();
     if let (Some(size), Some(algo)) = (zram_size, zram_algo) {
         request_zram(size, &algo);

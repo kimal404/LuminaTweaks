@@ -18,11 +18,16 @@
 
 package com.luminatweaks.ui.screen
 
+import android.app.ActivityManager
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,41 +44,30 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.DataSaverOn
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,41 +75,77 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.R
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.ui.component.LuminaBackButton
+import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.component.rememberSliderHaptics
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.util.DeviceUtil
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val ZRAM_OEM_DEFAULT_PATH = "/data/adb/.config/lumina/zram_oem_default"
+
+private data class ZramMemorySnapshot(
+    val ramTotalMb: Long = 0L,
+    val ramUsedMb: Long = 0L,
+    val zramTotalMb: Long = 0L,
+    val zramUsedMb: Long = 0L
+) {
+    val ramPercent: Int
+        get() = if (ramTotalMb > 0L) ((ramUsedMb * 100L) / ramTotalMb).toInt().coerceIn(0, 100) else 0
+
+    val zramPercent: Int
+        get() = if (zramTotalMb > 0L) ((zramUsedMb * 100L) / zramTotalMb).toInt().coerceIn(0, 100) else 0
+}
+
+private data class ZramOemDefault(
+    val disksizeBytes: Long,
+    val sizeGb: Int,
+    val algorithm: String,
+    val swappiness: Int
+)
+
 private data class MemoryZramInit(
     val physicalRamGb: Int,
-    val zramSizeGb: Float,
+    val zramSizeGb: Int,
+    val kernelDisksizeBytes: Long,
     val algorithm: String,
     val algorithms: List<String>,
     val swappiness: Float,
+    val oemDefault: ZramOemDefault?,
+    val usage: ZramMemorySnapshot,
     val needsReapply: Boolean
 )
 
@@ -131,12 +161,18 @@ fun MemoryZramScreen(
     val isFloating = LocalFloatingNavBar.current
 
     var physicalRamGb by remember { mutableIntStateOf(8) }
-    var zramSizeGb by remember { mutableFloatStateOf(8f) }
-    var selectedAlgorithm by remember { mutableStateOf("zstd") }
+    var zramSizeGb by remember { mutableIntStateOf(4) }
+    var kernelDisksizeBytes by remember { mutableLongStateOf(0L) }
+    var selectedAlgorithm by remember { mutableStateOf("lz4") }
     var algorithms by remember { mutableStateOf(listOf("zstd", "lz4", "lzo-rle", "lzo")) }
-    var swappinessValue by remember { mutableFloatStateOf(100f) }
+    var swappinessValue by remember { mutableFloatStateOf(60f) }
+    var oemDefault by remember { mutableStateOf<ZramOemDefault?>(null) }
+    var usage by remember { mutableStateOf(readZramMemorySnapshot(context)) }
 
+    var showSizeSheet by remember { mutableStateOf(false) }
     var showAlgorithmSheet by remember { mutableStateOf(false) }
+    var isDroppingCaches by remember { mutableStateOf(false) }
+    var isTrimmingStorage by remember { mutableStateOf(false) }
     var isLoaded by remember { mutableStateOf(false) }
 
     val maxZramLimit = remember(physicalRamGb) {
@@ -147,39 +183,82 @@ fun MemoryZramScreen(
         val loaded = withContext(Dispatchers.IO) {
             val totalRam = DeviceUtil.getTotalRamGb(context)
             val currentZram = DeviceUtil.getCurrentZramDisksizeGb()
+            val diskBytes = readZramDisksizeBytes()
             val currentSwap = DeviceUtil.getSwappiness()
             val activeAlgo = DeviceUtil.getActiveZramAlgorithm()
             val availableAlgos = DeviceUtil.getAvailableZramAlgorithms()
+            val dynamicMax = (totalRam * 1.5).roundToInt().coerceAtLeast(4)
+            val oem = readZramOemDefault(dynamicMax)
+            val mem = readZramMemorySnapshot(context)
 
             val state = ConfigRepository.getTweaksState(forceRefresh = true)
             val targetZramSize = if (state.zramSizeGb > 0) state.zramSizeGb else currentZram
             val targetAlgo = if (state.zramAlgorithm.isNotBlank()) state.zramAlgorithm else activeAlgo
             val targetSwap = if (state.swappiness in 0..200) state.swappiness else currentSwap
-            val dynamicMax = (totalRam * 1.5).roundToInt().coerceAtLeast(4)
             val needsReapply = targetZramSize != currentZram ||
                 !targetAlgo.equals(activeAlgo, ignoreCase = true) ||
                 targetSwap != currentSwap
 
             MemoryZramInit(
                 physicalRamGb = totalRam,
-                zramSizeGb = targetZramSize.toFloat().coerceIn(1f, dynamicMax.toFloat()),
+                zramSizeGb = targetZramSize.coerceIn(1, dynamicMax),
+                kernelDisksizeBytes = diskBytes,
                 algorithm = targetAlgo,
                 algorithms = availableAlgos,
-                swappiness = targetSwap.toFloat(),
+                swappiness = targetSwap.coerceIn(0, 200).toFloat(),
+                oemDefault = oem,
+                usage = mem,
                 needsReapply = needsReapply
             )
         }
 
         physicalRamGb = loaded.physicalRamGb
         zramSizeGb = loaded.zramSizeGb
+        kernelDisksizeBytes = loaded.kernelDisksizeBytes
         selectedAlgorithm = loaded.algorithm
-        algorithms = loaded.algorithms
+        if (loaded.algorithms.isNotEmpty()) {
+            algorithms = loaded.algorithms
+        }
         swappinessValue = loaded.swappiness
+        oemDefault = loaded.oemDefault
+        usage = loaded.usage
         isLoaded = true
 
         if (loaded.needsReapply) {
             ConfigRepository.reapplyGlobalTweaks()
         }
+    }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(2500L)
+            val latest = withContext(Dispatchers.IO) {
+                readZramMemorySnapshot(context) to readZramDisksizeBytes()
+            }
+            usage = latest.first
+            if (latest.second > 0L) {
+                kernelDisksizeBytes = latest.second
+            }
+        }
+    }
+
+    val zramSizeDisplay = remember(kernelDisksizeBytes, zramSizeGb) {
+        if (kernelDisksizeBytes > 0L) {
+            formatZramBytesGb(kernelDisksizeBytes)
+        } else {
+            "$zramSizeGb GB"
+        }
+    }
+
+    val sizeOptions = remember(maxZramLimit) {
+        (1..maxZramLimit).map { gb -> gb to "$gb GB" }
+    }
+
+    val algorithmOptions = remember(algorithms, selectedAlgorithm) {
+        (algorithms + selectedAlgorithm)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .map { it to it }
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -194,18 +273,17 @@ fun MemoryZramScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Box(
-                modifier = Modifier
-                    .luminaHazeHeader(
-                        hazeState = hazeState,
-                        surfaceColor = fadeSurface,
-                        overlappedFraction = scrollBehavior.state.overlappedFraction
-                    )
+                modifier = Modifier.luminaHazeHeader(
+                    hazeState = hazeState,
+                    surfaceColor = fadeSurface,
+                    overlappedFraction = scrollBehavior.state.overlappedFraction
+                )
             ) {
                 LargeFlexibleTopAppBar(
                     navigationIcon = { LuminaBackButton(onBack = onBack) },
                     title = {
                         Text(
-                            text = stringResource(R.string.memory_zram_title),
+                            text = "zRAM",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -222,148 +300,95 @@ fun MemoryZramScreen(
         }
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding(),
+                top = innerPadding.calculateTopPadding() + 4.dp,
                 bottom = bottomPadding,
                 start = 16.dp,
                 end = 16.dp
             )
         ) {
-            item(key = "info_banner") {
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MemorySquircleIcon(icon = Icons.Rounded.Info)
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Text(
-                        text = stringResource(R.string.memory_status_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+            item(key = "header_memory") {
+                ZramSectionHeader(
+                    title = localizedLabel("Memori", "Memory"),
+                    topPadding = 8.dp
+                )
+            }
+
+            item(key = "memory_rings") {
+                ZramMemoryRingCard(usage = usage)
             }
 
             item(key = "header_zram") {
-                MemorySectionHeader(title = stringResource(R.string.memory_section_zram_config))
+                ZramSectionHeader(title = "zRAM")
             }
 
             item(key = "group_zram") {
-                val defaultZram = physicalRamGb.coerceIn(1, maxZramLimit)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    MemoryFineTunerRow(
-                        index = 0,
-                        count = 3,
-                        icon = Icons.Rounded.DataSaverOn,
-                        title = stringResource(R.string.memory_zram_size),
-                        description = stringResource(R.string.memory_zram_size_desc),
-                        valueText = "${zramSizeGb.roundToInt()} GB",
-                        value = zramSizeGb,
-                        valueRange = 1f..maxZramLimit.toFloat(),
-                        steps = (maxZramLimit - 2).coerceAtLeast(0),
-                        stepMinusLabel = "-1 GB",
-                        stepResetLabel = "$defaultZram GB",
-                        stepPlusLabel = "+1 GB",
-                        isAtReset = zramSizeGb.roundToInt() == defaultZram,
-                        onValueChange = { zramSizeGb = it },
+                    ZramCleanRow(
+                        shape = connectedContainerShape(index = 0, count = 4),
+                        title = localizedLabel("Ukuran zRAM", "zRAM size"),
+                        subtitle = zramSizeDisplay,
+                        onClick = { showSizeSheet = true }
+                    )
+
+                    ZramCleanRow(
+                        shape = connectedContainerShape(index = 1, count = 4),
+                        title = stringResource(R.string.memory_zram_compression),
+                        subtitle = selectedAlgorithm,
+                        onClick = { showAlgorithmSheet = true }
+                    )
+
+                    ZramSwappinessCleanRow(
+                        shape = connectedContainerShape(index = 2, count = 4),
+                        value = swappinessValue,
+                        onValueChange = { swappinessValue = it },
                         onValueChangeFinished = {
+                            val snapped = ((swappinessValue / 5f).roundToInt() * 5).coerceIn(0, 200)
+                            swappinessValue = snapped.toFloat()
                             coroutineScope.launch {
-                                ConfigRepository.setZramConfig(sizeGb = zramSizeGb.roundToInt())
-                            }
-                        },
-                        onStepMinus = {
-                            val next = (zramSizeGb.roundToInt() - 1).coerceIn(1, maxZramLimit)
-                            if (next != zramSizeGb.roundToInt()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                zramSizeGb = next.toFloat()
-                                coroutineScope.launch {
-                                    ConfigRepository.setZramConfig(sizeGb = next)
-                                }
-                            }
-                        },
-                        onStepReset = {
-                            if (zramSizeGb.roundToInt() != defaultZram) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                zramSizeGb = defaultZram.toFloat()
-                                coroutineScope.launch {
-                                    ConfigRepository.setZramConfig(sizeGb = defaultZram)
-                                }
-                            }
-                        },
-                        onStepPlus = {
-                            val next = (zramSizeGb.roundToInt() + 1).coerceIn(1, maxZramLimit)
-                            if (next != zramSizeGb.roundToInt()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                zramSizeGb = next.toFloat()
-                                coroutineScope.launch {
-                                    ConfigRepository.setZramConfig(sizeGb = next)
-                                }
+                                ConfigRepository.setZramConfig(swappiness = snapped)
                             }
                         }
                     )
 
-                    MemoryActionRow(
-                        index = 1,
-                        count = 3,
-                        icon = Icons.Rounded.Layers,
-                        title = stringResource(R.string.memory_zram_compression),
-                        subtitle = selectedAlgorithm,
-                        highlightSubtitle = true,
-                        onClick = { showAlgorithmSheet = true }
-                    )
+                    val oem = oemDefault
+                    val oemSubtitle = if (oem != null) {
+                        "${formatZramBytesGb(oem.disksizeBytes)} · ${oem.algorithm} · Swappiness ${oem.swappiness}"
+                    } else {
+                        localizedLabel(
+                            "Reboot sekali untuk mendeteksi bawaan ROM",
+                            "Reboot once to detect ROM defaults"
+                        )
+                    }
 
-                    MemoryFineTunerRow(
-                        index = 2,
-                        count = 3,
-                        icon = Icons.Rounded.Tune,
-                        title = stringResource(R.string.memory_swappiness_title),
-                        description = stringResource(R.string.memory_swappiness_desc),
-                        valueText = "${swappinessValue.roundToInt()}",
-                        value = swappinessValue,
-                        valueRange = 0f..200f,
-                        stepMinusLabel = "-10",
-                        stepResetLabel = "100",
-                        stepPlusLabel = "+10",
-                        isAtReset = swappinessValue.roundToInt() == 100,
-                        onValueChange = { swappinessValue = it },
-                        onValueChangeFinished = {
+                    ZramCleanRow(
+                        shape = connectedContainerShape(index = 3, count = 4),
+                        title = localizedLabel("Default bawaan", "OEM default"),
+                        subtitle = oemSubtitle,
+                        enabled = oem != null,
+                        onClick = {
+                            val target = oem ?: return@ZramCleanRow
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            zramSizeGb = target.sizeGb
+                            kernelDisksizeBytes = target.sizeGb.toLong() * 1024L * 1024L * 1024L
+                            selectedAlgorithm = target.algorithm
+                            swappinessValue = target.swappiness.toFloat()
                             coroutineScope.launch {
-                                ConfigRepository.setZramConfig(swappiness = swappinessValue.roundToInt())
-                            }
-                        },
-                        onStepMinus = {
-                            val next = (swappinessValue.roundToInt() - 10).coerceIn(0, 200)
-                            if (next != swappinessValue.roundToInt()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                swappinessValue = next.toFloat()
-                                coroutineScope.launch {
-                                    ConfigRepository.setZramConfig(swappiness = next)
+                                ConfigRepository.setZramConfig(
+                                    sizeGb = target.sizeGb,
+                                    algorithm = target.algorithm,
+                                    swappiness = target.swappiness
+                                )
+                                delay(900L)
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    readZramMemorySnapshot(context) to readZramDisksizeBytes()
                                 }
-                            }
-                        },
-                        onStepReset = {
-                            if (swappinessValue.roundToInt() != 100) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                swappinessValue = 100f
-                                coroutineScope.launch {
-                                    ConfigRepository.setZramConfig(swappiness = 100)
-                                }
-                            }
-                        },
-                        onStepPlus = {
-                            val next = (swappinessValue.roundToInt() + 10).coerceIn(0, 200)
-                            if (next != swappinessValue.roundToInt()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                swappinessValue = next.toFloat()
-                                coroutineScope.launch {
-                                    ConfigRepository.setZramConfig(swappiness = next)
+                                usage = refreshed.first
+                                if (refreshed.second > 0L) {
+                                    kernelDisksizeBytes = refreshed.second
                                 }
                             }
                         }
@@ -372,26 +397,30 @@ fun MemoryZramScreen(
             }
 
             item(key = "header_maintenance") {
-                MemorySectionHeader(title = stringResource(R.string.memory_section_maintenance))
+                ZramSectionHeader(title = stringResource(R.string.memory_section_maintenance))
             }
 
             item(key = "group_maintenance") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    MemoryActionRow(
-                        index = 0,
-                        count = 2,
-                        icon = Icons.Rounded.CleaningServices,
+                    ZramCleanRow(
+                        shape = connectedContainerShape(index = 0, count = 2),
                         title = stringResource(R.string.memory_action_drop_caches),
-                        subtitle = stringResource(R.string.memory_action_drop_caches_desc),
+                        subtitle = if (isDroppingCaches) {
+                            localizedLabel("Membersihkan cache...", "Clearing caches...")
+                        } else {
+                            stringResource(R.string.memory_action_drop_caches_desc)
+                        },
+                        enabled = !isDroppingCaches,
                         onClick = {
+                            isDroppingCaches = true
                             coroutineScope.launch {
                                 withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        Runtime.getRuntime()
-                                            .exec(arrayOf("su", "-c", "echo 3 > /proc/sys/vm/drop_caches"))
-                                            .waitFor()
-                                    }
+                                    runSuZram("echo 3 > /proc/sys/vm/drop_caches")
                                 }
+                                usage = withContext(Dispatchers.IO) {
+                                    readZramMemorySnapshot(context)
+                                }
+                                isDroppingCaches = false
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.toast_drop_caches_success),
@@ -401,21 +430,22 @@ fun MemoryZramScreen(
                         }
                     )
 
-                    MemoryActionRow(
-                        index = 1,
-                        count = 2,
-                        icon = Icons.Rounded.Storage,
+                    ZramCleanRow(
+                        shape = connectedContainerShape(index = 1, count = 2),
                         title = stringResource(R.string.memory_action_fstrim),
-                        subtitle = stringResource(R.string.memory_action_fstrim_desc),
+                        subtitle = if (isTrimmingStorage) {
+                            localizedLabel("Menjalankan FSTRIM...", "Running FSTRIM...")
+                        } else {
+                            stringResource(R.string.memory_action_fstrim_desc)
+                        },
+                        enabled = !isTrimmingStorage,
                         onClick = {
+                            isTrimmingStorage = true
                             coroutineScope.launch {
                                 withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        Runtime.getRuntime()
-                                            .exec(arrayOf("su", "-c", "fstrim -v /data"))
-                                            .waitFor()
-                                    }
+                                    runSuZram("fstrim -v /data")
                                 }
+                                isTrimmingStorage = false
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.toast_fstrim_success),
@@ -440,11 +470,34 @@ fun MemoryZramScreen(
         }
     }
 
-    ZramAlgorithmSheet(
+    ZramOptionSheet(
+        show = showSizeSheet,
+        title = localizedLabel("Ukuran zRAM", "zRAM size"),
+        options = sizeOptions,
+        isSelected = { it == zramSizeGb },
+        onSelect = { sizeGb ->
+            zramSizeGb = sizeGb
+            kernelDisksizeBytes = sizeGb.toLong() * 1024L * 1024L * 1024L
+            coroutineScope.launch {
+                ConfigRepository.setZramConfig(sizeGb = sizeGb)
+                delay(900L)
+                val refreshed = withContext(Dispatchers.IO) {
+                    readZramMemorySnapshot(context) to readZramDisksizeBytes()
+                }
+                usage = refreshed.first
+                if (refreshed.second > 0L) {
+                    kernelDisksizeBytes = refreshed.second
+                }
+            }
+        },
+        onDismiss = { showSizeSheet = false }
+    )
+
+    ZramOptionSheet(
         show = showAlgorithmSheet,
         title = stringResource(R.string.dialog_select_compression),
-        options = algorithms,
-        selectedValue = selectedAlgorithm,
+        options = algorithmOptions,
+        isSelected = { it.equals(selectedAlgorithm, ignoreCase = true) },
         onSelect = { algo ->
             selectedAlgorithm = algo
             coroutineScope.launch {
@@ -456,7 +509,10 @@ fun MemoryZramScreen(
 }
 
 @Composable
-private fun MemorySectionHeader(title: String) {
+private fun ZramSectionHeader(
+    title: String,
+    topPadding: androidx.compose.ui.unit.Dp = 20.dp
+) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,
@@ -466,283 +522,298 @@ private fun MemorySectionHeader(title: String) {
         modifier = Modifier.padding(
             start = 12.dp,
             end = 12.dp,
-            top = 16.dp,
+            top = topPadding,
             bottom = 8.dp
         )
     )
 }
 
 @Composable
-private fun MemorySquircleIcon(icon: ImageVector) {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-        contentAlignment = Alignment.Center
+private fun ZramMemoryRingCard(
+    usage: ZramMemorySnapshot,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 18.dp, vertical = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
+        ZramRingMetric(
+            label = "RAM",
+            percent = usage.ramPercent,
+            totalMb = usage.ramTotalMb,
+            usedMb = usage.ramUsedMb,
+            modifier = Modifier.weight(1f)
+        )
+        ZramRingMetric(
+            label = "zRAM",
+            percent = usage.zramPercent,
+            totalMb = usage.zramTotalMb,
+            usedMb = usage.zramUsedMb,
+            modifier = Modifier.weight(1f)
         )
     }
 }
 
 @Composable
-private fun MemoryActionRow(
-    index: Int,
-    count: Int,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    highlightSubtitle: Boolean = false
+private fun ZramRingMetric(
+    label: String,
+    percent: Int,
+    totalMb: Long,
+    usedMb: Long,
+    modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
-    val shape = connectedContainerShape(index = index, count = count)
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val scheme = MaterialTheme.colorScheme
+    val animatedSweep by animateFloatAsState(
+        targetValue = (percent.coerceIn(0, 100) / 100f) * 360f,
+        animationSpec = spring(stiffness = 260f),
+        label = "zramRingSweep"
+    )
 
     Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(60.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 6.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                    drawArc(
+                        color = scheme.surfaceContainerHighest,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                    if (animatedSweep > 0.5f) {
+                        drawArc(
+                            color = scheme.primary,
+                            startAngle = -90f,
+                            sweepAngle = animatedSweep,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Total",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1
+                )
+                Text(
+                    text = "$totalMb MB",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = localizedLabel("Terpakai", "Used"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1
+                )
+                Text(
+                    text = "$usedMb MB",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZramCleanRow(
+    shape: Shape,
+    title: String,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val scheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScaleModifier = pressScale(interactionSource, 0.98f, enabled)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(scheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null
+                indication = null,
+                enabled = enabled
             ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Box(
-            modifier = Modifier.padding(end = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            MemorySquircleIcon(icon = icon)
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontWeight = FontWeight.Medium
+            ),
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (highlightSubtitle) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
-        Box(
-            modifier = Modifier.padding(start = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 @Composable
-private fun MemoryFineTunerRow(
-    index: Int,
-    count: Int,
-    icon: ImageVector,
-    title: String,
-    description: String,
-    valueText: String,
+private fun ZramSwappinessCleanRow(
+    shape: Shape,
     value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    stepMinusLabel: String,
-    stepResetLabel: String,
-    stepPlusLabel: String,
-    isAtReset: Boolean,
     onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
-    onStepMinus: () -> Unit,
-    onStepReset: () -> Unit,
-    onStepPlus: () -> Unit,
-    steps: Int = 0
+    onValueChangeFinished: () -> Unit
 ) {
-    val shape = connectedContainerShape(index = index, count = count)
+    val scheme = MaterialTheme.colorScheme
     val sliderHaptics = rememberSliderHaptics()
+    val displayed = ((value / 5f).roundToInt() * 5).coerceIn(0, 200)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MemorySquircleIcon(icon = icon)
-            Spacer(modifier = Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(
-                    text = valueText,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1
-                )
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Swappiness",
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = FontWeight.Medium
+                ),
+                color = scheme.onSurface
+            )
+            Text(
+                text = "$displayed",
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = scheme.primary
+            )
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
         Slider(
-            value = value,
+            value = value.coerceIn(0f, 200f),
             onValueChange = { raw ->
-                sliderHaptics(raw, valueRange, steps)
+                sliderHaptics(raw, 0f..200f, 0)
                 onValueChange(raw)
             },
             onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
-            steps = steps,
+            valueRange = 0f..200f,
             colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary
+                thumbColor = scheme.primary,
+                activeTrackColor = scheme.primary
             ),
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
-
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val minusSource = remember { MutableInteractionSource() }
-            val minusPress = pressScale(minusSource, 0.92f)
-            Surface(
-                onClick = onStepMinus,
-                interactionSource = minusSource,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .weight(1f)
-                    .then(minusPress)
-            ) {
-                Box(
-                    modifier = Modifier.padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stepMinusLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            val resetSource = remember { MutableInteractionSource() }
-            val resetPress = pressScale(resetSource, 0.92f)
-            Surface(
-                onClick = onStepReset,
-                interactionSource = resetSource,
-                shape = CircleShape,
-                color = if (isAtReset) {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                } else {
-                    MaterialTheme.colorScheme.secondaryContainer
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .then(resetPress)
-            ) {
-                Box(
-                    modifier = Modifier.padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stepResetLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isAtReset) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        }
-                    )
-                }
-            }
-
-            val plusSource = remember { MutableInteractionSource() }
-            val plusPress = pressScale(plusSource, 0.92f)
-            Surface(
-                onClick = onStepPlus,
-                interactionSource = plusSource,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .weight(1f)
-                    .then(plusPress)
-            ) {
-                Box(
-                    modifier = Modifier.padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stepPlusLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
+            Text(
+                text = "0",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant
+            )
+            Text(
+                text = "200",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant
+            )
         }
     }
 }
 
 @Composable
-private fun ZramAlgorithmSheet(
+private fun <T> ZramOptionSheet(
     show: Boolean,
     title: String,
-    options: List<String>,
-    selectedValue: String,
-    onSelect: (String) -> Unit,
+    options: List<Pair<T, String>>,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
     if (!show) return
@@ -816,13 +887,13 @@ private fun ZramAlgorithmSheet(
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                itemsIndexed(options) { index, option ->
-                    val selected = option.equals(selectedValue, ignoreCase = true)
+                itemsIndexed(options) { index, (value, label) ->
+                    val selected = isSelected(value)
                     val rowShape = RoundedCornerShape(
-                        topStart = if (index == 0) 20.dp else 0.dp,
-                        topEnd = if (index == 0) 20.dp else 0.dp,
-                        bottomStart = if (index == options.lastIndex) 20.dp else 0.dp,
-                        bottomEnd = if (index == options.lastIndex) 20.dp else 0.dp
+                        topStart = if (index == 0) 20.dp else 4.dp,
+                        topEnd = if (index == 0) 20.dp else 4.dp,
+                        bottomStart = if (index == options.lastIndex) 20.dp else 4.dp,
+                        bottomEnd = if (index == options.lastIndex) 20.dp else 4.dp
                     )
                     val haptic = LocalHapticFeedback.current
                     val interactionSource = remember { MutableInteractionSource() }
@@ -842,13 +913,13 @@ private fun ZramAlgorithmSheet(
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 hideSheet {}
-                                onSelect(option)
+                                onSelect(value)
                             }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = option,
+                            text = label,
                             style = MaterialTheme.typography.bodyLarge.copy(
                                 fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
                             ),
@@ -891,4 +962,88 @@ private fun ZramRadioRing(selected: Boolean) {
             }
         }
     }
+}
+
+private fun formatZramBytesGb(bytes: Long): String {
+    val gb = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+    val rounded = gb.roundToInt()
+    return if (abs(gb - rounded.toDouble()) < 0.05) {
+        "$rounded GB"
+    } else {
+        String.format(Locale.US, "%.1f GB", gb)
+    }
+}
+
+private fun readZramMemorySnapshot(context: Context): ZramMemorySnapshot {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val memInfo = ActivityManager.MemoryInfo()
+    am?.getMemoryInfo(memInfo)
+    val mbDiv = 1024L * 1024L
+    val ramTotalMb = (memInfo.totalMem / mbDiv).coerceAtLeast(0L)
+    val ramAvailMb = (memInfo.availMem / mbDiv).coerceIn(0L, ramTotalMb)
+    val ramUsedMb = (ramTotalMb - ramAvailMb).coerceAtLeast(0L)
+
+    var swapTotalKb = 0L
+    var swapFreeKb = 0L
+    runCatching {
+        File("/proc/meminfo").forEachLine { line ->
+            when {
+                line.startsWith("SwapTotal:") ->
+                    swapTotalKb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0L
+                line.startsWith("SwapFree:") ->
+                    swapFreeKb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0L
+            }
+        }
+    }
+    val zramTotalMb = (swapTotalKb / 1024L).coerceAtLeast(0L)
+    val zramUsedMb = ((swapTotalKb - swapFreeKb).coerceAtLeast(0L) / 1024L).coerceAtLeast(0L)
+
+    return ZramMemorySnapshot(
+        ramTotalMb = ramTotalMb,
+        ramUsedMb = ramUsedMb,
+        zramTotalMb = zramTotalMb,
+        zramUsedMb = zramUsedMb
+    )
+}
+
+private fun readZramDisksizeBytes(): Long {
+    val direct = runCatching {
+        File("/sys/block/zram0/disksize").readText().trim().toLongOrNull()
+    }.getOrNull()
+    if (direct != null && direct > 0L) return direct
+    return runSuZram("cat /sys/block/zram0/disksize 2>/dev/null").trim().toLongOrNull() ?: 0L
+}
+
+private fun readZramOemDefault(maxGb: Int): ZramOemDefault? {
+    val raw = runSuZram("cat $ZRAM_OEM_DEFAULT_PATH 2>/dev/null").trim()
+    if (raw.isEmpty()) return null
+    var bytes = 0L
+    var algo = ""
+    var swap = -1
+    raw.lineSequence().forEach { line ->
+        when {
+            line.startsWith("disksize_bytes=") -> bytes = line.removePrefix("disksize_bytes=").trim().toLongOrNull() ?: 0L
+            line.startsWith("algorithm=") -> algo = line.removePrefix("algorithm=").trim()
+            line.startsWith("swappiness=") -> swap = line.removePrefix("swappiness=").trim().toIntOrNull() ?: -1
+        }
+    }
+    if (bytes <= 0L || algo.isBlank() || swap !in 0..200) return null
+    val sizeGb = (bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)).roundToInt().coerceIn(1, maxGb)
+    return ZramOemDefault(
+        disksizeBytes = bytes,
+        sizeGb = sizeGb,
+        algorithm = algo,
+        swappiness = swap
+    )
+}
+
+private fun runSuZram(cmd: String): String {
+    return runCatching {
+        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+        val output = proc.inputStream.bufferedReader().use { it.readText() }
+        if (!proc.waitFor(5, TimeUnit.SECONDS)) {
+            proc.destroyForcibly()
+        }
+        output
+    }.getOrDefault("")
 }
