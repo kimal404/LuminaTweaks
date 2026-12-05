@@ -454,7 +454,7 @@ fun AppsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(26.dp))
-                                        .background(scheme.surfaceContainerHigh)
+                                        .background(scheme.surfaceContainerLow)
                                         .padding(vertical = 40.dp, horizontal = 20.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -596,7 +596,7 @@ fun AppsScreen(
                                 )
                                 .height(searchPillHeight)
                                 .clip(CircleShape)
-                                .background(scheme.surfaceContainerHigh)
+                                .background(scheme.surfaceContainerLow)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -782,7 +782,7 @@ private fun AppsFilterPill(
     val pressScaleModifier = pressScale(interactionSource, 0.96f)
 
     val containerColor by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
         animationSpec = tween(durationMillis = 180),
         label = "filterPillContainer"
     )
@@ -887,7 +887,7 @@ fun AppRowCard(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null

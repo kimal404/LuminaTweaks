@@ -1371,7 +1371,7 @@ private fun HomeCardBannerArtwork(
             .fillMaxWidth()
             .height(cardHeight)
             .clip(RoundedCornerShape(LocalCornerRadius.current))
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .clipToBounds()
     ) {
         if (media != null) {
@@ -1658,7 +1658,7 @@ private fun ThermalLiveStrip(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1739,7 +1739,7 @@ private fun CompactRamCell(
     Column(
         modifier = modifier
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1833,7 +1833,7 @@ private fun CompactBatteryCell(
     Column(
         modifier = modifier
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1922,7 +1922,7 @@ private fun UptimeConnectedRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -1975,7 +1975,7 @@ private fun HomeLinkActionRow(
             .fillMaxWidth()
             .then(pressScale(interactionSource, 0.975f))
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -2102,7 +2102,7 @@ private fun DeviceSpecsCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -2534,7 +2534,7 @@ fun ConnectedCardRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(getConnectedContainerShape(position, outerRadius = 26.dp))
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2581,7 +2581,7 @@ fun ConnectedActionCardRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(getConnectedContainerShape(position, outerRadius = 26.dp))
-            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically

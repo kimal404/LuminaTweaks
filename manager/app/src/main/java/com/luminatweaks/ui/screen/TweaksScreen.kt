@@ -764,7 +764,7 @@ private fun LiteModeMasterCapsule(
     val hapticConfig = LocalHapticConfig.current
     val interactionSource = remember { MutableInteractionSource() }
     val containerColor by animateColorAsState(
-        targetValue = if (checked) scheme.tertiaryContainer else scheme.surfaceContainerHigh,
+        targetValue = if (checked) scheme.tertiaryContainer else scheme.surfaceContainerLow,
         animationSpec = tween(220),
         label = "liteModeCapsuleBg"
     )
@@ -1004,7 +1004,7 @@ private fun SlimOverlayConnectedButton(
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor by animateColorAsState(
-        targetValue = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        targetValue = if (active) scheme.primaryContainer else scheme.surfaceContainerLow,
         animationSpec = tween(220),
         label = "slimOverlayBg"
     )
@@ -1232,7 +1232,7 @@ private fun ExpressiveTweakTile(
         enabled = enabled,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(26.dp),
-        color = colorScheme.surfaceContainerHigh,
+        color = colorScheme.surfaceContainerLow,
         modifier = modifier
             .alpha(if (enabled) 1f else 0.55f)
             .graphicsLayer {
@@ -1651,7 +1651,7 @@ internal fun ConnectedTweakSwitchRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -1737,7 +1737,7 @@ internal fun ConnectedTweakActionRow(
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
