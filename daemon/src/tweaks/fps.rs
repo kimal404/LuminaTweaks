@@ -45,6 +45,7 @@ const STALE_NS: u64 = 1_000_000_000;
 const EBPF_WINDOW: Duration = Duration::from_millis(500);
 const TASK_FPS_WARMUP: Duration = Duration::from_millis(2500);
 const TASK_FPS_STALE: Duration = Duration::from_millis(2500);
+const TIMESTATS_ARM_WARMUP: Duration = Duration::from_millis(450);
 const EBPF_MAX_AGE: Duration = Duration::from_millis(1000);
 const EBPF_STALE_AFTER: Duration = Duration::from_millis(1000);
 const EBPF_WARMUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -537,8 +538,15 @@ fn parse_timestats_layers(text: &str, package: &str) -> Vec<RawLayer> {
     layers
 }
 
+enum TimeStatsSample {
+    Reading(f32, f32),
+    Warming,
+    Failed,
+}
+
 struct TimeStatsTracker {
     enabled: bool,
+    armed_at: Option<Instant>,
     prev_frames: HashMap<String, u64>,
     last_sample_ns: u64,
     active_layer: Option<String>,
@@ -552,6 +560,7 @@ impl TimeStatsTracker {
     fn new() -> Self {
         Self {
             enabled: false,
+            armed_at: None,
             prev_frames: HashMap::new(),
             last_sample_ns: 0,
             active_layer: None,
@@ -562,12 +571,15 @@ impl TimeStatsTracker {
         }
     }
 
-    fn ensure_enabled(&mut self) {
+    fn ensure_enabled(&mut self) -> bool {
         if !self.enabled {
             run_sf_control(&["--timestats", "-clear", "-enable"]);
             self.enabled = true;
             self.reset_tracking();
+            self.armed_at = Some(Instant::now());
+            return true;
         }
+        false
     }
 
     fn disable(&mut self) {
@@ -579,6 +591,7 @@ impl TimeStatsTracker {
     }
 
     fn reset_tracking(&mut self) {
+        self.armed_at = None;
         self.prev_frames.clear();
         self.last_sample_ns = 0;
         self.active_layer = None;
@@ -592,6 +605,7 @@ impl TimeStatsTracker {
         run_sf_control(&["--timestats", "-disable"]);
         run_sf_control(&["--timestats", "-clear", "-enable"]);
         self.enabled = true;
+        self.armed_at = Some(Instant::now());
         self.prev_frames.clear();
         self.last_sample_ns = 0;
         self.active_layer = None;
@@ -599,22 +613,37 @@ impl TimeStatsTracker {
         self.rearmed = true;
     }
 
-    fn sample(&mut self, package: &str, now_ns: u64) -> Option<(f32, f32)> {
-        self.ensure_enabled();
-        let text = dump_sf(&["--timestats", "-dump"])?;
+    fn sample(&mut self, package: &str, now_ns: u64) -> TimeStatsSample {
+        if self.ensure_enabled() {
+            return TimeStatsSample::Warming;
+        }
+        if self
+            .armed_at
+            .map(|at| at.elapsed() < TIMESTATS_ARM_WARMUP)
+            .unwrap_or(false)
+        {
+            return TimeStatsSample::Warming;
+        }
+        let Some(text) = dump_sf(&["--timestats", "-dump"]) else {
+            return TimeStatsSample::Failed;
+        };
         let layers = parse_timestats_layers(&text, package);
         if layers.is_empty() {
             self.empty_ticks = self.empty_ticks.saturating_add(1);
             if self.empty_ticks == 2 && !self.rearmed {
                 log!("[FPS] rearm backend=timestats pkg={} reason=empty", package);
                 self.rearm();
+                return self
+                    .last_reading
+                    .map(|(fps, ft)| TimeStatsSample::Reading(fps, ft))
+                    .unwrap_or(TimeStatsSample::Warming);
             }
             if self.empty_ticks <= 2 {
-                if let Some(prev) = self.last_reading {
-                    return Some(prev);
+                if let Some((fps, ft)) = self.last_reading {
+                    return TimeStatsSample::Reading(fps, ft);
                 }
             }
-            return None;
+            return TimeStatsSample::Failed;
         }
         self.empty_ticks = 0;
 
@@ -674,15 +703,15 @@ impl TimeStatsTracker {
                     self.last_reading = Some((fps, frametime));
                     self.idle_ticks = 0;
                     self.rearmed = false;
-                    return Some((fps, frametime));
+                    return TimeStatsSample::Reading(fps, frametime);
                 }
             }
         }
 
         if counter_reset {
             self.idle_ticks = 0;
-            if let Some(prev) = self.last_reading {
-                return Some(prev);
+            if let Some((fps, ft)) = self.last_reading {
+                return TimeStatsSample::Reading(fps, ft);
             }
         }
 
@@ -690,32 +719,35 @@ impl TimeStatsTracker {
             if let Some((_, _, avg_fps)) = best_initial {
                 let reading = (avg_fps, 1000.0 / avg_fps);
                 self.last_reading = Some(reading);
-                return Some(reading);
+                return TimeStatsSample::Reading(reading.0, reading.1);
             }
         }
 
         if active_present {
             self.idle_ticks = self.idle_ticks.saturating_add(1);
             if self.idle_ticks <= 2 {
-                if let Some(prev) = self.last_reading {
-                    return Some(prev);
+                if let Some((fps, ft)) = self.last_reading {
+                    return TimeStatsSample::Reading(fps, ft);
                 }
             }
             if self.idle_ticks == 3 && !self.rearmed {
                 log!("[FPS] rearm backend=timestats pkg={} reason=stalled", package);
                 self.rearm();
-                return self.last_reading.or(Some((0.0, 0.0)));
+                return self
+                    .last_reading
+                    .map(|(fps, ft)| TimeStatsSample::Reading(fps, ft))
+                    .unwrap_or(TimeStatsSample::Warming);
             }
             if self.idle_ticks >= 6 {
                 self.last_reading = None;
-                return None;
+                return TimeStatsSample::Failed;
             }
             self.last_reading = None;
-            return Some((0.0, 0.0));
+            return TimeStatsSample::Reading(0.0, 0.0);
         }
 
         self.idle_ticks = self.idle_ticks.saturating_add(1);
-        None
+        TimeStatsSample::Failed
     }
 }
 
@@ -1038,9 +1070,13 @@ impl TaskFpsTracker {
             return TaskFpsSample::Failed;
         };
         if let Some(fps) = session.latest(TASK_FPS_STALE) {
-            self.seen_report = true;
-            let frametime = if fps > 0.0 { 1000.0 / fps } else { 0.0 };
-            return TaskFpsSample::Reading(fps, frametime);
+            if fps > 0.0 {
+                self.seen_report = true;
+                return TaskFpsSample::Reading(fps, 1000.0 / fps);
+            }
+            if self.seen_report {
+                return TaskFpsSample::Reading(0.0, 0.0);
+            }
         }
 
         if !self.seen_report
@@ -1209,6 +1245,14 @@ impl EbpfSource {
     fn timed_out(&self) -> bool {
         self.last_frame.is_none() && self.attached_at.elapsed() >= EBPF_WARMUP_TIMEOUT
     }
+
+    fn has_produced(&self) -> bool {
+        self.last_frame.is_some()
+    }
+
+    fn idle_for(&self) -> Option<Duration> {
+        self.last_frame.map(|at| at.elapsed())
+    }
 }
 
 fn proc_cmdline_name(pid: i32) -> Option<String> {
@@ -1314,6 +1358,32 @@ fn maintain_ebpf(
             failed_pids.insert(source.pid);
             *ebpf = None;
             *last_scan = None;
+        } else if source
+            .idle_for()
+            .map(|d| d >= EBPF_RESCAN_INTERVAL)
+            .unwrap_or(false)
+            && last_scan
+                .map(|at| at.elapsed() >= EBPF_RESCAN_INTERVAL)
+                .unwrap_or(true)
+        {
+            *last_scan = Some(Instant::now());
+            let candidates = find_package_pids(package, hint_pid);
+            if let Some(best_pid) = candidates.into_iter().find(|p| !failed_pids.contains(p)) {
+                if best_pid != source.pid {
+                    log!(
+                        "[FPS] rebind backend=ebpf pkg={} from_pid={} to_pid={}",
+                        package,
+                        source.pid,
+                        best_pid
+                    );
+                    *ebpf = None;
+                    *last_scan = None;
+                } else {
+                    return;
+                }
+            } else {
+                return;
+            }
         } else {
             return;
         }
@@ -1573,6 +1643,10 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 .as_ref()
                 .map(EbpfSource::has_recent_frames)
                 .unwrap_or(false);
+            let ebpf_proven = ebpf
+                .as_ref()
+                .map(EbpfSource::has_produced)
+                .unwrap_or(false);
 
             if let Some((fps, frametime)) = ebpf_reading {
                 missing = 0;
@@ -1600,6 +1674,14 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             if ebpf_fresh {
                 continue;
             }
+            if ebpf_proven {
+                slow = true;
+                timestats.disable();
+                taskfps.reset();
+                latency.reset();
+                write_status(0.0, 0.0, game_active, package.as_deref());
+                continue;
+            }
             if pin == MethodPin::Ebpf {
                 write_idle(game_active, package.as_deref());
                 continue;
@@ -1624,7 +1706,11 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
 
         let now = monotonic_ns();
         let reading = match source {
-            Source::TimeStats => timestats.sample(target, now),
+            Source::TimeStats => match timestats.sample(target, now) {
+                TimeStatsSample::Reading(fps, ft) => Some((fps, ft)),
+                TimeStatsSample::Warming => continue,
+                TimeStatsSample::Failed => None,
+            },
             Source::TaskFps => match taskfps.sample(target) {
                 TaskFpsSample::Reading(fps, ft) => Some((fps, ft)),
                 TaskFpsSample::Warming => continue,
@@ -1641,7 +1727,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 missing = 0;
                 slow = fps < 1.0;
                 let src_name = source.as_str();
-                if active_source != Some(src_name) {
+                if active_source != Some(src_name) && (fps > 0.0 || active_source.is_none()) {
                     let prev = active_source.unwrap_or("none");
                     active_source = Some(src_name);
                     log!(
