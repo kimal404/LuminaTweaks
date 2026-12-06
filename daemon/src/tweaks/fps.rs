@@ -532,6 +532,7 @@ struct TimeStatsTracker {
     prev_frames: HashMap<String, u64>,
     last_sample_ns: u64,
     active_layer: Option<String>,
+    last_reading: Option<(f32, f32)>,
     idle_ticks: u32,
 }
 
@@ -542,6 +543,7 @@ impl TimeStatsTracker {
             prev_frames: HashMap::new(),
             last_sample_ns: 0,
             active_layer: None,
+            last_reading: None,
             idle_ticks: 0,
         }
     }
@@ -566,6 +568,7 @@ impl TimeStatsTracker {
         self.prev_frames.clear();
         self.last_sample_ns = 0;
         self.active_layer = None;
+        self.last_reading = None;
         self.idle_ticks = 0;
     }
 
@@ -627,6 +630,7 @@ impl TimeStatsTracker {
                 if fps.is_finite() && (0.0..=360.0).contains(&fps) {
                     let frametime = dt_ns as f32 / delta as f32 / 1_000_000.0;
                     self.active_layer = Some(layer_name);
+                    self.last_reading = Some((fps, frametime));
                     self.idle_ticks = 0;
                     return Some((fps, frametime));
                 }
@@ -635,12 +639,20 @@ impl TimeStatsTracker {
 
         if first_sample {
             if let Some((_, _, avg_fps)) = best_initial {
-                return Some((avg_fps, 1000.0 / avg_fps));
+                let reading = (avg_fps, 1000.0 / avg_fps);
+                self.last_reading = Some(reading);
+                return Some(reading);
             }
         }
 
         if active_present {
             self.idle_ticks = self.idle_ticks.saturating_add(1);
+            if self.idle_ticks <= 2 {
+                if let Some(prev) = self.last_reading {
+                    return Some(prev);
+                }
+            }
+            self.last_reading = None;
             return Some((0.0, 0.0));
         }
 
@@ -995,6 +1007,7 @@ impl EbpfSource {
 
 fn maintain_ebpf(
     ebpf: &mut Option<EbpfSource>,
+    failed_pid: &mut Option<i32>,
     failed_at: &mut Option<Instant>,
     want_pid: Option<i32>,
 ) {
@@ -1015,8 +1028,9 @@ fn maintain_ebpf(
                 source.pid,
                 EBPF_WARMUP_TIMEOUT.as_secs()
             );
-            *ebpf = None;
+            *failed_pid = Some(source.pid);
             *failed_at = Some(Instant::now());
+            *ebpf = None;
             return;
         }
     }
@@ -1025,6 +1039,9 @@ fn maintain_ebpf(
         return;
     };
     if ebpf.is_some() {
+        return;
+    }
+    if *failed_pid == Some(pid) {
         return;
     }
     if failed_at
@@ -1037,10 +1054,12 @@ fn maintain_ebpf(
     match EbpfSource::attach(pid) {
         Ok(source) => {
             *ebpf = Some(source);
+            *failed_pid = None;
             *failed_at = None;
             log!("[FPS] eBPF uprobe attached to pid {}", pid);
         }
         Err(err) => {
+            *failed_pid = Some(pid);
             *failed_at = Some(Instant::now());
             log!("[FPS] eBPF unavailable ({}); using fallback", err);
         }
@@ -1121,6 +1140,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut latency = LatencyTracker::new();
     let mut slow = false;
     let mut ebpf: Option<EbpfSource> = None;
+    let mut ebpf_failed_pid: Option<i32> = None;
     let mut ebpf_failed_at: Option<Instant> = None;
 
     loop {
@@ -1163,9 +1183,11 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     active_source = None;
                     unavailable_at = None;
                     ebpf = None;
+                    ebpf_failed_pid = None;
                     ebpf_failed_at = None;
                 }
                 if next_pid != pid {
+                    ebpf_failed_pid = None;
                     ebpf_failed_at = None;
                 }
                 package = next;
@@ -1176,6 +1198,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         timestats.disable();
                         latency.reset();
                         drop(ebpf.take());
+                        ebpf_failed_pid = None;
                         ebpf_failed_at = None;
                         active_source = None;
                         write_idle(false, None);
@@ -1208,6 +1231,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 timestats.disable();
                 latency.reset();
                 ebpf = None;
+                ebpf_failed_pid = None;
                 ebpf_failed_at = None;
                 source = match pin {
                     MethodPin::Auto | MethodPin::Ebpf | MethodPin::TimeStats => Source::TimeStats,
@@ -1223,7 +1247,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             let target_pid = package.as_deref().and_then(|pkg| {
                 (pid > 0 && crate::core::detector::pid_matches_package(pid, pkg)).then_some(pid)
             });
-            maintain_ebpf(&mut ebpf, &mut ebpf_failed_at, target_pid);
+            maintain_ebpf(&mut ebpf, &mut ebpf_failed_pid, &mut ebpf_failed_at, target_pid);
             if let Some(probe) = ebpf.as_mut() {
                 probe.drain();
             }
@@ -1233,7 +1257,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 .as_ref()
                 .map(EbpfSource::has_recent_frames)
                 .unwrap_or(false);
-            let ebpf_warming = ebpf.as_ref().map(EbpfSource::warming_up).unwrap_or(false);
 
             if let Some((fps, frametime)) = ebpf_reading {
                 missing = 0;
@@ -1249,7 +1272,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 write_status(fps, frametime, game_active, package.as_deref());
                 continue;
             }
-            if ebpf_fresh || ebpf_warming {
+            if ebpf_fresh {
                 continue;
             }
             if pin == MethodPin::Ebpf {
