@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::sync::{Mutex, Once};
 
@@ -24,7 +25,9 @@ static INIT_LOGGER_ONCE: Once = Once::new();
 
 const LOG_FILE: &str = "/data/local/tmp/luminad.log";
 const LOG_FILE_OLD: &str = "/data/local/tmp/luminad.log.old";
-const MAX_BYTES: u64 = 512 * 1024;
+const BOOT_ID_FILE: &str = "/data/local/tmp/.luminad.boot_id";
+const LOCK_FILE: &str = "/data/local/tmp/.luminad.log.lock";
+const MAX_BYTES: u64 = 256 * 1024;
 
 #[repr(C)]
 struct Tm {
@@ -46,6 +49,33 @@ extern "C" {
     fn localtime_r(timep: *const i64, result: *mut Tm) -> *mut Tm;
 }
 
+struct FileLock {
+    _file: File,
+}
+
+impl FileLock {
+    fn acquire() -> Option<Self> {
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(LOCK_FILE)
+            .ok()?;
+        unsafe {
+            libc::flock(file.as_raw_fd(), libc::LOCK_EX);
+        }
+        Some(Self { _file: file })
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        unsafe {
+            libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
 fn get_timestamp() -> String {
     unsafe {
         let mut now: i64 = 0;
@@ -63,6 +93,44 @@ fn get_timestamp() -> String {
         }
     }
     String::new()
+}
+
+fn current_process_name() -> String {
+    fs::read_to_string("/proc/self/comm")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "luminad".to_string())
+}
+
+fn rotate_log_file() {
+    if Path::new(LOG_FILE_OLD).exists() {
+        let _ = fs::remove_file(LOG_FILE_OLD);
+    }
+    let _ = fs::rename(LOG_FILE, LOG_FILE_OLD);
+}
+
+fn rotate_if_needed(check_boot: bool) {
+    if check_boot {
+        if let Ok(boot_id) = fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+            let boot_id = boot_id.trim();
+            if !boot_id.is_empty() {
+                let prev = fs::read_to_string(BOOT_ID_FILE).unwrap_or_default();
+                if prev.trim() != boot_id {
+                    if fs::metadata(LOG_FILE).map(|m| m.len() > 0).unwrap_or(false) {
+                        rotate_log_file();
+                    }
+                    let _ = fs::write(BOOT_ID_FILE, boot_id);
+                }
+            }
+        }
+    }
+
+    if let Ok(meta) = fs::metadata(LOG_FILE) {
+        if meta.len() >= MAX_BYTES {
+            rotate_log_file();
+        }
+    }
 }
 
 fn format_tagged_message(msg: &str) -> String {
@@ -83,19 +151,21 @@ fn format_tagged_message(msg: &str) -> String {
 pub fn init_logger() {
     INIT_LOGGER_ONCE.call_once(|| {
         let _guard = LOG_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        if let Ok(meta) = fs::metadata(LOG_FILE) {
-            if meta.len() >= MAX_BYTES {
-                if Path::new(LOG_FILE_OLD).exists() {
-                    let _ = fs::remove_file(LOG_FILE_OLD);
-                }
-                let _ = fs::rename(LOG_FILE, LOG_FILE_OLD);
-            }
-        }
+        let _flock = FileLock::acquire();
+        rotate_if_needed(true);
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(LOG_FILE) {
             if file.metadata().map(|meta| meta.len() > 0).unwrap_or(false) {
                 let _ = writeln!(file);
             }
-            let _ = writeln!(file, "--- {} [SYSTEM]  Session started ---", get_timestamp());
+            let proc_name = current_process_name();
+            let pid = std::process::id();
+            let _ = writeln!(
+                file,
+                "--- {} [SYSTEM]  Session started ({} pid={}) ---",
+                get_timestamp(),
+                proc_name,
+                pid
+            );
         }
     });
 }
@@ -152,14 +222,8 @@ pub fn write_log(msg: &str) {
     logcat_write(&formatted);
 
     let _guard = LOG_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    if let Ok(meta) = fs::metadata(LOG_FILE) {
-        if meta.len() >= MAX_BYTES {
-            if Path::new(LOG_FILE_OLD).exists() {
-                let _ = fs::remove_file(LOG_FILE_OLD);
-            }
-            let _ = fs::rename(LOG_FILE, LOG_FILE_OLD);
-        }
-    }
+    let _flock = FileLock::acquire();
+    rotate_if_needed(false);
 
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(LOG_FILE) {
         let _ = writeln!(file, "{}", formatted);

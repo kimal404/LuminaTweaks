@@ -25,11 +25,11 @@ use std::time::{Duration, Instant};
 use crate::core::detector::get_system_prop;
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
-const CACHE_SCHEMA: u32 = 3;
+const CACHE_SCHEMA: u32 = 4;
 const CACHE_PATH: &str = "/data/adb/.config/lumina/binder_codes.json";
 const CONFIG_DIR: &str = "/data/adb/.config/lumina";
 
-const QUERIES: [&str; 10] = [
+const QUERIES: [&str; 13] = [
     "android.app.IActivityManager.Stub::TRANSACTION_registerProcessObserver",
     "android.app.IProcessObserver.Stub::TRANSACTION_onForegroundActivitiesChanged",
     "android.app.IProcessObserver.Stub::TRANSACTION_onProcessDied",
@@ -40,6 +40,9 @@ const QUERIES: [&str; 10] = [
     "android.app.INotificationManager.Stub::TRANSACTION_setInterruptionFilter",
     "android.hardware.display.IDisplayManager.Stub::TRANSACTION_registerCallbackWithEventMask",
     "android.app.INotificationManager.Stub::TRANSACTION_enqueueTextToast",
+    "android.view.IWindowManager.Stub::TRANSACTION_registerTaskFpsCallback",
+    "android.view.IWindowManager.Stub::TRANSACTION_unregisterTaskFpsCallback",
+    "android.window.ITaskFpsCallback.Stub::TRANSACTION_onFpsReported",
 ];
 
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
@@ -59,6 +62,12 @@ pub struct Codes {
     /// `enqueueTextToast`. Zero on builds that only expose the legacy toast path.
     #[serde(default)]
     pub enqueue_text_toast: u32,
+    #[serde(default)]
+    pub register_task_fps: u32,
+    #[serde(default)]
+    pub unregister_task_fps: u32,
+    #[serde(default)]
+    pub task_fps_reported: u32,
 }
 
 impl Codes {
@@ -217,6 +226,9 @@ pub fn resolve(apk: &Path) -> Option<Codes> {
         get_interruption_filter: 0,
         display_register_with_mask: resolved.get(QUERIES[8]).copied().unwrap_or(0),
         enqueue_text_toast: resolved.get(QUERIES[9]).copied().unwrap_or(0),
+        register_task_fps: resolved.get(QUERIES[10]).copied().unwrap_or(0),
+        unregister_task_fps: resolved.get(QUERIES[11]).copied().unwrap_or(0),
+        task_fps_reported: resolved.get(QUERIES[12]).copied().unwrap_or(0),
     };
 
     if !codes.essential_ok() {

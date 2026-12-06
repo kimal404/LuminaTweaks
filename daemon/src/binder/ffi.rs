@@ -61,6 +61,7 @@ macro_rules! binder_symbols {
             pub unlink_from_death: Option<unsafe extern "C" fn(*mut AIBinder, *mut c_void, *mut c_void) -> i32>,
             pub is_alive: Option<unsafe extern "C" fn(*const AIBinder) -> bool>,
             pub dump: Option<unsafe extern "C" fn(*mut AIBinder, c_int, *const *const c_char, u32) -> i32>,
+            pub read_float: Option<unsafe extern "C" fn(*const AParcel, *mut f32) -> i32>,
         }
 
         unsafe fn load() -> Option<Api> {
@@ -80,6 +81,7 @@ macro_rules! binder_symbols {
                 unlink_from_death: None,
                 is_alive: None,
                 dump: None,
+                read_float: None,
             };
             // Removed from libbinder_ndk on newer Android; AIBinder_prepareTransaction
             // writes the interface header automatically there.
@@ -91,6 +93,7 @@ macro_rules! binder_symbols {
             api.unlink_from_death = resolve_optional(handle, "AIBinder_unlinkToDeath");
             api.is_alive = resolve_optional(handle, "AIBinder_isAlive");
             api.dump = resolve_optional(handle, "AIBinder_dump");
+            api.read_float = resolve_optional(handle, "AParcel_readFloat");
             Some(api)
         }
     };

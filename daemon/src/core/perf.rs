@@ -44,12 +44,14 @@ pub fn record(elapsed: Duration) {
     }
 
     if stats.loops % REPORT_EVERY == 0 {
-        crate::log!(
-            "[PERF] loops={} slow={} max={}ms",
-            stats.loops,
-            stats.slow,
-            stats.max.as_millis()
-        );
+        if stats.slow > 0 || stats.max >= Duration::from_millis(100) {
+            crate::log!(
+                "[PERF] loops={} slow={} max={}ms",
+                stats.loops,
+                stats.slow,
+                stats.max.as_millis()
+            );
+        }
         stats.max = Duration::ZERO;
         stats.slow = 0;
     }

@@ -42,11 +42,14 @@ const RETRY_SOURCE_AFTER: Duration = Duration::from_secs(10);
 const MAX_CONSECUTIVE_MISSES: u32 = 3;
 const WINDOW_NS: u64 = 500_000_000;
 const STALE_NS: u64 = 1_000_000_000;
-const EBPF_WINDOW: Duration = Duration::from_millis(300);
+const EBPF_WINDOW: Duration = Duration::from_millis(500);
+const TASK_FPS_WARMUP: Duration = Duration::from_millis(2500);
+const TASK_FPS_STALE: Duration = Duration::from_millis(2500);
 const EBPF_MAX_AGE: Duration = Duration::from_millis(1000);
 const EBPF_STALE_AFTER: Duration = Duration::from_millis(1000);
 const EBPF_WARMUP_TIMEOUT: Duration = Duration::from_secs(3);
 const EBPF_RETRY_AFTER: Duration = Duration::from_secs(30);
+const EBPF_RESCAN_INTERVAL: Duration = Duration::from_secs(4);
 const EBPF_MAX_HISTORY: usize = 144;
 const EBPF_MAX_FRAME_TIME: Duration = Duration::from_secs(2);
 const IDLE_MARKER: f32 = -1.0;
@@ -541,6 +544,7 @@ struct TimeStatsTracker {
     active_layer: Option<String>,
     last_reading: Option<(f32, f32)>,
     idle_ticks: u32,
+    empty_ticks: u32,
     rearmed: bool,
 }
 
@@ -553,6 +557,7 @@ impl TimeStatsTracker {
             active_layer: None,
             last_reading: None,
             idle_ticks: 0,
+            empty_ticks: 0,
             rearmed: false,
         }
     }
@@ -579,6 +584,7 @@ impl TimeStatsTracker {
         self.active_layer = None;
         self.last_reading = None;
         self.idle_ticks = 0;
+        self.empty_ticks = 0;
         self.rearmed = false;
     }
 
@@ -589,6 +595,7 @@ impl TimeStatsTracker {
         self.prev_frames.clear();
         self.last_sample_ns = 0;
         self.active_layer = None;
+        self.empty_ticks = 0;
         self.rearmed = true;
     }
 
@@ -597,15 +604,19 @@ impl TimeStatsTracker {
         let text = dump_sf(&["--timestats", "-dump"])?;
         let layers = parse_timestats_layers(&text, package);
         if layers.is_empty() {
-            if !self.rearmed {
-                log!("[FPS] TimeStats empty for {}; re-arming", package);
+            self.empty_ticks = self.empty_ticks.saturating_add(1);
+            if self.empty_ticks == 2 && !self.rearmed {
+                log!("[FPS] rearm backend=timestats pkg={} reason=empty", package);
                 self.rearm();
+            }
+            if self.empty_ticks <= 2 {
                 if let Some(prev) = self.last_reading {
                     return Some(prev);
                 }
             }
             return None;
         }
+        self.empty_ticks = 0;
 
         let dt_ns = if self.last_sample_ns > 0 {
             now_ns.saturating_sub(self.last_sample_ns)
@@ -691,7 +702,7 @@ impl TimeStatsTracker {
                 }
             }
             if self.idle_ticks == 3 && !self.rearmed {
-                log!("[FPS] TimeStats stalled on {}; re-arming", package);
+                log!("[FPS] rearm backend=timestats pkg={} reason=stalled", package);
                 self.rearm();
                 return self.last_reading.or(Some((0.0, 0.0)));
             }
@@ -903,11 +914,155 @@ fn query_fpsgo(pid: i32) -> Option<(f32, f32)> {
     None
 }
 
+fn parse_leading_i32(text: &str) -> Option<i32> {
+    let digits: String = text.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<i32>().ok().filter(|&v| v > 0)
+}
+
+fn parse_task_id_from_top(text: &str, package: &str) -> Option<i32> {
+    let pkg = package.to_ascii_lowercase();
+    let pkg_slash = format!("{}/", pkg);
+    let mut current_task: Option<i32> = None;
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if trimmed.starts_with("TASK ") {
+            current_task = trimmed
+                .split("id=")
+                .nth(1)
+                .and_then(parse_leading_i32);
+            if lower.contains(&pkg) && current_task.is_some() {
+                return current_task;
+            }
+        } else if trimmed.starts_with("ACTIVITY ") {
+            if let Some(id) = current_task {
+                if lower.contains(&pkg_slash) || lower.contains(&pkg) {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_task_id_from_recents(text: &str, package: &str) -> Option<i32> {
+    let pkg = package.to_ascii_lowercase();
+    let pkg_slash = format!("{}/", pkg);
+    let mut current_task: Option<i32> = None;
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(pos) = trimmed.find("Task{").or_else(|| trimmed.find("TaskRecord{")) {
+            let after = &trimmed[pos..];
+            current_task = after.split('#').nth(1).and_then(parse_leading_i32);
+            if lower.contains(&pkg) && current_task.is_some() {
+                return current_task;
+            }
+        } else if let Some(id) = current_task {
+            if lower.contains(&pkg_slash) || lower.contains(&pkg) {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+fn find_task_id(package: &str) -> Option<i32> {
+    if let Some(top) = crate::binder::dump_service("activity", &["top"]) {
+        if let Some(id) = parse_task_id_from_top(&top, package) {
+            return Some(id);
+        }
+    }
+    if let Some(recents) = crate::binder::dump_service("activity", &["recents"]) {
+        if let Some(id) = parse_task_id_from_recents(&recents, package) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+enum TaskFpsSample {
+    Reading(f32, f32),
+    Warming,
+    Failed,
+}
+
+struct TaskFpsTracker {
+    session: Option<crate::binder::TaskFpsSession>,
+    package: Option<String>,
+    attached_at: Option<Instant>,
+    seen_report: bool,
+}
+
+impl TaskFpsTracker {
+    fn new() -> Self {
+        Self {
+            session: None,
+            package: None,
+            attached_at: None,
+            seen_report: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.session = None;
+        self.package = None;
+        self.attached_at = None;
+        self.seen_report = false;
+    }
+
+    fn sample(&mut self, package: &str) -> TaskFpsSample {
+        if self.package.as_deref() != Some(package) {
+            self.reset();
+        }
+        if self.session.is_none() {
+            let Some(task_id) = find_task_id(package) else {
+                return TaskFpsSample::Failed;
+            };
+            match crate::binder::TaskFpsSession::attach(task_id) {
+                Ok(session) => {
+                    self.session = Some(session);
+                    self.package = Some(package.to_string());
+                    self.attached_at = Some(Instant::now());
+                    self.seen_report = false;
+                    log!("[FPS] attach backend=taskfps pkg={} task={}", package, task_id);
+                }
+                Err(err) => {
+                    log!("[FPS] attach_err backend=taskfps pkg={} err={}", package, err);
+                    return TaskFpsSample::Failed;
+                }
+            }
+        }
+
+        let Some(session) = self.session.as_ref() else {
+            return TaskFpsSample::Failed;
+        };
+        if let Some(fps) = session.latest(TASK_FPS_STALE) {
+            self.seen_report = true;
+            let frametime = if fps > 0.0 { 1000.0 / fps } else { 0.0 };
+            return TaskFpsSample::Reading(fps, frametime);
+        }
+
+        if !self.seen_report
+            && self
+                .attached_at
+                .map(|at| at.elapsed() < TASK_FPS_WARMUP)
+                .unwrap_or(false)
+        {
+            return TaskFpsSample::Warming;
+        }
+
+        self.reset();
+        TaskFpsSample::Failed
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MethodPin {
     Auto,
     Ebpf,
     TimeStats,
+    TaskFps,
     Latency,
     GfxInfo,
     Vendor,
@@ -920,6 +1075,7 @@ fn read_method_pin() -> MethodPin {
     match raw.trim().to_ascii_lowercase().as_str() {
         "ebpf" | "uprobe" => MethodPin::Ebpf,
         "timestats" | "sf" => MethodPin::TimeStats,
+        "taskfps" | "task_fps" | "wm" => MethodPin::TaskFps,
         "latency" => MethodPin::Latency,
         "gfxinfo" => MethodPin::GfxInfo,
         "vendor" | "fpsgo" => MethodPin::Vendor,
@@ -930,6 +1086,7 @@ fn read_method_pin() -> MethodPin {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     TimeStats,
+    TaskFps,
     Latency,
     GfxInfo,
     Vendor,
@@ -940,6 +1097,7 @@ impl Source {
     fn as_str(self) -> &'static str {
         match self {
             Source::TimeStats => "timestats",
+            Source::TaskFps => "taskfps",
             Source::Latency => "latency",
             Source::GfxInfo => "gfxinfo",
             Source::Vendor => "fpsgo",
@@ -949,7 +1107,8 @@ impl Source {
 
     fn next(self) -> Self {
         match self {
-            Source::TimeStats => Source::Latency,
+            Source::TimeStats => Source::TaskFps,
+            Source::TaskFps => Source::Latency,
             Source::Latency => Source::GfxInfo,
             Source::GfxInfo => Source::Vendor,
             Source::Vendor | Source::Unavailable => Source::Unavailable,
@@ -1052,45 +1211,114 @@ impl EbpfSource {
     }
 }
 
+fn proc_cmdline_name(pid: i32) -> Option<String> {
+    let raw = fs::read(format!("/proc/{}/cmdline", pid)).ok()?;
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let name = String::from_utf8_lossy(&raw[..end]).trim().to_string();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+fn is_aux_process(name: &str) -> bool {
+    let Some((_, suffix)) = name.split_once(':') else {
+        return false;
+    };
+    let lower = suffix.to_ascii_lowercase();
+    [
+        "push",
+        "xg_vip",
+        "remote",
+        "channel",
+        "daemon",
+        "download",
+        "crash",
+        "report",
+        "sandbox",
+        "webview",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn score_render_process(name: &str, pid: i32, hint_pid: i32) -> (usize, bool, i32) {
+    let threads = fs::read_dir(format!("/proc/{}/task", pid))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    let suffix_bonus = match name.to_ascii_lowercase().split_once(':') {
+        Some((_, suffix))
+            if suffix.contains("unity")
+                || suffix.contains("game")
+                || suffix.contains("render") =>
+        {
+            32
+        }
+        _ => 0,
+    };
+    (threads.saturating_add(suffix_bonus), pid == hint_pid, pid)
+}
+
+fn find_package_pids(package: &str, hint_pid: i32) -> Vec<i32> {
+    let prefix = format!("{}:", package);
+    let mut candidates: Vec<((usize, bool, i32), i32)> = Vec::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return if hint_pid > 0 { vec![hint_pid] } else { Vec::new() };
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|&p| p > 0)
+        else {
+            continue;
+        };
+        let Some(name) = proc_cmdline_name(pid) else {
+            continue;
+        };
+        if name != package && !name.starts_with(&prefix) {
+            continue;
+        }
+        if is_aux_process(&name) {
+            continue;
+        }
+        let key = score_render_process(&name, pid, hint_pid);
+        candidates.push((key, pid));
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().map(|(_, pid)| pid).collect()
+}
+
 fn maintain_ebpf(
     ebpf: &mut Option<EbpfSource>,
-    failed_pid: &mut Option<i32>,
+    failed_pids: &mut HashSet<i32>,
     failed_at: &mut Option<Instant>,
-    want_pid: Option<i32>,
+    last_scan: &mut Option<Instant>,
+    package: &str,
+    hint_pid: i32,
 ) {
-    let want_pid = want_pid.filter(|pid| *pid > 0);
-
-    if ebpf
-        .as_ref()
-        .map(|source| Some(source.pid) != want_pid)
-        .unwrap_or(false)
-    {
-        *ebpf = None;
-    }
-
     if let Some(source) = ebpf.as_ref() {
-        if source.timed_out() {
+        let alive = Path::new(&format!("/proc/{}", source.pid)).exists();
+        if !alive {
+            *ebpf = None;
+            *last_scan = None;
+        } else if source.timed_out() {
             log!(
-                "[FPS] eBPF attached to pid {} produced 0 frames in {}s; detaching",
+                "[FPS] detach backend=ebpf pkg={} pid={} reason=0_frames_{}s",
+                package,
                 source.pid,
                 EBPF_WARMUP_TIMEOUT.as_secs()
             );
-            *failed_pid = Some(source.pid);
-            *failed_at = Some(Instant::now());
+            failed_pids.insert(source.pid);
             *ebpf = None;
+            *last_scan = None;
+        } else {
             return;
         }
     }
 
-    let Some(pid) = want_pid else {
-        return;
-    };
-    if ebpf.is_some() {
-        return;
-    }
-    if *failed_pid == Some(pid) {
-        return;
-    }
     if failed_at
         .map(|at| at.elapsed() < EBPF_RETRY_AFTER)
         .unwrap_or(false)
@@ -1098,17 +1326,44 @@ fn maintain_ebpf(
         return;
     }
 
+    if last_scan
+        .map(|at| at.elapsed() < EBPF_RESCAN_INTERVAL)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    *last_scan = Some(Instant::now());
+
+    let candidates = find_package_pids(package, hint_pid);
+    let Some(pid) = candidates.into_iter().find(|p| !failed_pids.contains(p)) else {
+        return;
+    };
+
     match EbpfSource::attach(pid) {
         Ok(source) => {
             *ebpf = Some(source);
-            *failed_pid = None;
             *failed_at = None;
-            log!("[FPS] eBPF uprobe attached to pid {}", pid);
+            let proc_name = proc_cmdline_name(pid).unwrap_or_else(|| package.to_string());
+            let threads = fs::read_dir(format!("/proc/{}/task", pid))
+                .map(|entries| entries.count())
+                .unwrap_or(0);
+            log!(
+                "[FPS] attach backend=ebpf pkg={} pid={} proc={} threads={}",
+                package,
+                pid,
+                proc_name,
+                threads
+            );
         }
         Err(err) => {
-            *failed_pid = Some(pid);
+            failed_pids.insert(pid);
             *failed_at = Some(Instant::now());
-            log!("[FPS] eBPF unavailable ({}); using fallback", err);
+            log!(
+                "[FPS] attach_err backend=ebpf pkg={} pid={} err={}",
+                package,
+                pid,
+                err
+            );
         }
     }
 }
@@ -1184,15 +1439,18 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut unavailable_at: Option<Instant> = None;
 
     let mut timestats = TimeStatsTracker::new();
+    let mut taskfps = TaskFpsTracker::new();
     let mut latency = LatencyTracker::new();
     let mut slow = false;
     let mut ebpf: Option<EbpfSource> = None;
-    let mut ebpf_failed_pid: Option<i32> = None;
+    let mut ebpf_failed_pids: HashSet<i32> = HashSet::new();
     let mut ebpf_failed_at: Option<Instant> = None;
+    let mut ebpf_last_scan: Option<Instant> = None;
 
     loop {
         if stopped.lock().map(|s| *s).unwrap_or(true) {
             timestats.disable();
+            taskfps.reset();
             drop(ebpf.take());
             write_idle(false, None);
             return;
@@ -1224,18 +1482,19 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 let changed = next != package || next_game != game_active || next_pid != pid;
                 if next != package {
                     timestats.reset_tracking();
+                    taskfps.reset();
                     latency.reset();
                     missing = 0;
                     source = Source::TimeStats;
                     active_source = None;
                     unavailable_at = None;
                     ebpf = None;
-                    ebpf_failed_pid = None;
+                    ebpf_failed_pids.clear();
                     ebpf_failed_at = None;
+                    ebpf_last_scan = None;
                 }
                 if next_pid != pid {
-                    ebpf_failed_pid = None;
-                    ebpf_failed_at = None;
+                    ebpf_last_scan = None;
                 }
                 package = next;
                 game_active = next_game;
@@ -1243,10 +1502,12 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 if changed {
                     if package.is_none() {
                         timestats.disable();
+                        taskfps.reset();
                         latency.reset();
                         drop(ebpf.take());
-                        ebpf_failed_pid = None;
+                        ebpf_failed_pids.clear();
                         ebpf_failed_at = None;
+                        ebpf_last_scan = None;
                         active_source = None;
                         write_idle(false, None);
                         continue;
@@ -1256,6 +1517,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             }
             Ok(Request::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 timestats.disable();
+                taskfps.reset();
                 drop(ebpf.take());
                 write_idle(false, None);
                 return;
@@ -1276,12 +1538,15 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 unavailable_at = None;
                 active_source = None;
                 timestats.disable();
+                taskfps.reset();
                 latency.reset();
                 ebpf = None;
-                ebpf_failed_pid = None;
+                ebpf_failed_pids.clear();
                 ebpf_failed_at = None;
+                ebpf_last_scan = None;
                 source = match pin {
                     MethodPin::Auto | MethodPin::Ebpf | MethodPin::TimeStats => Source::TimeStats,
+                    MethodPin::TaskFps => Source::TaskFps,
                     MethodPin::Latency => Source::Latency,
                     MethodPin::GfxInfo => Source::GfxInfo,
                     MethodPin::Vendor => Source::Vendor,
@@ -1291,10 +1556,14 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
 
         let allow_ebpf = matches!(pin, MethodPin::Auto | MethodPin::Ebpf);
         if allow_ebpf {
-            let target_pid = package.as_deref().and_then(|pkg| {
-                (pid > 0 && crate::core::detector::pid_matches_package(pid, pkg)).then_some(pid)
-            });
-            maintain_ebpf(&mut ebpf, &mut ebpf_failed_pid, &mut ebpf_failed_at, target_pid);
+            maintain_ebpf(
+                &mut ebpf,
+                &mut ebpf_failed_pids,
+                &mut ebpf_failed_at,
+                &mut ebpf_last_scan,
+                target,
+                pid,
+            );
             if let Some(probe) = ebpf.as_mut() {
                 probe.drain();
             }
@@ -1311,10 +1580,19 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 source = Source::TimeStats;
                 unavailable_at = None;
                 timestats.disable();
+                taskfps.reset();
                 latency.reset();
                 if active_source != Some("ebpf") {
+                    let prev = active_source.unwrap_or("none");
                     active_source = Some("ebpf");
-                    log!("[FPS] Active source: ebpf (pkg={})", target);
+                    let active_pid = ebpf.as_ref().map(|s| s.pid).unwrap_or(pid);
+                    log!(
+                        "[FPS] active backend=ebpf prev={} pkg={} pid={} fps={:.1}",
+                        prev,
+                        target,
+                        active_pid,
+                        fps
+                    );
                 }
                 write_status(fps, frametime, game_active, package.as_deref());
                 continue;
@@ -1336,6 +1614,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 source = Source::TimeStats;
                 unavailable_at = None;
                 timestats.reset_tracking();
+                taskfps.reset();
                 latency.reset();
             } else {
                 write_idle(game_active, package.as_deref());
@@ -1346,6 +1625,11 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
         let now = monotonic_ns();
         let reading = match source {
             Source::TimeStats => timestats.sample(target, now),
+            Source::TaskFps => match taskfps.sample(target) {
+                TaskFpsSample::Reading(fps, ft) => Some((fps, ft)),
+                TaskFpsSample::Warming => continue,
+                TaskFpsSample::Failed => None,
+            },
             Source::Latency => latency.query(target),
             Source::GfxInfo => query_gfxinfo(target),
             Source::Vendor => query_fpsgo(pid),
@@ -1358,8 +1642,16 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 slow = fps < 1.0;
                 let src_name = source.as_str();
                 if active_source != Some(src_name) {
+                    let prev = active_source.unwrap_or("none");
                     active_source = Some(src_name);
-                    log!("[FPS] Active source: {} (pkg={})", src_name, target);
+                    log!(
+                        "[FPS] active backend={} prev={} pkg={} pid={} fps={:.1}",
+                        src_name,
+                        prev,
+                        target,
+                        pid,
+                        fps
+                    );
                 }
                 write_status(fps, frametime, game_active, package.as_deref());
             }
@@ -1369,8 +1661,20 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     missing = 0;
                     if pin == MethodPin::Auto {
                         let next = source.next();
+                        if next != source {
+                            log!(
+                                "[FPS] fallback from={} to={} pkg={} reason=miss_{}",
+                                source.as_str(),
+                                next.as_str(),
+                                target,
+                                MAX_CONSECUTIVE_MISSES
+                            );
+                        }
                         if source == Source::TimeStats {
                             timestats.disable();
+                        }
+                        if source == Source::TaskFps {
+                            taskfps.reset();
                         }
                         if source == Source::Latency {
                             latency.reset();

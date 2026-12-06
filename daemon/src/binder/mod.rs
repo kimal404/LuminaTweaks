@@ -64,6 +64,8 @@ const DISPLAY_DESCRIPTOR: &str = "android.hardware.display.IDisplayManager";
 const DISPLAY_CALLBACK_DESCRIPTOR: &str = "android.hardware.display.IDisplayManagerCallback";
 const POWER_DESCRIPTOR: &str = "android.os.IPowerManager";
 const NOTIFICATION_DESCRIPTOR: &str = "android.app.INotificationManager";
+const WINDOW_DESCRIPTOR: &str = "android.view.IWindowManager";
+const TASK_FPS_CALLBACK_DESCRIPTOR: &str = "android.window.ITaskFpsCallback";
 
 const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -83,6 +85,12 @@ static TX_POWER_SAVE: AtomicU32 = AtomicU32::new(0);
 static TX_DND_SET: AtomicU32 = AtomicU32::new(0);
 static TX_DND_GET: AtomicU32 = AtomicU32::new(0);
 static TX_TOAST: AtomicU32 = AtomicU32::new(0);
+static TX_TASK_FPS_REPORTED: AtomicU32 = AtomicU32::new(0);
+static TASK_FPS_BITS: AtomicU32 = AtomicU32::new(0);
+static TASK_FPS_TS_MS: AtomicU64 = AtomicU64::new(0);
+static TASK_FPS_GEN: AtomicU64 = AtomicU64::new(0);
+static WINDOW_CLASS: OnceLock<usize> = OnceLock::new();
+static TASK_FPS_CLASS: OnceLock<usize> = OnceLock::new();
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static THREAD_POOL_STARTED: AtomicBool = AtomicBool::new(false);
 static SCREEN_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -177,14 +185,17 @@ fn run_monitor(shared: Arc<Shared>, running: Arc<AtomicBool>) {
         };
 
         crate::log!(
-            "[SYSTEM] Binder Transaction codes ready (register={}, foreground={}, died={}, display={}, display_mask={}, power_save={}, dnd={})",
+            "[SYSTEM] Binder Transaction codes ready (register={}, foreground={}, died={}, display={}, display_mask={}, power_save={}, dnd={}, task_fps={}/{}/{})",
             codes.register,
             codes.foreground,
             codes.died,
             codes.display_register,
             codes.display_register_with_mask,
             codes.is_power_save,
-            codes.set_interruption_filter
+            codes.set_interruption_filter,
+            codes.register_task_fps,
+            codes.unregister_task_fps,
+            codes.task_fps_reported
         );
 
         shared.clear_dead();
@@ -953,6 +964,329 @@ pub fn get_interruption_filter() -> Option<i32> {
 
 pub fn dump_service(service: &str, args: &[&str]) -> Option<String> {
     ffi::dump_service(service, args)
+}
+
+#[allow(dead_code)]
+pub struct TaskFpsSession {
+    api: &'static ffi::Api,
+    window: *mut AIBinder,
+    callback: *mut AIBinder,
+    unregister_code: u32,
+    generation: u64,
+}
+
+unsafe impl Send for TaskFpsSession {}
+
+#[allow(dead_code)]
+impl TaskFpsSession {
+    pub fn attach(task_id: i32) -> Result<Self, String> {
+        if task_id <= 0 {
+            return Err("invalid task_id".to_string());
+        }
+        let api = ffi::api().ok_or_else(|| "libbinder_ndk.so unavailable".to_string())?;
+        if api.read_float.is_none() {
+            return Err("AParcel_readFloat unavailable".to_string());
+        }
+        let codes = resolver::load_cached()
+            .ok_or_else(|| "binder transaction cache unavailable".to_string())?;
+        if codes.register_task_fps == 0 || codes.task_fps_reported == 0 {
+            return Err("ITaskFpsCallback codes unavailable".to_string());
+        }
+
+        let svc_name =
+            ffi::service_name("window").ok_or_else(|| "invalid service name".to_string())?;
+        let window = unsafe { (api.get_service)(svc_name.as_ptr()) };
+        if window.is_null() {
+            return Err("window service missing".to_string());
+        }
+
+        let window_class = match cached_class(&WINDOW_CLASS, api, WINDOW_DESCRIPTOR, noop_transact) {
+            Ok(class) => class,
+            Err(err) => {
+                unsafe { (api.dec_strong)(window) };
+                return Err(err);
+            }
+        };
+        if !unsafe { (api.associate_class)(window, window_class) } {
+            unsafe { (api.dec_strong)(window) };
+            return Err("failed to associate window class".to_string());
+        }
+
+        let cb_class = match cached_class(
+            &TASK_FPS_CLASS,
+            api,
+            TASK_FPS_CALLBACK_DESCRIPTOR,
+            on_task_fps_transact,
+        ) {
+            Ok(class) => class,
+            Err(err) => {
+                unsafe { (api.dec_strong)(window) };
+                return Err(err);
+            }
+        };
+        let callback = unsafe { (api.binder_new)(cb_class, std::ptr::null_mut()) };
+        if callback.is_null() {
+            unsafe { (api.dec_strong)(window) };
+            return Err("failed to allocate ITaskFpsCallback binder".to_string());
+        }
+
+        if !THREAD_POOL_STARTED.swap(true, Ordering::Relaxed) {
+            unsafe { (api.start_thread_pool)() };
+        }
+
+        let generation = TASK_FPS_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+        TX_TASK_FPS_REPORTED.store(codes.task_fps_reported, Ordering::Relaxed);
+        TASK_FPS_BITS.store(0, Ordering::Relaxed);
+        TASK_FPS_TS_MS.store(0, Ordering::Relaxed);
+
+        let registered = register_task_fps_on(
+            api,
+            window,
+            callback,
+            task_id,
+            codes.register_task_fps,
+            false,
+        ) || (api.write_interface_token.is_some()
+            && register_task_fps_on(
+                api,
+                window,
+                callback,
+                task_id,
+                codes.register_task_fps,
+                true,
+            ));
+
+        if !registered {
+            unsafe {
+                (api.dec_strong)(callback);
+                (api.dec_strong)(window);
+            }
+            return Err(format!("registerTaskFpsCallback(task={}) rejected", task_id));
+        }
+
+        Ok(Self {
+            api,
+            window,
+            callback,
+            unregister_code: codes.unregister_task_fps,
+            generation,
+        })
+    }
+
+    pub fn latest(&self, max_age: Duration) -> Option<f32> {
+        if TASK_FPS_GEN.load(Ordering::Relaxed) != self.generation {
+            return None;
+        }
+        let ts = TASK_FPS_TS_MS.load(Ordering::Relaxed);
+        if ts == 0 {
+            return None;
+        }
+        let age = producer::monotonic_ms().saturating_sub(ts);
+        if age > max_age.as_millis() as u64 {
+            return None;
+        }
+        let fps = f32::from_bits(TASK_FPS_BITS.load(Ordering::Relaxed));
+        if fps.is_finite() && (0.0..=360.0).contains(&fps) {
+            Some(fps)
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for TaskFpsSession {
+    fn drop(&mut self) {
+        let _ = TASK_FPS_GEN.compare_exchange(
+            self.generation,
+            self.generation.wrapping_add(1),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+        if self.unregister_code != 0 && !self.window.is_null() && !self.callback.is_null() {
+            let ok = unregister_task_fps_on(
+                self.api,
+                self.window,
+                self.callback,
+                self.unregister_code,
+                false,
+            );
+            if !ok && self.api.write_interface_token.is_some() {
+                let _ = unregister_task_fps_on(
+                    self.api,
+                    self.window,
+                    self.callback,
+                    self.unregister_code,
+                    true,
+                );
+            }
+        }
+        unsafe {
+            if !self.callback.is_null() {
+                (self.api.dec_strong)(self.callback);
+            }
+            if !self.window.is_null() {
+                (self.api.dec_strong)(self.window);
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn cached_class(
+    slot: &'static OnceLock<usize>,
+    api: &'static ffi::Api,
+    descriptor: &str,
+    transact: ffi::OnTransact,
+) -> Result<*mut ffi::AIBinderClass, String> {
+    if let Some(&ptr) = slot.get() {
+        return Ok(ptr as *mut ffi::AIBinderClass);
+    }
+    let name = CString::new(descriptor).map_err(|_| "descriptor contains NUL".to_string())?;
+    let class =
+        unsafe { (api.class_define)(name.as_ptr(), Some(on_create), Some(on_destroy), transact) };
+    if class.is_null() {
+        return Err(format!("failed to define class {}", descriptor));
+    }
+    let _ = slot.set(class as usize);
+    Ok(slot.get().copied().unwrap_or(class as usize) as *mut ffi::AIBinderClass)
+}
+
+#[allow(dead_code)]
+fn register_task_fps_on(
+    api: &'static ffi::Api,
+    service: *mut AIBinder,
+    callback: *mut AIBinder,
+    task_id: i32,
+    code: u32,
+    manual_token: bool,
+) -> bool {
+    let mut input: *mut AParcel = std::ptr::null_mut();
+    if unsafe { (api.prepare_transaction)(service, &mut input) } != ffi::STATUS_OK
+        || input.is_null()
+    {
+        return false;
+    }
+
+    if manual_token {
+        let (Some(write_token), Some(token)) = (
+            api.write_interface_token,
+            ffi::interface_token(WINDOW_DESCRIPTOR),
+        ) else {
+            unsafe { (api.parcel_delete)(input) };
+            return false;
+        };
+        if unsafe { write_token(input, token.as_ptr()) } != ffi::STATUS_OK {
+            unsafe { (api.parcel_delete)(input) };
+            return false;
+        }
+    }
+
+    if unsafe { (api.write_int32)(input, task_id) } != ffi::STATUS_OK
+        || unsafe { (api.write_strong_binder)(input, callback) } != ffi::STATUS_OK
+    {
+        unsafe { (api.parcel_delete)(input) };
+        return false;
+    }
+
+    let mut output: *mut AParcel = std::ptr::null_mut();
+    let status = unsafe { (api.transact)(service, code, &mut input, &mut output, 0) };
+    let mut ok = status == ffi::STATUS_OK;
+    if !output.is_null() {
+        let mut reply: *mut AStatus = std::ptr::null_mut();
+        if unsafe { (api.read_status_header)(output, &mut reply) } == ffi::STATUS_OK
+            && !reply.is_null()
+        {
+            if !unsafe { (api.status_is_ok)(reply) } {
+                ok = false;
+            }
+            unsafe { (api.status_delete)(reply) };
+        }
+        unsafe { (api.parcel_delete)(output) };
+    }
+    ok
+}
+
+#[allow(dead_code)]
+fn unregister_task_fps_on(
+    api: &'static ffi::Api,
+    service: *mut AIBinder,
+    callback: *mut AIBinder,
+    code: u32,
+    manual_token: bool,
+) -> bool {
+    let mut input: *mut AParcel = std::ptr::null_mut();
+    if unsafe { (api.prepare_transaction)(service, &mut input) } != ffi::STATUS_OK
+        || input.is_null()
+    {
+        return false;
+    }
+
+    if manual_token {
+        let (Some(write_token), Some(token)) = (
+            api.write_interface_token,
+            ffi::interface_token(WINDOW_DESCRIPTOR),
+        ) else {
+            unsafe { (api.parcel_delete)(input) };
+            return false;
+        };
+        if unsafe { write_token(input, token.as_ptr()) } != ffi::STATUS_OK {
+            unsafe { (api.parcel_delete)(input) };
+            return false;
+        }
+    }
+
+    if unsafe { (api.write_strong_binder)(input, callback) } != ffi::STATUS_OK {
+        unsafe { (api.parcel_delete)(input) };
+        return false;
+    }
+
+    let mut output: *mut AParcel = std::ptr::null_mut();
+    let status = unsafe { (api.transact)(service, code, &mut input, &mut output, 0) };
+    let mut ok = status == ffi::STATUS_OK;
+    if !output.is_null() {
+        let mut reply: *mut AStatus = std::ptr::null_mut();
+        if unsafe { (api.read_status_header)(output, &mut reply) } == ffi::STATUS_OK
+            && !reply.is_null()
+        {
+            if !unsafe { (api.status_is_ok)(reply) } {
+                ok = false;
+            }
+            unsafe { (api.status_delete)(reply) };
+        }
+        unsafe { (api.parcel_delete)(output) };
+    }
+    ok
+}
+
+#[allow(dead_code)]
+unsafe extern "C" fn on_task_fps_transact(
+    _binder: *mut AIBinder,
+    code: u32,
+    input: *const AParcel,
+    _output: *mut AParcel,
+) -> i32 {
+    let expected = TX_TASK_FPS_REPORTED.load(Ordering::Relaxed);
+    if expected == 0 || code != expected {
+        return ffi::STATUS_OK;
+    }
+    let Some(api) = ffi::api() else {
+        return ffi::STATUS_UNKNOWN_ERROR;
+    };
+    let Some(read_float) = api.read_float else {
+        return ffi::STATUS_UNKNOWN_ERROR;
+    };
+    if input.is_null() {
+        return ffi::STATUS_UNKNOWN_ERROR;
+    }
+    let mut fps = 0.0f32;
+    if unsafe { read_float(input, &mut fps) } == ffi::STATUS_OK
+        && fps.is_finite()
+        && (0.0..=360.0).contains(&fps)
+    {
+        TASK_FPS_BITS.store(fps.to_bits(), Ordering::Relaxed);
+        TASK_FPS_TS_MS.store(producer::monotonic_ms(), Ordering::Relaxed);
+    }
+    ffi::STATUS_OK
 }
 
 unsafe extern "C" fn noop_transact(
