@@ -28,7 +28,6 @@ use kala_ebpf::FrameProbe;
 
 const STATUS_PATH: &str = "/data/adb/.config/lumina/fps.txt";
 pub const PUBLIC_STATUS_PATH: &str = "/data/local/tmp/lumina.fps";
-const METHOD_PIN_PATH: &str = "/data/adb/.config/lumina/fps_method";
 
 const APP_FPS_PATH: &str = "/data/data/com.luminatweaks/files/lumina.fps";
 const APP_PACKAGE_DIR: &str = "/data/data/com.luminatweaks";
@@ -37,15 +36,14 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const SLOW_INTERVAL: Duration = Duration::from_millis(1000);
 const IDLE_INTERVAL: Duration = Duration::from_secs(20);
 const LOAD_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
-const PIN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const RETRY_SOURCE_AFTER: Duration = Duration::from_secs(10);
 const MAX_CONSECUTIVE_MISSES: u32 = 3;
 const WINDOW_NS: u64 = 500_000_000;
 const STALE_NS: u64 = 1_000_000_000;
-const EBPF_WINDOW: Duration = Duration::from_millis(500);
+const TIMESTATS_ARM_WARMUP: Duration = Duration::from_millis(450);
 const TASK_FPS_WARMUP: Duration = Duration::from_millis(2500);
 const TASK_FPS_STALE: Duration = Duration::from_millis(2500);
-const TIMESTATS_ARM_WARMUP: Duration = Duration::from_millis(450);
+const EBPF_WINDOW: Duration = Duration::from_millis(500);
 const EBPF_MAX_AGE: Duration = Duration::from_millis(1000);
 const EBPF_STALE_AFTER: Duration = Duration::from_millis(1000);
 const EBPF_WARMUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -631,7 +629,6 @@ impl TimeStatsTracker {
         if layers.is_empty() {
             self.empty_ticks = self.empty_ticks.saturating_add(1);
             if self.empty_ticks == 2 && !self.rearmed {
-                log!("[FPS] rearm backend=timestats pkg={} reason=empty", package);
                 self.rearm();
                 return self
                     .last_reading
@@ -731,7 +728,6 @@ impl TimeStatsTracker {
                 }
             }
             if self.idle_ticks == 3 && !self.rearmed {
-                log!("[FPS] rearm backend=timestats pkg={} reason=stalled", package);
                 self.rearm();
                 return self
                     .last_reading
@@ -1057,12 +1053,8 @@ impl TaskFpsTracker {
                     self.package = Some(package.to_string());
                     self.attached_at = Some(Instant::now());
                     self.seen_report = false;
-                    log!("[FPS] attach backend=taskfps pkg={} task={}", package, task_id);
                 }
-                Err(err) => {
-                    log!("[FPS] attach_err backend=taskfps pkg={} err={}", package, err);
-                    return TaskFpsSample::Failed;
-                }
+                Err(_) => return TaskFpsSample::Failed,
             }
         }
 
@@ -1090,32 +1082,6 @@ impl TaskFpsTracker {
 
         self.reset();
         TaskFpsSample::Failed
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MethodPin {
-    Auto,
-    Ebpf,
-    TimeStats,
-    TaskFps,
-    Latency,
-    GfxInfo,
-    Vendor,
-}
-
-fn read_method_pin() -> MethodPin {
-    let Ok(raw) = fs::read_to_string(METHOD_PIN_PATH) else {
-        return MethodPin::Auto;
-    };
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "ebpf" | "uprobe" => MethodPin::Ebpf,
-        "timestats" | "sf" => MethodPin::TimeStats,
-        "taskfps" | "task_fps" | "wm" => MethodPin::TaskFps,
-        "latency" => MethodPin::Latency,
-        "gfxinfo" => MethodPin::GfxInfo,
-        "vendor" | "fpsgo" => MethodPin::Vendor,
-        _ => MethodPin::Auto,
     }
 }
 
@@ -1349,12 +1315,6 @@ fn maintain_ebpf(
             *ebpf = None;
             *last_scan = None;
         } else if source.timed_out() {
-            log!(
-                "[FPS] detach backend=ebpf pkg={} pid={} reason=0_frames_{}s",
-                package,
-                source.pid,
-                EBPF_WARMUP_TIMEOUT.as_secs()
-            );
             failed_pids.insert(source.pid);
             *ebpf = None;
             *last_scan = None;
@@ -1370,12 +1330,6 @@ fn maintain_ebpf(
             let candidates = find_package_pids(package, hint_pid);
             if let Some(best_pid) = candidates.into_iter().find(|p| !failed_pids.contains(p)) {
                 if best_pid != source.pid {
-                    log!(
-                        "[FPS] rebind backend=ebpf pkg={} from_pid={} to_pid={}",
-                        package,
-                        source.pid,
-                        best_pid
-                    );
                     *ebpf = None;
                     *last_scan = None;
                 } else {
@@ -1413,27 +1367,11 @@ fn maintain_ebpf(
         Ok(source) => {
             *ebpf = Some(source);
             *failed_at = None;
-            let proc_name = proc_cmdline_name(pid).unwrap_or_else(|| package.to_string());
-            let threads = fs::read_dir(format!("/proc/{}/task", pid))
-                .map(|entries| entries.count())
-                .unwrap_or(0);
-            log!(
-                "[FPS] attach backend=ebpf pkg={} pid={} proc={} threads={}",
-                package,
-                pid,
-                proc_name,
-                threads
-            );
         }
         Err(err) => {
             failed_pids.insert(pid);
             *failed_at = Some(Instant::now());
-            log!(
-                "[FPS] attach_err backend=ebpf pkg={} pid={} err={}",
-                package,
-                pid,
-                err
-            );
+            log!("[FPS] ebpf gagal (pkg={}, pid={}): {}", package, pid, err);
         }
     }
 }
@@ -1501,8 +1439,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut game_active = false;
     let mut pid = 0;
 
-    let mut pin = read_method_pin();
-    let mut last_pin_check = Instant::now();
     let mut source = Source::TimeStats;
     let mut active_source: Option<&'static str> = None;
     let mut missing = 0u32;
@@ -1599,96 +1535,57 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             continue;
         };
 
-        if last_pin_check.elapsed() >= PIN_CHECK_INTERVAL {
-            last_pin_check = Instant::now();
-            let next_pin = read_method_pin();
-            if next_pin != pin {
-                pin = next_pin;
-                missing = 0;
-                unavailable_at = None;
-                active_source = None;
-                timestats.disable();
-                taskfps.reset();
-                latency.reset();
-                ebpf = None;
-                ebpf_failed_pids.clear();
-                ebpf_failed_at = None;
-                ebpf_last_scan = None;
-                source = match pin {
-                    MethodPin::Auto | MethodPin::Ebpf | MethodPin::TimeStats => Source::TimeStats,
-                    MethodPin::TaskFps => Source::TaskFps,
-                    MethodPin::Latency => Source::Latency,
-                    MethodPin::GfxInfo => Source::GfxInfo,
-                    MethodPin::Vendor => Source::Vendor,
-                };
-            }
+        maintain_ebpf(
+            &mut ebpf,
+            &mut ebpf_failed_pids,
+            &mut ebpf_failed_at,
+            &mut ebpf_last_scan,
+            target,
+            pid,
+        );
+        if let Some(probe) = ebpf.as_mut() {
+            probe.drain();
         }
 
-        let allow_ebpf = matches!(pin, MethodPin::Auto | MethodPin::Ebpf);
-        if allow_ebpf {
-            maintain_ebpf(
-                &mut ebpf,
-                &mut ebpf_failed_pids,
-                &mut ebpf_failed_at,
-                &mut ebpf_last_scan,
-                target,
-                pid,
-            );
-            if let Some(probe) = ebpf.as_mut() {
-                probe.drain();
-            }
+        let ebpf_reading = ebpf.as_ref().and_then(EbpfSource::reading);
+        let ebpf_fresh = ebpf
+            .as_ref()
+            .map(EbpfSource::has_recent_frames)
+            .unwrap_or(false);
+        let ebpf_proven = ebpf
+            .as_ref()
+            .map(EbpfSource::has_produced)
+            .unwrap_or(false);
 
-            let ebpf_reading = ebpf.as_ref().and_then(EbpfSource::reading);
-            let ebpf_fresh = ebpf
-                .as_ref()
-                .map(EbpfSource::has_recent_frames)
-                .unwrap_or(false);
-            let ebpf_proven = ebpf
-                .as_ref()
-                .map(EbpfSource::has_produced)
-                .unwrap_or(false);
-
-            if let Some((fps, frametime)) = ebpf_reading {
-                missing = 0;
-                slow = fps < 1.0;
-                source = Source::TimeStats;
-                unavailable_at = None;
-                timestats.disable();
-                taskfps.reset();
-                latency.reset();
-                if active_source != Some("ebpf") {
-                    let prev = active_source.unwrap_or("none");
-                    active_source = Some("ebpf");
-                    let active_pid = ebpf.as_ref().map(|s| s.pid).unwrap_or(pid);
-                    log!(
-                        "[FPS] active backend=ebpf prev={} pkg={} pid={} fps={:.1}",
-                        prev,
-                        target,
-                        active_pid,
-                        fps
-                    );
-                }
-                write_status(fps, frametime, game_active, package.as_deref());
-                continue;
+        if let Some((fps, frametime)) = ebpf_reading {
+            missing = 0;
+            slow = fps < 1.0;
+            source = Source::TimeStats;
+            unavailable_at = None;
+            timestats.disable();
+            taskfps.reset();
+            latency.reset();
+            if active_source != Some("ebpf") {
+                active_source = Some("ebpf");
+                let active_pid = ebpf.as_ref().map(|s| s.pid).unwrap_or(pid);
+                log!("[FPS] active: ebpf ({}, pid={})", target, active_pid);
             }
-            if ebpf_fresh {
-                continue;
-            }
-            if ebpf_proven {
-                slow = true;
-                timestats.disable();
-                taskfps.reset();
-                latency.reset();
-                write_status(0.0, 0.0, game_active, package.as_deref());
-                continue;
-            }
-            if pin == MethodPin::Ebpf {
-                write_idle(game_active, package.as_deref());
-                continue;
-            }
+            write_status(fps, frametime, game_active, package.as_deref());
+            continue;
+        }
+        if ebpf_fresh {
+            continue;
+        }
+        if ebpf_proven {
+            slow = true;
+            timestats.disable();
+            taskfps.reset();
+            latency.reset();
+            write_status(0.0, 0.0, game_active, package.as_deref());
+            continue;
         }
 
-        if pin == MethodPin::Auto && source == Source::Unavailable {
+        if source == Source::Unavailable {
             if unavailable_at
                 .map(|at| at.elapsed() >= RETRY_SOURCE_AFTER)
                 .unwrap_or(true)
@@ -1727,17 +1624,9 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 missing = 0;
                 slow = fps < 1.0;
                 let src_name = source.as_str();
-                if active_source != Some(src_name) && (fps > 0.0 || active_source.is_none()) {
-                    let prev = active_source.unwrap_or("none");
+                if fps > 0.0 && active_source != Some(src_name) {
                     active_source = Some(src_name);
-                    log!(
-                        "[FPS] active backend={} prev={} pkg={} pid={} fps={:.1}",
-                        src_name,
-                        prev,
-                        target,
-                        pid,
-                        fps
-                    );
+                    log!("[FPS] active: {} ({})", src_name, target);
                 }
                 write_status(fps, frametime, game_active, package.as_deref());
             }
@@ -1745,31 +1634,20 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 missing += 1;
                 if missing >= MAX_CONSECUTIVE_MISSES {
                     missing = 0;
-                    if pin == MethodPin::Auto {
-                        let next = source.next();
-                        if next != source {
-                            log!(
-                                "[FPS] fallback from={} to={} pkg={} reason=miss_{}",
-                                source.as_str(),
-                                next.as_str(),
-                                target,
-                                MAX_CONSECUTIVE_MISSES
-                            );
-                        }
-                        if source == Source::TimeStats {
-                            timestats.disable();
-                        }
-                        if source == Source::TaskFps {
-                            taskfps.reset();
-                        }
-                        if source == Source::Latency {
-                            latency.reset();
-                        }
-                        source = next;
-                        slow = false;
-                        if source == Source::Unavailable {
-                            unavailable_at = Some(Instant::now());
-                        }
+                    let next = source.next();
+                    if source == Source::TimeStats {
+                        timestats.disable();
+                    }
+                    if source == Source::TaskFps {
+                        taskfps.reset();
+                    }
+                    if source == Source::Latency {
+                        latency.reset();
+                    }
+                    source = next;
+                    slow = false;
+                    if source == Source::Unavailable {
+                        unavailable_at = Some(Instant::now());
                     }
                     write_idle(game_active, package.as_deref());
                 }
