@@ -313,6 +313,22 @@ object DaemonManager {
         runSuCmd(ipcCommand("FPS_PREVIEW_STOP"), 4).contains("OK")
     }
 
+    suspend fun toggleBenchmark(): Boolean = withContext(Dispatchers.IO) {
+        runSuCmd(ipcCommand("BENCH_TOGGLE"), 4).contains("REC")
+    }
+
+    suspend fun setBenchmarkAuto(enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val flag = if (enabled) "1" else "0"
+        runSuCmd(ipcCommand("BENCH_AUTO $flag"), 4).contains("OK")
+    }
+
+    suspend fun isBenchmarkAutoEnabled(): Boolean = withContext(Dispatchers.IO) {
+        val viaIpc = runSuCmd(ipcCommand("BENCH_AUTO"), 4)
+        if (viaIpc.contains("AUTO 1")) return@withContext true
+        if (viaIpc.contains("AUTO 0")) return@withContext false
+        runSuCmd("cat $CONFIG_DIR/benchmark_auto 2>/dev/null", 3).trim() == "1"
+    }
+
     suspend fun reprobeCapabilities(): Boolean = withContext(Dispatchers.IO) {
         runSuCmd(ipcCommand("CAPABILITY_REPROBE"), 4).contains("OK")
     }

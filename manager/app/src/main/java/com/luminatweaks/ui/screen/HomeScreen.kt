@@ -765,6 +765,9 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         TweaksSubpage.GAME_BAR -> GameDeckSettingsScreen(
                             onBack = { activeTweaksSubpage = null }
                         )
+                        TweaksSubpage.BENCHMARK -> BenchmarkScreen(
+                            onBack = { activeTweaksSubpage = null }
+                        )
                         TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
                             onBack = { activeTweaksSubpage = null }
                         )

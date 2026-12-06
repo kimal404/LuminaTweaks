@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -171,6 +172,7 @@ import kotlinx.coroutines.withContext
 enum class TweaksSubpage(val key: String) {
     FLOATING_HUD("tweaks_floating_hud"),
     GAME_BAR("tweaks_game_bar"),
+    BENCHMARK("tweaks_benchmark"),
     HARDWARE("tweaks_hardware"),
     BATTERY("tweaks_battery"),
     UTILITY("tweaks_utility")
@@ -950,12 +952,29 @@ fun TweaksScreen(
                     ) {
                         ConnectedTweakActionRow(
                             modifier = if (onRegisterSubpageBounds != null) {
-                                Modifier.trackSubpageBounds(TweaksSubpage.HARDWARE, onRegisterSubpageBounds)
+                                Modifier.trackSubpageBounds(TweaksSubpage.BENCHMARK, onRegisterSubpageBounds)
                             } else {
                                 Modifier
                             },
                             index = 0,
-                            count = 3,
+                            count = 4,
+                            icon = Icons.Rounded.Insights,
+                            title = localizedLabel("Benchmark Game", "Game Benchmark"),
+                            subtitle = localizedLabel(
+                                "Riwayat FPS, grafik suhu & bandingkan sesi",
+                                "FPS history, thermal chart & session compare"
+                            ),
+                            onClick = { openSubpage(TweaksSubpage.BENCHMARK) }
+                        )
+
+                        ConnectedTweakActionRow(
+                            modifier = if (onRegisterSubpageBounds != null) {
+                                Modifier.trackSubpageBounds(TweaksSubpage.HARDWARE, onRegisterSubpageBounds)
+                            } else {
+                                Modifier
+                            },
+                            index = 1,
+                            count = 4,
                             icon = Icons.Rounded.DeveloperBoard,
                             title = stringResource(R.string.hardware_diag_title),
                             subtitle = stringResource(R.string.hardware_diag_desc),
@@ -968,8 +987,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 1,
-                            count = 3,
+                            index = 2,
+                            count = 4,
                             icon = Icons.Rounded.BatteryChargingFull,
                             title = localizedLabel("Baterai", "Battery"),
                             subtitle = localizedLabel(
@@ -985,8 +1004,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 2,
-                            count = 3,
+                            index = 3,
+                            count = 4,
                             icon = Icons.Rounded.Widgets,
                             title = stringResource(R.string.utility_screen_title),
                             subtitle = stringResource(R.string.utility_screen_desc),
@@ -1018,6 +1037,9 @@ fun TweaksScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.GAME_BAR -> GameDeckSettingsScreen(
+                    onBack = { fallbackSubpage = null }
+                )
+                TweaksSubpage.BENCHMARK -> BenchmarkScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(

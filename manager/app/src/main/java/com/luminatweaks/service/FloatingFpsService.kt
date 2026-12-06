@@ -87,7 +87,8 @@ data class LiveFpsTelemetry(
     val tempLabel: String = "37.0°C",
     val ramLabel: String = "RAM --%",
     val profileLabel: String = "Balanced",
-    val gameActive: Boolean = false
+    val gameActive: Boolean = false,
+    val isRecording: Boolean = false
 )
 
 class FloatingFpsService : Service() {
@@ -430,6 +431,8 @@ class FloatingFpsService : Service() {
                     0f
                 }
 
+                val benchProp = readSystemProperty("sys.lumina.bench")
+                val recordingNow = benchProp?.startsWith("1") == true
                 val nextTelemetry = LiveFpsTelemetry(
                     fps = cappedFps,
                     targetHz = maxHz,
@@ -438,7 +441,8 @@ class FloatingFpsService : Service() {
                     tempLabel = cachedTemp,
                     ramLabel = cachedRam,
                     profileLabel = cachedProfile,
-                    gameActive = detectedGame || inBurst
+                    gameActive = detectedGame || inBurst,
+                    isRecording = recordingNow
                 )
                 val telemetryChanged = nextTelemetry != liveTelemetry || lastAppliedConfig != cfg
                 liveTelemetry = nextTelemetry
@@ -717,6 +721,15 @@ class FloatingFpsService : Service() {
             applyState(cfg, liveTelemetry)
             var dragStartX = 0
             var dragStartY = 0
+            onTapToggleBench = {
+                serviceScope.launch(Dispatchers.IO) {
+                    val rec = runCatching { DaemonManager.toggleBenchmark() }.getOrDefault(false)
+                    withContext(Dispatchers.Main) {
+                        liveTelemetry = liveTelemetry.copy(isRecording = rec)
+                        overlayView?.applyState(activeConfig, liveTelemetry)
+                    }
+                }
+            }
             onDragStart = {
                 val lp = this@FloatingFpsService.layoutParams
                 if (lp != null) {
@@ -922,6 +935,7 @@ private class FpsOverlayView(context: Context) : View(context) {
 
     var onDragStart: (() -> Unit)? = null
     var onDrag: ((Float, Float) -> Unit)? = null
+    var onTapToggleBench: (() -> Unit)? = null
 
     fun setPalette(next: OverlayPalette) {
         palette = next
@@ -1061,7 +1075,7 @@ private class FpsOverlayView(context: Context) : View(context) {
             canvas.drawRoundRect(rect, heroH / 2f, heroH / 2f, heroPillPaint)
 
             var x = cursorX + pillPadH
-            dotPaint.color = status
+            dotPaint.color = if (telemetry.isRecording) 0xFFFF3B30.toInt() else status
             canvas.drawCircle(x + dot / 2f, cy, dot / 2f, dotPaint)
             x += dot + 5f * dp
 
@@ -1152,6 +1166,7 @@ private class FpsOverlayView(context: Context) : View(context) {
 
     override fun performClick(): Boolean {
         super.performClick()
+        onTapToggleBench?.invoke()
         return true
     }
 }
