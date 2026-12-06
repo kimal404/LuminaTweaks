@@ -91,6 +91,7 @@ static TASK_FPS_TS_MS: AtomicU64 = AtomicU64::new(0);
 static TASK_FPS_GEN: AtomicU64 = AtomicU64::new(0);
 static WINDOW_CLASS: OnceLock<usize> = OnceLock::new();
 static TASK_FPS_CLASS: OnceLock<usize> = OnceLock::new();
+static NOTIFICATION_CLASS: OnceLock<usize> = OnceLock::new();
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static THREAD_POOL_STARTED: AtomicBool = AtomicBool::new(false);
 static SCREEN_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -815,6 +816,12 @@ fn transact_service_int(
         return Err(format!("{} service missing", service));
     }
 
+    if descriptor == NOTIFICATION_DESCRIPTOR {
+        if let Ok(class) = cached_class(&NOTIFICATION_CLASS, api, descriptor, noop_transact) {
+            let _ = unsafe { (api.associate_class)(binder, class) };
+        }
+    }
+
     // AIDL signatures changed across releases: Android 11+ takes
     // (String pkg, int filter) while older builds accepted only (int).
     let mut result = Err("not attempted".to_string());
@@ -896,38 +903,45 @@ fn transact_write_int_on(
         return Err(format!("transact status {}", status));
     }
 
-    let mut value = None;
-    if !output.is_null() {
-        let mut reply: *mut AStatus = std::ptr::null_mut();
-        if unsafe { (api.read_status_header)(output, &mut reply) } == ffi::STATUS_OK
-            && !reply.is_null()
-        {
-            if unsafe { (api.status_is_ok)(reply) } {
-                let mut read = 0i32;
-                if unsafe { (api.read_int32)(output, &mut read) } == ffi::STATUS_OK {
-                    value = Some(read);
-                }
-            } else {
-                let description = unsafe { (api.status_get_description)(reply) };
-                let text = if description.is_null() {
-                    String::new()
-                } else {
-                    let text = unsafe { std::ffi::CStr::from_ptr(description) }
-                        .to_string_lossy()
-                        .into_owned();
-                    unsafe { (api.status_delete_description)(description) };
-                    text
-                };
-                unsafe { (api.status_delete)(reply) };
-                unsafe { (api.parcel_delete)(output) };
-                return Err(format!("{} rejected: {}", descriptor, text));
-            }
-            unsafe { (api.status_delete)(reply) };
-        }
-        unsafe { (api.parcel_delete)(output) };
+    if output.is_null() {
+        return Err(format!("{} empty reply", descriptor));
     }
 
-    Ok(value)
+    let mut value = None;
+    let mut reply: *mut AStatus = std::ptr::null_mut();
+    let header_status = unsafe { (api.read_status_header)(output, &mut reply) };
+    if header_status != ffi::STATUS_OK || reply.is_null() {
+        unsafe { (api.parcel_delete)(output) };
+        return Err(format!("{} invalid status header ({})", descriptor, header_status));
+    }
+
+    if unsafe { (api.status_is_ok)(reply) } {
+        let mut read = 0i32;
+        if unsafe { (api.read_int32)(output, &mut read) } == ffi::STATUS_OK {
+            value = Some(read);
+        }
+        unsafe {
+            (api.status_delete)(reply);
+            (api.parcel_delete)(output);
+        }
+        Ok(value)
+    } else {
+        let description = unsafe { (api.status_get_description)(reply) };
+        let text = if description.is_null() {
+            String::new()
+        } else {
+            let text = unsafe { std::ffi::CStr::from_ptr(description) }
+                .to_string_lossy()
+                .into_owned();
+            unsafe { (api.status_delete_description)(description) };
+            text
+        };
+        unsafe {
+            (api.status_delete)(reply);
+            (api.parcel_delete)(output);
+        }
+        Err(format!("{} rejected: {}", descriptor, text))
+    }
 }
 
 pub fn set_interruption_filter(arg: &str) -> bool {
@@ -935,24 +949,30 @@ pub fn set_interruption_filter(arg: &str) -> bool {
         "priority" | "none" | "alarms" | "off" => arg,
         _ => "off",
     };
+
+    if std::process::Command::new("/system/bin/cmd")
+        .args(["notification", "set_dnd", mode])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+
     let code = TX_DND_SET.load(Ordering::Relaxed);
-    if transact_service_int(
+    match transact_service_int(
         "notification",
         NOTIFICATION_DESCRIPTOR,
         code,
         Some(dnd_arg_to_filter(mode)),
         true,
-    )
-    .is_ok()
-    {
-        return true;
+    ) {
+        Ok(_) => true,
+        Err(err) => {
+            crate::log!("[SYSTEM] DND set({}) failed: {}", mode, err);
+            false
+        }
     }
-
-    std::process::Command::new("cmd")
-        .args(["notification", "set_dnd", mode])
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
 }
 
 pub fn get_interruption_filter() -> Option<i32> {
