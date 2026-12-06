@@ -18,8 +18,7 @@ use serde::Serialize;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const BENCHMARK_DIR: &str = "/data/adb/.config/lumina/benchmarks";
@@ -33,13 +32,7 @@ const MIN_AUTO_DURATION_SECS: u64 = 60;
 const MIN_MANUAL_DURATION_SECS: u64 = 10;
 const TIMELINE_INTERVAL: Duration = Duration::from_secs(1);
 
-static AUTO_ENABLED: AtomicBool = AtomicBool::new(false);
-static RECORDING_FLAG: AtomicBool = AtomicBool::new(false);
-static STATUS_SNAPSHOT: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
 
-fn status_slot() -> &'static Mutex<Option<(String, Instant)>> {
-    STATUS_SNAPSHOT.get_or_init(|| Mutex::new(None))
-}
 
 fn epoch_ms() -> u64 {
     SystemTime::now()
@@ -66,16 +59,16 @@ pub fn reload_auto_config() -> bool {
     let enabled = fs::read_to_string(AUTO_CONFIG_PATH)
         .map(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
         .unwrap_or(false);
-    AUTO_ENABLED.store(enabled, Ordering::Relaxed);
+    crate::core::ipc::set_bench_auto_flag(enabled);
     enabled
 }
 
 pub fn is_auto_enabled() -> bool {
-    AUTO_ENABLED.load(Ordering::Relaxed)
+    crate::core::ipc::bench_auto_flag()
 }
 
 pub fn set_auto_enabled(enabled: bool) {
-    AUTO_ENABLED.store(enabled, Ordering::Relaxed);
+    crate::core::ipc::set_bench_auto_flag(enabled);
     if let Some(parent) = Path::new(AUTO_CONFIG_PATH).parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -87,38 +80,16 @@ pub fn set_auto_enabled(enabled: bool) {
     }
 }
 
-pub fn is_recording() -> bool {
-    RECORDING_FLAG.load(Ordering::Relaxed)
-}
-
-pub fn status_line() -> String {
-    if !is_recording() {
-        return "IDLE".to_string();
-    }
-    if let Ok(guard) = status_slot().lock() {
-        if let Some((ref pkg, started)) = *guard {
-            return format!("REC {} {}", started.elapsed().as_secs(), pkg);
-        }
-    }
-    "IDLE".to_string()
-}
-
 fn publish_status(active: Option<(&str, u64, Instant)>) {
     match active {
         Some((pkg, start_ms, started)) => {
-            RECORDING_FLAG.store(true, Ordering::Relaxed);
-            if let Ok(mut guard) = status_slot().lock() {
-                *guard = Some((pkg.to_string(), started));
-            }
+            crate::core::ipc::set_bench_status(Some((pkg, started)));
             let elapsed = started.elapsed().as_secs();
             let val = format!("1 {} {} {}", start_ms, elapsed, pkg);
             let _ = crate::core::sysprop::set(BENCH_PROP, &val);
         }
         None => {
-            RECORDING_FLAG.store(false, Ordering::Relaxed);
-            if let Ok(mut guard) = status_slot().lock() {
-                *guard = None;
-            }
+            crate::core::ipc::set_bench_status(None);
             let _ = crate::core::sysprop::set(BENCH_PROP, "0");
         }
     }

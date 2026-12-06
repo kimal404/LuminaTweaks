@@ -61,6 +61,56 @@ pub enum BenchRequest {
     SetAuto(bool),
 }
 
+static BENCH_AUTO_ENABLED: AtomicBool = AtomicBool::new(false);
+static BENCH_RECORDING: AtomicBool = AtomicBool::new(false);
+static BENCH_STATUS: std::sync::OnceLock<std::sync::Mutex<Option<(String, std::time::Instant)>>> =
+    std::sync::OnceLock::new();
+
+fn bench_status_slot() -> &'static std::sync::Mutex<Option<(String, std::time::Instant)>> {
+    BENCH_STATUS.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub fn set_bench_auto_flag(enabled: bool) {
+    BENCH_AUTO_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+pub fn bench_auto_flag() -> bool {
+    BENCH_AUTO_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn bench_is_recording() -> bool {
+    BENCH_RECORDING.load(Ordering::Relaxed)
+}
+
+pub fn set_bench_status(active: Option<(&str, std::time::Instant)>) {
+    match active {
+        Some((pkg, started)) => {
+            BENCH_RECORDING.store(true, Ordering::Relaxed);
+            if let Ok(mut guard) = bench_status_slot().lock() {
+                *guard = Some((pkg.to_string(), started));
+            }
+        }
+        None => {
+            BENCH_RECORDING.store(false, Ordering::Relaxed);
+            if let Ok(mut guard) = bench_status_slot().lock() {
+                *guard = None;
+            }
+        }
+    }
+}
+
+pub fn bench_status_line() -> String {
+    if !bench_is_recording() {
+        return "IDLE".to_string();
+    }
+    if let Ok(guard) = bench_status_slot().lock() {
+        if let Some((ref pkg, started)) = *guard {
+            return format!("REC {} {}", started.elapsed().as_secs(), pkg);
+        }
+    }
+    "IDLE".to_string()
+}
+
 pub struct SharedState {
     pub current_profile: std::sync::Mutex<String>,
     pub active_package: std::sync::Mutex<Option<String>>,
@@ -394,13 +444,13 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
                     let _ = writer.write_all(b"OK\n");
                     let _ = writer.flush();
                 } else if trimmed == "BENCH_TOGGLE" {
-                    let next_rec = !crate::tweaks::benchmark::is_recording();
+                    let next_rec = !bench_is_recording();
                     shared_state.request_bench(BenchRequest::Toggle);
                     let writer = reader.get_mut();
                     let _ = writer.write_all(if next_rec { b"REC\n" } else { b"IDLE\n" });
                     let _ = writer.flush();
                 } else if trimmed == "BENCH_STATUS" {
-                    let resp = format!("{}\n", crate::tweaks::benchmark::status_line());
+                    let resp = format!("{}\n", bench_status_line());
                     let writer = reader.get_mut();
                     let _ = writer.write_all(resp.as_bytes());
                     let _ = writer.flush();
@@ -408,7 +458,7 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
                     let arg = rest.trim();
                     let writer = reader.get_mut();
                     if arg.is_empty() {
-                        let resp = if crate::tweaks::benchmark::is_auto_enabled() {
+                        let resp = if bench_auto_flag() {
                             b"AUTO 1\n"
                         } else {
                             b"AUTO 0\n"
@@ -416,6 +466,7 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
                         let _ = writer.write_all(resp);
                     } else {
                         let enabled = matches!(arg.to_ascii_lowercase().as_str(), "1" | "true" | "on");
+                        set_bench_auto_flag(enabled);
                         shared_state.request_bench(BenchRequest::SetAuto(enabled));
                         let _ = writer.write_all(b"OK\n");
                     }
