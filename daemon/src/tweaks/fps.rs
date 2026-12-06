@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -28,6 +28,7 @@ use kala_ebpf::FrameProbe;
 
 const STATUS_PATH: &str = "/data/adb/.config/lumina/fps.txt";
 pub const PUBLIC_STATUS_PATH: &str = "/data/local/tmp/lumina.fps";
+const METHOD_PIN_PATH: &str = "/data/adb/.config/lumina/fps_method";
 
 const APP_FPS_PATH: &str = "/data/data/com.luminatweaks/files/lumina.fps";
 const APP_PACKAGE_DIR: &str = "/data/data/com.luminatweaks";
@@ -36,6 +37,7 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const SLOW_INTERVAL: Duration = Duration::from_millis(1000);
 const IDLE_INTERVAL: Duration = Duration::from_secs(20);
 const LOAD_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
+const PIN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const RETRY_SOURCE_AFTER: Duration = Duration::from_secs(10);
 const MAX_CONSECUTIVE_MISSES: u32 = 3;
 const WINDOW_NS: u64 = 500_000_000;
@@ -43,6 +45,7 @@ const STALE_NS: u64 = 1_000_000_000;
 const EBPF_WINDOW: Duration = Duration::from_millis(300);
 const EBPF_MAX_AGE: Duration = Duration::from_millis(1000);
 const EBPF_STALE_AFTER: Duration = Duration::from_millis(1000);
+const EBPF_WARMUP_TIMEOUT: Duration = Duration::from_secs(3);
 const EBPF_RETRY_AFTER: Duration = Duration::from_secs(30);
 const EBPF_MAX_HISTORY: usize = 144;
 const EBPF_MAX_FRAME_TIME: Duration = Duration::from_secs(2);
@@ -76,6 +79,19 @@ fn monotonic_ns() -> u64 {
     (value.tv_sec as u64)
         .saturating_mul(1_000_000_000)
         .saturating_add(value.tv_nsec.max(0) as u64)
+}
+
+fn bump_memlock() {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let limit = libc::rlimit {
+            rlim_cur: libc::RLIM_INFINITY,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit);
+        }
+    });
 }
 
 fn write_status_file(path: &str, frame: &str) {
@@ -400,6 +416,30 @@ fn run_command(args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+fn dump_sf(args: &[&str]) -> Option<String> {
+    if let Some(output) = crate::binder::dump_service("SurfaceFlinger", args) {
+        if !output.is_empty() {
+            return Some(output);
+        }
+    }
+    let mut cmd = Vec::with_capacity(args.len() + 2);
+    cmd.push("dumpsys");
+    cmd.push("SurfaceFlinger");
+    cmd.extend_from_slice(args);
+    run_command(&cmd)
+}
+
+fn run_sf_control(args: &[&str]) {
+    if crate::binder::dump_service("SurfaceFlinger", args).is_some() {
+        return;
+    }
+    let mut cmd = Vec::with_capacity(args.len() + 2);
+    cmd.push("dumpsys");
+    cmd.push("SurfaceFlinger");
+    cmd.extend_from_slice(args);
+    let _ = run_command(&cmd);
+}
+
 #[derive(Clone)]
 struct RawLayer {
     name: String,
@@ -422,57 +462,47 @@ fn score_layer(name: &str) -> u8 {
     score
 }
 
-fn parse_timestats(text: &str, package: &str) -> Option<RawLayer> {
+fn is_ignored_layer(lower: &str) -> bool {
+    lower.is_empty()
+        || lower == "none"
+        || lower.contains("background for")
+        || lower.contains("dim layer")
+        || lower.contains("screenshot")
+}
+
+fn parse_timestats_layers(text: &str, package: &str) -> Vec<RawLayer> {
     let package = package.to_ascii_lowercase();
-    let mut best: Option<RawLayer> = None;
-    let mut best_score = 0u8;
+    let mut layers = Vec::new();
 
     let mut name: Option<String> = None;
     let mut frames: u64 = 0;
     let mut fps: f32 = 0.0;
     let mut waiting_name = false;
 
-    let flush = |name: &Option<String>,
-                 frames: u64,
-                 fps: f32,
-                 best: &mut Option<RawLayer>,
-                 best_score: &mut u8| {
+    let flush = |name: &Option<String>, frames: u64, fps: f32, out: &mut Vec<RawLayer>| {
         let Some(layer) = name.as_deref() else {
             return;
         };
-        if !layer.to_ascii_lowercase().contains(&package)
-            || frames == 0
-            || !fps.is_finite()
-            || fps <= 0.0
-        {
-            return;
-        }
-
         let lower = layer.to_ascii_lowercase();
-        if lower.contains("background for")
-            || lower.contains("dim layer")
-            || lower.contains("screenshot")
-        {
+        if !lower.contains(&package) || is_ignored_layer(&lower) || frames == 0 {
             return;
         }
-        let score = score_layer(layer);
-        if best.is_none()
-            || score > *best_score
-            || (score == *best_score && frames > best.as_ref().map(|l| l.frames).unwrap_or(0))
-        {
-            *best_score = score;
-            *best = Some(RawLayer {
-                name: layer.to_string(),
-                frames,
-                average_fps: fps,
-            });
-        }
+        let average_fps = if fps.is_finite() && (0.0..=360.0).contains(&fps) {
+            fps
+        } else {
+            0.0
+        };
+        out.push(RawLayer {
+            name: layer.to_string(),
+            frames,
+            average_fps,
+        });
     };
 
     for raw in text.lines() {
         let line = raw.trim();
         if line.starts_with("layerName =") {
-            flush(&name, frames, fps, &mut best, &mut best_score);
+            flush(&name, frames, fps, &mut layers);
             let value = line["layerName =".len()..].trim();
             name = if value.is_empty() {
                 waiting_name = true;
@@ -493,43 +523,139 @@ fn parse_timestats(text: &str, package: &str) -> Option<RawLayer> {
             }
         }
     }
-    flush(&name, frames, fps, &mut best, &mut best_score);
-    best
+    flush(&name, frames, fps, &mut layers);
+    layers
 }
 
-fn timestats_command(extra: &str) -> Option<String> {
-    let mut args = vec!["dumpsys", "SurfaceFlinger", "--timestats"];
-    args.extend(extra.split_whitespace());
-    run_command(&args)
+struct TimeStatsTracker {
+    enabled: bool,
+    prev_frames: HashMap<String, u64>,
+    last_sample_ns: u64,
+    active_layer: Option<String>,
+    idle_ticks: u32,
 }
 
-fn enable_timestats() {
-    let _ = timestats_command("-clear -enable");
-}
+impl TimeStatsTracker {
+    fn new() -> Self {
+        Self {
+            enabled: false,
+            prev_frames: HashMap::new(),
+            last_sample_ns: 0,
+            active_layer: None,
+            idle_ticks: 0,
+        }
+    }
 
-fn disable_timestats() {
-    let _ = timestats_command("-disable");
-}
+    fn ensure_enabled(&mut self) {
+        if !self.enabled {
+            run_sf_control(&["--timestats", "-clear", "-enable"]);
+            self.enabled = true;
+            self.reset_tracking();
+        }
+    }
 
-fn query_timestats(package: &str) -> Option<RawLayer> {
-    let text = timestats_command("-dump -clear")?;
-    parse_timestats(&text, package)
+    fn disable(&mut self) {
+        if self.enabled {
+            run_sf_control(&["--timestats", "-disable"]);
+            self.enabled = false;
+        }
+        self.reset_tracking();
+    }
+
+    fn reset_tracking(&mut self) {
+        self.prev_frames.clear();
+        self.last_sample_ns = 0;
+        self.active_layer = None;
+        self.idle_ticks = 0;
+    }
+
+    fn sample(&mut self, package: &str, now_ns: u64) -> Option<(f32, f32)> {
+        self.ensure_enabled();
+        let text = dump_sf(&["--timestats", "-dump"])?;
+        let layers = parse_timestats_layers(&text, package);
+        if layers.is_empty() {
+            return None;
+        }
+
+        let dt_ns = if self.last_sample_ns > 0 {
+            now_ns.saturating_sub(self.last_sample_ns)
+        } else {
+            0
+        };
+
+        let mut best_delta: Option<(u8, u64, String)> = None;
+        let mut best_initial: Option<(u8, u64, f32)> = None;
+        let mut active_present = false;
+        let mut next_frames = HashMap::with_capacity(layers.len());
+
+        for layer in &layers {
+            let score = score_layer(&layer.name);
+            if self.active_layer.as_deref() == Some(layer.name.as_str()) {
+                active_present = true;
+            }
+            if let Some(&prev) = self.prev_frames.get(&layer.name) {
+                if layer.frames > prev {
+                    let delta = layer.frames - prev;
+                    let replace = best_delta
+                        .as_ref()
+                        .map(|(bs, bd, _)| score > *bs || (score == *bs && delta > *bd))
+                        .unwrap_or(true);
+                    if replace {
+                        best_delta = Some((score, delta, layer.name.clone()));
+                    }
+                }
+            }
+            if layer.average_fps > 0.0 {
+                let replace = best_initial
+                    .as_ref()
+                    .map(|(bs, bf, _)| score > *bs || (score == *bs && layer.frames > *bf))
+                    .unwrap_or(true);
+                if replace {
+                    best_initial = Some((score, layer.frames, layer.average_fps));
+                }
+            }
+            next_frames.insert(layer.name.clone(), layer.frames);
+        }
+
+        let first_sample = self.last_sample_ns == 0;
+        self.prev_frames = next_frames;
+        self.last_sample_ns = now_ns;
+
+        if let Some((_, delta, layer_name)) = best_delta {
+            if dt_ns >= 100_000_000 {
+                let fps = delta as f32 * 1_000_000_000.0 / dt_ns as f32;
+                if fps.is_finite() && (0.0..=360.0).contains(&fps) {
+                    let frametime = dt_ns as f32 / delta as f32 / 1_000_000.0;
+                    self.active_layer = Some(layer_name);
+                    self.idle_ticks = 0;
+                    return Some((fps, frametime));
+                }
+            }
+        }
+
+        if first_sample {
+            if let Some((_, _, avg_fps)) = best_initial {
+                return Some((avg_fps, 1000.0 / avg_fps));
+            }
+        }
+
+        if active_present {
+            self.idle_ticks = self.idle_ticks.saturating_add(1);
+            return Some((0.0, 0.0));
+        }
+
+        self.idle_ticks = self.idle_ticks.saturating_add(1);
+        None
+    }
 }
 
 fn find_layer(package: &str) -> Option<String> {
-    let text = run_command(&["dumpsys", "SurfaceFlinger", "--list"])?;
+    let text = dump_sf(&["--list"])?;
     let package = package.to_ascii_lowercase();
     let mut best: Option<(u8, String)> = None;
     for line in text.lines().map(str::trim) {
-        if line.is_empty() {
-            continue;
-        }
         let lower = line.to_ascii_lowercase();
-        if !lower.contains(&package)
-            || lower.contains("background for")
-            || lower.contains("dim layer")
-            || lower.contains("screenshot")
-        {
+        if !lower.contains(&package) || is_ignored_layer(&lower) {
             continue;
         }
         let score = score_layer(line);
@@ -544,46 +670,84 @@ fn find_layer(package: &str) -> Option<String> {
     best.map(|(_, layer)| layer)
 }
 
-fn query_latency(package: &str) -> Option<(f32, f32)> {
-    let layer = find_layer(package)?;
-    let text = run_command(&["dumpsys", "SurfaceFlinger", "--latency", &layer])?;
-    let mut timestamps: Vec<u64> = Vec::new();
-    for line in text.lines().skip(1) {
-        let values: Vec<u64> = line
-            .split_whitespace()
-            .filter_map(|value| value.parse().ok())
-            .collect();
-        if values.len() < 2 {
-            continue;
+struct LatencyTracker {
+    cached_layer: Option<(String, String)>,
+}
+
+impl LatencyTracker {
+    fn new() -> Self {
+        Self { cached_layer: None }
+    }
+
+    fn reset(&mut self) {
+        self.cached_layer = None;
+    }
+
+    fn query(&mut self, package: &str) -> Option<(f32, f32)> {
+        let layer = match self.cached_layer.as_ref() {
+            Some((pkg, name)) if pkg == package => name.clone(),
+            _ => {
+                let resolved = find_layer(package)?;
+                self.cached_layer = Some((package.to_string(), resolved.clone()));
+                resolved
+            }
+        };
+
+        let text = match dump_sf(&["--latency", &layer]) {
+            Some(t) => t,
+            None => {
+                self.cached_layer = None;
+                return None;
+            }
+        };
+
+        let mut timestamps: Vec<u64> = Vec::new();
+        for line in text.lines().skip(1) {
+            let values: Vec<u64> = line
+                .split_whitespace()
+                .filter_map(|value| value.parse().ok())
+                .collect();
+            let present = if values.len() >= 6 {
+                values[5]
+            } else if values.len() >= 3 {
+                values[1]
+            } else {
+                continue;
+            };
+            if present == 0 || present == i64::MAX as u64 || present == u64::MAX {
+                continue;
+            }
+            timestamps.push(present);
         }
-        let present = values[1];
-        if present == 0 || present == u64::MAX {
-            continue;
+
+        if timestamps.len() < 2 {
+            self.cached_layer = None;
+            return None;
         }
-        timestamps.push(present);
+
+        timestamps.sort_unstable();
+        timestamps.dedup();
+        let newest = *timestamps.last()?;
+        let now = monotonic_ns();
+        if now > 0 && now.saturating_sub(newest) > STALE_NS {
+            return None;
+        }
+        let cutoff = newest.saturating_sub(WINDOW_NS);
+        let window: Vec<u64> = timestamps.into_iter().filter(|ts| *ts >= cutoff).collect();
+        if window.len() < 2 {
+            return None;
+        }
+        let span = window[window.len() - 1].saturating_sub(window[0]);
+        if span == 0 {
+            return None;
+        }
+        let fps = ((window.len() - 1) as f64 * 1_000_000_000.0 / span as f64) as f32;
+        if !fps.is_finite() || !(0.0..=360.0).contains(&fps) {
+            return None;
+        }
+        let frametime = span as f32 / (window.len() - 1) as f32 / 1_000_000.0;
+        Some((fps, frametime))
     }
-    if timestamps.len() < 2 {
-        return None;
-    }
-    timestamps.sort_unstable();
-    timestamps.dedup();
-    let newest = *timestamps.last()?;
-    let now = monotonic_ns();
-    if now > 0 && now.saturating_sub(newest) > STALE_NS {
-        return None;
-    }
-    let cutoff = newest.saturating_sub(WINDOW_NS);
-    let window: Vec<u64> = timestamps.into_iter().filter(|ts| *ts >= cutoff).collect();
-    if window.len() < 2 {
-        return None;
-    }
-    let span = window[window.len() - 1].saturating_sub(window[0]);
-    if span == 0 {
-        return None;
-    }
-    let fps = ((window.len() - 1) as f64 * 1_000_000_000.0 / span as f64) as f32;
-    let frametime = span as f32 / (window.len() - 1) as f32 / 1_000_000.0;
-    Some((fps, frametime))
 }
 
 fn query_gfxinfo(package: &str) -> Option<(f32, f32)> {
@@ -636,6 +800,19 @@ fn query_gfxinfo(package: &str) -> Option<(f32, f32)> {
     Some((fps, frametime))
 }
 
+fn collect_tids(pid: i32) -> HashSet<i32> {
+    let mut tids = HashSet::new();
+    tids.insert(pid);
+    if let Ok(entries) = fs::read_dir(format!("/proc/{}/task", pid)) {
+        for entry in entries.flatten() {
+            if let Ok(tid) = entry.file_name().to_string_lossy().parse::<i32>() {
+                tids.insert(tid);
+            }
+        }
+    }
+    tids
+}
+
 fn query_fpsgo(pid: i32) -> Option<(f32, f32)> {
     if pid <= 0 {
         return None;
@@ -644,9 +821,16 @@ fn query_fpsgo(pid: i32) -> Option<(f32, f32)> {
         let Ok(text) = fs::read_to_string(path) else {
             continue;
         };
+        let tids = collect_tids(pid);
         for line in text.lines() {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            if fields.len() < 6 || fields[0].parse::<i32>().ok() != Some(pid) {
+            if fields.len() < 6 {
+                continue;
+            }
+            let Some(row_tid) = fields[0].parse::<i32>().ok() else {
+                continue;
+            };
+            if !tids.contains(&row_tid) {
                 continue;
             }
             let Ok(fps) = fields[5].parse::<f32>() else {
@@ -660,7 +844,31 @@ fn query_fpsgo(pid: i32) -> Option<(f32, f32)> {
     None
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MethodPin {
+    Auto,
+    Ebpf,
+    TimeStats,
+    Latency,
+    GfxInfo,
+    Vendor,
+}
+
+fn read_method_pin() -> MethodPin {
+    let Ok(raw) = fs::read_to_string(METHOD_PIN_PATH) else {
+        return MethodPin::Auto;
+    };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "ebpf" | "uprobe" => MethodPin::Ebpf,
+        "timestats" | "sf" => MethodPin::TimeStats,
+        "latency" => MethodPin::Latency,
+        "gfxinfo" => MethodPin::GfxInfo,
+        "vendor" | "fpsgo" => MethodPin::Vendor,
+        _ => MethodPin::Auto,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     TimeStats,
     Latency,
@@ -670,6 +878,16 @@ enum Source {
 }
 
 impl Source {
+    fn as_str(self) -> &'static str {
+        match self {
+            Source::TimeStats => "timestats",
+            Source::Latency => "latency",
+            Source::GfxInfo => "gfxinfo",
+            Source::Vendor => "fpsgo",
+            Source::Unavailable => "unavailable",
+        }
+    }
+
     fn next(self) -> Self {
         match self {
             Source::TimeStats => Source::Latency,
@@ -689,10 +907,13 @@ struct EbpfSource {
 }
 
 impl EbpfSource {
-    fn attach(pid: i32) -> Option<Self> {
-        let mut probe = FrameProbe::new().ok()?;
-        probe.attach(pid).ok()?;
-        Some(Self {
+    fn attach(pid: i32) -> Result<Self, String> {
+        bump_memlock();
+        let mut probe = FrameProbe::new().map_err(|e| format!("init: {:?}", e))?;
+        probe
+            .attach(pid)
+            .map_err(|e| format!("attach(pid={}): {:?}", pid, e))?;
+        Ok(Self {
             probe,
             pid,
             attached_at: Instant::now(),
@@ -764,7 +985,11 @@ impl EbpfSource {
     }
 
     fn warming_up(&self) -> bool {
-        self.last_frame.is_none() && self.attached_at.elapsed() < EBPF_STALE_AFTER
+        self.last_frame.is_none() && self.attached_at.elapsed() < EBPF_WARMUP_TIMEOUT
+    }
+
+    fn timed_out(&self) -> bool {
+        self.last_frame.is_none() && self.attached_at.elapsed() >= EBPF_WARMUP_TIMEOUT
     }
 }
 
@@ -783,6 +1008,19 @@ fn maintain_ebpf(
         *ebpf = None;
     }
 
+    if let Some(source) = ebpf.as_ref() {
+        if source.timed_out() {
+            log!(
+                "[FPS] eBPF attached to pid {} produced 0 frames in {}s; detaching",
+                source.pid,
+                EBPF_WARMUP_TIMEOUT.as_secs()
+            );
+            *ebpf = None;
+            *failed_at = Some(Instant::now());
+            return;
+        }
+    }
+
     let Some(pid) = want_pid else {
         return;
     };
@@ -797,14 +1035,14 @@ fn maintain_ebpf(
     }
 
     match EbpfSource::attach(pid) {
-        Some(source) => {
+        Ok(source) => {
             *ebpf = Some(source);
             *failed_at = None;
             log!("[FPS] eBPF uprobe attached to pid {}", pid);
         }
-        None => {
+        Err(err) => {
             *failed_at = Some(Instant::now());
-            log!("[FPS] eBPF unavailable; using SurfaceFlinger fallback");
+            log!("[FPS] eBPF unavailable ({}); using fallback", err);
         }
     }
 }
@@ -872,22 +1110,22 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut game_active = false;
     let mut pid = 0;
 
+    let mut pin = read_method_pin();
+    let mut last_pin_check = Instant::now();
     let mut source = Source::TimeStats;
+    let mut active_source: Option<&'static str> = None;
     let mut missing = 0u32;
     let mut unavailable_at: Option<Instant> = None;
 
-    let mut timestats_ready = false;
-    let mut last_window_start = 0u64;
-    let mut last_layer: Option<String> = None;
+    let mut timestats = TimeStatsTracker::new();
+    let mut latency = LatencyTracker::new();
     let mut slow = false;
     let mut ebpf: Option<EbpfSource> = None;
     let mut ebpf_failed_at: Option<Instant> = None;
 
     loop {
         if stopped.lock().map(|s| *s).unwrap_or(true) {
-            if timestats_ready {
-                disable_timestats();
-            }
+            timestats.disable();
             drop(ebpf.take());
             write_idle(false, None);
             return;
@@ -918,10 +1156,11 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             }) => {
                 let changed = next != package || next_game != game_active || next_pid != pid;
                 if next != package {
-                    last_window_start = 0;
-                    last_layer = None;
+                    timestats.reset_tracking();
+                    latency.reset();
                     missing = 0;
                     source = Source::TimeStats;
+                    active_source = None;
                     unavailable_at = None;
                     ebpf = None;
                     ebpf_failed_at = None;
@@ -934,12 +1173,11 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 pid = next_pid;
                 if changed {
                     if package.is_none() {
-                        if timestats_ready {
-                            disable_timestats();
-                            timestats_ready = false;
-                        }
+                        timestats.disable();
+                        latency.reset();
                         drop(ebpf.take());
                         ebpf_failed_at = None;
+                        active_source = None;
                         write_idle(false, None);
                         continue;
                     }
@@ -947,9 +1185,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 }
             }
             Ok(Request::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                if timestats_ready {
-                    disable_timestats();
-                }
+                timestats.disable();
                 drop(ebpf.take());
                 write_idle(false, None);
                 return;
@@ -961,121 +1197,120 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             continue;
         };
 
-        let target_pid = package.as_deref().and_then(|pkg| {
-            (pid > 0 && crate::core::detector::pid_matches_package(pid, pkg)).then_some(pid)
-        });
-        maintain_ebpf(&mut ebpf, &mut ebpf_failed_at, target_pid);
-        if let Some(probe) = ebpf.as_mut() {
-            probe.drain();
-        }
-
-        let ebpf_reading = ebpf.as_ref().and_then(EbpfSource::reading);
-        let ebpf_fresh = ebpf
-            .as_ref()
-            .map(EbpfSource::has_recent_frames)
-            .unwrap_or(false);
-        let ebpf_warming = ebpf.as_ref().map(EbpfSource::warming_up).unwrap_or(false);
-
-        if let Some((fps, frametime)) = ebpf_reading {
-            missing = 0;
-            slow = fps < 1.0;
-            source = Source::TimeStats;
-            unavailable_at = None;
-            last_window_start = 0;
-            last_layer = None;
-            if timestats_ready {
-                disable_timestats();
-                timestats_ready = false;
+        if last_pin_check.elapsed() >= PIN_CHECK_INTERVAL {
+            last_pin_check = Instant::now();
+            let next_pin = read_method_pin();
+            if next_pin != pin {
+                pin = next_pin;
+                missing = 0;
+                unavailable_at = None;
+                active_source = None;
+                timestats.disable();
+                latency.reset();
+                ebpf = None;
+                ebpf_failed_at = None;
+                source = match pin {
+                    MethodPin::Auto | MethodPin::Ebpf | MethodPin::TimeStats => Source::TimeStats,
+                    MethodPin::Latency => Source::Latency,
+                    MethodPin::GfxInfo => Source::GfxInfo,
+                    MethodPin::Vendor => Source::Vendor,
+                };
             }
-            write_status(fps, frametime, game_active, package.as_deref());
-            continue;
-        }
-        if ebpf_fresh || ebpf_warming {
-            continue;
         }
 
-        if source == Source::Unavailable {
+        let allow_ebpf = matches!(pin, MethodPin::Auto | MethodPin::Ebpf);
+        if allow_ebpf {
+            let target_pid = package.as_deref().and_then(|pkg| {
+                (pid > 0 && crate::core::detector::pid_matches_package(pid, pkg)).then_some(pid)
+            });
+            maintain_ebpf(&mut ebpf, &mut ebpf_failed_at, target_pid);
+            if let Some(probe) = ebpf.as_mut() {
+                probe.drain();
+            }
+
+            let ebpf_reading = ebpf.as_ref().and_then(EbpfSource::reading);
+            let ebpf_fresh = ebpf
+                .as_ref()
+                .map(EbpfSource::has_recent_frames)
+                .unwrap_or(false);
+            let ebpf_warming = ebpf.as_ref().map(EbpfSource::warming_up).unwrap_or(false);
+
+            if let Some((fps, frametime)) = ebpf_reading {
+                missing = 0;
+                slow = fps < 1.0;
+                source = Source::TimeStats;
+                unavailable_at = None;
+                timestats.disable();
+                latency.reset();
+                if active_source != Some("ebpf") {
+                    active_source = Some("ebpf");
+                    log!("[FPS] Active source: ebpf (pkg={})", target);
+                }
+                write_status(fps, frametime, game_active, package.as_deref());
+                continue;
+            }
+            if ebpf_fresh || ebpf_warming {
+                continue;
+            }
+            if pin == MethodPin::Ebpf {
+                write_idle(game_active, package.as_deref());
+                continue;
+            }
+        }
+
+        if pin == MethodPin::Auto && source == Source::Unavailable {
             if unavailable_at
                 .map(|at| at.elapsed() >= RETRY_SOURCE_AFTER)
                 .unwrap_or(true)
             {
                 source = Source::TimeStats;
                 unavailable_at = None;
-                last_window_start = 0;
-                last_layer = None;
+                timestats.reset_tracking();
+                latency.reset();
             } else {
                 write_idle(game_active, package.as_deref());
                 continue;
             }
         }
 
-        if source == Source::TimeStats && !timestats_ready {
-            enable_timestats();
-            timestats_ready = true;
-            last_window_start = 0;
-            last_layer = None;
-        }
-
         let now = monotonic_ns();
-        let mut reading = None;
-
-        match source {
-            Source::TimeStats => {
-                if let Some(raw) = query_timestats(target) {
-                    let layer_changed = last_layer.as_deref() != Some(raw.name.as_str());
-                    let mut fps = raw.average_fps;
-                    let mut frametime = if fps > 0.0 { 1000.0 / fps } else { 0.0 };
-
-                    let window = if last_window_start > 0 && !layer_changed {
-                        now.saturating_sub(last_window_start)
-                    } else {
-                        0
-                    };
-                    if window >= 100_000_000 && raw.frames >= 1 {
-                        fps = raw.frames as f32 * 1_000_000_000.0 / window as f32;
-                        frametime = window as f32 / raw.frames as f32 / 1_000_000.0;
-                    }
-
-                    if fps.is_finite() && (0.0..=360.0).contains(&fps) {
-                        reading = Some((fps, frametime));
-                    }
-                    last_window_start = now;
-                    last_layer = Some(raw.name);
-                }
-            }
-            Source::Latency => {
-                reading = query_latency(target);
-            }
-            Source::GfxInfo => {
-                reading = query_gfxinfo(target);
-            }
-            Source::Vendor => {
-                reading = query_fpsgo(pid);
-            }
-            Source::Unavailable => {}
-        }
+        let reading = match source {
+            Source::TimeStats => timestats.sample(target, now),
+            Source::Latency => latency.query(target),
+            Source::GfxInfo => query_gfxinfo(target),
+            Source::Vendor => query_fpsgo(pid),
+            Source::Unavailable => None,
+        };
 
         match reading {
             Some((fps, frametime)) => {
                 missing = 0;
                 slow = fps < 1.0;
+                let src_name = source.as_str();
+                if active_source != Some(src_name) {
+                    active_source = Some(src_name);
+                    log!("[FPS] Active source: {} (pkg={})", src_name, target);
+                }
                 write_status(fps, frametime, game_active, package.as_deref());
             }
             None => {
                 missing += 1;
                 if missing >= MAX_CONSECUTIVE_MISSES {
                     missing = 0;
-                    let next = source.next();
-                    if source == Source::TimeStats && timestats_ready {
-                        disable_timestats();
-                        timestats_ready = false;
+                    if pin == MethodPin::Auto {
+                        let next = source.next();
+                        if source == Source::TimeStats {
+                            timestats.disable();
+                        }
+                        if source == Source::Latency {
+                            latency.reset();
+                        }
+                        source = next;
+                        slow = false;
+                        if source == Source::Unavailable {
+                            unavailable_at = Some(Instant::now());
+                        }
                     }
-                    source = next;
-                    slow = false;
-                    if source == Source::Unavailable {
-                        unavailable_at = Some(Instant::now());
-                    }
-
                     write_idle(game_active, package.as_deref());
                 }
             }

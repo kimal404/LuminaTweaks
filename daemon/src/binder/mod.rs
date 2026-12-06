@@ -951,6 +951,10 @@ pub fn get_interruption_filter() -> Option<i32> {
         .flatten()
 }
 
+pub fn dump_service(service: &str, args: &[&str]) -> Option<String> {
+    ffi::dump_service(service, args)
+}
+
 unsafe extern "C" fn noop_transact(
     _binder: *mut AIBinder,
     _code: u32,
