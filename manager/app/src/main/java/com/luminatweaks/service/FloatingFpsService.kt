@@ -26,6 +26,10 @@ import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -193,7 +197,18 @@ class FloatingFpsService : Service() {
     private var trackedListStampMs = 0L
     private var lastNotifShownState: Boolean? = null
 
+    @Volatile
     private var cachedHz = 60
+    private var displayManager: DisplayManager? = null
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                cachedHz = readDisplayHz().coerceAtLeast(30)
+            }
+        }
+    }
     private var cachedCpuCluster = "-- GHz"
     private var cachedTemp = "37.0°C"
     private var cachedRam = "RAM --%"
@@ -209,6 +224,11 @@ class FloatingFpsService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        cachedHz = readDisplayHz().coerceAtLeast(30)
+        runCatching {
+            displayManager?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        }
         createNotificationChannel()
     }
 
@@ -272,6 +292,7 @@ class FloatingFpsService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         previewBurstJob?.cancel()
         telemetryJob?.cancel()
         detachOverlay()
@@ -399,10 +420,20 @@ class FloatingFpsService : Service() {
                     overlayView?.setPalette(ThemeController.overlayPalette(this@FloatingFpsService))
                 }
 
+                val maxHz = cachedHz.coerceAtLeast(30)
+                val cappedFps = if (fps > 0f) fps.roundToInt().coerceIn(1, maxHz) else 0
+                val minFrameMs = 1000f / maxHz.toFloat()
+                val rawFrameMs = if (frametime > 0f) frametime else if (cappedFps > 0) 1000f / cappedFps.toFloat() else 0f
+                val cappedFrametime = if (cappedFps > 0) {
+                    (if (fps > maxHz.toFloat()) maxOf(rawFrameMs, minFrameMs) else rawFrameMs).coerceIn(0f, 250f)
+                } else {
+                    0f
+                }
+
                 val nextTelemetry = LiveFpsTelemetry(
-                    fps = if (fps > 0f) fps.roundToInt().coerceIn(1, 360) else 0,
-                    targetHz = cachedHz,
-                    frametimeMs = if (fps > 0f) frametime.coerceIn(0f, 250f) else 0f,
+                    fps = cappedFps,
+                    targetHz = maxHz,
+                    frametimeMs = cappedFrametime,
                     cpuClusterLabel = cachedCpuCluster,
                     tempLabel = cachedTemp,
                     ramLabel = cachedRam,
@@ -631,7 +662,8 @@ class FloatingFpsService : Service() {
 
     @Suppress("DEPRECATION")
     private fun readDisplayHz(): Int {
-        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val dmDisplay = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        val display = dmDisplay ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { display }.getOrNull() ?: windowManager?.defaultDisplay
         } else {
             windowManager?.defaultDisplay
