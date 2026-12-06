@@ -36,13 +36,14 @@ const IN_Q_OVERFLOW: u32 = 0x0000_4000;
 
 const WATCH_MASK: u32 = IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE;
 
-const CONFIG_FILES: [&str; 6] = [
+const CONFIG_FILES: [&str; 7] = [
     "config.json",
     "app_config.json",
     "gamelist.json",
     "soc.conf",
     "master.conf",
     "lite_mode.conf",
+    "benchmark_auto",
 ];
 
 const UTILITY_FILES: [&str; 5] = [

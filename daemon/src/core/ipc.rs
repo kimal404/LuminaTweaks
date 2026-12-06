@@ -53,10 +53,19 @@ pub enum ProfileOverrideRequest {
     Clear,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchRequest {
+    Start,
+    Stop,
+    Toggle,
+    SetAuto(bool),
+}
+
 pub struct SharedState {
     pub current_profile: std::sync::Mutex<String>,
     pub active_package: std::sync::Mutex<Option<String>>,
     pub profile_override_request: std::sync::Mutex<Option<ProfileOverrideRequest>>,
+    pub bench_request: std::sync::Mutex<Option<BenchRequest>>,
     pub reload_flag: AtomicBool,
     pub fps_preview_until_ms: AtomicU64,
     wake_fd: c_int,
@@ -69,6 +78,7 @@ impl SharedState {
             current_profile: std::sync::Mutex::new("Balanced".to_string()),
             active_package: std::sync::Mutex::new(None),
             profile_override_request: std::sync::Mutex::new(None),
+            bench_request: std::sync::Mutex::new(None),
             reload_flag: AtomicBool::new(false),
             fps_preview_until_ms: AtomicU64::new(0),
             wake_fd,
@@ -114,10 +124,31 @@ impl SharedState {
         if self.reload_flag.load(Ordering::Relaxed) {
             return true;
         }
-        self.profile_override_request
+        let has_profile = self
+            .profile_override_request
             .lock()
             .map(|slot| slot.is_some())
-            .unwrap_or(false)
+            .unwrap_or(false);
+        let has_bench = self
+            .bench_request
+            .lock()
+            .map(|slot| slot.is_some())
+            .unwrap_or(false);
+        has_profile || has_bench
+    }
+
+    pub fn request_bench(&self, req: BenchRequest) {
+        if let Ok(mut slot) = self.bench_request.lock() {
+            *slot = Some(req);
+        }
+        self.wake();
+    }
+
+    pub fn take_bench_request(&self) -> Option<BenchRequest> {
+        self.bench_request
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 
     pub fn request_reload(&self) {
@@ -351,6 +382,43 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
                     let ok = crate::core::capability::set_mode(rest.trim());
                     let writer = reader.get_mut();
                     let _ = writer.write_all(if ok { b"OK\n" } else { b"ERR\n" });
+                    let _ = writer.flush();
+                } else if trimmed == "BENCH_START" {
+                    shared_state.request_bench(BenchRequest::Start);
+                    let writer = reader.get_mut();
+                    let _ = writer.write_all(b"OK\n");
+                    let _ = writer.flush();
+                } else if trimmed == "BENCH_STOP" {
+                    shared_state.request_bench(BenchRequest::Stop);
+                    let writer = reader.get_mut();
+                    let _ = writer.write_all(b"OK\n");
+                    let _ = writer.flush();
+                } else if trimmed == "BENCH_TOGGLE" {
+                    let next_rec = !crate::tweaks::benchmark::is_recording();
+                    shared_state.request_bench(BenchRequest::Toggle);
+                    let writer = reader.get_mut();
+                    let _ = writer.write_all(if next_rec { b"REC\n" } else { b"IDLE\n" });
+                    let _ = writer.flush();
+                } else if trimmed == "BENCH_STATUS" {
+                    let resp = format!("{}\n", crate::tweaks::benchmark::status_line());
+                    let writer = reader.get_mut();
+                    let _ = writer.write_all(resp.as_bytes());
+                    let _ = writer.flush();
+                } else if let Some(rest) = trimmed.strip_prefix("BENCH_AUTO") {
+                    let arg = rest.trim();
+                    let writer = reader.get_mut();
+                    if arg.is_empty() {
+                        let resp = if crate::tweaks::benchmark::is_auto_enabled() {
+                            b"AUTO 1\n"
+                        } else {
+                            b"AUTO 0\n"
+                        };
+                        let _ = writer.write_all(resp);
+                    } else {
+                        let enabled = matches!(arg.to_ascii_lowercase().as_str(), "1" | "true" | "on");
+                        shared_state.request_bench(BenchRequest::SetAuto(enabled));
+                        let _ = writer.write_all(b"OK\n");
+                    }
                     let _ = writer.flush();
                 }
             }

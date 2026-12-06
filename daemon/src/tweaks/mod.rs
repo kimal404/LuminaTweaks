@@ -15,6 +15,7 @@
  */
 
 pub mod battery;
+pub mod benchmark;
 pub mod devfreq;
 pub mod display;
 pub mod engine;

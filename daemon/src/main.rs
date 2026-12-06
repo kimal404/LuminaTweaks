@@ -40,7 +40,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tweaks::texture::TextureController;
 use tweaks::utility::UtilityController;
-use tweaks::{display, engine, fps, renderer, sched, soc};
+use tweaks::{benchmark, display, engine, fps, renderer, sched, soc};
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
@@ -177,6 +177,7 @@ fn config_hash() -> u64 {
         "/data/adb/.config/lumina/gamelist.json",
         "/data/adb/.config/lumina/master.conf",
         "/data/adb/.config/lumina/lite_mode.conf",
+        "/data/adb/.config/lumina/benchmark_auto",
     ] {
         if let Ok(content) = std::fs::read(path) {
             content.hash(&mut hasher);
@@ -837,6 +838,10 @@ fn main() {
             }
         }
 
+        if let Some(bench_req) = shared_state.take_bench_request() {
+            fps_monitor.bench_command(bench_req);
+        }
+
         let loop_started = Instant::now();
         let screen_awake = binder_client
             .screen_state()
@@ -850,7 +855,7 @@ fn main() {
                 }
             } else {
                 log!("[POWER]  Screen OFF \u{2794} Background workers paused");
-                fps_monitor.observe(None, false, 0);
+                fps_monitor.observe(None, false, 0, "Balanced", 0);
             }
             last_screen_state = Some(screen_awake);
         }
@@ -886,9 +891,11 @@ fn main() {
                 detector::invalidate_config_cache();
                 renderer::invalidate_cache();
                 engine::sync_global_tweaks();
+                benchmark::reload_auto_config();
             } else if reload_force {
                 detector::invalidate_config_cache();
                 renderer::invalidate_cache();
+                benchmark::reload_auto_config();
             }
             reload_force = false;
         } else if reload_pending_at.is_none()
@@ -940,7 +947,7 @@ fn main() {
             if matches_target && confirmed_dead {
                 let trigger = format!("Died 0ms | uid {}", died.uid);
                 runtime.reset_to_balance_triggered(&trigger, &mut binder_client);
-                fps_monitor.observe(None, false, 0);
+                fps_monitor.observe(None, false, 0, "Balanced", 0);
                 TextureController::sync_config(None);
                 last_pkg_for_texture = None;
                 suppress_fallback = true;
@@ -1203,7 +1210,18 @@ fn main() {
             last_perf_lock = Instant::now();
         }
 
-        fps_monitor.observe(fps_package.as_deref(), fps_game_active, fps_pid);
+        let fps_profile = runtime
+            .current_profile
+            .map(|p| p.display_name(runtime.current_lite))
+            .unwrap_or("Balanced");
+        let fps_target_hz = display::saved_mode_hz().map(|hz| hz as u32).unwrap_or(0);
+        fps_monitor.observe(
+            fps_package.as_deref(),
+            fps_game_active,
+            fps_pid,
+            fps_profile,
+            fps_target_hz,
+        );
         perf::record(loop_started.elapsed());
 
         let now = Instant::now();

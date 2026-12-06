@@ -25,6 +25,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kala_ebpf::FrameProbe;
+use crate::core::ipc::BenchRequest;
+use crate::tweaks::benchmark::BenchmarkRecorder;
 
 const STATUS_PATH: &str = "/data/adb/.config/lumina/fps.txt";
 pub const PUBLIC_STATUS_PATH: &str = "/data/local/tmp/lumina.fps";
@@ -1142,7 +1144,7 @@ impl EbpfSource {
         })
     }
 
-    fn drain(&mut self) {
+    fn drain(&mut self, bench: &mut BenchmarkRecorder) {
         while let Some((pid, frametime)) = self.probe.recv_with_deadline(Duration::ZERO) {
             if pid != self.pid || frametime.is_zero() || frametime > EBPF_MAX_FRAME_TIME {
                 continue;
@@ -1150,6 +1152,7 @@ impl EbpfSource {
             let now = Instant::now();
             self.frames.push_back((now, frametime));
             self.last_frame = Some(now);
+            bench.push_raw_frame(frametime.as_secs_f32() * 1000.0);
         }
 
         let now = Instant::now();
@@ -1381,14 +1384,18 @@ enum Request {
         package: Option<String>,
         game_active: bool,
         pid: i32,
+        profile: String,
+        target_hz: u32,
     },
+    Bench(BenchRequest),
     Stop,
 }
 
 pub struct FpsMonitor {
     tx: Sender<Request>,
-    last: Option<(Option<String>, bool, i32)>,
+    last: Option<(Option<String>, bool, i32, String, u32)>,
     stopped: Arc<Mutex<bool>>,
+    worker: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl FpsMonitor {
@@ -1397,33 +1404,49 @@ impl FpsMonitor {
         let stopped = Arc::new(Mutex::new(false));
         let worker_stopped = Arc::clone(&stopped);
 
-        let _ = thread::Builder::new()
+        let handle = thread::Builder::new()
             .name("fps-sampler".to_string())
-            .spawn(move || sampler_loop(rx, worker_stopped));
+            .spawn(move || sampler_loop(rx, worker_stopped))
+            .ok();
 
         Self {
             tx,
             last: None,
             stopped,
+            worker: Mutex::new(handle),
         }
     }
 
-    pub fn observe(&mut self, package: Option<&str>, game_active: bool, pid: i32) {
+    pub fn observe(
+        &mut self,
+        package: Option<&str>,
+        game_active: bool,
+        pid: i32,
+        profile: &str,
+        target_hz: u32,
+    ) {
         let package = package.map(str::to_string);
         let pid = pid.max(0);
-        let current = (package, game_active, pid);
+        let profile = profile.to_string();
+        let current = (package, game_active, pid, profile, target_hz);
 
         if self.last.as_ref() == Some(&current) {
             return;
         }
 
-        let (package, game_active, pid) = current.clone();
+        let (package, game_active, pid, profile, target_hz) = current.clone();
         self.last = Some(current);
         let _ = self.tx.send(Request::Track {
             package,
             game_active,
             pid,
+            profile,
+            target_hz,
         });
+    }
+
+    pub fn bench_command(&self, cmd: BenchRequest) {
+        let _ = self.tx.send(Request::Bench(cmd));
     }
 
     pub fn stop(&self) {
@@ -1431,6 +1454,11 @@ impl FpsMonitor {
             *stopped = true;
         }
         let _ = self.tx.send(Request::Stop);
+        if let Ok(mut guard) = self.worker.lock() {
+            if let Some(handle) = guard.take() {
+                let _ = handle.join();
+            }
+        }
     }
 }
 
@@ -1438,6 +1466,8 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut package: Option<String> = None;
     let mut game_active = false;
     let mut pid = 0;
+    let mut profile = "Balanced".to_string();
+    let mut target_hz = 0u32;
 
     let mut source = Source::TimeStats;
     let mut active_source: Option<&'static str> = None;
@@ -1447,6 +1477,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut timestats = TimeStatsTracker::new();
     let mut taskfps = TaskFpsTracker::new();
     let mut latency = LatencyTracker::new();
+    let mut bench = BenchmarkRecorder::new();
     let mut slow = false;
     let mut ebpf: Option<EbpfSource> = None;
     let mut ebpf_failed_pids: HashSet<i32> = HashSet::new();
@@ -1455,6 +1486,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
 
     loop {
         if stopped.lock().map(|s| *s).unwrap_or(true) {
+            bench.shutdown();
             timestats.disable();
             taskfps.reset();
             drop(ebpf.take());
@@ -1484,6 +1516,8 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 package: next,
                 game_active: next_game,
                 pid: next_pid,
+                profile: next_profile,
+                target_hz: next_hz,
             }) => {
                 let changed = next != package || next_game != game_active || next_pid != pid;
                 if next != package {
@@ -1505,6 +1539,9 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 package = next;
                 game_active = next_game;
                 pid = next_pid;
+                profile = next_profile;
+                target_hz = next_hz;
+                bench.sync_target(package.as_deref(), game_active, &profile, target_hz);
                 if changed {
                     if package.is_none() {
                         timestats.disable();
@@ -1521,7 +1558,30 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     write_idle(game_active, package.as_deref());
                 }
             }
+            Ok(Request::Bench(cmd)) => {
+                match cmd {
+                    BenchRequest::Start => {
+                        bench.start_manual(package.as_deref(), &profile, target_hz);
+                    }
+                    BenchRequest::Stop => {
+                        bench.stop_manual();
+                    }
+                    BenchRequest::Toggle => {
+                        bench.toggle_manual(package.as_deref(), &profile, target_hz);
+                    }
+                    BenchRequest::SetAuto(enabled) => {
+                        bench.on_auto_changed(
+                            enabled,
+                            package.as_deref(),
+                            game_active,
+                            &profile,
+                            target_hz,
+                        );
+                    }
+                }
+            }
             Ok(Request::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                bench.shutdown();
                 timestats.disable();
                 taskfps.reset();
                 drop(ebpf.take());
@@ -1544,7 +1604,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             pid,
         );
         if let Some(probe) = ebpf.as_mut() {
-            probe.drain();
+            probe.drain(&mut bench);
         }
 
         let ebpf_reading = ebpf.as_ref().and_then(EbpfSource::reading);
@@ -1570,6 +1630,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 let active_pid = ebpf.as_ref().map(|s| s.pid).unwrap_or(pid);
                 log!("[FPS] active: ebpf ({}, pid={})", target, active_pid);
             }
+            bench.push_ebpf_tick(fps, frametime);
             write_status(fps, frametime, game_active, package.as_deref());
             continue;
         }
@@ -1581,6 +1642,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             timestats.disable();
             taskfps.reset();
             latency.reset();
+            bench.push_ebpf_tick(0.0, 0.0);
             write_status(0.0, 0.0, game_active, package.as_deref());
             continue;
         }
@@ -1628,6 +1690,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     active_source = Some(src_name);
                     log!("[FPS] active: {} ({})", src_name, target);
                 }
+                bench.push_fallback_tick(fps, frametime, src_name);
                 write_status(fps, frametime, game_active, package.as_deref());
             }
             None => {
