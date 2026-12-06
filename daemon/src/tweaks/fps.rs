@@ -492,11 +492,18 @@ fn parse_timestats_layers(text: &str, package: &str) -> Vec<RawLayer> {
         } else {
             0.0
         };
-        out.push(RawLayer {
-            name: layer.to_string(),
-            frames,
-            average_fps,
-        });
+        if let Some(existing) = out.iter_mut().find(|item| item.name == layer) {
+            existing.frames = existing.frames.saturating_add(frames);
+            if average_fps > 0.0 {
+                existing.average_fps = average_fps;
+            }
+        } else {
+            out.push(RawLayer {
+                name: layer.to_string(),
+                frames,
+                average_fps,
+            });
+        }
     };
 
     for raw in text.lines() {
@@ -534,6 +541,7 @@ struct TimeStatsTracker {
     active_layer: Option<String>,
     last_reading: Option<(f32, f32)>,
     idle_ticks: u32,
+    rearmed: bool,
 }
 
 impl TimeStatsTracker {
@@ -545,6 +553,7 @@ impl TimeStatsTracker {
             active_layer: None,
             last_reading: None,
             idle_ticks: 0,
+            rearmed: false,
         }
     }
 
@@ -570,6 +579,17 @@ impl TimeStatsTracker {
         self.active_layer = None;
         self.last_reading = None;
         self.idle_ticks = 0;
+        self.rearmed = false;
+    }
+
+    fn rearm(&mut self) {
+        run_sf_control(&["--timestats", "-disable"]);
+        run_sf_control(&["--timestats", "-clear", "-enable"]);
+        self.enabled = true;
+        self.prev_frames.clear();
+        self.last_sample_ns = 0;
+        self.active_layer = None;
+        self.rearmed = true;
     }
 
     fn sample(&mut self, package: &str, now_ns: u64) -> Option<(f32, f32)> {
@@ -577,6 +597,13 @@ impl TimeStatsTracker {
         let text = dump_sf(&["--timestats", "-dump"])?;
         let layers = parse_timestats_layers(&text, package);
         if layers.is_empty() {
+            if !self.rearmed {
+                log!("[FPS] TimeStats empty for {}; re-arming", package);
+                self.rearm();
+                if let Some(prev) = self.last_reading {
+                    return Some(prev);
+                }
+            }
             return None;
         }
 
@@ -589,6 +616,7 @@ impl TimeStatsTracker {
         let mut best_delta: Option<(u8, u64, String)> = None;
         let mut best_initial: Option<(u8, u64, f32)> = None;
         let mut active_present = false;
+        let mut counter_reset = false;
         let mut next_frames = HashMap::with_capacity(layers.len());
 
         for layer in &layers {
@@ -606,6 +634,8 @@ impl TimeStatsTracker {
                     if replace {
                         best_delta = Some((score, delta, layer.name.clone()));
                     }
+                } else if layer.frames < prev {
+                    counter_reset = true;
                 }
             }
             if layer.average_fps > 0.0 {
@@ -632,8 +662,16 @@ impl TimeStatsTracker {
                     self.active_layer = Some(layer_name);
                     self.last_reading = Some((fps, frametime));
                     self.idle_ticks = 0;
+                    self.rearmed = false;
                     return Some((fps, frametime));
                 }
+            }
+        }
+
+        if counter_reset {
+            self.idle_ticks = 0;
+            if let Some(prev) = self.last_reading {
+                return Some(prev);
             }
         }
 
@@ -651,6 +689,15 @@ impl TimeStatsTracker {
                 if let Some(prev) = self.last_reading {
                     return Some(prev);
                 }
+            }
+            if self.idle_ticks == 3 && !self.rearmed {
+                log!("[FPS] TimeStats stalled on {}; re-arming", package);
+                self.rearm();
+                return self.last_reading.or(Some((0.0, 0.0)));
+            }
+            if self.idle_ticks >= 6 {
+                self.last_reading = None;
+                return None;
             }
             self.last_reading = None;
             return Some((0.0, 0.0));

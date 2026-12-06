@@ -93,7 +93,7 @@ class FloatingFpsService : Service() {
         private const val NOTIFICATION_ID = 4041
         private const val PUBLIC_FPS_PATH = "/data/local/tmp/lumina.fps"
         private const val FEED_MAX_AGE_MS = 3_000L
-        private const val GAME_STALE_GRACE_MS = 6_000L
+        private const val GAME_STALE_GRACE_MS = 2_000L
         private const val HUD_LEASE_SECONDS = 1800
         private const val HUD_LEASE_RENEW_MS = 10 * 60 * 1000L
 
@@ -355,7 +355,8 @@ class FloatingFpsService : Service() {
                         (lastGameSeenMs > 0L && now - lastGameSeenMs <= GAME_STALE_GRACE_MS)
                     )))
 
-                setHudLease(show, now)
+                val needLease = screenAwake && (inBurst || (cfg.enabled && (!cfg.autoGame || detectedGame)))
+                setHudLease(needLease, now)
 
                 if (!show) {
                     if (isOverlayAttached) {
@@ -399,7 +400,7 @@ class FloatingFpsService : Service() {
                 }
 
                 val nextTelemetry = LiveFpsTelemetry(
-                    fps = if (fps > 0f) fps.roundToInt().coerceIn(1, max(cachedHz, 60)) else 0,
+                    fps = if (fps > 0f) fps.roundToInt().coerceIn(1, 360) else 0,
                     targetHz = cachedHz,
                     frametimeMs = if (fps > 0f) frametime.coerceIn(0f, 250f) else 0f,
                     cpuClusterLabel = cachedCpuCluster,
