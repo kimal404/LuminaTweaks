@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.AvTimer
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -60,7 +61,6 @@ import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -133,7 +133,9 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.launch
 
 internal val LuminaBenchmarkIcon: ImageVector by lazy {
@@ -740,63 +742,62 @@ private fun BenchmarkDetailView(
                 end = 16.dp
             )
         ) {
-            item(key = "session_accent_strip") {
-                SessionAccentStrip(
+            item(key = "app_identity_card") {
+                SessionAppIdentityCard(
                     session = session,
                     appLabel = appLabel,
                     shape = RoundedCornerShape(LocalCornerRadius.current)
                 )
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
-            item(key = "chart_focus_group") {
-                BenchSectionHeader(title = localizedLabel("Grafik Telemetri", "Telemetry Chart"))
+            item(key = "metrics_chart_connected") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    InteractiveTelemetryChartCard(
+                    ThreeMetricAccentStrip(
                         session = session,
                         shape = connectedContainerShape(index = 0, count = 2)
                     )
-                    StabilityConnectedCard(
-                        highPct = stability.first,
-                        midPct = stability.second,
-                        lowPct = stability.third,
+                    InteractiveTelemetryChartCard(
+                        session = session,
+                        stablePct = stability.first,
                         shape = connectedContainerShape(index = 1, count = 2)
                     )
                 }
             }
 
-            item(key = "details_section") {
-                BenchSectionHeader(title = localizedLabel("Rincian Performa", "Performance Breakdown"))
+            item(key = "thermal_section") {
+                BenchSectionHeader(title = localizedLabel("Termal", "Thermal"))
+                ThermalWavyCard(
+                    tempMax = session.tempMax,
+                    tempAvg = session.tempAvg,
+                    shape = RoundedCornerShape(LocalCornerRadius.current)
+                )
+            }
+
+            item(key = "session_breakdown") {
+                BenchSectionHeader(title = localizedLabel("Rincian Sesi", "Session Breakdown"))
                 val formattedFrames = remember(session.frames) {
                     NumberFormat.getIntegerInstance(Locale.getDefault()).format(session.frames)
-                }
-                val thermalAccent = when {
-                    session.tempMax >= 44f -> scheme.error
-                    session.tempMax >= 40f -> scheme.tertiary
-                    else -> scheme.primary
                 }
                 val jankAccent = if (session.jankCount > 20) scheme.error else scheme.tertiary
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DetailMetricRow(
                         index = 0,
-                        count = 4,
-                        icon = Icons.Rounded.Speed,
-                        title = "1% Low",
+                        count = 3,
+                        icon = Icons.Outlined.CheckCircle,
+                        title = localizedLabel("Stabilitas Frame", "Frame Stability"),
                         subtitle = localizedLabel(
-                            "FPS terendah tercatat ${fmt1(session.minFps)}",
-                            "Lowest recorded ${fmt1(session.minFps)} FPS"
+                            "Stabil ${stability.first}% · Sedang ${stability.second}% · Drop ${stability.third}%",
+                            "Stable ${stability.first}% · Mid ${stability.second}% · Drop ${stability.third}%"
                         ),
-                        value = "${fmt1(session.onePercentLow)} FPS",
-                        containerColor = scheme.secondaryContainer,
-                        titleColor = scheme.onSecondaryContainer,
-                        subtitleColor = scheme.onSecondaryContainer.copy(alpha = 0.78f),
-                        iconTint = scheme.onSecondaryContainer,
-                        iconContainer = scheme.onSecondaryContainer.copy(alpha = 0.14f),
-                        valueColor = scheme.onSecondaryContainer
+                        value = "${stability.first}%",
+                        iconTint = scheme.primary,
+                        valueColor = scheme.primary
                     )
                     DetailMetricRow(
                         index = 1,
-                        count = 4,
+                        count = 3,
                         icon = Icons.Rounded.AvTimer,
                         title = localizedLabel("Rata-rata Frametime", "Average Frametime"),
                         subtitle = localizedLabel(
@@ -805,12 +806,11 @@ private fun BenchmarkDetailView(
                         ),
                         value = "${fmt1(session.avgFrametimeMs)} ms",
                         iconTint = scheme.secondary,
-                        iconContainer = scheme.secondary.copy(alpha = 0.14f),
                         valueColor = scheme.onSurface
                     )
                     DetailMetricRow(
                         index = 2,
-                        count = 4,
+                        count = 3,
                         icon = Icons.Rounded.WarningAmber,
                         title = localizedLabel("Lonjakan Frame (Jank)", "Frame Spikes (Jank)"),
                         subtitle = localizedLabel(
@@ -819,14 +819,7 @@ private fun BenchmarkDetailView(
                         ),
                         value = "${session.jankCount}",
                         iconTint = jankAccent,
-                        iconContainer = jankAccent.copy(alpha = 0.14f),
                         valueColor = if (session.jankCount > 20) scheme.error else scheme.onSurface
-                    )
-                    ThermalBreakdownRow(
-                        shape = connectedContainerShape(index = 3, count = 4),
-                        tempMax = session.tempMax,
-                        tempAvg = session.tempAvg,
-                        accent = thermalAccent
                     )
                 }
             }
@@ -846,38 +839,194 @@ private fun BenchmarkDetailView(
 }
 
 @Composable
-private fun SessionAccentStrip(
+private fun SessionAppIdentityCard(
     session: BenchmarkSession,
     appLabel: String,
     shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
-    val modeLabel = if (session.mode.equals("auto", ignoreCase = true)) "Auto" else "Manual"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        BenchAppIcon(packageName = session.packageName, size = 42.dp)
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = appLabel,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = scheme.primaryContainer
+        ) {
+            Text(
+                text = shortProfileName(session.profile),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onPrimaryContainer,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreeMetricAccentStrip(
+    session: BenchmarkSession,
+    shape: Shape
+) {
+    val scheme = MaterialTheme.colorScheme
     val fg = scheme.onPrimaryContainer
 
-    Surface(
-        shape = shape,
-        color = scheme.primaryContainer,
-        contentColor = fg,
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.primaryContainer)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AccentMetricColumn(
+            value = fmt1(session.avgFps),
+            label = "Avg FPS",
+            contentColor = fg,
+            modifier = Modifier.weight(1f)
+        )
+        AccentMetricColumn(
+            value = fmt1(session.onePercentLow),
+            label = "1% Low",
+            contentColor = fg,
+            modifier = Modifier.weight(1f)
+        )
+        AccentMetricColumn(
+            value = "${fmt1(session.tempMax)}°C",
+            label = localizedLabel("Suhu Max", "Max Temp"),
+            contentColor = fg,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun AccentMetricColumn(
+    value: String,
+    label: String,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Black,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = contentColor,
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = contentColor.copy(alpha = 0.78f),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ThermalWavyCard(
+    tempMax: Float,
+    tempAvg: Float,
+    shape: Shape
+) {
+    val scheme = MaterialTheme.colorScheme
+    val highThermal = tempMax >= 44f
+    val containerColor = if (highThermal) scheme.errorContainer else scheme.tertiaryContainer
+    val fg = if (highThermal) scheme.onErrorContainer else scheme.onTertiaryContainer
+    val conditionLabel = when {
+        tempMax >= 44f -> localizedLabel("Kondisi tinggi", "High thermal")
+        tempMax >= 40f -> localizedLabel("Kondisi hangat", "Warm")
+        else -> localizedLabel("Kondisi normal", "Normal")
+    }
+    val progress = ((tempMax - 25f) / 25f).coerceIn(0.10f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(containerColor)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            BenchAppIcon(packageName = session.packageName, size = 44.dp)
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(fg.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeviceThermostat,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
 
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = appLabel,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
+                    text = localizedLabel(
+                        "Suhu Puncak ${fmt1(tempMax)}°C",
+                        "Peak Temp ${fmt1(tempMax)}°C"
+                    ),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     color = fg,
@@ -885,135 +1034,97 @@ private fun SessionAccentStrip(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    text = localizedLabel(
+                        "Rata-rata ${fmt1(tempAvg)}°C · $conditionLabel",
+                        "Average ${fmt1(tempAvg)}°C · $conditionLabel"
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = fg.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${shortProfileName(session.profile)} · $modeLabel · ${session.backend.uppercase(Locale.US)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = fg.copy(alpha = 0.72f),
+                    color = fg.copy(alpha = 0.78f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = fg.copy(alpha = 0.14f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        text = fmt1(session.avgFps),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Black,
-                            fontFeatureSettings = "tnum",
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = fg,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "FPS · ${session.targetHz}Hz",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontFeatureSettings = "tnum",
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = fg.copy(alpha = 0.82f),
-                        maxLines = 1
-                    )
-                }
-            }
+            Text(
+                text = "${fmt1(tempMax)}°C",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = fg,
+                maxLines = 1
+            )
         }
+
+        BenchWavyThermalBar(
+            progress = progress,
+            activeColor = fg,
+            trackColor = fg.copy(alpha = 0.22f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+        )
     }
 }
 
 @Composable
-private fun StabilityConnectedCard(
-    highPct: Int,
-    midPct: Int,
-    lowPct: Int,
-    shape: Shape
+private fun BenchWavyThermalBar(
+    progress: Float,
+    activeColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier
 ) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = localizedLabel("Stabilitas Frame", "Frame Stability"),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                color = scheme.onSurfaceVariant
-            )
-            Text(
-                text = localizedLabel("$highPct% stabil", "$highPct% stable"),
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.primary
+    Canvas(modifier = modifier) {
+        val strokeWidth = 2.6.dp.toPx()
+        val halfStroke = strokeWidth / 2f
+        val centerY = size.height / 2f
+        val usableWidth = (size.width - strokeWidth).coerceAtLeast(1f)
+        val clamped = progress.coerceIn(0f, 1f)
+        val activeEnd = halfStroke + usableWidth * clamped
+        val waveLength = 13.dp.toPx()
+        val amplitude = 2.2.dp.toPx()
+
+        if (activeEnd < size.width - halfStroke) {
+            val trackStart = (activeEnd + 4.dp.toPx()).coerceAtMost(size.width - halfStroke)
+            drawLine(
+                color = trackColor,
+                start = Offset(trackStart, centerY),
+                end = Offset(size.width - halfStroke, centerY),
+                strokeWidth = strokeWidth,
+                cap = StrokeCap.Round
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHighest)
-        ) {
-            if (highPct > 0) {
-                Box(
-                    modifier = Modifier
-                        .weight(highPct.toFloat())
-                        .fillMaxHeight()
-                        .background(scheme.primary)
-                )
+        if (clamped > 0f) {
+            val wavePath = Path()
+            var x = halfStroke
+            var isFirst = true
+            while (x <= activeEnd) {
+                val angle = ((x - halfStroke) / waveLength) * 2f * PI.toFloat()
+                val y = centerY + sin(angle) * amplitude
+                if (isFirst) {
+                    wavePath.moveTo(x, y)
+                    isFirst = false
+                } else {
+                    wavePath.lineTo(x, y)
+                }
+                x += 2f
             }
-            if (midPct > 0) {
-                Box(
-                    modifier = Modifier
-                        .weight(midPct.toFloat())
-                        .fillMaxHeight()
-                        .background(scheme.tertiary)
-                )
-            }
-            if (lowPct > 0) {
-                Box(
-                    modifier = Modifier
-                        .weight(lowPct.toFloat())
-                        .fillMaxHeight()
-                        .background(scheme.error)
-                )
-            }
-        }
+            val endAngle = ((activeEnd - halfStroke) / waveLength) * 2f * PI.toFloat()
+            wavePath.lineTo(activeEnd, centerY + sin(endAngle) * amplitude)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            BenchLegendDot(scheme.primary, localizedLabel("Stabil $highPct%", "Stable $highPct%"))
-            BenchLegendDot(scheme.tertiary, localizedLabel("Sedang $midPct%", "Mid $midPct%"))
-            BenchLegendDot(scheme.error, localizedLabel("Drop $lowPct%", "Drop $lowPct%"))
+            drawPath(
+                path = wavePath,
+                color = activeColor,
+                style = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
         }
     }
 }
@@ -1021,6 +1132,7 @@ private fun StabilityConnectedCard(
 @Composable
 private fun InteractiveTelemetryChartCard(
     session: BenchmarkSession,
+    stablePct: Int,
     shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1029,6 +1141,7 @@ private fun InteractiveTelemetryChartCard(
     var showTemp by remember { mutableStateOf(true) }
     var selectedIdx by remember(timeline) { mutableIntStateOf(-1) }
     val activePoint = timeline.getOrNull(selectedIdx)
+    val modeLabel = if (session.mode.equals("auto", ignoreCase = true)) "Auto" else "Manual"
 
     Column(
         modifier = Modifier
@@ -1110,7 +1223,7 @@ private fun InteractiveTelemetryChartCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(188.dp),
+                    .height(172.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -1246,24 +1359,29 @@ private fun InteractiveTelemetryChartCard(
                     }
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BenchLegendDot(fpsColor, "FPS (${session.targetHz}Hz)")
-                    if (showTemp) {
-                        BenchLegendDot(tempColor, localizedLabel("Suhu (25–55°C)", "Temp (25–55°C)"))
-                    }
-                }
-                Text(
-                    text = formatBenchDuration(session.durationS),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = scheme.onSurfaceVariant
-                )
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$modeLabel · ${session.backend.uppercase(Locale.US)} · ${session.targetHz} Hz",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = localizedLabel("$stablePct% stabil", "$stablePct% stable"),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = scheme.primary,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1277,17 +1395,14 @@ private fun DetailMetricRow(
     subtitle: String,
     value: String,
     valueColor: Color,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    titleColor: Color = MaterialTheme.colorScheme.onSurface,
-    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
-    iconContainer: Color = iconTint.copy(alpha = 0.14f)
+    iconTint: Color = MaterialTheme.colorScheme.primary
 ) {
+    val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(connectedContainerShape(index = index, count = count))
-            .background(containerColor)
+            .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -1296,7 +1411,7 @@ private fun DetailMetricRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(iconContainer),
+                .background(iconTint.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -1316,7 +1431,7 @@ private fun DetailMetricRow(
                 style = MaterialTheme.typography.bodyLarge.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = titleColor,
+                color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1325,7 +1440,7 @@ private fun DetailMetricRow(
                 style = MaterialTheme.typography.bodySmall.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = subtitleColor,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1340,100 +1455,6 @@ private fun DetailMetricRow(
             color = valueColor,
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun ThermalBreakdownRow(
-    shape: Shape,
-    tempMax: Float,
-    tempAvg: Float,
-    accent: Color
-) {
-    val scheme = MaterialTheme.colorScheme
-    val progress = ((tempMax - 25f) / 25f).coerceIn(0.08f, 1f)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeviceThermostat,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = localizedLabel("Suhu Puncak", "Peak Temperature"),
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = localizedLabel(
-                        "Rata-rata sesi ${fmt1(tempAvg)}°C",
-                        "Session average ${fmt1(tempAvg)}°C"
-                    ),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Text(
-                text = "${fmt1(tempMax)}°C",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = accent,
-                maxLines = 1
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.16f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progress)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(accent)
-            )
-        }
     }
 }
 
