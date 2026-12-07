@@ -20,16 +20,8 @@ package com.luminatweaks.ui.screen
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +62,8 @@ import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -78,9 +72,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
@@ -91,7 +87,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +96,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -114,11 +110,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.luminatweaks.R
@@ -128,15 +126,14 @@ import com.luminatweaks.data.BenchmarkSession
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
-import com.luminatweaks.ui.theme.LocalFloatingNavBar
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal val LuminaBenchmarkIcon: ImageVector by lazy {
@@ -285,11 +282,11 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
                     compareMode = compareMode,
                     compareSelection = compareSelection,
                     selectedPkgFilter = selectedPkgFilter,
-                    onSelectPkgFilter = { selectedPkgFilter = it },
                     onToggleCompareMode = {
                         compareMode = !compareMode
                         compareSelection = emptyList()
                     },
+                    onSelectPkgFilter = { selectedPkgFilter = it },
                     onRefresh = { refresh() },
                     onSessionClick = { session ->
                         if (compareMode) {
@@ -324,8 +321,8 @@ private fun BenchmarkListView(
     compareMode: Boolean,
     compareSelection: List<String>,
     selectedPkgFilter: String?,
-    onSelectPkgFilter: (String?) -> Unit,
     onToggleCompareMode: () -> Unit,
+    onSelectPkgFilter: (String?) -> Unit,
     onRefresh: () -> Unit,
     onSessionClick: (BenchmarkSession) -> Unit,
     onBack: () -> Unit
@@ -333,13 +330,11 @@ private fun BenchmarkListView(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
-    val isFloating = LocalFloatingNavBar.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
     val hazeState = remember { HazeState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
-    val uniquePackages = remember(sessions) {
+    val distinctPackages = remember(sessions) {
         sessions.map { it.packageName }.distinct()
     }
     val visibleSessions = remember(sessions, selectedPkgFilter) {
@@ -361,18 +356,16 @@ private fun BenchmarkListView(
                 LargeFlexibleTopAppBar(
                     navigationIcon = {
                         LuminaBackButton(
-                            onBack = {
-                                if (compareMode) onToggleCompareMode() else onBack()
-                            },
-                            contentDescription = stringResource(R.string.setup_back)
+                            onBack = if (compareMode) onToggleCompareMode else onBack,
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     },
                     title = {
                         Text(
                             text = if (compareMode) {
                                 localizedLabel(
-                                    "Bandingkan (${compareSelection.size}/2)",
-                                    "Compare (${compareSelection.size}/2)"
+                                    "Pilih 2 Sesi (${compareSelection.size}/2)",
+                                    "Select 2 Sessions (${compareSelection.size}/2)"
                                 )
                             } else {
                                 localizedLabel("Benchmark Game", "Game Benchmark")
@@ -384,10 +377,6 @@ private fun BenchmarkListView(
                     },
                     actions = {
                         if (sessions.size >= 2) {
-                            val tint by animateColorAsState(
-                                targetValue = if (compareMode) scheme.primary else scheme.onSurfaceVariant,
-                                label = "compareTint"
-                            )
                             IconButton(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -396,22 +385,23 @@ private fun BenchmarkListView(
                             ) {
                                 Icon(
                                     imageVector = if (compareMode) Icons.Rounded.Close else Icons.Rounded.CompareArrows,
-                                    contentDescription = localizedLabel("Bandingkan", "Compare"),
-                                    tint = tint
+                                    contentDescription = "Compare",
+                                    tint = if (compareMode) scheme.primary else scheme.onSurface
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onRefresh()
+                        if (!compareMode) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRefresh()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh"
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = localizedLabel("Muat ulang", "Refresh"),
-                                tint = scheme.onSurfaceVariant
-                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -429,56 +419,37 @@ private fun BenchmarkListView(
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = bottomPadding,
+                top = innerPadding.calculateTopPadding() + 4.dp,
+                bottom = 28.dp + navInset,
                 start = 16.dp,
                 end = 16.dp
             )
         ) {
-            item(key = "compare_banner") {
-                AnimatedVisibility(
-                    visible = compareMode,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(scheme.secondaryContainer)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            if (distinctPackages.size >= 2) {
+                item(key = "pkg_filter_row") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(scheme.primary.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CompareArrows,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(19.dp)
+                        item(key = "filter_all") {
+                            BenchFilterPill(
+                                label = localizedLabel("Semua", "All"),
+                                selected = selectedPkgFilter == null,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectPkgFilter(null)
+                                }
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = localizedLabel("Mode Bandingkan Aktif", "Compare Mode Active"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSecondaryContainer
-                            )
-                            Text(
-                                text = localizedLabel(
-                                    "Pilih dua sesi untuk melihat selisih FPS dan suhu",
-                                    "Pick two sessions to inspect FPS and thermal deltas"
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSecondaryContainer.copy(alpha = 0.8f)
+                        items(distinctPackages, key = { it }) { pkg ->
+                            val label = remember(pkg) { resolveBenchAppLabel(context, pkg) }
+                            BenchFilterPill(
+                                label = label,
+                                selected = selectedPkgFilter == pkg,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectPkgFilter(if (selectedPkgFilter == pkg) null else pkg)
+                                }
                             )
                         }
                     }
@@ -496,13 +467,13 @@ private fun BenchmarkListView(
                         CircularWavyProgressIndicator(color = scheme.primary)
                     }
                 }
-            } else if (sessions.isEmpty()) {
+            } else if (visibleSessions.isEmpty()) {
                 item(key = "empty") {
+                    Spacer(modifier = Modifier.height(10.dp))
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .clip(RoundedCornerShape(26.dp))
+                            .clip(RoundedCornerShape(LocalCornerRadius.current))
                             .background(scheme.surfaceContainerLow)
                             .padding(horizontal = 24.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -510,29 +481,28 @@ private fun BenchmarkListView(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(scheme.primary.copy(alpha = 0.12f)),
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(scheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = LuminaBenchmarkIcon,
                                 contentDescription = null,
                                 tint = scheme.primary,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                         Text(
-                            text = localizedLabel("Belum Ada Riwayat Benchmark", "No Benchmark Sessions Yet"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onSurface,
-                            textAlign = TextAlign.Center
+                            text = localizedLabel("Belum ada data benchmark", "No benchmark sessions yet"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface
                         )
                         Text(
                             text = localizedLabel(
-                                "Aktifkan Rekam Benchmark di Profil Aplikasi untuk merekam otomatis, atau ketuk teks FPS di Floating HUD saat bermain.",
-                                "Enable Record Benchmark inside an App Profile for automatic capture, or tap the FPS text in Floating HUD while playing."
+                                "Aktifkan Rekam Benchmark di profil game pada menu Aplikasi, atau ketuk angka FPS di Floating HUD saat bermain.",
+                                "Enable Record Benchmark inside a game profile in Apps, or tap the FPS pill in Floating HUD while playing."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
@@ -541,68 +511,34 @@ private fun BenchmarkListView(
                     }
                 }
             } else {
-                if (uniquePackages.size >= 2) {
-                    item(key = "pkg_filters") {
-                        LazyRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item(key = "filter_all") {
-                                ExpressiveFilterPill(
-                                    label = localizedLabel("Semua (${sessions.size})", "All (${sessions.size})"),
-                                    selected = selectedPkgFilter == null,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectPkgFilter(null)
-                                    }
-                                )
-                            }
-                            items(uniquePackages, key = { it }) { pkg ->
-                                val label = remember(pkg) { resolveAppLabel(context, pkg) }
-                                ExpressiveFilterPill(
-                                    label = label,
-                                    selected = selectedPkgFilter == pkg,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectPkgFilter(if (selectedPkgFilter == pkg) null else pkg)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
                 item(key = "history_header") {
-                    BenchmarkSectionHeader(
+                    BenchSectionHeader(
                         title = localizedLabel(
                             "Riwayat Sesi (${visibleSessions.size})",
                             "Session History (${visibleSessions.size})"
-                        ),
-                        topPadding = 4.dp
+                        )
                     )
                 }
 
                 itemsIndexed(visibleSessions, key = { _, item -> item.id }) { index, session ->
-                    val slotIdx = compareSelection.indexOf(session.id)
+                    val isSelected = session.id in compareSelection
                     val appLabel = remember(session.packageName) {
-                        resolveAppLabel(context, session.packageName)
+                        resolveBenchAppLabel(context, session.packageName)
                     }
-                    BenchmarkSessionRow(
+                    if (index > 0) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                    BenchmarkHistoryRow(
                         session = session,
                         appLabel = appLabel,
-                        index = index,
-                        count = visibleSessions.size,
-                        compareSlot = if (slotIdx >= 0) slotIdx else null,
+                        shape = connectedContainerShape(index = index, count = visibleSessions.size),
+                        compareMode = compareMode,
+                        selected = isSelected,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSessionClick(session)
                         }
                     )
-                    if (index < visibleSessions.lastIndex) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
                 }
             }
         }
@@ -610,77 +546,22 @@ private fun BenchmarkListView(
 }
 
 @Composable
-private fun ExpressiveFilterPill(
-    label: String,
+private fun BenchmarkHistoryRow(
+    session: BenchmarkSession,
+    appLabel: String,
+    shape: Shape,
+    compareMode: Boolean,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val bg by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
-        label = "pillBg"
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) scheme.secondaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
+        animationSpec = tween(180),
+        label = "benchHistoryBg"
     )
-    val fg by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        label = "pillFg"
-    )
-
-    Row(
-        modifier = Modifier
-            .then(pressScale(interactionSource, 0.96f))
-            .clip(RoundedCornerShape(14.dp))
-            .background(bg)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(15.dp)
-            )
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun BenchmarkSessionRow(
-    session: BenchmarkSession,
-    appLabel: String,
-    index: Int,
-    count: Int,
-    compareSlot: Int?,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = connectedContainerShape(index = index, count = count)
-    val interactionSource = remember { MutableInteractionSource() }
-    val isSelected = compareSlot != null
-    val bg by animateColorAsState(
-        targetValue = if (isSelected) scheme.secondaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
-        label = "rowBg"
-    )
-    val borderMod = if (isSelected) {
-        Modifier.border(1.5.dp, scheme.primary, shape)
-    } else {
-        Modifier
-    }
+    val borderMod = if (selected) Modifier.border(1.5.dp, scheme.primary, shape) else Modifier
 
     Row(
         modifier = Modifier
@@ -688,82 +569,91 @@ private fun BenchmarkSessionRow(
             .then(pressScale(interactionSource, 0.975f))
             .then(borderMod)
             .clip(shape)
-            .background(bg)
+            .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier.size(44.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            AppIconSquircle(packageName = session.packageName, size = 44.dp, radius = 14.dp)
-            if (compareSlot != null) {
-                val badgeColor = if (compareSlot == 0) scheme.primary else scheme.tertiary
+        Box(contentAlignment = Alignment.BottomEnd) {
+            BenchAppIcon(packageName = session.packageName, size = 44.dp)
+            if (compareMode && selected) {
                 Box(
                     modifier = Modifier
-                        .matchParentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(badgeColor.copy(alpha = 0.88f)),
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primary),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (compareSlot == 0) "A" else "B",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (compareSlot == 0) scheme.onPrimary else scheme.onTertiary
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
-
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = appLabel,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${formatBenchDate(session.startMs)} · ${formatDuration(session.durationS)} · ${session.profile}",
-                style = MaterialTheme.typography.bodySmall,
+                text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "1% Low ${String.format(Locale.US, "%.1f", session.onePercentLow)} · ${String.format(Locale.US, "%.1f°C", session.tempMax)}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = scheme.onSurfaceVariant.copy(alpha = 0.82f),
+                text = "${shortProfileName(session.profile)} · 1% Low ${fmt1(session.onePercentLow)} · ${fmt1(session.tempMax)}°C",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Column(horizontalAlignment = Alignment.End) {
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
             Text(
-                text = String.format(Locale.US, "%.1f", session.avgFps),
-                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.Bold,
+                text = fmt1(session.avgFps),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.primary,
                 maxLines = 1
             )
             Text(
                 text = "FPS · ${session.targetHz}Hz",
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1
             )
@@ -780,12 +670,10 @@ private fun BenchmarkDetailView(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
-    val appLabel = remember(session.packageName) { resolveAppLabel(context, session.packageName) }
-    val isFloating = LocalFloatingNavBar.current
+    val appLabel = remember(session.packageName) { resolveBenchAppLabel(context, session.packageName) }
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
     val hazeState = remember { HazeState() }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
     val stability = remember(session) { computeStabilityBands(session) }
     var showDeleteSheet by remember { mutableStateOf(false) }
 
@@ -801,17 +689,18 @@ private fun BenchmarkDetailView(
                     overlappedFraction = scrollBehavior.state.overlappedFraction
                 )
             ) {
-                LargeFlexibleTopAppBar(
+                TopAppBar(
                     navigationIcon = {
                         LuminaBackButton(
                             onBack = onBack,
-                            contentDescription = stringResource(R.string.setup_back)
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     },
                     title = {
                         Text(
-                            text = appLabel,
-                            fontWeight = FontWeight.Bold,
+                            text = localizedLabel("Detail Sesi", "Session Detail"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -825,7 +714,7 @@ private fun BenchmarkDetailView(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = localizedLabel("Hapus sesi", "Delete session"),
+                                contentDescription = "Delete",
                                 tint = scheme.error
                             )
                         }
@@ -845,83 +734,88 @@ private fun BenchmarkDetailView(
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = bottomPadding,
+                top = innerPadding.calculateTopPadding() + 6.dp,
+                bottom = 28.dp + navInset,
                 start = 16.dp,
                 end = 16.dp
             )
         ) {
-            item(key = "hero_card") {
-                BenchmarkHeroCard(
-                    session = session,
-                    appLabel = appLabel,
-                    stability = stability
-                )
+            item(key = "hero_connected_block") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    HeroSummaryCard(
+                        session = session,
+                        appLabel = appLabel,
+                        shape = connectedContainerShape(index = 0, count = 2)
+                    )
+                    StabilityConnectedCard(
+                        highPct = stability.first,
+                        midPct = stability.second,
+                        lowPct = stability.third,
+                        shape = connectedContainerShape(index = 1, count = 2)
+                    )
+                }
             }
 
             item(key = "chart_section") {
-                BenchmarkSectionHeader(
-                    title = localizedLabel("Grafik Telemetri", "Telemetry Timeline")
-                )
-                InteractiveTimelineCard(
-                    timeline = session.timeline,
-                    targetHz = session.targetHz,
-                    minFps = session.minFps,
-                    maxTemp = session.tempMax
+                BenchSectionHeader(title = localizedLabel("Grafik Telemetri", "Telemetry Chart"))
+                InteractiveTelemetryChartCard(
+                    session = session,
+                    shape = RoundedCornerShape(LocalCornerRadius.current)
                 )
             }
 
-            item(key = "metrics_section") {
-                BenchmarkSectionHeader(
-                    title = localizedLabel("Rincian Performa", "Performance Breakdown")
-                )
+            item(key = "details_section") {
+                BenchSectionHeader(title = localizedLabel("Rincian Performa", "Performance Breakdown"))
+                val formattedFrames = remember(session.frames) {
+                    NumberFormat.getIntegerInstance(Locale.getDefault()).format(session.frames)
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TelemetryMetricRow(
+                    DetailMetricRow(
                         index = 0,
                         count = 4,
                         icon = Icons.Rounded.Speed,
                         title = "1% Low",
                         subtitle = localizedLabel(
-                            "FPS terendah tercatat ${String.format(Locale.US, "%.1f", session.minFps)}",
-                            "Lowest recorded ${String.format(Locale.US, "%.1f", session.minFps)} FPS"
+                            "FPS terendah tercatat ${fmt1(session.minFps)}",
+                            "Lowest recorded ${fmt1(session.minFps)} FPS"
                         ),
-                        value = "${String.format(Locale.US, "%.1f", session.onePercentLow)} FPS",
+                        value = "${fmt1(session.onePercentLow)} FPS",
                         valueColor = scheme.primary
                     )
-                    TelemetryMetricRow(
+                    DetailMetricRow(
                         index = 1,
                         count = 4,
                         icon = Icons.Rounded.AvTimer,
                         title = localizedLabel("Rata-rata Frametime", "Average Frametime"),
                         subtitle = localizedLabel(
-                            "${session.frames} total frame direkam",
-                            "${session.frames} total frames captured"
+                            "$formattedFrames total frame direkam",
+                            "$formattedFrames total frames recorded"
                         ),
-                        value = String.format(Locale.US, "%.1f ms", session.avgFrametimeMs),
+                        value = "${fmt1(session.avgFrametimeMs)} ms",
                         valueColor = scheme.onSurface
                     )
-                    TelemetryMetricRow(
+                    DetailMetricRow(
                         index = 2,
                         count = 4,
                         icon = Icons.Rounded.WarningAmber,
-                        title = localizedLabel("Lonjakan Frame (Jank)", "Frame Jank"),
+                        title = localizedLabel("Lonjakan Frame (Jank)", "Frame Spikes (Jank)"),
                         subtitle = localizedLabel(
-                            "Frame > 20 ms & > 2× rata-rata",
-                            "Frames > 20 ms & > 2× moving average"
+                            "Frame > 20 ms & > 2x rata-rata",
+                            "Frames > 20 ms & > 2x average"
                         ),
                         value = "${session.jankCount}",
-                        valueColor = if (session.jankCount > 25) scheme.error else scheme.onSurface
+                        valueColor = if (session.jankCount > 20) scheme.error else scheme.onSurface
                     )
-                    TelemetryMetricRow(
+                    DetailMetricRow(
                         index = 3,
                         count = 4,
                         icon = Icons.Rounded.DeviceThermostat,
                         title = localizedLabel("Suhu Puncak", "Peak Temperature"),
                         subtitle = localizedLabel(
-                            "Rata-rata sesi ${String.format(Locale.US, "%.1f°C", session.tempAvg)}",
-                            "Session average ${String.format(Locale.US, "%.1f°C", session.tempAvg)}"
+                            "Rata-rata sesi ${fmt1(session.tempAvg)}°C",
+                            "Session average ${fmt1(session.tempAvg)}°C"
                         ),
-                        value = String.format(Locale.US, "%.1f°C", session.tempMax),
+                        value = "${fmt1(session.tempMax)}°C",
                         valueColor = if (session.tempMax >= 44f) scheme.error else scheme.onSurface
                     )
                 }
@@ -929,27 +823,27 @@ private fun BenchmarkDetailView(
         }
     }
 
-    DeleteSessionConfirmSheet(
-        show = showDeleteSheet,
-        appLabel = appLabel,
-        dateLabel = formatBenchDate(session.startMs),
-        onConfirm = {
-            showDeleteSheet = false
-            onDelete()
-        },
-        onDismiss = { showDeleteSheet = false }
-    )
+    if (showDeleteSheet) {
+        DeleteSessionSheet(
+            appLabel = appLabel,
+            onDismiss = { showDeleteSheet = false },
+            onConfirm = {
+                showDeleteSheet = false
+                onDelete()
+            }
+        )
+    }
 }
 
 @Composable
-private fun BenchmarkHeroCard(
+private fun HeroSummaryCard(
     session: BenchmarkSession,
     appLabel: String,
-    stability: Triple<Int, Int, Int>
+    shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
     val modeLabel = if (session.mode.equals("auto", ignoreCase = true)) {
-        localizedLabel("Otomatis", "Auto")
+        localizedLabel("Auto", "Auto")
     } else {
         localizedLabel("Manual", "Manual")
     }
@@ -957,43 +851,39 @@ private fun BenchmarkHeroCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            AppIconSquircle(packageName = session.packageName, size = 44.dp, radius = 14.dp)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            BenchAppIcon(packageName = session.packageName, size = 42.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = appLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${formatBenchDate(session.startMs)} · ${formatDuration(session.durationS)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     color = scheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = scheme.secondaryContainer
-            ) {
-                Text(
-                    text = modeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1003,205 +893,153 @@ private fun BenchmarkHeroCard(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = localizedLabel("Rata-rata FPS", "Average FPS"),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant
                 )
                 Row(
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = String.format(Locale.US, "%.1f", session.avgFps),
-                        style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
+                        text = fmt1(session.avgFps),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         color = scheme.primary
                     )
                     Text(
                         text = "/ ${session.targetHz} Hz",
-                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                        modifier = Modifier.padding(bottom = 5.dp)
                     )
                 }
             }
 
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                HeroTagPill(text = session.profile, accent = scheme.primary)
-                HeroTagPill(text = session.backend.uppercase(Locale.US), accent = scheme.onSurfaceVariant)
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = localizedLabel("Stabilitas Frame", "Frame Stability"),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant
+                CompactMetaPill(
+                    text = shortProfileName(session.profile),
+                    containerColor = scheme.primary.copy(alpha = 0.14f),
+                    contentColor = scheme.primary
                 )
-                Text(
-                    text = localizedLabel("${stability.first}% stabil", "${stability.first}% steady"),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.primary
+                CompactMetaPill(
+                    text = "$modeLabel · ${session.backend.uppercase(Locale.US)}",
+                    containerColor = scheme.surfaceContainerHighest,
+                    contentColor = scheme.onSurfaceVariant
                 )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHighest),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (stability.first > 0) {
-                    Box(
-                        modifier = Modifier
-                            .weight(stability.first.toFloat())
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(scheme.primary)
-                    )
-                }
-                if (stability.second > 0) {
-                    Box(
-                        modifier = Modifier
-                            .weight(stability.second.toFloat())
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(scheme.tertiary)
-                    )
-                }
-                if (stability.third > 0) {
-                    Box(
-                        modifier = Modifier
-                            .weight(stability.third.toFloat())
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(scheme.error)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                ChartLegendDot(scheme.primary, localizedLabel("Stabil ${stability.first}%", "Steady ${stability.first}%"))
-                ChartLegendDot(scheme.tertiary, localizedLabel("Sedang ${stability.second}%", "Mid ${stability.second}%"))
-                ChartLegendDot(scheme.error, localizedLabel("Drop ${stability.third}%", "Drop ${stability.third}%"))
             }
         }
     }
 }
 
 @Composable
-private fun HeroTagPill(text: String, accent: Color) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = accent.copy(alpha = 0.12f)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = accent,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
-    }
-}
-
-@Composable
-private fun TelemetryMetricRow(
-    index: Int,
-    count: Int,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    value: String,
-    valueColor: Color
+private fun StabilityConnectedCard(
+    highPct: Int,
+    midPct: Int,
+    lowPct: Int,
+    shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = connectedContainerShape(index = index, count = count)
-
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(scheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(20.dp)
+            Text(
+                text = localizedLabel("Stabilitas Frame", "Frame Stability"),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurfaceVariant
+            )
+            Text(
+                text = localizedLabel("$highPct% stabil", "$highPct% stable"),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.primary
             )
         }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerHighest)
+        ) {
+            if (highPct > 0) {
+                Box(
+                    modifier = Modifier
+                        .weight(highPct.toFloat())
+                        .fillMaxHeight()
+                        .background(scheme.primary)
+                )
+            }
+            if (midPct > 0) {
+                Box(
+                    modifier = Modifier
+                        .weight(midPct.toFloat())
+                        .fillMaxHeight()
+                        .background(scheme.tertiary)
+                )
+            }
+            if (lowPct > 0) {
+                Box(
+                    modifier = Modifier
+                        .weight(lowPct.toFloat())
+                        .fillMaxHeight()
+                        .background(scheme.error)
+                )
+            }
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.Bold,
-            color = valueColor,
-            maxLines = 1
-        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            BenchLegendDot(scheme.primary, localizedLabel("Stabil $highPct%", "Stable $highPct%"))
+            BenchLegendDot(scheme.tertiary, localizedLabel("Sedang $midPct%", "Mid $midPct%"))
+            BenchLegendDot(scheme.error, localizedLabel("Drop $lowPct%", "Drop $lowPct%"))
+        }
     }
 }
 
 @Composable
-private fun InteractiveTimelineCard(
-    timeline: List<BenchmarkPoint>,
-    targetHz: Int,
-    minFps: Float,
-    maxTemp: Float
+private fun InteractiveTelemetryChartCard(
+    session: BenchmarkSession,
+    shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    var selectedIdx by remember(timeline) { mutableIntStateOf(-1) }
+    val timeline = session.timeline
     var showTemp by remember { mutableStateOf(true) }
+    var selectedIdx by remember(timeline) { mutableIntStateOf(-1) }
     val activePoint = timeline.getOrNull(selectedIdx)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(shape)
             .background(scheme.surfaceContainerLow)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1211,186 +1049,136 @@ private fun InteractiveTimelineCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = if (showTemp) {
-                        localizedLabel("FPS & Suhu", "FPS & Thermals")
+                        localizedLabel("FPS & Suhu", "FPS & Thermal")
                     } else {
-                        localizedLabel("Kurva FPS", "FPS Curve")
+                        "FPS"
                     },
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface
                 )
                 Text(
-                    text = localizedLabel(
-                        "Min ${String.format(Locale.US, "%.1f", minFps)} FPS · Puncak ${String.format(Locale.US, "%.1f°C", maxTemp)}",
-                        "Min ${String.format(Locale.US, "%.1f", minFps)} FPS · Peak ${String.format(Locale.US, "%.1f°C", maxTemp)}"
-                    ),
+                    text = if (activePoint != null) {
+                        "${selectedIdx}s · ${fmt1(activePoint.fps)} FPS · ${fmt1(activePoint.frametimeMs)} ms · ${fmt1(activePoint.tempC)}°C"
+                    } else {
+                        localizedLabel(
+                            "Min ${fmt1(session.minFps)} FPS · Puncak ${fmt1(session.tempMax)}°C",
+                            "Min ${fmt1(session.minFps)} FPS · Peak ${fmt1(session.tempMax)}°C"
+                        )
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = scheme.onSurfaceVariant
+                    color = if (activePoint != null) scheme.primary else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.surfaceContainer)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                ChartTogglePill(
-                    label = "FPS",
-                    selected = !showTemp,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showTemp = false
-                    }
-                )
-                ChartTogglePill(
-                    label = localizedLabel("+ Suhu", "+ Temp"),
-                    selected = showTemp,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showTemp = true
-                    }
-                )
-            }
-        }
+            Spacer(modifier = Modifier.width(8.dp))
 
-        AnimatedContent(
-            targetState = activePoint to selectedIdx,
-            transitionSpec = {
-                fadeIn(spring(stiffness = Spring.StiffnessMedium)) togetherWith
-                    fadeOut(spring(stiffness = Spring.StiffnessMedium))
-            },
-            label = "scrubReadout"
-        ) { (pt, idx) ->
-            if (pt != null && idx >= 0) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(scheme.secondaryContainer.copy(alpha = 0.6f))
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${idx}s",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSecondaryContainer
-                    )
-                    Text(
-                        text = "${String.format(Locale.US, "%.1f", pt.fps)} FPS · ${String.format(Locale.US, "%.1f", pt.frametimeMs)} ms",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.primary
-                    )
-                    Text(
-                        text = String.format(Locale.US, "%.1f°C", pt.tempC),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.error
-                    )
+            BenchFilterPill(
+                label = localizedLabel("+ Suhu", "+ Temp"),
+                selected = showTemp,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showTemp = !showTemp
                 }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(scheme.surfaceContainer)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = localizedLabel("Sentuh atau geser grafik untuk inspeksi", "Tap or drag chart to inspect"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${timeline.size}s",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = scheme.onSurfaceVariant
-                    )
-                }
-            }
+            )
         }
 
         if (timeline.size < 2) {
             Text(
-                text = localizedLabel("Data timeline terlalu singkat", "Timeline data is too short"),
+                text = localizedLabel("Data timeline terlalu singkat", "Timeline too short"),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant
             )
         } else {
             val fpsColor = scheme.primary
             val tempColor = scheme.error
-            val gridColor = scheme.outlineVariant.copy(alpha = 0.28f)
-            val targetColor = scheme.primary.copy(alpha = 0.4f)
-            val maxFps = maxOf(targetHz.toFloat(), timeline.maxOf { it.fps }, 60f)
-            val ceilFps = ((maxFps / 10f).roundToInt() * 10f).coerceAtLeast(targetHz.toFloat())
+            val gridColor = scheme.outlineVariant.copy(alpha = 0.4f)
+            val yMaxFps = remember(session.targetHz, timeline) {
+                val maxSample = timeline.maxOf { it.fps }
+                val target = session.targetHz.toFloat().coerceAtLeast(60f)
+                if (maxSample <= target + 5f) target else ((maxSample / 10f).roundToInt() * 10f).coerceAtLeast(target)
+            }
+            val axisStyle = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            )
 
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(176.dp)
+                    .height(152.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(
+                    modifier = Modifier
+                        .width(26.dp)
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(text = "${yMaxFps.roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
+                    Text(text = "${(yMaxFps / 2f).roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
+                    Text(text = "0", style = axisStyle, color = scheme.onSurfaceVariant)
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Canvas(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 8.dp, bottom = 6.dp)
+                        .weight(1f)
+                        .fillMaxHeight()
                         .pointerInput(timeline) {
                             detectTapGestures { offset ->
                                 val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                val next = (frac * (timeline.size - 1)).roundToInt()
-                                if (next != selectedIdx) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedIdx = next
-                                }
+                                selectedIdx = (frac * (timeline.size - 1)).roundToInt()
                             }
                         }
                         .pointerInput(timeline) {
                             detectHorizontalDragGestures { change, _ ->
                                 val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                val next = (frac * (timeline.size - 1)).roundToInt()
-                                if (next != selectedIdx) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedIdx = next
-                                }
+                                selectedIdx = (frac * (timeline.size - 1)).roundToInt()
                             }
                         }
                 ) {
+                    val topPad = 10.dp.toPx()
+                    val bottomPad = 10.dp.toPx()
+                    val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
                     val w = size.width
-                    val h = size.height
                     val stepX = w / (timeline.size - 1).coerceAtLeast(1)
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
 
                     for (i in 0..2) {
-                        val y = h * (i / 2f)
-                        drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+                        val y = topPad + plotH * (i / 2f)
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(w, y),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = if (i == 2) null else dashEffect
+                        )
                     }
-
-                    val targetY = h - (targetHz.toFloat() / ceilFps).coerceIn(0f, 1f) * h
-                    drawLine(
-                        color = targetColor,
-                        start = Offset(0f, targetY),
-                        end = Offset(w, targetY),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                    )
 
                     val fpsPath = Path()
                     val fillPath = Path()
                     val tempPath = Path()
                     timeline.forEachIndexed { i, pt ->
                         val x = i * stepX
-                        val yFps = h - (pt.fps / ceilFps).coerceIn(0f, 1f) * h
-                        val yTemp = h - ((pt.tempC - 25f) / 30f).coerceIn(0f, 1f) * h
+                        val yFps = topPad + (1f - (pt.fps / yMaxFps).coerceIn(0f, 1f)) * plotH
+                        val yTemp = topPad + (1f - ((pt.tempC - 25f) / 30f).coerceIn(0f, 1f)) * plotH
                         if (i == 0) {
                             fpsPath.moveTo(x, yFps)
-                            fillPath.moveTo(x, h)
+                            fillPath.moveTo(x, topPad + plotH)
                             fillPath.lineTo(x, yFps)
                             tempPath.moveTo(x, yTemp)
                         } else {
@@ -1399,76 +1187,68 @@ private fun InteractiveTimelineCard(
                             tempPath.lineTo(x, yTemp)
                         }
                     }
-                    fillPath.lineTo(w, h)
+                    fillPath.lineTo(w, topPad + plotH)
                     fillPath.close()
 
                     drawPath(
                         path = fillPath,
                         brush = Brush.verticalGradient(
-                            colors = listOf(fpsColor.copy(alpha = 0.24f), Color.Transparent),
-                            startY = 0f,
-                            endY = h
+                            colors = listOf(fpsColor.copy(alpha = 0.20f), Color.Transparent),
+                            startY = topPad,
+                            endY = topPad + plotH
                         )
                     )
 
                     if (showTemp) {
                         drawPath(
                             path = tempPath,
-                            color = tempColor.copy(alpha = 0.8f),
-                            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            color = tempColor.copy(alpha = 0.78f),
+                            style = Stroke(
+                                width = 1.6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
                         )
                     }
 
                     drawPath(
                         path = fpsPath,
                         color = fpsColor,
-                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(
+                            width = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
                     )
 
                     if (selectedIdx in timeline.indices) {
-                        val pt = timeline[selectedIdx]
                         val x = selectedIdx * stepX
-                        val yFps = h - (pt.fps / ceilFps).coerceIn(0f, 1f) * h
+                        val pt = timeline[selectedIdx]
+                        val yFps = topPad + (1f - (pt.fps / yMaxFps).coerceIn(0f, 1f)) * plotH
                         drawLine(
-                            color = scheme.onSurface.copy(alpha = 0.3f),
-                            start = Offset(x, 0f),
-                            end = Offset(x, h),
+                            color = fpsColor.copy(alpha = 0.45f),
+                            start = Offset(x, topPad),
+                            end = Offset(x, topPad + plotH),
                             strokeWidth = 1.2.dp.toPx()
                         )
-                        if (showTemp) {
-                            val yTemp = h - ((pt.tempC - 25f) / 30f).coerceIn(0f, 1f) * h
-                            drawCircle(color = tempColor.copy(alpha = 0.25f), radius = 6.dp.toPx(), center = Offset(x, yTemp))
-                            drawCircle(color = tempColor, radius = 3.2.dp.toPx(), center = Offset(x, yTemp))
-                        }
-                        drawCircle(color = fpsColor.copy(alpha = 0.25f), radius = 8.dp.toPx(), center = Offset(x, yFps))
-                        drawCircle(color = fpsColor, radius = 4.dp.toPx(), center = Offset(x, yFps))
+                        drawCircle(color = fpsColor.copy(alpha = 0.25f), radius = 7.dp.toPx(), center = Offset(x, yFps))
+                        drawCircle(color = fpsColor, radius = 3.5.dp.toPx(), center = Offset(x, yFps))
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxHeight()
-                        .padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    AxisLabel("${ceilFps.roundToInt()}")
-                    AxisLabel("${(ceilFps / 2f).roundToInt()}")
-                    AxisLabel("0")
-                }
-
                 if (showTemp) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
+                            .width(24.dp)
                             .fillMaxHeight()
-                            .padding(vertical = 2.dp),
+                            .padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.End
+                        horizontalAlignment = Alignment.Start
                     ) {
-                        AxisLabel("55°", color = tempColor.copy(alpha = 0.8f))
-                        AxisLabel("40°", color = tempColor.copy(alpha = 0.65f))
-                        AxisLabel("25°", color = tempColor.copy(alpha = 0.65f))
+                        Text(text = "55°", style = axisStyle, color = tempColor.copy(alpha = 0.85f))
+                        Text(text = "40°", style = axisStyle, color = tempColor.copy(alpha = 0.85f))
+                        Text(text = "25°", style = axisStyle, color = tempColor.copy(alpha = 0.85f))
                     }
                 }
             }
@@ -1478,72 +1258,91 @@ private fun InteractiveTimelineCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ChartLegendDot(color = fpsColor, label = "FPS (Target ${targetHz}Hz)")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BenchLegendDot(fpsColor, "FPS (${session.targetHz}Hz)")
                     if (showTemp) {
-                        ChartLegendDot(color = tempColor, label = localizedLabel("Suhu (25–55°C)", "Temp (25–55°C)"))
+                        BenchLegendDot(tempColor, localizedLabel("Suhu (25–55°C)", "Temp (25–55°C)"))
                     }
                 }
-                if (selectedIdx >= 0) {
-                    Text(
-                        text = localizedLabel("Reset", "Clear"),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { selectedIdx = -1 }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+                Text(
+                    text = formatBenchDuration(session.durationS),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ChartTogglePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
+private fun DetailMetricRow(
+    index: Int,
+    count: Int,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    value: String,
+    valueColor: Color
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
-        label = "chartToggleBg"
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        label = "chartToggleFg"
-    )
-
-    Box(
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
+            .fillMaxWidth()
+            .clip(connectedContainerShape(index = index, count = count))
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum"
+            ),
+            color = valueColor,
+            maxLines = 1
         )
     }
-}
-
-@Composable
-private fun AxisLabel(
-    text: String,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-        color = color
-    )
 }
 
 @Composable
@@ -1554,13 +1353,11 @@ private fun BenchmarkCompareView(
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val isFloating = LocalFloatingNavBar.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
     val hazeState = remember { HazeState() }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val labelA = remember(first.packageName) { resolveAppLabel(context, first.packageName) }
-    val labelB = remember(second.packageName) { resolveAppLabel(context, second.packageName) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
+    val labelA = remember(first.packageName) { resolveBenchAppLabel(context, first.packageName) }
+    val labelB = remember(second.packageName) { resolveBenchAppLabel(context, second.packageName) }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -1574,17 +1371,18 @@ private fun BenchmarkCompareView(
                     overlappedFraction = scrollBehavior.state.overlappedFraction
                 )
             ) {
-                LargeFlexibleTopAppBar(
+                TopAppBar(
                     navigationIcon = {
                         LuminaBackButton(
                             onBack = onBack,
-                            contentDescription = stringResource(R.string.setup_back)
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     },
                     title = {
                         Text(
                             text = localizedLabel("Bandingkan Sesi", "Compare Sessions"),
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -1602,44 +1400,29 @@ private fun BenchmarkCompareView(
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = bottomPadding,
+                top = innerPadding.calculateTopPadding() + 6.dp,
+                bottom = 28.dp + navInset,
                 start = 16.dp,
                 end = 16.dp
             )
         ) {
             item(key = "compare_headers") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    CompareSessionHeaderRow(
-                        index = 0,
-                        count = 2,
-                        tag = "A",
-                        session = first,
-                        appLabel = labelA,
-                        accent = scheme.primary
-                    )
-                    CompareSessionHeaderRow(
-                        index = 1,
-                        count = 2,
-                        tag = "B",
-                        session = second,
-                        appLabel = labelB,
-                        accent = scheme.tertiary
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompareHeaderCard("A", labelA, first, scheme.primary, Modifier.weight(1f))
+                    CompareHeaderCard("B", labelB, second, scheme.tertiary, Modifier.weight(1f))
                 }
             }
 
             item(key = "compare_chart") {
-                BenchmarkSectionHeader(
-                    title = localizedLabel("Perbandingan Kurva", "Curve Comparison")
-                )
+                BenchSectionHeader(title = localizedLabel("Kurva FPS", "FPS Curve"))
                 CompareTimelineCard(first = first, second = second)
             }
 
-            item(key = "compare_table") {
-                BenchmarkSectionHeader(
-                    title = localizedLabel("Selisih Metrik (B vs A)", "Metric Delta (B vs A)")
-                )
+            item(key = "compare_metrics") {
+                BenchSectionHeader(title = localizedLabel("Perbandingan Metrik", "Metrics Comparison"))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     CompareMetricRow(0, 6, "Avg FPS", first.avgFps, second.avgFps, "", higherIsBetter = true)
                     CompareMetricRow(1, 6, "1% Low", first.onePercentLow, second.onePercentLow, "", higherIsBetter = true)
@@ -1654,63 +1437,54 @@ private fun BenchmarkCompareView(
 }
 
 @Composable
-private fun CompareSessionHeaderRow(
-    index: Int,
-    count: Int,
+private fun CompareHeaderCard(
     tag: String,
-    session: BenchmarkSession,
     appLabel: String,
-    accent: Color
+    session: BenchmarkSession,
+    accent: Color,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(connectedContainerShape(index, count))
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(accent.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = tag,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = accent
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        AppIconSquircle(packageName = session.packageName, size = 34.dp, radius = 10.dp)
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = appLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accent)
             )
             Text(
-                text = "${session.profile} · ${formatBenchDate(session.startMs)} · ${formatDuration(session.durationS)}",
+                text = "Sesi $tag · ${shortProfileName(session.profile)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = String.format(Locale.US, "%.1f", session.avgFps),
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            text = appLabel,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = accent
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1721,132 +1495,92 @@ private fun CompareTimelineCard(
     second: BenchmarkSession
 ) {
     val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
     val colorA = scheme.primary
     val colorB = scheme.tertiary
-    val gridColor = scheme.outlineVariant.copy(alpha = 0.28f)
-    val maxFps = maxOf(
-        first.targetHz.toFloat(),
-        second.targetHz.toFloat(),
-        first.timeline.maxOfOrNull { it.fps } ?: 0f,
-        second.timeline.maxOfOrNull { it.fps } ?: 0f,
-        60f
+    val gridColor = scheme.outlineVariant.copy(alpha = 0.4f)
+    val yMaxFps = maxOf(first.targetHz.toFloat(), second.targetHz.toFloat(), 60f)
+    val axisStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        fontFeatureSettings = "tnum",
+        platformStyle = PlatformTextStyle(includeFontPadding = false)
     )
-    val maxLen = maxOf(first.timeline.size, second.timeline.size)
-    var scrubIdx by remember(first.id, second.id) { mutableIntStateOf(-1) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(scheme.surfaceContainerLow)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (scrubIdx >= 0 && maxLen > 1) {
-            val ptA = first.timeline.getOrNull(scrubIdx)
-            val ptB = second.timeline.getOrNull(scrubIdx)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.surfaceContainer)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${scrubIdx}s",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface
-                )
-                Text(
-                    text = "A: ${ptA?.let { String.format(Locale.US, "%.1f", it.fps) } ?: "-"} FPS",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorA
-                )
-                Text(
-                    text = "B: ${ptB?.let { String.format(Locale.US, "%.1f", it.fps) } ?: "-"} FPS",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorB
-                )
-            }
-        }
-
-        Canvas(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(156.dp)
-                .pointerInput(first.id, second.id) {
-                    detectHorizontalDragGestures { change, _ ->
-                        if (maxLen < 2) return@detectHorizontalDragGestures
-                        val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val next = (frac * (maxLen - 1)).roundToInt()
-                        if (next != scrubIdx) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            scrubIdx = next
-                        }
-                    }
-                }
+                .height(144.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val w = size.width
-            val h = size.height
-            for (i in 0..2) {
-                val y = h * (i / 2f)
-                drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+            Column(
+                modifier = Modifier
+                    .width(26.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(text = "${yMaxFps.roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
+                Text(text = "${(yMaxFps / 2f).roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
+                Text(text = "0", style = axisStyle, color = scheme.onSurfaceVariant)
             }
 
-            fun drawCurve(points: List<BenchmarkPoint>, color: Color, fillAlpha: Float) {
-                if (points.size < 2) return
-                val step = w / (maxLen - 1).coerceAtLeast(1)
-                val path = Path()
-                val fill = Path()
-                points.forEachIndexed { idx, pt ->
-                    val x = idx * step
-                    val y = h - (pt.fps / maxFps).coerceIn(0f, 1f) * h
-                    if (idx == 0) {
-                        path.moveTo(x, y)
-                        fill.moveTo(x, h)
-                        fill.lineTo(x, y)
-                    } else {
-                        path.lineTo(x, y)
-                        fill.lineTo(x, y)
-                    }
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
+                val topPad = 10.dp.toPx()
+                val bottomPad = 10.dp.toPx()
+                val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                val w = size.width
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+
+                for (i in 0..2) {
+                    val y = topPad + plotH * (i / 2f)
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = if (i == 2) null else dashEffect
+                    )
                 }
-                val endX = (points.lastIndex) * step
-                fill.lineTo(endX, h)
-                fill.close()
-                drawPath(
-                    fill,
-                    Brush.verticalGradient(listOf(color.copy(alpha = fillAlpha), Color.Transparent), 0f, h)
-                )
-                drawPath(path, color, style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
 
-            drawCurve(first.timeline, colorA, 0.16f)
-            drawCurve(second.timeline, colorB, 0.12f)
+                fun drawCurve(points: List<BenchmarkPoint>, color: Color) {
+                    if (points.size < 2) return
+                    val step = w / (points.size - 1).coerceAtLeast(1)
+                    val path = Path()
+                    points.forEachIndexed { idx, pt ->
+                        val x = idx * step
+                        val y = topPad + (1f - (pt.fps / yMaxFps).coerceIn(0f, 1f)) * plotH
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        color = color,
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
 
-            if (scrubIdx in 0 until maxLen && maxLen > 1) {
-                val x = scrubIdx * (w / (maxLen - 1))
-                drawLine(scheme.onSurface.copy(alpha = 0.28f), Offset(x, 0f), Offset(x, h), strokeWidth = 1.2.dp.toPx())
+                drawCurve(first.timeline, colorA)
+                drawCurve(second.timeline, colorB)
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ChartLegendDot(colorA, "A · ${first.profile}")
-                ChartLegendDot(colorB, "B · ${second.profile}")
-            }
-            Text(
-                text = localizedLabel("Geser untuk inspeksi", "Drag to inspect"),
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant
-            )
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            BenchLegendDot(colorA, "A · ${shortProfileName(first.profile)}")
+            BenchLegendDot(colorB, "B · ${shortProfileName(second.profile)}")
         }
     }
 }
@@ -1867,17 +1601,7 @@ private fun CompareMetricRow(
     val bWins = if (higherIsBetter) diff > 0.05f else diff < -0.05f
     val aWins = if (higherIsBetter) diff < -0.05f else diff > 0.05f
     val fmt: (Float) -> String = { v ->
-        if (isInt) "${v.roundToInt()}$unit" else String.format(Locale.US, "%.1f%s", v, unit)
-    }
-    val deltaText = when {
-        abs(diff) <= 0.05f -> "0"
-        isInt -> "${if (diff > 0) "+" else ""}${diff.roundToInt()}$unit"
-        else -> String.format(Locale.US, "%+.1f%s", diff, unit)
-    }
-    val deltaColor = when {
-        bWins -> scheme.primary
-        aWins -> scheme.error
-        else -> scheme.onSurfaceVariant
+        if (isInt) "${v.roundToInt()}$unit" else "${fmt1(v)}$unit"
     }
 
     Row(
@@ -1896,81 +1620,37 @@ private fun CompareMetricRow(
         )
         Text(
             text = fmt(valA),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = if (aWins) FontWeight.Bold else FontWeight.Normal,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (aWins) FontWeight.Bold else FontWeight.Medium,
             color = if (aWins) scheme.primary else scheme.onSurface,
-            modifier = Modifier.weight(0.75f),
-            textAlign = TextAlign.End
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.85f)
         )
         Text(
             text = fmt(valB),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = if (bWins) FontWeight.Bold else FontWeight.Normal,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (bWins) FontWeight.Bold else FontWeight.Medium,
             color = if (bWins) scheme.tertiary else scheme.onSurface,
-            modifier = Modifier.weight(0.75f),
-            textAlign = TextAlign.End
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.85f)
         )
-        Box(
-            modifier = Modifier
-                .weight(0.8f)
-                .padding(start = 8.dp),
-            contentAlignment = Alignment.CenterEnd
-        ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = deltaColor.copy(alpha = 0.12f)
-            ) {
-                Text(
-                    text = deltaText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = deltaColor,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                )
-            }
-        }
     }
 }
 
 @Composable
-private fun DeleteSessionConfirmSheet(
-    show: Boolean,
+private fun DeleteSessionSheet(
     appLabel: String,
-    dateLabel: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
 ) {
-    if (!show) return
-
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState()
-    val currentOnDismiss by rememberUpdatedState(onDismiss)
     val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState()
     val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
-    fun dismissAndRun(after: () -> Unit) {
-        scope.launch {
-            try {
-                sheetState.hide()
-            } catch (_: CancellationException) {
-                return@launch
-            }
-            if (!sheetState.isVisible) {
-                currentOnDismiss()
-                after()
-            }
-        }
-    }
-
     ModalBottomSheet(
-        onDismissRequest = currentOnDismiss,
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color.Transparent,
-        scrimColor = if (scheme.surfaceContainerLowest == Color.Black) {
-            Color.Black.copy(alpha = 0.5f)
-        } else {
-            scheme.scrim.copy(alpha = 0.32f)
-        },
         shape = sheetShape,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0.dp) }
@@ -1981,7 +1661,7 @@ private fun DeleteSessionConfirmSheet(
                 .clip(sheetShape)
                 .background(scheme.surfaceContainerLow)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
@@ -1989,70 +1669,42 @@ private fun DeleteSessionConfirmSheet(
                     .align(Alignment.CenterHorizontally)
                     .width(32.dp)
                     .height(4.dp)
-                    .background(scheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape)
+                    .clip(CircleShape)
+                    .background(scheme.onSurfaceVariant.copy(alpha = 0.4f))
             )
             Text(
-                text = localizedLabel("Hapus Sesi Benchmark?", "Delete Benchmark Session?"),
-                style = MaterialTheme.typography.headlineSmall,
+                text = localizedLabel("Hapus sesi benchmark?", "Delete benchmark session?"),
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface
             )
             Text(
                 text = localizedLabel(
-                    "Rekaman $appLabel ($dateLabel) akan dihapus permanen dari penyimpanan.",
-                    "The $appLabel session ($dateLabel) will be permanently removed."
+                    "Data sesi untuk $appLabel akan dihapus permanen.",
+                    "Session data for $appLabel will be permanently deleted."
                 ),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant
             )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val cancelInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(pressScale(cancelInteraction, 0.96f))
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.surfaceContainerHigh)
-                        .clickable(
-                            interactionSource = cancelInteraction,
-                            indication = null
-                        ) { dismissAndRun {} }
-                        .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = localizedLabel("Batal", "Cancel"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface
-                    )
+                    Text(localizedLabel("Batal", "Cancel"))
                 }
-
-                val deleteInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(pressScale(deleteInteraction, 0.96f))
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.errorContainer)
-                        .clickable(
-                            interactionSource = deleteInteraction,
-                            indication = null
-                        ) { dismissAndRun(onConfirm) }
-                        .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center
+                Button(
+                    onClick = onConfirm,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError
+                    ),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = localizedLabel("Hapus", "Delete"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onErrorContainer
-                    )
+                    Text(localizedLabel("Hapus", "Delete"))
                 }
             }
         }
@@ -2060,18 +1712,116 @@ private fun DeleteSessionConfirmSheet(
 }
 
 @Composable
-private fun AppIconSquircle(
-    packageName: String,
-    size: Dp,
-    radius: Dp
-) {
-    val context = LocalContext.current
-    val packageManager = remember { context.packageManager }
-    val scheme = MaterialTheme.colorScheme
-    val drawable = remember(packageName) {
-        runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
-    }
+private fun BenchSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = FontWeight.Normal
+        ),
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(
+            start = 12.dp,
+            end = 12.dp,
+            top = 12.dp,
+            bottom = 6.dp
+        )
+    )
+}
 
+@Composable
+private fun BenchFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHighest,
+        animationSpec = tween(180),
+        label = "benchFilterBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "benchFilterFg"
+    )
+
+    Box(
+        modifier = Modifier
+            .then(pressScale(interactionSource, 0.95f))
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = fg,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CompactMetaPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        shape = CircleShape,
+        color = containerColor
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun BenchLegendDot(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun BenchAppIcon(packageName: String, size: Dp) {
+    val context = LocalContext.current
+    val drawable = remember(packageName) {
+        runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+    }
     if (drawable != null) {
         AsyncImage(
             model = ImageRequest.Builder(context)
@@ -2082,63 +1832,23 @@ private fun AppIconSquircle(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(size)
-                .clip(RoundedCornerShape(radius))
+                .clip(RoundedCornerShape(12.dp))
         )
     } else {
         Box(
             modifier = Modifier
                 .size(size)
-                .clip(RoundedCornerShape(radius))
-                .background(scheme.primary.copy(alpha = 0.12f)),
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = LuminaBenchmarkIcon,
                 contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(size * 0.52f)
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(size * 0.55f)
             )
         }
-    }
-}
-
-@Composable
-private fun BenchmarkSectionHeader(
-    title: String,
-    topPadding: Dp = 18.dp
-) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(
-            start = 12.dp,
-            end = 12.dp,
-            top = topPadding,
-            bottom = 8.dp
-        )
-    )
-}
-
-@Composable
-private fun ChartLegendDot(color: Color, label: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -2163,19 +1873,26 @@ private fun computeStabilityBands(session: BenchmarkSession): Triple<Int, Int, I
     return Triple(highPct, midPct, lowPct)
 }
 
-private fun resolveAppLabel(context: Context, pkg: String): String {
+private fun resolveBenchAppLabel(context: Context, pkg: String): String {
     return runCatching {
         val pm = context.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(pkg)
 }
 
+private fun shortProfileName(profile: String): String = when (profile.trim().lowercase(Locale.ROOT)) {
+    "performance lite", "performance_lite", "performance-lite" -> "Perf Lite"
+    else -> profile
+}
+
+private fun fmt1(value: Float): String = String.format(Locale.US, "%.1f", value)
+
 private fun formatBenchDate(epochMs: Long): String {
     if (epochMs <= 0L) return "-"
     return SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(epochMs))
 }
 
-private fun formatDuration(seconds: Long): String {
+private fun formatBenchDuration(seconds: Long): String {
     val m = seconds / 60L
     val s = seconds % 60L
     return if (m > 0L) "${m}m ${s}s" else "${s}s"
