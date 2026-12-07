@@ -142,7 +142,7 @@ pub fn is_launcher_package(pkg: &str) -> bool {
     )
 }
 
-pub(crate) fn is_ignored_package(pkg: &str) -> bool {
+pub(crate) fn is_transient_overlay(pkg: &str) -> bool {
     matches!(
         pkg,
         "" | "com.android.systemui"
@@ -155,11 +155,15 @@ pub(crate) fn is_ignored_package(pkg: &str) -> bool {
             | "com.android.permissioncontroller"
             | "com.lbe.security.miui"
             | "com.miui.guardprovider"
-            | "com.google.android.googlequicksearchbox"
-    ) || is_launcher_package(pkg)
-        || pkg.contains("inputmethod")
+    ) || pkg.contains("inputmethod")
         || pkg.contains("system_server")
         || pkg.contains("overlay")
+}
+
+pub(crate) fn is_ignored_package(pkg: &str) -> bool {
+    is_transient_overlay(pkg)
+        || is_launcher_package(pkg)
+        || pkg == "com.google.android.googlequicksearchbox"
 }
 
 #[derive(Debug, Clone)]
@@ -1223,7 +1227,7 @@ fn focused_package_uncached() -> Option<String> {
                         if !pkg.is_empty()
                             && !pkg.starts_with('/')
                             && pkg.contains('.')
-                            && !is_ignored_package(pkg)
+                            && !is_transient_overlay(pkg)
                         {
                             return Some(pkg.to_string());
                         }
@@ -1320,19 +1324,46 @@ fn parse_top_resumed_package(output: &str) -> Option<String> {
 
 static TASK_CACHE: Mutex<Option<(Instant, String, bool)>> = Mutex::new(None);
 
-pub fn package_has_task(pkg: &str) -> bool {
-    let clean = sanitize_pkg_name(pkg).to_string();
-    if clean.is_empty() {
-        return false;
+fn is_pkg_boundary(byte: Option<u8>) -> bool {
+    match byte {
+        None => true,
+        Some(b) => !(b.is_ascii_alphanumeric() || b == b'.' || b == b'_'),
     }
-    if let Ok(guard) = TASK_CACHE.lock() {
-        if let Some((at, cached, value)) = guard.as_ref() {
-            if cached == &clean && at.elapsed() < Duration::from_millis(1000) {
-                return *value;
-            }
+}
+
+fn line_matches_pkg(line: &str, pkg: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut start = 0usize;
+    while let Some(pos) = line[start..].find(pkg) {
+        let abs = start + pos;
+        let prev = abs.checked_sub(1).and_then(|i| bytes.get(i).copied());
+        let next = bytes.get(abs + pkg.len()).copied();
+        if is_pkg_boundary(prev) && is_pkg_boundary(next) {
+            return true;
+        }
+        start = abs + pkg.len();
+    }
+    false
+}
+
+fn parse_recent_task_present(output: &str, pkg: &str) -> bool {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let is_task_line = trimmed.contains("Recent #")
+            || trimmed.contains("Task{")
+            || trimmed.contains("TaskRecord{")
+            || trimmed.contains("realActivity=")
+            || trimmed.contains("origActivity=")
+            || trimmed.contains("affinity=")
+            || trimmed.contains("cmp=");
+        if is_task_line && line_matches_pkg(trimmed, pkg) {
+            return true;
         }
     }
+    false
+}
 
+fn query_package_has_task(clean: &str) -> bool {
     let output = Command::new("sh")
         .args([
             "-c",
@@ -1342,12 +1373,39 @@ pub fn package_has_task(pkg: &str) -> bool {
         .ok()
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
         .unwrap_or_default();
-    let present = if output.trim().is_empty() {
+    if output.trim().is_empty() {
         true
     } else {
-        output.contains(&clean)
-    };
+        parse_recent_task_present(&output, clean)
+    }
+}
 
+pub fn package_has_task_fresh(pkg: &str) -> bool {
+    let clean = sanitize_pkg_name(pkg).to_string();
+    if clean.is_empty() {
+        return false;
+    }
+    let present = query_package_has_task(&clean);
+    if let Ok(mut guard) = TASK_CACHE.lock() {
+        *guard = Some((Instant::now(), clean, present));
+    }
+    present
+}
+
+pub fn package_has_task(pkg: &str) -> bool {
+    let clean = sanitize_pkg_name(pkg).to_string();
+    if clean.is_empty() {
+        return false;
+    }
+    if let Ok(guard) = TASK_CACHE.lock() {
+        if let Some((at, cached, value)) = guard.as_ref() {
+            if cached == &clean && at.elapsed() < Duration::from_millis(800) {
+                return *value;
+            }
+        }
+    }
+
+    let present = query_package_has_task(&clean);
     if let Ok(mut guard) = TASK_CACHE.lock() {
         *guard = Some((Instant::now(), clean, present));
     }

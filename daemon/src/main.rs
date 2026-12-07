@@ -78,9 +78,10 @@ const LEGACY_PROFILE_FILE_PATH: &str = "/data/local/tmp/lumina.profile";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 const SCREEN_OFF_RELEASE_GRACE: Duration = Duration::from_secs(10);
+const BACKGROUND_GRACE_DURATION: Duration = Duration::from_secs(15);
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 const CGROUP_SCAN_INTERVAL: Duration = Duration::from_secs(2);
-const TASK_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const TASK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(250);
 const PERF_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(3);
 const LEGACY_PROFILE_STATE_PATH: &str = "/data/adb/.config/lumina/profile.conf";
@@ -464,19 +465,11 @@ impl EngineRuntime {
 
     fn sync_profile_override_target(&mut self) -> bool {
         let active_pkg = self.active_target_pkg.clone();
-        let Some(override_state) = self.profile_override.as_mut() else {
+        let Some(override_state) = self.profile_override.as_ref() else {
             return false;
         };
 
-        match (&override_state.target_pkg, &active_pkg) {
-            (None, Some(pkg)) => {
-                override_state.target_pkg = Some(pkg.clone());
-                false
-            }
-            (Some(saved), Some(current)) => saved != current,
-            (Some(_), None) => true,
-            (None, None) => false,
-        }
+        override_state.target_pkg != active_pkg
     }
 
     fn apply_target(
@@ -787,8 +780,9 @@ fn main() {
     let mut last_screen_state: Option<bool> = None;
     let mut fps_monitor = fps::FpsMonitor::new();
     let mut last_heartbeat = Instant::now();
-    let mut last_focus_verify = Instant::now();
+    let mut last_focus_verify = Instant::now() - FOCUS_VERIFY_INTERVAL;
     let mut last_verified_pkg: Option<String> = None;
+    let mut stale_binder_focus: Option<Option<String>> = None;
     let mut last_perf_lock = Instant::now();
     let mut last_cgroup_scan = Instant::now() - CGROUP_SCAN_INTERVAL;
     let mut last_task_check = Instant::now() - TASK_CHECK_INTERVAL;
@@ -920,37 +914,47 @@ fn main() {
         let mut suppress_fallback = false;
 
         while let Some(died) = binder_client.take_died() {
-            let main_proc_gone = active_pkg
-                .as_deref()
-                .map(|pkg| detector::find_pid_for_pkg(pkg).is_none())
-                .unwrap_or(false);
-            let matches_target = active_pkg.as_deref().is_some()
-                && (active_pkg.as_deref() == died.package.as_deref()
-                    || (runtime.target_game_pid > 0 && runtime.target_game_pid == died.pid)
-                    || (active_pid > 0 && active_pid == died.pid)
-                    || (died.package.is_none() && main_proc_gone));
+            let Some(ref pkg) = active_pkg else {
+                continue;
+            };
+            let died_is_target_pid =
+                runtime.target_game_pid > 0 && runtime.target_game_pid == died.pid;
+            let died_is_active_pid = active_pid > 0 && active_pid == died.pid;
+            let died_matches_pkg = died.package.as_deref() == Some(pkg.as_str());
+            let main_proc_gone = detector::find_pid_for_pkg(pkg).is_none();
 
-            let died_is_main_pid = died
-                .package
-                .as_deref()
-                .map(|pkg| detector::pid_matches_package(died.pid, pkg))
-                .unwrap_or(false);
+            let matches_target = died_matches_pkg
+                || died_is_target_pid
+                || died_is_active_pid
+                || (died.package.is_none() && main_proc_gone);
+            if !matches_target {
+                continue;
+            }
+
             let target_alive = runtime.target_game_pid > 0
                 && detector::process_exists(runtime.target_game_pid)
-                && active_pkg
-                    .as_deref()
-                    .map(|pkg| detector::pid_matches_package(runtime.target_game_pid, pkg))
-                    .unwrap_or(false);
-            let confirmed_dead = !target_alive
-                && (died.pid <= 0 || main_proc_gone || died_is_main_pid);
+                && detector::pid_matches_package(runtime.target_game_pid, pkg);
+            let task_gone = !detector::package_has_task_fresh(pkg);
+            let confirmed_dead = task_gone
+                || (!target_alive
+                    && (died_is_target_pid
+                        || died_is_active_pid
+                        || died.pid <= 0
+                        || main_proc_gone));
 
-            if matches_target && confirmed_dead {
-                let trigger = format!("Died 0ms | uid {}", died.uid);
+            if confirmed_dead {
+                let trigger = if task_gone {
+                    format!("Task removed | uid {}", died.uid)
+                } else {
+                    format!("Died 0ms | uid {}", died.uid)
+                };
                 runtime.reset_to_balance_triggered(&trigger, &mut binder_client);
                 fps_monitor.observe(None, false, 0, "Balanced", 0);
                 TextureController::sync_config(None);
                 last_pkg_for_texture = None;
+                stale_binder_focus = None;
                 suppress_fallback = true;
+                break;
             }
         }
 
@@ -962,104 +966,139 @@ fn main() {
         }
 
         let binder_push = binder_client.is_push();
-        let raw_binder_focus = binder_client.focused_package();
-        let mut focus_from_cgroup = false;
-        let focused = if screen_awake {
-            match raw_binder_focus {
-                Some(package) if is_app_enabled(&package) => {
-                    if runtime.active_target_pkg.as_deref() != Some(package.as_str()) {
-                        let (pid, uid) = focus_now
-                            .as_ref()
-                            .map(|focus| (focus.pid, focus.uid))
-                            .unwrap_or((0, 0));
-                        log!("[SYSTEM] APP_FOCUS {} (pid={}, uid={})", package, pid, uid);
-                    }
-                    Some(package)
-                }
-                Some(package) if binder_push => {
-                    if !suppress_fallback
-                        && runtime.active_target_pkg.is_none()
-                        && last_cgroup_scan.elapsed() >= CGROUP_SCAN_INTERVAL
-                    {
-                        last_cgroup_scan = Instant::now();
-                        if let Some(cg_game) = detector::find_enabled_app_in_top_cgroup() {
-                            focus_from_cgroup = true;
-                            log!("[SYSTEM] CGROUP_FOCUS {} (binder={})", cg_game, package);
-                            Some(cg_game)
-                        } else {
-                            Some(package)
+        let raw_binder_focus = binder_client
+            .focused_package()
+            .map(|package| detector::sanitize_pkg_name(&package).to_string())
+            .filter(|package| !package.is_empty());
+
+        if let Some(ref stale) = stale_binder_focus {
+            if *stale != raw_binder_focus {
+                stale_binder_focus = None;
+            }
+        }
+
+        let mut focused = if screen_awake {
+            if stale_binder_focus.is_some() {
+                last_verified_pkg.clone().or_else(|| raw_binder_focus.clone())
+            } else {
+                match raw_binder_focus.clone() {
+                    Some(package) if is_app_enabled(&package) => {
+                        if runtime.active_target_pkg.as_deref() != Some(package.as_str()) {
+                            let (pid, uid) = focus_now
+                                .as_ref()
+                                .map(|focus| (focus.pid, focus.uid))
+                                .unwrap_or((0, 0));
+                            log!("[SYSTEM] APP_FOCUS {} (pid={}, uid={})", package, pid, uid);
                         }
-                    } else if !suppress_fallback
-                        && runtime.active_target_pkg.is_none()
-                        && detector::is_ignored_package(&package)
-                    {
-                        if let Some(cg_game) = detector::find_enabled_app_in_top_cgroup() {
-                            focus_from_cgroup = true;
-                            last_cgroup_scan = Instant::now();
-                            log!("[SYSTEM] CGROUP_FOCUS {} (binder={})", cg_game, package);
-                            Some(cg_game)
-                        } else {
-                            Some(package)
-                        }
-                    } else {
                         Some(package)
                     }
-                }
-                None if binder_push => {
-                    if !suppress_fallback {
-                        last_cgroup_scan = Instant::now();
-                        let cg = detector::find_enabled_app_in_top_cgroup();
-                        if let Some(ref cg_game) = cg {
-                            focus_from_cgroup = true;
-                            if runtime.active_target_pkg.as_deref() != Some(cg_game.as_str()) {
-                                log!("[SYSTEM] CGROUP_FOCUS {} (binder=-)", cg_game);
+                    Some(package) if binder_push => {
+                        if !suppress_fallback
+                            && runtime.active_target_pkg.is_none()
+                            && last_cgroup_scan.elapsed() >= CGROUP_SCAN_INTERVAL
+                        {
+                            last_cgroup_scan = Instant::now();
+                            if let Some(cg_game) = detector::find_enabled_app_in_top_cgroup() {
+                                let confirmed = detector::get_top_resumed_package_cached()
+                                    .map(|top| detector::sanitize_pkg_name(&top) == cg_game.as_str())
+                                    .unwrap_or(false);
+                                if confirmed {
+                                    log!("[SYSTEM] CGROUP_FOCUS {} (binder={})", cg_game, package);
+                                    stale_binder_focus = Some(raw_binder_focus.clone());
+                                    last_verified_pkg = Some(cg_game.clone());
+                                    Some(cg_game)
+                                } else {
+                                    Some(package)
+                                }
+                            } else {
+                                Some(package)
                             }
+                        } else {
+                            Some(package)
                         }
-                        cg
-                    } else {
-                        None
                     }
+                    None if binder_push => {
+                        if !suppress_fallback
+                            && last_cgroup_scan.elapsed() >= CGROUP_SCAN_INTERVAL
+                        {
+                            last_cgroup_scan = Instant::now();
+                            if let Some(cg_game) = detector::find_enabled_app_in_top_cgroup() {
+                                let confirmed = detector::get_top_resumed_package_cached()
+                                    .map(|top| detector::sanitize_pkg_name(&top) == cg_game.as_str())
+                                    .unwrap_or(false);
+                                if confirmed {
+                                    if runtime.active_target_pkg.as_deref() != Some(cg_game.as_str()) {
+                                        log!("[SYSTEM] CGROUP_FOCUS {} (binder=-)", cg_game);
+                                    }
+                                    stale_binder_focus = Some(None);
+                                    last_verified_pkg = Some(cg_game.clone());
+                                    Some(cg_game)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    Some(_) | None if suppress_fallback => None,
+                    Some(_) | None => get_focused_package(),
                 }
-                Some(_) | None if suppress_fallback => None,
-                Some(_) | None => get_focused_package(),
             }
         } else {
             None
         };
-        let active_pid = if focus_from_cgroup { 0 } else { active_pid };
-        let mut focused = focused
+
+        focused = focused
             .map(|package| detector::sanitize_pkg_name(&package).to_string())
             .filter(|package| !package.is_empty());
-        let game_in_top_cgroup = screen_awake
-            && runtime
-                .active_target_pkg
-                .as_deref()
-                .map(|pkg| {
-                    focused.as_deref() == Some(pkg)
-                        || detector::get_focused_package_cached().as_deref() == Some(pkg)
-                })
-                .unwrap_or(false);
-        if game_in_top_cgroup && focused.is_none() {
-            focused = runtime.active_target_pkg.clone();
-        }
-        if screen_awake
+
+        let need_focus_verify = screen_awake
             && !suppress_fallback
-            && !game_in_top_cgroup
-            && !binder_push
-            && last_focus_verify.elapsed() >= FOCUS_VERIFY_INTERVAL
-        {
+            && (stale_binder_focus.is_some()
+                || if binder_push {
+                    (runtime.active_target_pkg.is_none()
+                        && !focused.as_deref().map(is_app_enabled).unwrap_or(false))
+                        || (runtime.active_target_pkg.is_some()
+                            && focused
+                                .as_deref()
+                                .map(detector::is_transient_overlay)
+                                .unwrap_or(true))
+                } else {
+                    focused.as_deref() != runtime.active_target_pkg.as_deref()
+                        || runtime.active_target_pkg.is_none()
+                });
+
+        if need_focus_verify && last_focus_verify.elapsed() >= FOCUS_VERIFY_INTERVAL {
             last_focus_verify = Instant::now();
             if let Some(top) = detector::get_top_resumed_package_cached() {
                 let top = detector::sanitize_pkg_name(&top).to_string();
-                if !top.is_empty() && focused.as_deref() != Some(top.as_str()) {
-                    if last_verified_pkg.as_deref() != Some(top.as_str()) {
-                        log!("[SYSTEM] Focus verify -> {}", top);
-                        last_verified_pkg = Some(top.clone());
+                if !top.is_empty() {
+                    if binder_push {
+                        if raw_binder_focus.as_deref() == Some(top.as_str()) {
+                            stale_binder_focus = None;
+                        } else if is_app_enabled(&top) || stale_binder_focus.is_some() {
+                            stale_binder_focus = Some(raw_binder_focus.clone());
+                        }
                     }
-                    focused = Some(top);
+                    if focused.as_deref() != Some(top.as_str()) {
+                        if last_verified_pkg.as_deref() != Some(top.as_str()) {
+                            log!("[SYSTEM] Focus verify -> {}", top);
+                        }
+                        focused = Some(top.clone());
+                    }
+                    last_verified_pkg = Some(top);
                 }
             }
         }
+
+        let active_pid = if focused.as_deref() == raw_binder_focus.as_deref() {
+            active_pid
+        } else {
+            0
+        };
 
         let current_target = if is_master_enabled() {
             let newly_focused_target = focused.as_deref().filter(|pkg| is_app_enabled(pkg));
@@ -1099,6 +1138,7 @@ fn main() {
                     if expired || verified_pid.is_none() {
                         log!("[SYSTEM] Screen off grace expired -> {} BALANCED", saved_pkg);
                         runtime.active_target_pkg = None;
+                        runtime.active_target_pid = 0;
                         runtime.target_game_pid = 0;
                         runtime.left_foreground_at = None;
                         runtime.screen_off_at = None;
@@ -1108,45 +1148,91 @@ fn main() {
                     }
                 } else {
                     runtime.screen_off_at = None;
-                    if verified_pid.is_none() && focused.is_none() {
-                        runtime.left_foreground_at = None;
-                        Some(saved_pkg.clone())
-                    } else if let Some(pid) = verified_pid {
-                        runtime.target_game_pid = pid;
-                        if !is_app_enabled(saved_pkg) {
-                            runtime.active_target_pkg = None;
-                            runtime.target_game_pid = 0;
-                            runtime.left_foreground_at = None;
-                            None
-                        } else if focused
-                            .as_deref()
-                            .map(detector::is_launcher_package)
-                            .unwrap_or(false)
-                            && last_task_check.elapsed() >= TASK_CHECK_INTERVAL
-                            && {
-                                last_task_check = Instant::now();
-                                !detector::package_has_task(saved_pkg)
-                            }
-                        {
-                            log!("[SYSTEM] Task removed -> {} BALANCED", saved_pkg);
-                            runtime.active_target_pkg = None;
-                            runtime.target_game_pid = 0;
-                            runtime.left_foreground_at = None;
-                            None
-                        } else {
-                            runtime.left_foreground_at = None;
-                            Some(saved_pkg.clone())
-                        }
-                    } else {
-                        log!("[SYSTEM] Process {} gone -> BALANCED", saved_pkg);
+                    if !is_app_enabled(saved_pkg) {
                         runtime.active_target_pkg = None;
+                        runtime.active_target_pid = 0;
                         runtime.target_game_pid = 0;
                         runtime.left_foreground_at = None;
                         None
+                    } else if verified_pid.is_none() {
+                        log!("[SYSTEM] Process {} gone -> BALANCED", saved_pkg);
+                        runtime.active_target_pkg = None;
+                        runtime.active_target_pid = 0;
+                        runtime.target_game_pid = 0;
+                        runtime.left_foreground_at = None;
+                        None
+                    } else {
+                        let pid = verified_pid.unwrap();
+                        runtime.target_game_pid = pid;
+                        let is_transient = focused
+                            .as_deref()
+                            .map(detector::is_transient_overlay)
+                            .unwrap_or(true);
+
+                        if is_transient {
+                            if last_task_check.elapsed() >= TASK_CHECK_INTERVAL {
+                                last_task_check = Instant::now();
+                                if !detector::package_has_task(saved_pkg) {
+                                    log!("[SYSTEM] Task removed -> {} BALANCED", saved_pkg);
+                                    runtime.active_target_pkg = None;
+                                    runtime.active_target_pid = 0;
+                                    runtime.target_game_pid = 0;
+                                    runtime.left_foreground_at = None;
+                                    None
+                                } else {
+                                    Some(saved_pkg.clone())
+                                }
+                            } else {
+                                Some(saved_pkg.clone())
+                            }
+                        } else {
+                            let just_left = runtime.left_foreground_at.is_none();
+                            let since = *runtime.left_foreground_at.get_or_insert_with(Instant::now);
+                            if just_left {
+                                log!(
+                                    "[SYSTEM] Left foreground ({}) -> {} grace {}s",
+                                    focused.as_deref().unwrap_or("-"),
+                                    saved_pkg,
+                                    BACKGROUND_GRACE_DURATION.as_secs()
+                                );
+                            }
+
+                            let task_removed = if just_left
+                                || last_task_check.elapsed() >= TASK_CHECK_INTERVAL
+                            {
+                                last_task_check = Instant::now();
+                                !detector::package_has_task(saved_pkg)
+                            } else {
+                                false
+                            };
+
+                            if task_removed {
+                                log!("[SYSTEM] Task removed -> {} BALANCED", saved_pkg);
+                                runtime.active_target_pkg = None;
+                                runtime.active_target_pid = 0;
+                                runtime.target_game_pid = 0;
+                                runtime.left_foreground_at = None;
+                                None
+                            } else if since.elapsed() >= BACKGROUND_GRACE_DURATION {
+                                log!(
+                                    "[SYSTEM] Background grace {}s expired -> {} BALANCED",
+                                    BACKGROUND_GRACE_DURATION.as_secs(),
+                                    saved_pkg
+                                );
+                                runtime.active_target_pkg = None;
+                                runtime.active_target_pid = 0;
+                                runtime.target_game_pid = 0;
+                                runtime.left_foreground_at = None;
+                                None
+                            } else {
+                                Some(saved_pkg.clone())
+                            }
+                        }
                     }
                 }
             } else {
                 runtime.screen_off_at = None;
+                runtime.left_foreground_at = None;
                 None
             };
 
@@ -1262,14 +1348,25 @@ fn main() {
                 .unwrap_or(SCREEN_OFF_RELEASE_GRACE);
             wait_timeout = wait_timeout.min(rem);
         }
+        if screen_awake && runtime.active_target_pkg.is_some() {
+            if let Some(since) = runtime.left_foreground_at {
+                let grace_rem = BACKGROUND_GRACE_DURATION.saturating_sub(since.elapsed());
+                let task_rem = TASK_CHECK_INTERVAL.saturating_sub(last_task_check.elapsed());
+                wait_timeout = wait_timeout.min(grace_rem).min(task_rem);
+            } else if focused
+                .as_deref()
+                .map(detector::is_transient_overlay)
+                .unwrap_or(true)
+            {
+                wait_timeout = wait_timeout.min(
+                    TASK_CHECK_INTERVAL.saturating_sub(last_task_check.elapsed()),
+                );
+            }
+        }
         if let Some(util_wait) = utility_ctrl.next_wake_in(screen_awake) {
             wait_timeout = wait_timeout.min(util_wait);
         }
-        if screen_awake
-            && !suppress_fallback
-            && !game_in_top_cgroup
-            && !binder_push
-        {
+        if need_focus_verify {
             wait_timeout = wait_timeout.min(
                 FOCUS_VERIFY_INTERVAL.saturating_sub(last_focus_verify.elapsed()),
             );
