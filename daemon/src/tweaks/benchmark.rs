@@ -36,6 +36,12 @@ const MAX_VALID_FRAMETIME_MS: f32 = 250.0;
 const MIN_VALID_FPS: f32 = 5.0;
 const JANK_MIN_FT_MS: f32 = 25.0;
 const JANK_EMA_MULTIPLIER: f32 = 2.5;
+const LOADING_FT_THRESHOLD_MS: f32 = 50.0;
+const LOADING_FPS_THRESHOLD: f32 = 20.0;
+const LOADING_CONFIRM_DURATION: Duration = Duration::from_secs(2);
+const LOADING_RECOVERY_FRAMES: u32 = 15;
+const NORMAL_STREAK_TO_FLUSH: u32 = 5;
+const MAX_PENDING_SLOW_FRAMES: usize = 128;
 const TIMELINE_INTERVAL: Duration = Duration::from_secs(1);
 
 fn epoch_ms() -> u64 {
@@ -241,6 +247,13 @@ struct ActiveSession {
     temp_samples: u32,
     temp_max: f32,
     timeline: Vec<[u16; 3]>,
+    pending_slow_frames: Vec<f32>,
+    pending_slow_ticks: Vec<(f32, f32, f32)>,
+    pending_slow_started: Option<Instant>,
+    idle_since: Option<Instant>,
+    in_loading: bool,
+    normal_frame_streak: u32,
+    recovery_frames_left: u32,
 }
 
 impl ActiveSession {
@@ -273,6 +286,13 @@ impl ActiveSession {
             temp_samples: 0,
             temp_max: 0.0,
             timeline: Vec::with_capacity(128),
+            pending_slow_frames: Vec::with_capacity(32),
+            pending_slow_ticks: Vec::with_capacity(4),
+            pending_slow_started: None,
+            idle_since: None,
+            in_loading: false,
+            normal_frame_streak: 0,
+            recovery_frames_left: 0,
         }
     }
 
@@ -288,13 +308,15 @@ impl ActiveSession {
         self.started_at.elapsed() < self.mode.warmup_duration()
     }
 
-    fn record_frametime(&mut self, ft_ms: f32, count_jank: bool) {
-        if self.in_warmup() {
-            return;
-        }
-        if !ft_ms.is_finite() || ft_ms <= 0.1 || ft_ms > MAX_VALID_FRAMETIME_MS {
-            return;
-        }
+    fn enter_loading(&mut self) {
+        self.in_loading = true;
+        self.recovery_frames_left = LOADING_RECOVERY_FRAMES;
+        self.normal_frame_streak = 0;
+        self.pending_slow_frames.clear();
+        self.pending_slow_ticks.clear();
+    }
+
+    fn commit_frametime(&mut self, ft_ms: f32, count_jank: bool) {
         let idx = bucket_index(ft_ms);
         self.buckets[idx] = self.buckets[idx].saturating_add(1);
         self.total_frames = self.total_frames.saturating_add(1);
@@ -309,6 +331,88 @@ impl ActiveSession {
             }
             self.ema_ft_ms = self.ema_ft_ms * 0.92 + ft_ms * 0.08;
         }
+    }
+
+    fn commit_timeline_point(&mut self, fps: f32, ft_ms: f32, temp: f32) {
+        if temp > 0.0 {
+            self.temp_sum += temp as f64;
+            self.temp_samples = self.temp_samples.saturating_add(1);
+            if temp > self.temp_max {
+                self.temp_max = temp;
+            }
+        }
+        if fps < self.min_fps {
+            self.min_fps = fps;
+        }
+        if self.timeline.len() < MAX_TIMELINE_POINTS {
+            self.timeline.push([to_x10(fps), to_x10(ft_ms), to_x10(temp)]);
+        }
+    }
+
+    fn record_frametime(&mut self, ft_ms: f32, count_jank: bool) {
+        if self.in_warmup() || !ft_ms.is_finite() || ft_ms <= 0.1 {
+            return;
+        }
+
+        if ft_ms > MAX_VALID_FRAMETIME_MS {
+            self.normal_frame_streak = 0;
+            let started = *self.pending_slow_started.get_or_insert_with(Instant::now);
+            if self.in_loading
+                || ft_ms >= 1000.0
+                || started.elapsed() >= LOADING_CONFIRM_DURATION
+            {
+                self.enter_loading();
+            }
+            return;
+        }
+
+        self.idle_since = None;
+
+        if ft_ms >= LOADING_FT_THRESHOLD_MS {
+            self.normal_frame_streak = 0;
+            if self.in_loading {
+                self.recovery_frames_left = LOADING_RECOVERY_FRAMES;
+                return;
+            }
+            let started = *self.pending_slow_started.get_or_insert_with(Instant::now);
+            if started.elapsed() >= LOADING_CONFIRM_DURATION {
+                self.enter_loading();
+                return;
+            }
+            if self.pending_slow_frames.len() < MAX_PENDING_SLOW_FRAMES {
+                self.pending_slow_frames.push(ft_ms);
+            }
+            return;
+        }
+
+        if self.in_loading {
+            if self.recovery_frames_left > 0 {
+                self.recovery_frames_left -= 1;
+                self.ema_ft_ms = self.ema_ft_ms * 0.80 + ft_ms * 0.20;
+                self.commit_frametime(ft_ms, false);
+                if self.recovery_frames_left == 0 {
+                    self.in_loading = false;
+                    self.pending_slow_started = None;
+                }
+                return;
+            }
+            self.in_loading = false;
+            self.pending_slow_started = None;
+        }
+
+        if !self.pending_slow_frames.is_empty() || self.pending_slow_started.is_some() {
+            self.normal_frame_streak = self.normal_frame_streak.saturating_add(1);
+            if self.normal_frame_streak >= NORMAL_STREAK_TO_FLUSH {
+                let pending = std::mem::take(&mut self.pending_slow_frames);
+                for slow_ft in pending {
+                    self.commit_frametime(slow_ft, count_jank);
+                }
+                self.pending_slow_started = None;
+                self.normal_frame_streak = 0;
+            }
+        }
+
+        self.commit_frametime(ft_ms, count_jank);
     }
 
     fn push_raw_frame(&mut self, ft_ms: f32) {
@@ -358,29 +462,66 @@ impl ActiveSession {
         self.last_timeline_at = Some(Instant::now());
         publish_status(Some((&self.package, self.start_ms, self.started_at)));
 
-        if self.in_warmup() || clamped_fps < MIN_VALID_FPS || clamped_ft > MAX_VALID_FRAMETIME_MS {
+        if self.in_warmup() {
             return;
         }
 
+        if clamped_fps < MIN_VALID_FPS || clamped_ft > MAX_VALID_FRAMETIME_MS {
+            let started = *self.pending_slow_started.get_or_insert_with(Instant::now);
+            if self.in_loading || started.elapsed() >= LOADING_CONFIRM_DURATION {
+                self.enter_loading();
+            }
+            return;
+        }
+
+        self.idle_since = None;
         let temp = read_temp_c();
-        if temp > 0.0 {
-            self.temp_sum += temp as f64;
-            self.temp_samples = self.temp_samples.saturating_add(1);
-            if temp > self.temp_max {
-                self.temp_max = temp;
+
+        if clamped_fps < LOADING_FPS_THRESHOLD {
+            if self.in_loading {
+                self.recovery_frames_left = LOADING_RECOVERY_FRAMES;
+                return;
+            }
+            let started = *self.pending_slow_started.get_or_insert_with(Instant::now);
+            self.pending_slow_ticks.push((clamped_fps, clamped_ft, temp));
+            if self.pending_slow_ticks.len() >= 2 || started.elapsed() >= LOADING_CONFIRM_DURATION {
+                self.enter_loading();
+            }
+            return;
+        }
+
+        if self.in_loading {
+            if !self.has_raw_frames || self.recovery_frames_left == 0 {
+                self.in_loading = false;
+                self.pending_slow_started = None;
+            } else {
+                return;
             }
         }
-        if clamped_fps < self.min_fps {
-            self.min_fps = clamped_fps;
+
+        if !self.pending_slow_ticks.is_empty() {
+            let pending = std::mem::take(&mut self.pending_slow_ticks);
+            for (p_fps, p_ft, p_temp) in pending {
+                self.commit_timeline_point(p_fps, p_ft, p_temp);
+            }
         }
-        if self.timeline.len() < MAX_TIMELINE_POINTS {
-            self.timeline
-                .push([to_x10(clamped_fps), to_x10(clamped_ft), to_x10(temp)]);
-        }
+
+        self.commit_timeline_point(clamped_fps, clamped_ft, temp);
     }
 
-    fn heartbeat(&self) {
+    fn heartbeat(&mut self) {
         publish_status(Some((&self.package, self.start_ms, self.started_at)));
+        if self.in_warmup() {
+            return;
+        }
+        let idle_at = *self.idle_since.get_or_insert_with(Instant::now);
+        let slow_expired = self
+            .pending_slow_started
+            .map(|at| at.elapsed() >= LOADING_CONFIRM_DURATION)
+            .unwrap_or(false);
+        if idle_at.elapsed() >= LOADING_CONFIRM_DURATION || slow_expired {
+            self.enter_loading();
+        }
     }
 
     fn compute_one_percent_low(&self) -> f32 {
@@ -687,8 +828,8 @@ impl BenchmarkRecorder {
         }
     }
 
-    pub fn heartbeat(&self) {
-        if let Some(session) = self.active.as_ref() {
+    pub fn heartbeat(&mut self) {
+        if let Some(session) = self.active.as_mut() {
             session.heartbeat();
         }
     }

@@ -1485,14 +1485,18 @@ private fun BenchmarkCompareView(
                         session = first,
                         containerColor = scheme.primaryContainer,
                         contentColor = scheme.onPrimaryContainer,
+                        accentColor = scheme.onPrimaryContainer,
+                        badgeBgColor = scheme.onPrimaryContainer.copy(alpha = 0.16f),
                         shape = connectedContainerShape(index = 0, count = 2)
                     )
                     CompareSessionStrip(
                         tag = "B",
                         appLabel = labelB,
                         session = second,
-                        containerColor = scheme.tertiaryContainer,
-                        contentColor = scheme.onTertiaryContainer,
+                        containerColor = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurface,
+                        accentColor = scheme.tertiary,
+                        badgeBgColor = scheme.tertiary.copy(alpha = 0.16f),
                         shape = connectedContainerShape(index = 1, count = 2)
                     )
                 }
@@ -1504,7 +1508,59 @@ private fun BenchmarkCompareView(
             }
 
             item(key = "compare_metrics") {
-                BenchSectionHeader(title = localizedLabel("Perbandingan Metrik", "Metrics Comparison"))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = localizedLabel("Perbandingan Metrik", "Metrics Comparison"),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal),
+                        color = scheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1.1f)
+                    )
+                    Row(
+                        modifier = Modifier.weight(0.85f),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(scheme.primary)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = localizedLabel("Sesi A", "Session A"),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.weight(0.85f),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(scheme.tertiary)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = localizedLabel("Sesi B", "Session B"),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.tertiary,
+                            maxLines = 1
+                        )
+                    }
+                }
                 val maxA = remember(first) { resolveMaxFps(first) }
                 val maxB = remember(second) { resolveMaxFps(second) }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1528,6 +1584,8 @@ private fun CompareSessionStrip(
     session: BenchmarkSession,
     containerColor: Color,
     contentColor: Color,
+    accentColor: Color,
+    badgeBgColor: Color,
     shape: Shape
 ) {
     Row(
@@ -1539,34 +1597,55 @@ private fun CompareSessionStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        BenchAppIcon(packageName = session.packageName, size = 36.dp)
+        BenchAppIcon(packageName = session.packageName, size = 38.dp)
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBgColor
+                ) {
+                    Text(
+                        text = tag,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = appLabel,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
-                text = appLabel,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Sesi $tag · ${shortProfileName(session.profile)} · ${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
+                text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
                 style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = contentColor.copy(alpha = 0.80f),
+                color = contentColor.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Surface(
             shape = CircleShape,
-            color = contentColor.copy(alpha = 0.14f)
+            color = badgeBgColor
         ) {
             Text(
                 text = "${fmt1(session.avgFps)} FPS",
@@ -1574,7 +1653,7 @@ private fun CompareSessionStrip(
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum"
                 ),
-                color = contentColor,
+                color = accentColor,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
@@ -1670,9 +1749,9 @@ private fun CompareTimelineCard(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            BenchLegendDot(colorA, "A · ${shortProfileName(first.profile)}")
-            BenchLegendDot(colorB, "B · ${shortProfileName(second.profile)}")
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            BenchLegendDot(colorA, "A · ${shortProfileName(first.profile)} · ${formatBenchTime(first.startMs)}")
+            BenchLegendDot(colorB, "B · ${shortProfileName(second.profile)} · ${formatBenchTime(second.startMs)}")
         }
     }
 }
@@ -1960,6 +2039,11 @@ private fun fmt1(value: Float): String = String.format(Locale.US, "%.1f", value)
 private fun formatBenchDate(epochMs: Long): String {
     if (epochMs <= 0L) return "-"
     return SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(epochMs))
+}
+
+private fun formatBenchTime(epochMs: Long): String {
+    if (epochMs <= 0L) return "-"
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMs))
 }
 
 private fun formatBenchDuration(seconds: Long): String {
