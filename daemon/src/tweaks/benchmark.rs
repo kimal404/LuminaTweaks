@@ -590,6 +590,22 @@ impl ActiveSession {
             0.0
         };
 
+        let cap_x10 = to_x10(cap);
+        let min_ft_x10 = if self.target_hz >= 30 {
+            to_x10(1000.0 / cap)
+        } else {
+            0
+        };
+        let mut timeline = self.timeline;
+        for pt in &mut timeline {
+            if pt[0] > cap_x10 {
+                pt[0] = cap_x10;
+            }
+            if min_ft_x10 > 0 && pt[1] > 0 && pt[1] < min_ft_x10 {
+                pt[1] = min_ft_x10;
+            }
+        }
+
         let safe_pkg = sanitize_pkg(&self.package);
         let id = format!("{}_{}", self.start_ms, safe_pkg);
         let report = BenchmarkReport {
@@ -611,7 +627,7 @@ impl ActiveSession {
             jank_count: self.jank_count,
             temp_avg: round1(temp_avg),
             temp_max: round1(self.temp_max),
-            timeline: self.timeline,
+            timeline,
         };
 
         if let Err(err) = write_report(&id, &report) {
@@ -734,7 +750,7 @@ impl BenchmarkRecorder {
             if !profile.is_empty() {
                 session.profile = profile.to_string();
             }
-            if target_hz > 0 {
+            if target_hz >= 30 {
                 session.target_hz = target_hz;
             }
             if session.mode == RecordMode::Auto && (!game_active || !pkg_auto) {

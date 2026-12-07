@@ -1300,7 +1300,13 @@ fn main() {
             .current_profile
             .map(|p| p.display_name(runtime.current_lite))
             .unwrap_or("Balanced");
-        let fps_target_hz = display::saved_mode_hz().map(|hz| hz as u32).unwrap_or(0);
+        let fps_target_hz = if (fps_game_active && runtime.left_foreground_at.is_none()) || preview_active {
+            display::active_refresh_rate_hz(runtime.current_applied_rr)
+                .map(|hz| hz as u32)
+                .unwrap_or(0)
+        } else {
+            0
+        };
         fps_monitor.observe(
             fps_package.as_deref(),
             fps_game_active,

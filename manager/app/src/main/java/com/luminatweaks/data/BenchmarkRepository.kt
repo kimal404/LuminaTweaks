@@ -95,6 +95,14 @@ object BenchmarkRepository {
         true
     }
 
+    private fun inferTargetHz(avgFps: Float): Int = when {
+        avgFps > 148f -> 165
+        avgFps > 125f -> 144
+        avgFps > 95f -> 120
+        avgFps > 65f -> 90
+        else -> 60
+    }
+
     private fun parseSession(raw: String): BenchmarkSession? = runCatching {
         val obj = JSONObject(raw)
         val arr = obj.optJSONArray("timeline")
@@ -112,18 +120,22 @@ object BenchmarkRepository {
                 )
             }
         }
+        val avgFps = obj.optDouble("avg_fps", 0.0).toFloat()
+        val rawTargetHz = obj.optInt("target_hz", 0)
+        val resolvedTargetHz = if (rawTargetHz >= 30) rawTargetHz else inferTargetHz(avgFps)
+
         BenchmarkSession(
             id = obj.optString("id", ""),
             packageName = obj.optString("package", ""),
             mode = obj.optString("mode", "manual"),
             profile = obj.optString("profile", "Balanced"),
             backend = obj.optString("backend", "ebpf"),
-            targetHz = obj.optInt("target_hz", 120).coerceAtLeast(60),
+            targetHz = resolvedTargetHz,
             startMs = obj.optLong("start_ms", 0L),
             endMs = obj.optLong("end_ms", 0L),
             durationS = obj.optLong("duration_s", 0L),
             frames = obj.optLong("frames", 0L),
-            avgFps = obj.optDouble("avg_fps", 0.0).toFloat(),
+            avgFps = avgFps,
             onePercentLow = obj.optDouble("one_percent_low", 0.0).toFloat(),
             minFps = obj.optDouble("min_fps", 0.0).toFloat(),
             avgFrametimeMs = obj.optDouble("avg_frametime_ms", 0.0).toFloat(),

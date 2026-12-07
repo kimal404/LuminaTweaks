@@ -56,7 +56,9 @@ pub fn apply_refresh_rate_id(id: i32) {
 }
 
 static MODE_CACHE: Mutex<Option<(Instant, Option<i32>)>> = Mutex::new(None);
+static ACTIVE_HZ_CACHE: Mutex<Option<(Instant, Option<i32>, Option<i32>)>> = Mutex::new(None);
 const MODE_CACHE_TTL: Duration = Duration::from_millis(1000);
+const ACTIVE_HZ_CACHE_TTL: Duration = Duration::from_secs(3);
 
 pub fn get_saved_mode_id() -> Option<i32> {
     if let Ok(guard) = MODE_CACHE.lock() {
@@ -86,8 +88,10 @@ pub fn get_saved_mode_id() -> Option<i32> {
     value
 }
 
-pub fn saved_mode_hz() -> Option<i32> {
-    let id = get_saved_mode_id()?;
+pub fn mode_hz_for_id(id: i32) -> Option<i32> {
+    if id < 0 {
+        return None;
+    }
     let content = fs::read_to_string(format!("{}/rr_modes.json", CONFIG_DIR)).ok()?;
     let json = serde_json::from_str::<Value>(&content).ok()?;
     json.as_array()?
@@ -95,6 +99,143 @@ pub fn saved_mode_hz() -> Option<i32> {
         .find(|item| item.get("id").and_then(|v| v.as_i64()) == Some(id as i64))
         .and_then(|item| item.get("hz").and_then(|v| v.as_i64()))
         .map(|hz| hz as i32)
+        .filter(|&hz| (30..=240).contains(&hz))
+}
+
+pub fn max_mode_hz() -> Option<i32> {
+    let content = fs::read_to_string(format!("{}/rr_modes.json", CONFIG_DIR)).ok()?;
+    let json = serde_json::from_str::<Value>(&content).ok()?;
+    json.as_array()?
+        .iter()
+        .filter_map(|item| item.get("hz").and_then(|v| v.as_i64()))
+        .map(|hz| hz as i32)
+        .filter(|&hz| (30..=240).contains(&hz))
+        .max()
+}
+
+pub fn saved_mode_hz() -> Option<i32> {
+    let id = get_saved_mode_id()?;
+    mode_hz_for_id(id)
+}
+
+fn parse_leading_hz(text: &str) -> Option<i32> {
+    let start = text
+        .char_indices()
+        .find(|(_, ch)| ch.is_ascii_digit())
+        .map(|(idx, _)| idx)?;
+    let rest = &text[start..];
+    let mut seen_dot = false;
+    let mut end = rest.len();
+    for (idx, ch) in rest.char_indices() {
+        if ch.is_ascii_digit() {
+            continue;
+        }
+        if ch == '.' && !seen_dot {
+            seen_dot = true;
+            continue;
+        }
+        end = idx;
+        break;
+    }
+    let val = rest[..end].parse::<f32>().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    let hz = val.round() as i32;
+    (30..=240).contains(&hz).then_some(hz)
+}
+
+fn parse_active_refresh_rate(output: &str) -> Option<i32> {
+    for raw in output.lines() {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("refresh-rate") {
+            if let Some((_, rhs)) = trimmed.split_once(':') {
+                if let Some(hz) = parse_leading_hz(rhs) {
+                    return Some(hz);
+                }
+            }
+        }
+    }
+
+    for raw in output.lines() {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("activemode") || lower.contains("active mode") {
+            if let Some(pos) = lower.find("vsyncrate=") {
+                if let Some(hz) = parse_leading_hz(&trimmed[pos + 10..]) {
+                    return Some(hz);
+                }
+            }
+            if let Some(pos) = lower.find("fps=") {
+                if let Some(hz) = parse_leading_hz(&trimmed[pos + 4..]) {
+                    return Some(hz);
+                }
+            }
+        }
+    }
+
+    for raw in output.lines() {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(pos) = lower.find("renderframerate") {
+            if let Some(hz) = parse_leading_hz(&trimmed[pos + 15..]) {
+                return Some(hz);
+            }
+        }
+        if let Some(pos) = lower.find("mrefreshrate=") {
+            if let Some(hz) = parse_leading_hz(&trimmed[pos + 13..]) {
+                return Some(hz);
+            }
+        }
+    }
+
+    None
+}
+
+fn query_live_refresh_rate() -> Option<i32> {
+    let sf = crate::binder::dump_service("SurfaceFlinger", &[]).or_else(|| {
+        Command::new("/system/bin/dumpsys")
+            .arg("SurfaceFlinger")
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    });
+    if let Some(ref text) = sf {
+        if let Some(hz) = parse_active_refresh_rate(text) {
+            return Some(hz);
+        }
+    }
+
+    if let Some(text) = crate::binder::dump_service("display", &[]) {
+        if let Some(hz) = parse_active_refresh_rate(&text) {
+            return Some(hz);
+        }
+    }
+
+    max_mode_hz()
+}
+
+pub fn active_refresh_rate_hz(applied_mode_id: Option<i32>) -> Option<i32> {
+    if let Some(id) = applied_mode_id {
+        if let Some(hz) = mode_hz_for_id(id) {
+            return Some(hz);
+        }
+    }
+
+    if let Ok(guard) = ACTIVE_HZ_CACHE.lock() {
+        if let Some((at, cached_id, cached_hz)) = guard.as_ref() {
+            if *cached_id == applied_mode_id && at.elapsed() < ACTIVE_HZ_CACHE_TTL {
+                return *cached_hz;
+            }
+        }
+    }
+
+    let hz = query_live_refresh_rate();
+    if let Ok(mut guard) = ACTIVE_HZ_CACHE.lock() {
+        *guard = Some((Instant::now(), applied_mode_id, hz));
+    }
+    hz
 }
 
 pub fn resolve_mode_id(val: &str) -> Option<i32> {
