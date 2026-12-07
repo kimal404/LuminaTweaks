@@ -740,11 +740,19 @@ private fun BenchmarkDetailView(
                 end = 16.dp
             )
         ) {
-            item(key = "hero_connected_block") {
+            item(key = "session_accent_strip") {
+                SessionAccentStrip(
+                    session = session,
+                    appLabel = appLabel,
+                    shape = RoundedCornerShape(LocalCornerRadius.current)
+                )
+            }
+
+            item(key = "chart_focus_group") {
+                BenchSectionHeader(title = localizedLabel("Grafik Telemetri", "Telemetry Chart"))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    HeroSummaryCard(
+                    InteractiveTelemetryChartCard(
                         session = session,
-                        appLabel = appLabel,
                         shape = connectedContainerShape(index = 0, count = 2)
                     )
                     StabilityConnectedCard(
@@ -756,19 +764,18 @@ private fun BenchmarkDetailView(
                 }
             }
 
-            item(key = "chart_section") {
-                BenchSectionHeader(title = localizedLabel("Grafik Telemetri", "Telemetry Chart"))
-                InteractiveTelemetryChartCard(
-                    session = session,
-                    shape = RoundedCornerShape(LocalCornerRadius.current)
-                )
-            }
-
             item(key = "details_section") {
                 BenchSectionHeader(title = localizedLabel("Rincian Performa", "Performance Breakdown"))
                 val formattedFrames = remember(session.frames) {
                     NumberFormat.getIntegerInstance(Locale.getDefault()).format(session.frames)
                 }
+                val thermalAccent = when {
+                    session.tempMax >= 44f -> scheme.error
+                    session.tempMax >= 40f -> scheme.tertiary
+                    else -> scheme.primary
+                }
+                val jankAccent = if (session.jankCount > 20) scheme.error else scheme.tertiary
+
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DetailMetricRow(
                         index = 0,
@@ -780,7 +787,12 @@ private fun BenchmarkDetailView(
                             "Lowest recorded ${fmt1(session.minFps)} FPS"
                         ),
                         value = "${fmt1(session.onePercentLow)} FPS",
-                        valueColor = scheme.primary
+                        containerColor = scheme.secondaryContainer,
+                        titleColor = scheme.onSecondaryContainer,
+                        subtitleColor = scheme.onSecondaryContainer.copy(alpha = 0.78f),
+                        iconTint = scheme.onSecondaryContainer,
+                        iconContainer = scheme.onSecondaryContainer.copy(alpha = 0.14f),
+                        valueColor = scheme.onSecondaryContainer
                     )
                     DetailMetricRow(
                         index = 1,
@@ -792,6 +804,8 @@ private fun BenchmarkDetailView(
                             "$formattedFrames total frames recorded"
                         ),
                         value = "${fmt1(session.avgFrametimeMs)} ms",
+                        iconTint = scheme.secondary,
+                        iconContainer = scheme.secondary.copy(alpha = 0.14f),
                         valueColor = scheme.onSurface
                     )
                     DetailMetricRow(
@@ -804,19 +818,15 @@ private fun BenchmarkDetailView(
                             "Frames > 20 ms & > 2x average"
                         ),
                         value = "${session.jankCount}",
+                        iconTint = jankAccent,
+                        iconContainer = jankAccent.copy(alpha = 0.14f),
                         valueColor = if (session.jankCount > 20) scheme.error else scheme.onSurface
                     )
-                    DetailMetricRow(
-                        index = 3,
-                        count = 4,
-                        icon = Icons.Rounded.DeviceThermostat,
-                        title = localizedLabel("Suhu Puncak", "Peak Temperature"),
-                        subtitle = localizedLabel(
-                            "Rata-rata sesi ${fmt1(session.tempAvg)}°C",
-                            "Session average ${fmt1(session.tempAvg)}°C"
-                        ),
-                        value = "${fmt1(session.tempMax)}°C",
-                        valueColor = if (session.tempMax >= 44f) scheme.error else scheme.onSurface
+                    ThermalBreakdownRow(
+                        shape = connectedContainerShape(index = 3, count = 4),
+                        tempMax = session.tempMax,
+                        tempAvg = session.tempAvg,
+                        accent = thermalAccent
                     )
                 }
             }
@@ -836,32 +846,30 @@ private fun BenchmarkDetailView(
 }
 
 @Composable
-private fun HeroSummaryCard(
+private fun SessionAccentStrip(
     session: BenchmarkSession,
     appLabel: String,
     shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
-    val modeLabel = if (session.mode.equals("auto", ignoreCase = true)) {
-        localizedLabel("Auto", "Auto")
-    } else {
-        localizedLabel("Manual", "Manual")
-    }
+    val modeLabel = if (session.mode.equals("auto", ignoreCase = true)) "Auto" else "Manual"
+    val fg = scheme.onPrimaryContainer
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    Surface(
+        shape = shape,
+        color = scheme.primaryContainer,
+        contentColor = fg,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            BenchAppIcon(packageName = session.packageName, size = 42.dp)
+            BenchAppIcon(packageName = session.packageName, size = 44.dp)
+
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -872,74 +880,60 @@ private fun HeroSummaryCard(
                         fontWeight = FontWeight.Bold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = scheme.onSurface,
+                    color = fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
-                    style = MaterialTheme.typography.bodySmall.copy(
+                    style = MaterialTheme.typography.labelSmall.copy(
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = scheme.onSurfaceVariant,
+                    color = fg.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${shortProfileName(session.profile)} · $modeLabel · ${session.backend.uppercase(Locale.US)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = fg.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = localizedLabel("Rata-rata FPS", "Average FPS"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant
-                )
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = fg.copy(alpha = 0.14f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Text(
                         text = fmt1(session.avgFps),
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontSize = 32.sp,
-                            lineHeight = 36.sp,
-                            fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Black,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
-                        color = scheme.primary
+                        color = fg,
+                        maxLines = 1
                     )
                     Text(
-                        text = "/ ${session.targetHz} Hz",
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        text = "FPS · ${session.targetHz}Hz",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 5.dp)
+                        color = fg.copy(alpha = 0.82f),
+                        maxLines = 1
                     )
                 }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CompactMetaPill(
-                    text = shortProfileName(session.profile),
-                    containerColor = scheme.primary.copy(alpha = 0.14f),
-                    contentColor = scheme.primary
-                )
-                CompactMetaPill(
-                    text = "$modeLabel · ${session.backend.uppercase(Locale.US)}",
-                    containerColor = scheme.surfaceContainerHighest,
-                    contentColor = scheme.onSurfaceVariant
-                )
             }
         }
     }
@@ -1116,7 +1110,7 @@ private fun InteractiveTelemetryChartCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp),
+                    .height(188.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -1193,7 +1187,7 @@ private fun InteractiveTelemetryChartCard(
                     drawPath(
                         path = fillPath,
                         brush = Brush.verticalGradient(
-                            colors = listOf(fpsColor.copy(alpha = 0.20f), Color.Transparent),
+                            colors = listOf(fpsColor.copy(alpha = 0.22f), Color.Transparent),
                             startY = topPad,
                             endY = topPad + plotH
                         )
@@ -1282,14 +1276,18 @@ private fun DetailMetricRow(
     title: String,
     subtitle: String,
     value: String,
-    valueColor: Color
+    valueColor: Color,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    iconContainer: Color = iconTint.copy(alpha = 0.14f)
 ) {
-    val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(connectedContainerShape(index = index, count = count))
-            .background(scheme.surfaceContainerLow)
+            .background(containerColor)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -1298,13 +1296,13 @@ private fun DetailMetricRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(scheme.primary.copy(alpha = 0.14f)),
+                .background(iconContainer),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = scheme.primary,
+                tint = iconTint,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -1318,7 +1316,7 @@ private fun DetailMetricRow(
                 style = MaterialTheme.typography.bodyLarge.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = scheme.onSurface,
+                color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1327,7 +1325,7 @@ private fun DetailMetricRow(
                 style = MaterialTheme.typography.bodySmall.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = scheme.onSurfaceVariant,
+                color = subtitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1342,6 +1340,100 @@ private fun DetailMetricRow(
             color = valueColor,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun ThermalBreakdownRow(
+    shape: Shape,
+    tempMax: Float,
+    tempAvg: Float,
+    accent: Color
+) {
+    val scheme = MaterialTheme.colorScheme
+    val progress = ((tempMax - 25f) / 25f).coerceIn(0.08f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeviceThermostat,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = localizedLabel("Suhu Puncak", "Peak Temperature"),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = localizedLabel(
+                        "Rata-rata sesi ${fmt1(tempAvg)}°C",
+                        "Session average ${fmt1(tempAvg)}°C"
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Text(
+                text = "${fmt1(tempMax)}°C",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = accent,
+                maxLines = 1
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.16f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+        }
     }
 }
 
@@ -1407,12 +1499,23 @@ private fun BenchmarkCompareView(
             )
         ) {
             item(key = "compare_headers") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CompareHeaderCard("A", labelA, first, scheme.primary, Modifier.weight(1f))
-                    CompareHeaderCard("B", labelB, second, scheme.tertiary, Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    CompareSessionStrip(
+                        tag = "A",
+                        appLabel = labelA,
+                        session = first,
+                        containerColor = scheme.primaryContainer,
+                        contentColor = scheme.onPrimaryContainer,
+                        shape = connectedContainerShape(index = 0, count = 2)
+                    )
+                    CompareSessionStrip(
+                        tag = "B",
+                        appLabel = labelB,
+                        session = second,
+                        containerColor = scheme.tertiaryContainer,
+                        contentColor = scheme.onTertiaryContainer,
+                        shape = connectedContainerShape(index = 1, count = 2)
+                    )
                 }
             }
 
@@ -1437,55 +1540,62 @@ private fun BenchmarkCompareView(
 }
 
 @Composable
-private fun CompareHeaderCard(
+private fun CompareSessionStrip(
     tag: String,
     appLabel: String,
     session: BenchmarkSession,
-    accent: Color,
-    modifier: Modifier = Modifier
+    containerColor: Color,
+    contentColor: Color,
+    shape: Shape
 ) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(LocalCornerRadius.current))
-            .background(scheme.surfaceContainerLow)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(containerColor)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        BenchAppIcon(packageName = session.packageName, size = 36.dp)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(accent)
+            Text(
+                text = appLabel,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Sesi $tag · ${shortProfileName(session.profile)}",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = accent,
+                text = "Sesi $tag · ${shortProfileName(session.profile)} · ${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = contentColor.copy(alpha = 0.80f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Text(
-            text = appLabel,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = scheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Surface(
+            shape = CircleShape,
+            color = contentColor.copy(alpha = 0.14f)
+        ) {
+            Text(
+                text = "${fmt1(session.avgFps)} FPS",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = contentColor,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
     }
 }
 
@@ -1517,7 +1627,7 @@ private fun CompareTimelineCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(144.dp),
+                .height(152.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
@@ -1769,29 +1879,6 @@ private fun BenchFilterPill(
             ),
             color = fg,
             maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun CompactMetaPill(
-    text: String,
-    containerColor: Color,
-    contentColor: Color
-) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Medium,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = contentColor,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         )
     }
 }
