@@ -20,7 +20,6 @@ package com.luminatweaks.ui.screen
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1303,7 +1302,7 @@ private fun InteractiveTelemetryChartCard(
                     }
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = activePoint != null,
                     enter = fadeIn(tween(120)),
                     exit = fadeOut(tween(120)),
