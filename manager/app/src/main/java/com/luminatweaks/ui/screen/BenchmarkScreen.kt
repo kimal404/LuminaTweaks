@@ -56,22 +56,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.rounded.AvTimer
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeviceThermostat
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -133,7 +128,6 @@ import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -684,7 +678,8 @@ private fun BenchmarkDetailView(
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hazeState = remember { HazeState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val stability = remember(session) { computeStabilityBands(session) }
+    val stablePct = remember(session) { computeStabilityPct(session) }
+    val maxFps = remember(session) { resolveMaxFps(session) }
     var showDeleteSheet by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -771,75 +766,14 @@ private fun BenchmarkDetailView(
                 }
             }
 
-            item(key = "stability_accent_card") {
-                Spacer(modifier = Modifier.height(10.dp))
-                StabilityAccentCard(
-                    highPct = stability.first,
-                    midPct = stability.second,
-                    lowPct = stability.third,
-                    shape = RoundedCornerShape(LocalCornerRadius.current)
-                )
-            }
-
             item(key = "session_breakdown") {
                 BenchSectionHeader(title = localizedLabel("Rincian Sesi", "Session Details"))
-                val formattedFrames = remember(session.frames) {
-                    NumberFormat.getIntegerInstance(Locale.getDefault()).format(session.frames)
-                }
-                val jankAccent = if (session.jankCount > 20) scheme.error else scheme.tertiary
-                val tempAccent = when {
-                    session.tempAvg >= 43f -> scheme.error
-                    session.tempAvg >= 39f -> scheme.tertiary
-                    else -> scheme.secondary
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    CompactMetricRow(
-                        index = 0,
-                        count = 5,
-                        icon = Icons.Rounded.AvTimer,
-                        label = "Frametime",
-                        value = "${fmt1(session.avgFrametimeMs)} ms",
-                        iconTint = scheme.primary,
-                        valueColor = scheme.onSurface
-                    )
-                    CompactMetricRow(
-                        index = 1,
-                        count = 5,
-                        icon = Icons.Rounded.Speed,
-                        label = localizedLabel("FPS Terendah", "Lowest FPS"),
-                        value = "${fmt1(session.minFps)} FPS",
-                        iconTint = scheme.secondary,
-                        valueColor = scheme.onSurface
-                    )
-                    CompactMetricRow(
-                        index = 2,
-                        count = 5,
-                        icon = Icons.Rounded.WarningAmber,
-                        label = "Jank",
-                        value = "${session.jankCount}",
-                        iconTint = jankAccent,
-                        valueColor = if (session.jankCount > 20) scheme.error else scheme.onSurface
-                    )
-                    CompactMetricRow(
-                        index = 3,
-                        count = 5,
-                        icon = Icons.Rounded.DeviceThermostat,
-                        label = localizedLabel("Suhu Rata-rata", "Average Temp"),
-                        value = "${fmt1(session.tempAvg)}°C",
-                        iconTint = tempAccent,
-                        valueColor = scheme.onSurface
-                    )
-                    CompactMetricRow(
-                        index = 4,
-                        count = 5,
-                        icon = Icons.Rounded.Layers,
-                        label = localizedLabel("Total Frame", "Total Frames"),
-                        value = formattedFrames,
-                        iconTint = scheme.primary,
-                        valueColor = scheme.onSurface
-                    )
-                }
+                SessionSummaryCard(
+                    session = session,
+                    maxFps = maxFps,
+                    stablePct = stablePct,
+                    shape = RoundedCornerShape(LocalCornerRadius.current)
+                )
             }
         }
     }
@@ -989,107 +923,117 @@ private fun AccentMetricColumn(
 }
 
 @Composable
-private fun StabilityAccentCard(
-    highPct: Int,
-    midPct: Int,
-    lowPct: Int,
+private fun SessionSummaryCard(
+    session: BenchmarkSession,
+    maxFps: Float,
+    stablePct: Int,
     shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
-    val fg = scheme.onTertiaryContainer
+    val stabilityColor = when {
+        stablePct >= 85 -> scheme.primary
+        stablePct >= 65 -> scheme.tertiary
+        else -> scheme.error
+    }
+    val jankColor = if (session.jankCount > 20) scheme.error else scheme.onSurface
+    val avgTempColor = if (session.tempAvg >= 43f) scheme.error else scheme.onSurface
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(scheme.tertiaryContainer)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .background(scheme.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(fg.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    tint = fg,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Text(
-                text = localizedLabel("Stabilitas Frame", "Frame Stability"),
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = fg,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            SummaryMetricCell(
+                label = "Max FPS",
+                value = fmt1(maxFps),
+                valueColor = scheme.primary,
+                modifier = Modifier.weight(1f)
             )
-
-            Text(
-                text = "$highPct%",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Black,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = fg,
-                maxLines = 1
+            SummaryMetricCell(
+                label = "Min FPS",
+                value = fmt1(session.minFps),
+                valueColor = scheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            SummaryMetricCell(
+                label = localizedLabel("Stabilitas", "Stability"),
+                value = "$stablePct%",
+                valueColor = stabilityColor,
+                modifier = Modifier.weight(1f)
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(7.dp)
-                .clip(CircleShape)
-                .background(fg.copy(alpha = 0.16f))
-        ) {
-            if (highPct > 0) {
-                Box(
-                    modifier = Modifier
-                        .weight(highPct.toFloat())
-                        .fillMaxHeight()
-                        .background(fg)
-                )
-            }
-            if (midPct > 0) {
-                Box(
-                    modifier = Modifier
-                        .weight(midPct.toFloat())
-                        .fillMaxHeight()
-                        .background(fg.copy(alpha = 0.55f))
-                )
-            }
-            if (lowPct > 0) {
-                Box(
-                    modifier = Modifier
-                        .weight(lowPct.toFloat())
-                        .fillMaxHeight()
-                        .background(scheme.error)
-                )
-            }
-        }
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 12.dp),
+            thickness = 1.dp,
+            color = scheme.outlineVariant.copy(alpha = 0.35f)
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            BenchLegendDot(fg, localizedLabel("Stabil $highPct%", "Stable $highPct%"), fg.copy(alpha = 0.82f))
-            BenchLegendDot(fg.copy(alpha = 0.55f), localizedLabel("Sedang $midPct%", "Mid $midPct%"), fg.copy(alpha = 0.82f))
-            BenchLegendDot(scheme.error, localizedLabel("Drop $lowPct%", "Drop $lowPct%"), fg.copy(alpha = 0.82f))
+            SummaryMetricCell(
+                label = "Frametime",
+                value = "${fmt1(session.avgFrametimeMs)} ms",
+                valueColor = scheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            SummaryMetricCell(
+                label = "Jank",
+                value = "${session.jankCount}",
+                valueColor = jankColor,
+                modifier = Modifier.weight(1f)
+            )
+            SummaryMetricCell(
+                label = localizedLabel("Suhu Avg", "Avg Temp"),
+                value = "${fmt1(session.tempAvg)}°C",
+                valueColor = avgTempColor,
+                modifier = Modifier.weight(1f)
+            )
         }
+    }
+}
+
+@Composable
+private fun SummaryMetricCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1113,8 +1057,7 @@ private fun InteractiveTelemetryChartCard(
 
     val maxFrametimeAxis = remember(timeline) {
         val peak = timeline.maxOfOrNull { it.frametimeMs } ?: 33f
-        val rounded = (ceil(peak / 10f) * 10f).coerceAtLeast(30f).coerceAtMost(120f)
-        rounded
+        (ceil(peak / 10f) * 10f).coerceAtLeast(30f).coerceAtMost(120f)
     }
 
     Column(
@@ -1214,9 +1157,9 @@ private fun InteractiveTelemetryChartCard(
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End
                     ) {
-                        Text(text = "${yMaxFps.roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
-                        Text(text = "${(yMaxFps / 2f).roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
-                        Text(text = "0", style = axisStyle, color = scheme.onSurfaceVariant)
+                        Text(text = "${yMaxFps.roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        Text(text = "${(yMaxFps / 2f).roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        Text(text = "0", style = axisStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1344,22 +1287,23 @@ private fun InteractiveTelemetryChartCard(
                             )
                             null -> Triple("", "", "")
                         }
+                        val rightAxisWidth = if (activeOverlay == ChartOverlayMetric.FRAMETIME) 38.dp else 24.dp
                         Column(
                             modifier = Modifier
-                                .width(28.dp)
+                                .width(rightAxisWidth)
                                 .fillMaxHeight()
                                 .padding(vertical = 4.dp),
                             verticalArrangement = Arrangement.SpaceBetween,
                             horizontalAlignment = Alignment.Start
                         ) {
-                            Text(text = topLabel, style = axisStyle, color = overlayColor.copy(alpha = 0.85f))
-                            Text(text = midLabel, style = axisStyle, color = overlayColor.copy(alpha = 0.85f))
-                            Text(text = lowLabel, style = axisStyle, color = overlayColor.copy(alpha = 0.85f))
+                            Text(text = topLabel, style = axisStyle, color = overlayColor.copy(alpha = 0.85f), maxLines = 1, softWrap = false)
+                            Text(text = midLabel, style = axisStyle, color = overlayColor.copy(alpha = 0.85f), maxLines = 1, softWrap = false)
+                            Text(text = lowLabel, style = axisStyle, color = overlayColor.copy(alpha = 0.85f), maxLines = 1, softWrap = false)
                         }
                     }
                 }
 
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     visible = activePoint != null,
                     enter = fadeIn(tween(120)),
                     exit = fadeOut(tween(120)),
@@ -1399,14 +1343,17 @@ private fun InteractiveTelemetryChartCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Refresh Rate ${session.targetHz} Hz",
+                text = "Refresh Rate ${session.targetHz}",
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Min ${fmt1(session.minFps)} FPS",
+                text = localizedLabel(
+                    "${formatCompactFrames(session.frames)} Frame",
+                    "${formatCompactFrames(session.frames)} Frames"
+                ),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum"
@@ -1464,65 +1411,6 @@ private fun ChartOverlayChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
             color = fg,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun CompactMetricRow(
-    index: Int,
-    count: Int,
-    icon: ImageVector,
-    label: String,
-    value: String,
-    valueColor: Color,
-    iconTint: Color
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(connectedContainerShape(index = index, count = count))
-            .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(iconTint.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = FontWeight.Medium,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = scheme.onSurface,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum"
-            ),
-            color = valueColor,
             maxLines = 1
         )
     }
@@ -1618,13 +1506,16 @@ private fun BenchmarkCompareView(
 
             item(key = "compare_metrics") {
                 BenchSectionHeader(title = localizedLabel("Perbandingan Metrik", "Metrics Comparison"))
+                val maxA = remember(first) { resolveMaxFps(first) }
+                val maxB = remember(second) { resolveMaxFps(second) }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    CompareMetricRow(0, 6, "Avg FPS", first.avgFps, second.avgFps, "", higherIsBetter = true)
-                    CompareMetricRow(1, 6, "1% Low", first.onePercentLow, second.onePercentLow, "", higherIsBetter = true)
-                    CompareMetricRow(2, 6, "Min FPS", first.minFps, second.minFps, "", higherIsBetter = true)
-                    CompareMetricRow(3, 6, "Frametime", first.avgFrametimeMs, second.avgFrametimeMs, " ms", higherIsBetter = false)
-                    CompareMetricRow(4, 6, "Jank", first.jankCount.toFloat(), second.jankCount.toFloat(), "", higherIsBetter = false, isInt = true)
-                    CompareMetricRow(5, 6, localizedLabel("Suhu Max", "Max Temp"), first.tempMax, second.tempMax, "°C", higherIsBetter = false)
+                    CompareMetricRow(0, 7, "Avg FPS", first.avgFps, second.avgFps, "", higherIsBetter = true)
+                    CompareMetricRow(1, 7, "1% Low", first.onePercentLow, second.onePercentLow, "", higherIsBetter = true)
+                    CompareMetricRow(2, 7, "Max FPS", maxA, maxB, "", higherIsBetter = true)
+                    CompareMetricRow(3, 7, "Min FPS", first.minFps, second.minFps, "", higherIsBetter = true)
+                    CompareMetricRow(4, 7, "Frametime", first.avgFrametimeMs, second.avgFrametimeMs, " ms", higherIsBetter = false)
+                    CompareMetricRow(5, 7, "Jank", first.jankCount.toFloat(), second.jankCount.toFloat(), "", higherIsBetter = false, isInt = true)
+                    CompareMetricRow(6, 7, localizedLabel("Suhu Max", "Max Temp"), first.tempMax, second.tempMax, "°C", higherIsBetter = false)
                 }
             }
         }
@@ -1730,9 +1621,9 @@ private fun CompareTimelineCard(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End
             ) {
-                Text(text = "${yMaxFps.roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
-                Text(text = "${(yMaxFps / 2f).roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant)
-                Text(text = "0", style = axisStyle, color = scheme.onSurfaceVariant)
+                Text(text = "${yMaxFps.roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                Text(text = "${(yMaxFps / 2f).roundToInt()}", style = axisStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                Text(text = "0", style = axisStyle, color = scheme.onSurfaceVariant, maxLines = 1, softWrap = false)
             }
 
             Spacer(modifier = Modifier.width(8.dp))
@@ -2035,25 +1926,22 @@ private fun BenchAppIcon(packageName: String, size: Dp) {
     }
 }
 
-private fun computeStabilityBands(session: BenchmarkSession): Triple<Int, Int, Int> {
-    if (session.timeline.isEmpty()) return Triple(0, 0, 0)
+private fun computeStabilityPct(session: BenchmarkSession): Int {
+    if (session.timeline.isEmpty()) return 0
     val target = session.targetHz.coerceAtLeast(60).toFloat()
-    var high = 0
-    var mid = 0
-    var low = 0
-    session.timeline.forEach { pt ->
-        val ratio = pt.fps / target
-        when {
-            ratio >= 0.90f -> high++
-            ratio >= 0.65f -> mid++
-            else -> low++
-        }
-    }
-    val total = session.timeline.size.coerceAtLeast(1)
-    val highPct = (high * 100f / total).roundToInt()
-    val midPct = (mid * 100f / total).roundToInt()
-    val lowPct = (100 - highPct - midPct).coerceAtLeast(0)
-    return Triple(highPct, midPct, lowPct)
+    val stableCount = session.timeline.count { (it.fps / target) >= 0.90f }
+    return (stableCount * 100f / session.timeline.size.coerceAtLeast(1)).roundToInt().coerceIn(0, 100)
+}
+
+private fun resolveMaxFps(session: BenchmarkSession): Float {
+    val peak = session.timeline.maxOfOrNull { it.fps } ?: 0f
+    return maxOf(peak, session.avgFps)
+}
+
+private fun formatCompactFrames(frames: Long): String = when {
+    frames >= 1_000_000L -> String.format(Locale.US, "%.1fM", frames / 1_000_000f)
+    frames >= 1_000L -> String.format(Locale.US, "%.1fk", frames / 1_000f)
+    else -> frames.toString()
 }
 
 private fun resolveBenchAppLabel(context: Context, pkg: String): String {
