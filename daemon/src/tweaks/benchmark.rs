@@ -30,9 +30,13 @@ const MAX_SAVED_SESSIONS: usize = 30;
 const MAX_TIMELINE_POINTS: usize = 7200;
 const MIN_AUTO_DURATION_SECS: u64 = 60;
 const MIN_MANUAL_DURATION_SECS: u64 = 10;
+const AUTO_WARMUP_SECS: u64 = 15;
+const MANUAL_WARMUP_SECS: u64 = 1;
+const MAX_VALID_FRAMETIME_MS: f32 = 250.0;
+const MIN_VALID_FPS: f32 = 5.0;
+const JANK_MIN_FT_MS: f32 = 25.0;
+const JANK_EMA_MULTIPLIER: f32 = 2.5;
 const TIMELINE_INTERVAL: Duration = Duration::from_secs(1);
-
-
 
 fn epoch_ms() -> u64 {
     SystemTime::now()
@@ -185,6 +189,13 @@ impl RecordMode {
             RecordMode::Manual => MIN_MANUAL_DURATION_SECS,
         }
     }
+
+    fn warmup_duration(self) -> Duration {
+        match self {
+            RecordMode::Auto => Duration::from_secs(AUTO_WARMUP_SECS),
+            RecordMode::Manual => Duration::from_secs(MANUAL_WARMUP_SECS),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -236,6 +247,11 @@ impl ActiveSession {
     fn new(package: &str, mode: RecordMode, profile: &str, target_hz: u32) -> Self {
         let start_ms = epoch_ms();
         let started_at = Instant::now();
+        let initial_ema = if target_hz >= 30 {
+            (1000.0 / target_hz as f32).clamp(4.0, 33.3)
+        } else {
+            16.6
+        };
         publish_status(Some((package, start_ms, started_at)));
         Self {
             package: package.to_string(),
@@ -250,7 +266,7 @@ impl ActiveSession {
             total_frames: 0,
             total_ft_ms: 0.0,
             has_raw_frames: false,
-            ema_ft_ms: 16.6,
+            ema_ft_ms: initial_ema,
             jank_count: 0,
             min_fps: f32::MAX,
             temp_sum: 0.0,
@@ -260,8 +276,23 @@ impl ActiveSession {
         }
     }
 
+    fn fps_cap(&self) -> f32 {
+        if self.target_hz >= 30 {
+            self.target_hz as f32
+        } else {
+            360.0
+        }
+    }
+
+    fn in_warmup(&self) -> bool {
+        self.started_at.elapsed() < self.mode.warmup_duration()
+    }
+
     fn record_frametime(&mut self, ft_ms: f32, count_jank: bool) {
-        if !ft_ms.is_finite() || ft_ms <= 0.1 || ft_ms > 2000.0 {
+        if self.in_warmup() {
+            return;
+        }
+        if !ft_ms.is_finite() || ft_ms <= 0.1 || ft_ms > MAX_VALID_FRAMETIME_MS {
             return;
         }
         let idx = bucket_index(ft_ms);
@@ -270,7 +301,10 @@ impl ActiveSession {
         self.total_ft_ms += ft_ms as f64;
 
         if count_jank {
-            if self.total_frames > 15 && ft_ms > 20.0 && ft_ms > self.ema_ft_ms * 2.0 {
+            if self.total_frames > 30
+                && ft_ms > JANK_MIN_FT_MS
+                && ft_ms > self.ema_ft_ms * JANK_EMA_MULTIPLIER
+            {
                 self.jank_count = self.jank_count.saturating_add(1);
             }
             self.ema_ft_ms = self.ema_ft_ms * 0.92 + ft_ms * 0.08;
@@ -286,8 +320,32 @@ impl ActiveSession {
         if self.backend == "unknown" || backend == "ebpf" {
             self.backend = backend.to_string();
         }
-        if feed_histogram && !self.has_raw_frames && fps >= 0.5 && ft_ms > 0.0 {
-            self.record_frametime(ft_ms, true);
+
+        let cap = self.fps_cap();
+        let clamped_fps = if fps.is_finite() {
+            fps.clamp(0.0, cap)
+        } else {
+            0.0
+        };
+        let clamped_ft = if !ft_ms.is_finite() || ft_ms <= 0.0 {
+            if clamped_fps > 0.0 {
+                1000.0 / clamped_fps
+            } else {
+                0.0
+            }
+        } else if fps > cap && clamped_fps > 0.0 {
+            ft_ms.max(1000.0 / cap)
+        } else {
+            ft_ms
+        };
+
+        if feed_histogram
+            && !self.has_raw_frames
+            && clamped_fps >= MIN_VALID_FPS
+            && clamped_ft > 0.0
+            && clamped_ft <= MAX_VALID_FRAMETIME_MS
+        {
+            self.record_frametime(clamped_ft, true);
         }
 
         let due = self
@@ -298,6 +356,11 @@ impl ActiveSession {
             return;
         }
         self.last_timeline_at = Some(Instant::now());
+        publish_status(Some((&self.package, self.start_ms, self.started_at)));
+
+        if self.in_warmup() || clamped_fps < MIN_VALID_FPS || clamped_ft > MAX_VALID_FRAMETIME_MS {
+            return;
+        }
 
         let temp = read_temp_c();
         if temp > 0.0 {
@@ -307,13 +370,16 @@ impl ActiveSession {
                 self.temp_max = temp;
             }
         }
-        if fps >= 1.0 && fps < self.min_fps {
-            self.min_fps = fps;
+        if clamped_fps < self.min_fps {
+            self.min_fps = clamped_fps;
         }
         if self.timeline.len() < MAX_TIMELINE_POINTS {
-            self.timeline.push([to_x10(fps), to_x10(ft_ms), to_x10(temp)]);
+            self.timeline
+                .push([to_x10(clamped_fps), to_x10(clamped_ft), to_x10(temp)]);
         }
+    }
 
+    fn heartbeat(&self) {
         publish_status(Some((&self.package, self.start_ms, self.started_at)));
     }
 
@@ -340,7 +406,7 @@ impl ActiveSession {
             return 0.0;
         }
         let avg_worst_ft = worst_ms / (target as f64);
-        ((1000.0 / avg_worst_ft) as f32).clamp(0.0, 360.0)
+        ((1000.0 / avg_worst_ft) as f32).clamp(0.0, self.fps_cap())
     }
 
     fn finish_and_save(self) {
@@ -359,15 +425,21 @@ impl ActiveSession {
             return;
         }
 
-        let avg_ft = (self.total_ft_ms / self.total_frames as f64) as f32;
-        let avg_fps = if avg_ft > 0.0 {
-            (1000.0 / avg_ft).clamp(0.0, 360.0)
+        let cap = self.fps_cap();
+        let raw_avg_ft = (self.total_ft_ms / self.total_frames as f64) as f32;
+        let avg_fps = if raw_avg_ft > 0.0 {
+            (1000.0 / raw_avg_ft).clamp(0.0, cap)
         } else {
             0.0
         };
-        let one_pct = self.compute_one_percent_low();
+        let avg_ft = if self.target_hz >= 30 && raw_avg_ft > 0.0 {
+            raw_avg_ft.max(1000.0 / cap)
+        } else {
+            raw_avg_ft
+        };
+        let one_pct = self.compute_one_percent_low().min(cap);
         let min_fps = if self.min_fps.is_finite() && self.min_fps < f32::MAX {
-            self.min_fps
+            self.min_fps.min(cap)
         } else {
             one_pct
         };
@@ -612,6 +684,12 @@ impl BenchmarkRecorder {
     pub fn push_fallback_tick(&mut self, fps: f32, ft_ms: f32, backend: &str) {
         if let Some(session) = self.active.as_mut() {
             session.push_tick(fps, ft_ms, backend, true);
+        }
+    }
+
+    pub fn heartbeat(&self) {
+        if let Some(session) = self.active.as_ref() {
+            session.heartbeat();
         }
     }
 

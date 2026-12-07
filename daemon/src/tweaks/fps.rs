@@ -1642,7 +1642,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             timestats.disable();
             taskfps.reset();
             latency.reset();
-            bench.push_ebpf_tick(0.0, 0.0);
+            bench.heartbeat();
             write_status(0.0, 0.0, game_active, package.as_deref());
             continue;
         }
@@ -1690,7 +1690,11 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     active_source = Some(src_name);
                     log!("[FPS] active: {} ({})", src_name, target);
                 }
-                bench.push_fallback_tick(fps, frametime, src_name);
+                if fps >= 1.0 {
+                    bench.push_fallback_tick(fps, frametime, src_name);
+                } else {
+                    bench.heartbeat();
+                }
                 write_status(fps, frametime, game_active, package.as_deref());
             }
             None => {
