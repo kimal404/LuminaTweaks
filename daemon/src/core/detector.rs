@@ -68,6 +68,7 @@ pub struct AppConfig {
     pub texture_detail: i32,
     pub pixel_sharp: bool,
     pub hard_distance: bool,
+    pub benchmark: bool,
     #[serde(default)]
     pub disabled_games: HashSet<String>,
 }
@@ -974,6 +975,12 @@ fn extract_app_config(item: &Value) -> AppConfig {
         .map(is_truthy)
         .unwrap_or(false);
 
+    let benchmark = item
+        .get("benchmark")
+        .or_else(|| item.get("benchmark_auto"))
+        .map(is_truthy)
+        .unwrap_or(false);
+
     AppConfig {
         enabled,
         profile,
@@ -984,6 +991,7 @@ fn extract_app_config(item: &Value) -> AppConfig {
         texture_detail,
         pixel_sharp,
         hard_distance,
+        benchmark,
         disabled_games,
     }
 }
@@ -1027,6 +1035,7 @@ pub fn get_app_config(pkg: &str) -> Option<AppConfig> {
             texture_detail: 0,
             pixel_sharp: false,
             hard_distance: false,
+            benchmark: false,
             disabled_games: global_disabled.clone(),
         });
     }
@@ -1042,11 +1051,21 @@ pub fn get_app_config(pkg: &str) -> Option<AppConfig> {
             texture_detail: 0,
             pixel_sharp: false,
             hard_distance: false,
+            benchmark: false,
             disabled_games: global_disabled,
         });
     }
 
     None
+}
+
+pub fn is_app_benchmark_enabled(pkg: &str) -> bool {
+    if !is_app_enabled(pkg) {
+        return false;
+    }
+    get_app_config(pkg)
+        .map(|cfg| cfg.enabled && cfg.benchmark)
+        .unwrap_or(false)
 }
 
 pub fn is_app_enabled(pkg: &str) -> bool {

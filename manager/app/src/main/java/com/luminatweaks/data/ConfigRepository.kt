@@ -545,7 +545,8 @@ object ConfigRepository {
                         textureEnabled = resolvedTextureEnabled,
                         textureDetail = resolvedLod,
                         pixelSharp = obj.optBoolean("pixel_sharp", false),
-                        hardDistance = obj.optBoolean("hard_distance", false)
+                        hardDistance = obj.optBoolean("hard_distance", false),
+                        benchmark = obj.optBoolean("benchmark", false)
                     )
                 }
             }
@@ -591,6 +592,7 @@ object ConfigRepository {
                 put("texture_detail", normalizedLod)
                 put("pixel_sharp", item.pixelSharp)
                 put("hard_distance", item.hardDistance)
+                put("benchmark", item.benchmark)
             }
             arr.put(obj)
         }

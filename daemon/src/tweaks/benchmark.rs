@@ -455,6 +455,9 @@ fn prune_old_reports() {
 pub struct BenchmarkRecorder {
     active: Option<ActiveSession>,
     auto_suppressed_pkg: Option<String>,
+    cached_auto_pkg: Option<String>,
+    cached_auto_enabled: bool,
+    cached_auto_at: Option<Instant>,
 }
 
 impl BenchmarkRecorder {
@@ -464,7 +467,24 @@ impl BenchmarkRecorder {
         Self {
             active: None,
             auto_suppressed_pkg: None,
+            cached_auto_pkg: None,
+            cached_auto_enabled: false,
+            cached_auto_at: None,
         }
+    }
+
+    fn is_pkg_auto_enabled(&mut self, pkg: &str) -> bool {
+        let fresh = self.cached_auto_pkg.as_deref() == Some(pkg)
+            && self
+                .cached_auto_at
+                .map(|at| at.elapsed() < Duration::from_secs(2))
+                .unwrap_or(false);
+        if !fresh {
+            self.cached_auto_pkg = Some(pkg.to_string());
+            self.cached_auto_enabled = crate::core::detector::is_app_benchmark_enabled(pkg);
+            self.cached_auto_at = Some(Instant::now());
+        }
+        self.cached_auto_enabled
     }
 
     pub fn is_active(&self) -> bool {
@@ -493,6 +513,10 @@ impl BenchmarkRecorder {
             }
         }
 
+        let pkg_auto = package
+            .map(|pkg| self.is_pkg_auto_enabled(pkg))
+            .unwrap_or(false);
+
         if let Some(session) = self.active.as_mut() {
             if !profile.is_empty() {
                 session.profile = profile.to_string();
@@ -500,7 +524,7 @@ impl BenchmarkRecorder {
             if target_hz > 0 {
                 session.target_hz = target_hz;
             }
-            if session.mode == RecordMode::Auto && (!game_active || !is_auto_enabled()) {
+            if session.mode == RecordMode::Auto && (!game_active || !pkg_auto) {
                 if let Some(s) = self.active.take() {
                     s.finish_and_save();
                 }
@@ -510,7 +534,7 @@ impl BenchmarkRecorder {
 
         if let Some(pkg) = package {
             if game_active
-                && is_auto_enabled()
+                && pkg_auto
                 && self.auto_suppressed_pkg.as_deref() != Some(pkg)
             {
                 self.active = Some(ActiveSession::new(pkg, RecordMode::Auto, profile, target_hz));
@@ -555,6 +579,7 @@ impl BenchmarkRecorder {
         target_hz: u32,
     ) {
         set_auto_enabled(enabled);
+        self.cached_auto_at = None;
         if !enabled {
             if self
                 .active

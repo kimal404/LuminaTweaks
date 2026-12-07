@@ -458,11 +458,26 @@ fun AppProfileScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     ProfileActionRow(
                                         index = 0,
-                                        count = 1,
+                                        count = 2,
                                         icon = Icons.Rounded.NotificationsOff,
                                         title = stringResource(R.string.profile_dnd),
                                         subtitle = OptionItem.fromValue(profile.dnd).getLabel(),
                                         onClick = { showDndSheet = true }
+                                    )
+                                    ProfileSwitchRow(
+                                        index = 1,
+                                        count = 2,
+                                        icon = LuminaBenchmarkIcon,
+                                        title = localizedLabel("Rekam Benchmark", "Record Benchmark"),
+                                        subtitle = localizedLabel(
+                                            "Simpan otomatis FPS & suhu saat sesi >= 60 detik",
+                                            "Auto-save FPS & thermals for sessions >= 60s"
+                                        ),
+                                        checked = profile.benchmark,
+                                        onCheckedChange = { enabled ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onProfileChanged(profile.copy(benchmark = enabled))
+                                        }
                                     )
                                 }
                             }

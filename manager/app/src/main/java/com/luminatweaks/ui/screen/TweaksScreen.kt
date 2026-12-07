@@ -65,7 +65,6 @@ import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.DeveloperBoard
-import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -958,7 +957,7 @@ fun TweaksScreen(
                             },
                             index = 0,
                             count = 4,
-                            icon = Icons.Rounded.Insights,
+                            icon = LuminaBenchmarkIcon,
                             title = localizedLabel("Benchmark Game", "Game Benchmark"),
                             subtitle = localizedLabel(
                                 "Riwayat FPS, grafik suhu & bandingkan sesi",
