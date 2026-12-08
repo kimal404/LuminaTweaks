@@ -920,7 +920,11 @@ fn main() {
             let died_is_target_pid =
                 runtime.target_game_pid > 0 && runtime.target_game_pid == died.pid;
             let died_is_active_pid = active_pid > 0 && active_pid == died.pid;
-            let died_matches_pkg = died.package.as_deref() == Some(pkg.as_str());
+            let died_matches_pkg = died
+                .package
+                .as_deref()
+                .map(detector::sanitize_pkg_name)
+                == Some(pkg.as_str());
             let main_proc_gone = detector::find_main_pid_for_pkg(pkg).is_none();
 
             let matches_target = died_matches_pkg

@@ -1384,8 +1384,19 @@ fn line_matches_pkg(line: &str, pkg: &str) -> bool {
 }
 
 fn parse_recent_task_present(output: &str, pkg: &str) -> bool {
+    let mut in_recent_section = false;
     for line in output.lines() {
         let trimmed = line.trim();
+        if trimmed.starts_with("mHiddenTasks") {
+            in_recent_section = false;
+            continue;
+        }
+        if trimmed.contains("Recent #") || trimmed.starts_with("Visible recent tasks") {
+            in_recent_section = true;
+        }
+        if !in_recent_section {
+            continue;
+        }
         let is_task_line = trimmed.contains("Recent #")
             || trimmed.contains("Task{")
             || trimmed.contains("TaskRecord{")
