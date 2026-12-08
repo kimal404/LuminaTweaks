@@ -46,7 +46,8 @@ data class TweaksUiState(
     val zramSizeGb: Int = 8,
     val zramAlgorithm: String = "zstd",
     val swappiness: Int = 100,
-    val isLoaded: Boolean = false
+    val isLoaded: Boolean = false,
+    val balanceCpuFreqLimit: Int = 100
 )
 
 object ConfigRepository {
@@ -243,6 +244,7 @@ object ConfigRepository {
         } else null
 
         val isLite = globalJson?.optBoolean("lite_mode_global", false) ?: false
+        val balanceCpuFreqLimit = normalizeCpuFreqLimit(globalJson?.optInt("cpu_freq_limit", 100) ?: 100)
         val isAutoDnd = globalJson?.optBoolean("auto_dnd", false) ?: false
         val currentIoSched = globalJson?.optString("io_scheduler", "mq-deadline")?.takeIf { it.isNotBlank() } ?: "mq-deadline"
         val zramSize = globalJson?.optInt("zram_size_gb", 8) ?: 8
@@ -312,7 +314,8 @@ object ConfigRepository {
             zramSizeGb = zramSize,
             zramAlgorithm = zramAlgo,
             swappiness = swappiness,
-            isLoaded = true
+            isLoaded = true,
+            balanceCpuFreqLimit = balanceCpuFreqLimit
         )
         cachedTweaksState = newState
         newState
@@ -344,6 +347,19 @@ object ConfigRepository {
         }
         cachedApps = parsedList
         parsedList
+    }
+
+    private fun normalizeCpuFreqLimit(raw: Int): Int {
+        if (raw <= 0 || raw >= 100) return 100
+        return (((raw + 5) / 10) * 10).coerceIn(40, 100)
+    }
+
+    suspend fun setBalanceCpuFreqLimit(percent: Int) = withContext(Dispatchers.IO) {
+        val normalized = normalizeCpuFreqLimit(percent)
+        cachedTweaksState = cachedTweaksState?.copy(balanceCpuFreqLimit = normalized)
+        fileMutex.withLock {
+            updateGlobalConfigInternal { it.put("cpu_freq_limit", normalized) }
+        }
     }
 
     suspend fun setGlobalLiteMode(enabled: Boolean) = withContext(Dispatchers.IO) {
