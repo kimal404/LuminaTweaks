@@ -24,6 +24,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -69,8 +71,8 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,21 +82,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -105,13 +100,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.luminatweaks.R
 import com.luminatweaks.data.AppProfileConfig
 import com.luminatweaks.data.ConfigRepository
+import com.luminatweaks.data.DisplayRrMode
 import com.luminatweaks.model.AppItem
 import com.luminatweaks.ui.component.AospStatusPill
 import com.luminatweaks.ui.component.luminaHazeHeader
@@ -171,6 +165,51 @@ private fun appsLocalizedLabel(id: String, en: String): String {
     return if (isIndonesian) id else en
 }
 
+private fun buildAppMicroChips(
+    cfg: AppProfileConfig,
+    isGlobalLiteMode: Boolean,
+    rrModes: List<DisplayRrMode>
+): List<String> {
+    val chips = ArrayList<String>(5)
+    val isLite = when (cfg.liteMode.trim().lowercase(Locale.ROOT)) {
+        "on", "true", "1" -> true
+        "off", "false", "0" -> false
+        else -> isGlobalLiteMode
+    }
+    chips.add(if (isLite) "Perf Lite" else "Perf")
+
+    val rawRr = cfg.refreshRate.trim()
+    if (rawRr.isNotEmpty() && !rawRr.equals("default", ignoreCase = true)) {
+        val num = rawRr.toIntOrNull()
+        val resolvedHz = if (num != null) {
+            rrModes.firstOrNull { it.id == num }?.hz
+                ?: rrModes.firstOrNull { it.hz == num }?.hz
+                ?: num.takeIf { it in 30..240 }
+        } else {
+            null
+        }
+        if (resolvedHz != null) {
+            chips.add("${resolvedHz}Hz")
+        }
+    }
+
+    if (cfg.dnd.trim().equals("on", ignoreCase = true)) {
+        chips.add("DND")
+    }
+
+    val isAngle = cfg.textureDriver.equals("angle", ignoreCase = true) || cfg.textureEnabled
+    if (isAngle) {
+        val lod = if (cfg.textureLod > 0) cfg.textureLod else cfg.textureDetail
+        chips.add(if (lod > 0) "ANGLE L$lod" else "ANGLE")
+    }
+
+    if (cfg.benchmark) {
+        chips.add("Bench")
+    }
+
+    return chips
+}
+
 private suspend fun awaitPagerSettled(pagerState: PagerState?) {
     pagerState ?: return
     snapshotFlow { pagerState.isScrollInProgress }.first { !it }
@@ -183,7 +222,6 @@ fun AppsScreen(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
@@ -199,12 +237,24 @@ fun AppsScreen(
     var hideSystemApps by remember { mutableStateOf(true) }
     var selectedFilter by remember { mutableStateOf(AppsFilter.ALL) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var isGlobalLiteMode by remember {
+        mutableStateOf(ConfigRepository.cachedTweaksState?.isGlobalLiteMode ?: false)
+    }
+    var rrModes by remember {
+        mutableStateOf(ConfigRepository.cachedTweaksState?.rrModes ?: emptyList())
+    }
 
     val appConfigs = remember { mutableStateMapOf<String, AppProfileConfig>() }
     var selectedPackageName by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         awaitPagerSettled(pagerState)
+        val tweaksState = runCatching { ConfigRepository.getTweaksState() }.getOrNull()
+        if (tweaksState != null) {
+            isGlobalLiteMode = tweaksState.isGlobalLiteMode
+            rrModes = tweaksState.rrModes
+        }
+
         val loadedConfigs = ConfigRepository.getAppConfigs()
         appConfigs.clear()
         appConfigs.putAll(loadedConfigs)
@@ -224,7 +274,17 @@ fun AppsScreen(
                 isRefreshing = true
                 try {
                     LuminaAppIconCache.clear()
-                    val refreshedApps = ConfigRepository.loadInstalledApps(packageManager)
+                    val tweaksState = runCatching {
+                        ConfigRepository.getTweaksState(forceRefresh = true)
+                    }.getOrNull()
+                    if (tweaksState != null) {
+                        isGlobalLiteMode = tweaksState.isGlobalLiteMode
+                        rrModes = tweaksState.rrModes
+                    }
+                    val refreshedApps = ConfigRepository.loadInstalledApps(
+                        packageManager,
+                        forceRefresh = true
+                    )
                     rawApps = refreshedApps
                     val syncedConfigs = ConfigRepository.syncInstalledGameWhitelist(
                         refreshedApps.map { it.packageName }
@@ -239,8 +299,8 @@ fun AppsScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, selectedFilter) {
-        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+    LaunchedEffect(selectedFilter) {
+        if (listState.firstVisibleItemIndex > 1) {
             listState.scrollToItem(0)
         }
     }
@@ -255,14 +315,27 @@ fun AppsScreen(
         rawApps.filter { app -> if (hideSystemApps) !app.isSystemApp else true }
     }
 
-    val filteredApps = remember(visibleBaseApps, searchQuery, selectedFilter, appConfigs.toMap()) {
+    val configSnapshot = appConfigs.toMap()
+
+    val gamesCount = remember(visibleBaseApps) {
+        visibleBaseApps.count { ConfigRepository.defaultGames.contains(it.packageName) }
+    }
+
+    val activeCount = remember(visibleBaseApps, configSnapshot) {
+        visibleBaseApps.count { app ->
+            configSnapshot[app.packageName]?.let { !it.disabled && it.saklarUtama }
+                ?: ConfigRepository.isAppActive(app.packageName)
+        }
+    }
+
+    val filteredApps = remember(visibleBaseApps, searchQuery, selectedFilter, configSnapshot) {
         val byFilter = when (selectedFilter) {
             AppsFilter.ALL -> visibleBaseApps
             AppsFilter.GAMES -> visibleBaseApps.filter { app ->
                 ConfigRepository.defaultGames.contains(app.packageName)
             }
             AppsFilter.ACTIVE -> visibleBaseApps.filter { app ->
-                appConfigs[app.packageName]?.let { !it.disabled && it.saklarUtama }
+                configSnapshot[app.packageName]?.let { !it.disabled && it.saklarUtama }
                     ?: ConfigRepository.isAppActive(app.packageName)
             }
         }
@@ -278,10 +351,9 @@ fun AppsScreen(
 
         filtered.sortedWith(
             compareByDescending<AppItem> { app ->
-                appConfigs[app.packageName]?.let { !it.disabled && it.saklarUtama }
+                configSnapshot[app.packageName]?.let { !it.disabled && it.saklarUtama }
                     ?: ConfigRepository.isAppActive(app.packageName)
-            }
-                .thenBy { it.name.lowercase() }
+            }.thenBy { it.name.lowercase() }
         )
     }
 
@@ -295,7 +367,8 @@ fun AppsScreen(
         contentKey = { it?.packageName ?: "apps_list" }
     ) { targetApp ->
         if (targetApp != null) {
-            val currentProfile = appConfigs[targetApp.packageName] ?: AppProfileConfig(pkg = targetApp.packageName)
+            val currentProfile = appConfigs[targetApp.packageName]
+                ?: AppProfileConfig(pkg = targetApp.packageName)
             AppProfileScreen(
                 app = targetApp,
                 profile = currentProfile,
@@ -321,98 +394,19 @@ fun AppsScreen(
             val hazeState = remember { HazeState() }
             val pullToRefreshState = rememberPullToRefreshState()
 
-            val titleRowHeight = 52.dp
-            val searchPillHeight = 46.dp
-            val filterTopGap = 8.dp
-            val filterPillHeight = 32.dp
-            val filterBottomGap = 8.dp
-            val filterSectionHeight = filterTopGap + filterPillHeight + filterBottomGap
+            val topBarBodyHeight = 56.dp
+            val topBarTotalHeight = statusBarTop + topBarBodyHeight
 
-            val expandedHeaderBodyHeight = titleRowHeight + 2.dp + searchPillHeight + filterSectionHeight
-            val expandedHeaderHeight = statusBarTop + expandedHeaderBodyHeight
-            val collapseRangePx = with(density) { titleRowHeight.toPx() }
-
-            var targetCollapsePx by remember { mutableFloatStateOf(0f) }
-
-            val nestedScrollConnection = remember(collapseRangePx) {
-                object : NestedScrollConnection {
-                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (isSearchFocused || searchQuery.isNotEmpty()) return Offset.Zero
-                        val dy = available.y
-                        if (dy < 0f && targetCollapsePx < collapseRangePx) {
-                            val consumedY = maxOf(dy, -(collapseRangePx - targetCollapsePx))
-                            targetCollapsePx = (targetCollapsePx - consumedY).coerceIn(0f, collapseRangePx)
-                            return Offset(0f, consumedY)
-                        }
-                        if (dy > 0f && targetCollapsePx > 0f) {
-                            val consumedY = minOf(dy, targetCollapsePx)
-                            targetCollapsePx = (targetCollapsePx - consumedY).coerceIn(0f, collapseRangePx)
-                            return Offset(0f, consumedY)
-                        }
-                        return Offset.Zero
-                    }
-
-                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                        if (!isSearchFocused && searchQuery.isEmpty() &&
-                            targetCollapsePx > 0f && targetCollapsePx < collapseRangePx
-                        ) {
-                            targetCollapsePx = if (targetCollapsePx >= collapseRangePx * 0.45f) {
-                                collapseRangePx
-                            } else {
-                                0f
-                            }
-                        }
-                        return Velocity.Zero
-                    }
+            val isScrolled by remember {
+                derivedStateOf {
+                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12
                 }
             }
-
-            LaunchedEffect(
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-                isSearchFocused,
-                searchQuery
-            ) {
-                if (listState.firstVisibleItemIndex == 0 &&
-                    listState.firstVisibleItemScrollOffset == 0 &&
-                    !isSearchFocused &&
-                    searchQuery.isEmpty()
-                ) {
-                    targetCollapsePx = 0f
-                }
-            }
-
-            val animatedScrollCollapsePx by animateFloatAsState(
-                targetValue = targetCollapsePx,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 650f
-                ),
-                label = "appsScrollCollapse"
+            val overlappedFraction by animateFloatAsState(
+                targetValue = if (isScrolled) 1f else 0f,
+                animationSpec = tween(durationMillis = 180),
+                label = "appsHeaderOverlap"
             )
-
-            val scrollCollapse = (animatedScrollCollapsePx / collapseRangePx).coerceIn(0f, 1f)
-
-            val focusCollapse by animateFloatAsState(
-                targetValue = if (isSearchFocused || searchQuery.isNotEmpty()) 1f else 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 500f
-                ),
-                label = "appsSearchFocusCollapse"
-            )
-
-            val collapseProgress = maxOf(scrollCollapse, focusCollapse)
-            val currentTitleHeight = titleRowHeight * (1f - collapseProgress)
-            val searchTopOffset = lerp(
-                titleRowHeight + 2.dp,
-                (titleRowHeight - searchPillHeight) / 2f,
-                collapseProgress
-            )
-            val searchEndPadding = lerp(16.dp, 60.dp, collapseProgress)
-            val filterTopOffset = searchTopOffset + searchPillHeight + filterTopGap
-            val currentHeaderBodyHeight = filterTopOffset + filterPillHeight + filterBottomGap
-            val currentHeaderHeight = statusBarTop + currentHeaderBodyHeight
 
             Box(
                 modifier = modifier
@@ -428,7 +422,7 @@ fun AppsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = expandedHeaderHeight),
+                            .padding(top = topBarTotalHeight),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(color = scheme.primary)
@@ -438,16 +432,153 @@ fun AppsScreen(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .nestedScroll(nestedScrollConnection)
                             .hazeSource(state = hazeState),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
-                            top = expandedHeaderHeight + 4.dp,
+                            top = topBarTotalHeight + 4.dp,
                             bottom = if (isFloating) 112.dp + navBottomInset else 28.dp + navBottomInset
                         ),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        item(key = "search_bar") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.surfaceContainerLow)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        focusRequester.requestFocus()
+                                    }
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = if (isSearchFocused) scheme.primary else scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = stringResource(R.string.apps_search_placeholder),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = { searchQuery = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                color = scheme.onSurface
+                                            ),
+                                            cursorBrush = SolidColor(scheme.primary),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(focusRequester)
+                                                .onFocusChanged { state ->
+                                                    isSearchFocused = state.isFocused
+                                                }
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = searchQuery.isNotEmpty(),
+                                        enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.8f),
+                                        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    searchQuery = ""
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Clear,
+                                                contentDescription = stringResource(R.string.action_clear),
+                                                tint = scheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "filter_row") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AppsFilterPill(
+                                    label = "${appsLocalizedLabel("Semua", "All")} (${visibleBaseApps.size})",
+                                    selected = selectedFilter == AppsFilter.ALL,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedFilter = AppsFilter.ALL
+                                    }
+                                )
+                                AppsFilterPill(
+                                    label = "${appsLocalizedLabel("Game", "Games")} ($gamesCount)",
+                                    selected = selectedFilter == AppsFilter.GAMES,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedFilter = if (selectedFilter == AppsFilter.GAMES) {
+                                            AppsFilter.ALL
+                                        } else {
+                                            AppsFilter.GAMES
+                                        }
+                                    }
+                                )
+                                AppsFilterPill(
+                                    label = "${appsLocalizedLabel("Aktif", "Active")} ($activeCount)",
+                                    selected = selectedFilter == AppsFilter.ACTIVE,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedFilter = if (selectedFilter == AppsFilter.ACTIVE) {
+                                            AppsFilter.ALL
+                                        } else {
+                                            AppsFilter.ACTIVE
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
                         if (filteredApps.isEmpty() && !isRefreshing) {
                             item(key = "empty_state") {
                                 Box(
@@ -469,7 +600,10 @@ fun AppsScreen(
                                 }
                             }
                         } else {
-                            itemsIndexed(filteredApps, key = { _, appItem -> appItem.packageName }) { index, appItem ->
+                            itemsIndexed(
+                                filteredApps,
+                                key = { _, appItem -> appItem.packageName }
+                            ) { index, appItem ->
                                 val currentCfg = appConfigs[appItem.packageName]
                                     ?: AppProfileConfig(pkg = appItem.packageName)
                                 val isEnabled = if (appConfigs.containsKey(appItem.packageName)) {
@@ -477,10 +611,18 @@ fun AppsScreen(
                                 } else {
                                     ConfigRepository.isAppActive(appItem.packageName)
                                 }
+                                val configChips = remember(currentCfg, isEnabled, isGlobalLiteMode, rrModes) {
+                                    if (isEnabled) {
+                                        buildAppMicroChips(currentCfg, isGlobalLiteMode, rrModes)
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
 
                                 AppRowCard(
                                     app = appItem,
                                     isEnabled = isEnabled,
+                                    configChips = configChips,
                                     onClick = {
                                         focusManager.clearFocus()
                                         selectedPackageName = appItem.packageName
@@ -534,7 +676,7 @@ fun AppsScreen(
                         isRefreshing = isRefreshing,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = currentHeaderHeight)
+                            .padding(top = topBarTotalHeight)
                     )
                 }
 
@@ -545,196 +687,28 @@ fun AppsScreen(
                         .luminaHazeHeader(
                             hazeState = hazeState,
                             surfaceColor = scheme.background,
-                            overlappedFraction = collapseProgress
+                            overlappedFraction = overlappedFraction
                         )
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(currentHeaderBodyHeight)
+                            .height(topBarBodyHeight)
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(currentTitleHeight)
-                                .clipToBounds()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(titleRowHeight)
-                                    .padding(start = 20.dp, end = 60.dp)
-                                    .graphicsLayer {
-                                        alpha = (1f - collapseProgress * 1.15f).coerceIn(0f, 1f)
-                                        translationY = -size.height * 0.65f * collapseProgress
-                                        val s = 1f - 0.03f * collapseProgress
-                                        scaleX = s
-                                        scaleY = s
-                                        transformOrigin = TransformOrigin(0f, 0.5f)
-                                    },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.apps_title),
-                                    fontSize = 28.sp,
-                                    letterSpacing = (-0.5).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = scheme.onBackground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Text(
+                            text = stringResource(R.string.apps_title),
+                            fontSize = 26.sp,
+                            letterSpacing = (-0.5).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    top = searchTopOffset,
-                                    start = 16.dp,
-                                    end = searchEndPadding
-                                )
-                                .height(searchPillHeight)
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerLow)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    focusRequester.requestFocus()
-                                }
-                                .padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = if (isSearchFocused) scheme.primary else scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = stringResource(R.string.apps_search_placeholder),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = scheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            color = scheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(scheme.primary),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(
-                                            onSearch = {
-                                                focusManager.clearFocus()
-                                                keyboardController?.hide()
-                                            }
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(focusRequester)
-                                            .onFocusChanged { state ->
-                                                isSearchFocused = state.isFocused
-                                            }
-                                    )
-                                }
-
-                                AnimatedVisibility(
-                                    visible = searchQuery.isNotEmpty(),
-                                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.8f),
-                                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                searchQuery = ""
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Clear,
-                                            contentDescription = stringResource(R.string.action_clear),
-                                            tint = scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    top = filterTopOffset,
-                                    start = 16.dp,
-                                    end = 16.dp
-                                )
-                                .height(filterPillHeight),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AppsFilterPill(
-                                label = appsLocalizedLabel("Semua", "All"),
-                                selected = selectedFilter == AppsFilter.ALL,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedFilter = AppsFilter.ALL
-                                }
-                            )
-                            AppsFilterPill(
-                                label = appsLocalizedLabel("Game", "Games"),
-                                selected = selectedFilter == AppsFilter.GAMES,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedFilter = if (selectedFilter == AppsFilter.GAMES) {
-                                        AppsFilter.ALL
-                                    } else {
-                                        AppsFilter.GAMES
-                                    }
-                                }
-                            )
-                            AppsFilterPill(
-                                label = appsLocalizedLabel("Aktif", "Active"),
-                                selected = selectedFilter == AppsFilter.ACTIVE,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedFilter = if (selectedFilter == AppsFilter.ACTIVE) {
-                                        AppsFilter.ALL
-                                    } else {
-                                        AppsFilter.ACTIVE
-                                    }
-                                }
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .height(titleRowHeight)
-                                .padding(end = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box {
                             IconButton(onClick = { showMoreMenu = true }) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
@@ -794,7 +768,7 @@ private fun AppsFilterPill(
 
     Box(
         modifier = Modifier
-            .height(32.dp)
+            .height(34.dp)
             .then(pressScaleModifier)
             .clip(CircleShape)
             .background(containerColor)
@@ -817,10 +791,42 @@ private fun AppsFilterPill(
 }
 
 @Composable
+private fun AppMicroChip(
+    label: String,
+    highlighted: Boolean = false
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                if (highlighted) {
+                    scheme.secondaryContainer.copy(alpha = 0.85f)
+                } else {
+                    scheme.surfaceContainerHigh
+                }
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (highlighted) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun AppIconImage(
     packageName: String,
     contentDescription: String,
-    size: Dp = 54.dp
+    size: Dp = 44.dp
 ) {
     val context = LocalContext.current
     val pm = remember(context) { context.packageManager }
@@ -851,7 +857,7 @@ private fun AppIconImage(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
                 )
             } else {
@@ -860,7 +866,7 @@ private fun AppIconImage(
                     contentDescription = contentDescription,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                 )
             }
         }
@@ -871,23 +877,30 @@ private fun AppIconImage(
 fun AppRowCard(
     app: AppItem,
     isEnabled: Boolean,
+    configChips: List<String> = emptyList(),
     onClick: () -> Unit,
     onToggleActive: () -> Unit = {},
     onOpenAppInfo: () -> Unit = {},
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(26.dp)
 ) {
+    val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var showRowMenu by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val rowBg by animateColorAsState(
+        targetValue = if (isEnabled) scheme.surfaceContainer else scheme.surfaceContainerLow,
+        animationSpec = tween(durationMillis = 180),
+        label = "appRowBg"
+    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(pressScaleModifier)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(rowBg)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -895,30 +908,30 @@ fun AppRowCard(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.padding(end = 14.dp),
+            modifier = Modifier.padding(end = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             AppIconImage(
                 packageName = app.packageName,
                 contentDescription = app.name,
-                size = 54.dp
+                size = 44.dp
             )
         }
 
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(vertical = 4.dp)
+                .padding(vertical = 2.dp)
         ) {
             Text(
                 text = app.name,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -926,28 +939,43 @@ fun AppRowCard(
             Text(
                 text = app.packageName,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            AnimatedVisibility(visible = isEnabled && configChips.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val visibleChips = configChips.take(3)
+                    visibleChips.forEachIndexed { idx, chip ->
+                        AppMicroChip(label = chip, highlighted = idx == 0)
+                    }
+                    if (configChips.size > 3) {
+                        AppMicroChip(label = "+${configChips.size - 3}")
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(visible = isEnabled) {
             AospStatusPill(
                 text = appsLocalizedLabel("Aktif", "Active"),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                containerColor = scheme.primaryContainer,
+                contentColor = scheme.onPrimaryContainer
             )
         }
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         Box {
             IconButton(onClick = { showRowMenu = true }) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
                     contentDescription = stringResource(R.string.action_more),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = scheme.onSurfaceVariant
                 )
             }
 
