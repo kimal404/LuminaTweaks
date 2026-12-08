@@ -22,8 +22,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
@@ -271,6 +273,9 @@ fun TweaksScreen(
     val cached = ConfigRepository.cachedTweaksState
 
     var isGlobalLiteMode by remember { mutableStateOf(cached?.isGlobalLiteMode ?: false) }
+    var balanceCpuFreqLimit by remember { mutableIntStateOf(cached?.balanceCpuFreqLimit ?: 100) }
+    var cpuFreqSliderValue by remember { mutableFloatStateOf((cached?.balanceCpuFreqLimit ?: 100).toFloat()) }
+    var cpuFreqExpanded by rememberSaveable { mutableStateOf(false) }
     var isGlobalTextureEnabled by remember { mutableStateOf(cached?.isGlobalTextureEnabled ?: false) }
     var rrModes by remember { mutableStateOf<List<DisplayRrMode>>(cached?.rrModes ?: emptyList()) }
     var currentRrId by remember { mutableStateOf<Int?>(cached?.currentRrId) }
@@ -354,6 +359,8 @@ fun TweaksScreen(
         awaitPagerSettled(pagerState)
         val state = ConfigRepository.getTweaksState(forceRefresh = true)
         isGlobalLiteMode = state.isGlobalLiteMode
+        balanceCpuFreqLimit = state.balanceCpuFreqLimit
+        cpuFreqSliderValue = state.balanceCpuFreqLimit.toFloat()
         isGlobalTextureEnabled = state.isGlobalTextureEnabled
         rrModes = state.rrModes
         currentRrId = state.currentRrId
@@ -774,28 +781,57 @@ fun TweaksScreen(
                                 }
                             }
 
-                            LiteModeMasterCapsule(
-                                title = stringResource(R.string.tweaks_lite_mode),
-                                subtitle = if (isGlobalLiteMode) {
-                                    localizedLabel("Aktif · Batas daya CPU", "Active · CPU power limit")
-                                } else {
-                                    localizedLabel("Hemat daya CPU", "CPU power limit")
-                                },
-                                shape = bentoShape,
-                                checked = isGlobalLiteMode,
-                                onCheckedChange = { newState ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val previous = isGlobalLiteMode
-                                    isGlobalLiteMode = newState
-                                    coroutineScope.launch {
-                                        applyTweakChange(
-                                            snackbarHostState = snackbarHostState,
-                                            errorMessage = applyFailedText,
-                                            revert = { isGlobalLiteMode = previous }
-                                        ) { ConfigRepository.setGlobalLiteMode(newState) }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                LiteModeMasterCapsule(
+                                    title = stringResource(R.string.tweaks_lite_mode),
+                                    subtitle = if (isGlobalLiteMode) {
+                                        localizedLabel("Aktif", "Active")
+                                    } else {
+                                        localizedLabel("Nonaktif", "Off")
+                                    },
+                                    shape = connectedContainerShape(index = 0, count = 2),
+                                    checked = isGlobalLiteMode,
+                                    onCheckedChange = { newState ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val previous = isGlobalLiteMode
+                                        isGlobalLiteMode = newState
+                                        coroutineScope.launch {
+                                            applyTweakChange(
+                                                snackbarHostState = snackbarHostState,
+                                                errorMessage = applyFailedText,
+                                                revert = { isGlobalLiteMode = previous }
+                                            ) { ConfigRepository.setGlobalLiteMode(newState) }
+                                        }
                                     }
-                                }
-                            )
+                                )
+
+                                CpuFreqLimitExpandableRow(
+                                    shape = connectedContainerShape(index = 1, count = 2),
+                                    value = cpuFreqSliderValue,
+                                    expanded = cpuFreqExpanded,
+                                    onToggleExpand = { cpuFreqExpanded = !cpuFreqExpanded },
+                                    onValueChange = { cpuFreqSliderValue = it },
+                                    onValueChangeFinished = {
+                                        val snapped = ((cpuFreqSliderValue / 10f).roundToInt() * 10).coerceIn(40, 100)
+                                        val prevLimit = balanceCpuFreqLimit
+                                        balanceCpuFreqLimit = snapped
+                                        cpuFreqSliderValue = snapped.toFloat()
+                                        coroutineScope.launch {
+                                            applyTweakChange(
+                                                snackbarHostState = snackbarHostState,
+                                                errorMessage = applyFailedText,
+                                                revert = {
+                                                    balanceCpuFreqLimit = prevLimit
+                                                    cpuFreqSliderValue = prevLimit.toFloat()
+                                                }
+                                            ) { ConfigRepository.setBalanceCpuFreqLimit(snapped) }
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1138,6 +1174,146 @@ private fun LiteModeMasterCapsule(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun CpuFreqLimitExpandableRow(
+    shape: Shape,
+    value: Float,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val hapticConfig = LocalHapticConfig.current
+    val sliderHaptics = rememberSliderHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    val displayed = ((value / 10f).roundToInt() * 10).coerceIn(40, 100)
+    val isLimited = displayed < 100
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "cpuFreqExpandArrow"
+    )
+    val stepsList = remember { listOf(40, 50, 60, 70, 80, 90, 100) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(pressScale(interactionSource, 0.975f))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null
+                ) {
+                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                    onToggleExpand()
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            TweakSquircleIcon(icon = Icons.Rounded.Tune)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = localizedLabel("Batas Frekuensi CPU", "CPU Frequency Limit"),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isLimited) {
+                        "$displayed%"
+                    } else {
+                        localizedLabel("Nonaktif", "Off")
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = if (isLimited) scheme.primary else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = arrowRotation }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+            exit = shrinkVertically(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(durationMillis = 140))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Slider(
+                    value = value.coerceIn(40f, 100f),
+                    onValueChange = { raw ->
+                        sliderHaptics(raw, 40f..100f, 5)
+                        onValueChange(raw)
+                    },
+                    onValueChangeFinished = onValueChangeFinished,
+                    valueRange = 40f..100f,
+                    steps = 5,
+                    colors = SliderDefaults.colors(
+                        thumbColor = scheme.primary,
+                        activeTrackColor = scheme.primary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    stepsList.forEach { step ->
+                        val active = step == displayed
+                        Text(
+                            text = "$step",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (active) scheme.primary else scheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
