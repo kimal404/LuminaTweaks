@@ -1201,6 +1201,39 @@ pub fn find_pid_for_pkg(pkg: &str) -> Option<i32> {
     sub_match
 }
 
+pub fn find_main_pid_for_pkg(pkg: &str) -> Option<i32> {
+    let target = sanitize_pkg_name(pkg);
+    if target.is_empty() {
+        return None;
+    }
+    let entries = std::fs::read_dir("/proc").ok()?;
+
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        let Ok(pid) = pid_str.parse::<i32>() else {
+            continue;
+        };
+
+        let Ok(cmd) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        let Some(first) = cmd.split(|&b| b == 0).next() else {
+            continue;
+        };
+        let Ok(raw) = std::str::from_utf8(first) else {
+            continue;
+        };
+        if raw.trim_matches('\0').trim() == target {
+            return Some(pid);
+        }
+    }
+
+    None
+}
+
 fn focused_package_uncached() -> Option<String> {
     for &cgroup_path in CGROUP_TOP_APP_CANDIDATES {
         if !Path::new(cgroup_path).exists() {
@@ -1311,12 +1344,16 @@ fn parse_top_resumed_package(output: &str) -> Option<String> {
         if !line.contains("topResumedActivity") && !line.contains("mResumedActivity") {
             continue;
         }
-        let activity = line
+        let Some(activity) = line
             .split_whitespace()
-            .find(|token| token.contains('/') && token.contains('.'))?;
-        let package = activity.split('/').next()?.trim();
-        if !package.is_empty() {
-            return Some(package.to_string());
+            .find(|token| token.contains('/') && token.contains('.'))
+        else {
+            continue;
+        };
+        if let Some(package) = activity.split('/').next().map(sanitize_pkg_name) {
+            if !package.is_empty() {
+                return Some(package.to_string());
+            }
         }
     }
     None
@@ -1367,7 +1404,7 @@ fn query_package_has_task(clean: &str) -> bool {
     let output = Command::new("sh")
         .args([
             "-c",
-            "timeout 1 dumpsys activity recents 2>/dev/null || true",
+            "timeout 2 dumpsys activity recents 2>/dev/null || true",
         ])
         .output()
         .ok()
@@ -1424,7 +1461,7 @@ pub fn get_top_resumed_package_cached() -> Option<String> {
     let output = Command::new("sh")
         .args([
             "-c",
-            "timeout 1 dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' || true",
+            "timeout 2 dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -n 8 || true",
         ])
         .output()
         .ok()

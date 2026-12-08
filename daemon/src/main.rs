@@ -921,7 +921,7 @@ fn main() {
                 runtime.target_game_pid > 0 && runtime.target_game_pid == died.pid;
             let died_is_active_pid = active_pid > 0 && active_pid == died.pid;
             let died_matches_pkg = died.package.as_deref() == Some(pkg.as_str());
-            let main_proc_gone = detector::find_pid_for_pkg(pkg).is_none();
+            let main_proc_gone = detector::find_main_pid_for_pkg(pkg).is_none();
 
             let matches_target = died_matches_pkg
                 || died_is_target_pid
@@ -952,7 +952,12 @@ fn main() {
                 fps_monitor.observe(None, false, 0, "Balanced", 0);
                 TextureController::sync_config(None);
                 last_pkg_for_texture = None;
-                stale_binder_focus = None;
+                let dead_focus = binder_client
+                    .focused_package()
+                    .map(|p| detector::sanitize_pkg_name(&p).to_string())
+                    .filter(|p| !p.is_empty());
+                stale_binder_focus = Some(dead_focus);
+                last_verified_pkg = None;
                 suppress_fallback = true;
                 break;
             }
@@ -978,8 +983,10 @@ fn main() {
         }
 
         let mut focused = if screen_awake {
-            if stale_binder_focus.is_some() {
-                last_verified_pkg.clone().or_else(|| raw_binder_focus.clone())
+            if suppress_fallback {
+                None
+            } else if stale_binder_focus.is_some() {
+                last_verified_pkg.clone()
             } else {
                 match raw_binder_focus.clone() {
                     Some(package) if is_app_enabled(&package) => {
@@ -1058,14 +1065,9 @@ fn main() {
         let need_focus_verify = screen_awake
             && !suppress_fallback
             && (stale_binder_focus.is_some()
+                || runtime.active_target_pkg.is_some()
                 || if binder_push {
-                    (runtime.active_target_pkg.is_none()
-                        && !focused.as_deref().map(is_app_enabled).unwrap_or(false))
-                        || (runtime.active_target_pkg.is_some()
-                            && focused
-                                .as_deref()
-                                .map(detector::is_transient_overlay)
-                                .unwrap_or(true))
+                    !focused.as_deref().map(is_app_enabled).unwrap_or(false)
                 } else {
                     focused.as_deref() != runtime.active_target_pkg.as_deref()
                         || runtime.active_target_pkg.is_none()
@@ -1079,7 +1081,10 @@ fn main() {
                     if binder_push {
                         if raw_binder_focus.as_deref() == Some(top.as_str()) {
                             stale_binder_focus = None;
-                        } else if is_app_enabled(&top) || stale_binder_focus.is_some() {
+                        } else if is_app_enabled(&top)
+                            || runtime.active_target_pkg.is_some()
+                            || stale_binder_focus.is_some()
+                        {
                             stale_binder_focus = Some(raw_binder_focus.clone());
                         }
                     }
@@ -1091,6 +1096,9 @@ fn main() {
                     }
                     last_verified_pkg = Some(top);
                 }
+            } else if stale_binder_focus.is_some() {
+                last_verified_pkg = None;
+                focused = None;
             }
         }
 
@@ -1101,16 +1109,20 @@ fn main() {
         };
 
         let current_target = if is_master_enabled() {
-            let newly_focused_target = focused.as_deref().filter(|pkg| is_app_enabled(pkg));
+            let newly_focused_target = focused.as_deref().filter(|pkg| {
+                is_app_enabled(pkg)
+                    && ((active_pid > 0 && detector::pid_matches_package(active_pid, pkg))
+                        || detector::find_main_pid_for_pkg(pkg).is_some())
+            });
 
             let target = if let Some(pkg) = newly_focused_target {
                 let pkg_str = pkg.to_string();
                 runtime.left_foreground_at = None;
                 runtime.screen_off_at = None;
-                let resolved_pid = if active_pid > 0 {
+                let resolved_pid = if active_pid > 0 && detector::pid_matches_package(active_pid, &pkg_str) {
                     active_pid
                 } else {
-                    detector::find_pid_for_pkg(&pkg_str).unwrap_or(0)
+                    detector::find_main_pid_for_pkg(&pkg_str).unwrap_or(0)
                 };
                 if resolved_pid > 0 {
                     runtime.active_target_pid = resolved_pid;
@@ -1124,7 +1136,7 @@ fn main() {
                 {
                     Some(runtime.target_game_pid)
                 } else {
-                    detector::find_pid_for_pkg(saved_pkg)
+                    detector::find_main_pid_for_pkg(saved_pkg)
                 };
 
                 if !screen_awake {
@@ -1167,7 +1179,7 @@ fn main() {
                         let is_transient = focused
                             .as_deref()
                             .map(detector::is_transient_overlay)
-                            .unwrap_or(true);
+                            .unwrap_or(false);
 
                         if is_transient {
                             if last_task_check.elapsed() >= TASK_CHECK_INTERVAL {
@@ -1362,7 +1374,7 @@ fn main() {
             } else if focused
                 .as_deref()
                 .map(detector::is_transient_overlay)
-                .unwrap_or(true)
+                .unwrap_or(false)
             {
                 wait_timeout = wait_timeout.min(
                     TASK_CHECK_INTERVAL.saturating_sub(last_task_check.elapsed()),
