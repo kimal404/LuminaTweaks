@@ -1049,9 +1049,9 @@ private fun LiteModeExpandableCard(
                 )
                 Text(
                     text = if (checked) {
-                        localizedLabel("Plafon CPU $displayed% · Schedutil", "CPU cap $displayed% · Schedutil")
+                        localizedLabel("Plafon CPU $displayed%", "CPU cap $displayed%")
                     } else {
-                        localizedLabel("Nonaktif · Performa penuh", "Off · Full performance")
+                        localizedLabel("Nonaktif", "Off")
                     },
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
