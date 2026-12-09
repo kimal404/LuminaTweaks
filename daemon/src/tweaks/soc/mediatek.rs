@@ -538,7 +538,7 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
                 ("enable_ceiling", "1"),
                 ("engine_cooler_enable", "1"),
                 ("boost_ta", "0"),
-                ("boost_VIP", "1"),
+                ("boost_VIP", "0"),
                 ("ultra_rescue", "0"),
                 ("rescue_enhance_f", "0"),
                 ("bhr_opp", "5"),
@@ -914,6 +914,11 @@ fn lite_profile() -> usize {
     }
     applied += power_limited("0");
     applied += mtk_extra_limiters(false);
+    if Path::new(USRTCH_PATH).exists()
+        && crate::tweaks::state::write_tracked_quiet(USRTCH_PATH, "enable 0", false)
+    {
+        applied += 1;
+    }
     applied += gpu_balance_or_devfreq();
     applied += ddr_balance();
     applied += super::mali::apply_power_policy(SocProfile::Lite);

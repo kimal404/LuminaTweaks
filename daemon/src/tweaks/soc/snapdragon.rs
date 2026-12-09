@@ -111,6 +111,13 @@ fn msm_perf_cpu(profile: SocProfile) -> usize {
         if crate::tweaks::engine::apply_tracked_quiet(&min_path, &min_str) {
             applied += 1;
         }
+    } else if matches!(profile, SocProfile::Lite | SocProfile::Eco) {
+        if crate::tweaks::engine::apply_tracked_quiet(&min_path, &min_str) {
+            applied += 1;
+        }
+        if crate::tweaks::engine::apply_tracked_quiet(&max_path, &max_str) {
+            applied += 1;
+        }
     } else {
         if crate::tweaks::engine::write_sysfs_quiet(&max_path, &max_str, false) {
             applied += 1;
@@ -122,7 +129,66 @@ fn msm_perf_cpu(profile: SocProfile) -> usize {
     applied
 }
 
-fn walt_and_vendor_hooks(performance: bool) -> usize {
+fn msm_perf_exceeds_cap(content: &str, expected: &[(u32, u64)]) -> bool {
+    let mut matched = false;
+    for tok in content.split_whitespace() {
+        let Some((cpu_s, freq_s)) = tok.split_once(':') else {
+            continue;
+        };
+        let (Ok(cpu), Ok(cur)) = (cpu_s.parse::<u32>(), freq_s.parse::<u64>()) else {
+            continue;
+        };
+        if let Some(&(_, cap)) = expected.iter().find(|(c, _)| *c == cpu) {
+            matched = true;
+            if cur > cap {
+                return true;
+            }
+        }
+    }
+    !matched
+}
+
+pub(crate) fn enforce_lite_lock() {
+    let Some(dir) = MSM_PERF_DIRS
+        .iter()
+        .copied()
+        .find(|d| Path::new(d).join("cpu_max_freq").exists())
+    else {
+        return;
+    };
+    let max_path = format!("{}/cpu_max_freq", dir);
+    let min_path = format!("{}/cpu_min_freq", dir);
+    let pct = crate::tweaks::engine::lite_cpu_freq_limit();
+    let mut caps = Vec::new();
+    let mut max_pairs = Vec::new();
+    let mut min_pairs = Vec::new();
+
+    for base in crate::tweaks::engine::cpu_policy_dirs() {
+        let Some(cpu) = policy_cpu_id(&base) else {
+            continue;
+        };
+        let Some((hw_min, hw_max, freqs)) = crate::tweaks::engine::hardware_limits(&base) else {
+            continue;
+        };
+        let cap = crate::tweaks::engine::lite_cap(hw_min, hw_max, pct, &freqs);
+        caps.push((cpu, cap));
+        max_pairs.push(format!("{}:{}", cpu, cap));
+        min_pairs.push(format!("{}:0", cpu));
+    }
+    if caps.is_empty() {
+        return;
+    }
+
+    let needs_write = super::read_node(&max_path)
+        .map(|content| msm_perf_exceeds_cap(&content, &caps))
+        .unwrap_or(true);
+    if needs_write {
+        let _ = crate::tweaks::engine::write_sysfs_quiet(&min_path, &min_pairs.join(" "), false);
+        let _ = crate::tweaks::engine::write_sysfs_quiet(&max_path, &max_pairs.join(" "), false);
+    }
+}
+
+fn walt_and_vendor_hooks(performance: bool, mute_boosters: bool) -> usize {
     let mut applied = 0;
 
     for (name, perf_val) in [
@@ -167,7 +233,7 @@ fn walt_and_vendor_hooks(performance: bool) -> usize {
 
     let walt_boost = "/proc/sys/walt/sched_boost";
     if Path::new(walt_boost).exists() {
-        let ok = if performance {
+        let ok = if mute_boosters {
             crate::tweaks::engine::apply_tracked_quiet(walt_boost, "0")
         } else {
             crate::tweaks::state::restore_path(walt_boost)
@@ -184,8 +250,8 @@ fn walt_and_vendor_hooks(performance: bool) -> usize {
                 continue;
             }
             let path = p.to_string_lossy().into_owned();
-            let ok = if performance {
-                crate::tweaks::state::write_tracked_quiet(&path, "0", true)
+            let ok = if mute_boosters {
+                crate::tweaks::engine::apply_tracked_quiet(&path, "0")
             } else {
                 crate::tweaks::state::restore_path(&path)
             };
@@ -201,7 +267,7 @@ fn walt_and_vendor_hooks(performance: bool) -> usize {
             if !Path::new(&path).exists() {
                 continue;
             }
-            let ok = if performance {
+            let ok = if mute_boosters {
                 crate::tweaks::engine::apply_tracked_quiet(&path, "0")
             } else {
                 crate::tweaks::state::restore_path(&path)
@@ -213,7 +279,7 @@ fn walt_and_vendor_hooks(performance: bool) -> usize {
     }
 
     if Path::new(PERFMGR_ENABLE_PATH).exists() {
-        let ok = if performance {
+        let ok = if mute_boosters {
             crate::tweaks::engine::apply_tracked_quiet(PERFMGR_ENABLE_PATH, "0")
         } else {
             crate::tweaks::state::restore_path(PERFMGR_ENABLE_PATH)
@@ -422,7 +488,7 @@ fn adreno_idler(profile: SocProfile) -> usize {
     applied
 }
 
-fn lpm_and_core_ctl(performance: bool) -> usize {
+fn lpm_and_core_ctl(performance: bool, mute_boosters: bool) -> usize {
     let writer: fn(&str, &str) -> bool = if performance {
         super::apply_node
     } else {
@@ -442,7 +508,7 @@ fn lpm_and_core_ctl(performance: bool) -> usize {
             applied += 1;
         }
     }
-    applied += walt_and_vendor_hooks(performance);
+    applied += walt_and_vendor_hooks(performance, mute_boosters);
     applied
 }
 
@@ -520,7 +586,7 @@ fn lite_profile() -> usize {
     applied += set_pwrlevels(SocProfile::Balance);
     applied += kgsl_flags(SocProfile::Lite);
     applied += adreno_idler(SocProfile::Lite);
-    applied += lpm_and_core_ctl(false);
+    applied += lpm_and_core_ctl(false, true);
     applied += msm_perf_cpu(SocProfile::Lite);
     applied
 }
@@ -533,7 +599,7 @@ fn performance_profile() -> usize {
     applied += set_pwrlevels(SocProfile::Performance);
     applied += kgsl_flags(SocProfile::Performance);
     applied += adreno_idler(SocProfile::Performance);
-    applied += lpm_and_core_ctl(true);
+    applied += lpm_and_core_ctl(true, true);
     applied += msm_perf_cpu(SocProfile::Performance);
     applied
 }
@@ -546,14 +612,14 @@ fn balance_profile() -> usize {
     applied += set_pwrlevels(SocProfile::Balance);
     applied += kgsl_flags(SocProfile::Balance);
     applied += adreno_idler(SocProfile::Balance);
-    applied += lpm_and_core_ctl(false);
+    applied += lpm_and_core_ctl(false, false);
     applied += msm_perf_cpu(SocProfile::Balance);
     applied
 }
 
 fn powersave_profile() -> usize {
     if crate::tweaks::mitigation::has("QCOM_NO_GPU_POWERSAVE") {
-        return ddr_eco() + lpm_and_core_ctl(false) + msm_perf_cpu(SocProfile::Eco);
+        return ddr_eco() + lpm_and_core_ctl(false, false) + msm_perf_cpu(SocProfile::Eco);
     }
     let mut applied = ddr_eco() + gpu_devfreq_profile(SocProfile::Eco);
     if let Some(base) = kgsl_devfreq() {
@@ -562,7 +628,7 @@ fn powersave_profile() -> usize {
     applied += set_pwrlevels(SocProfile::Eco);
     applied += kgsl_flags(SocProfile::Eco);
     applied += adreno_idler(SocProfile::Eco);
-    applied += lpm_and_core_ctl(false);
+    applied += lpm_and_core_ctl(false, false);
     applied += msm_perf_cpu(SocProfile::Eco);
     applied
 }

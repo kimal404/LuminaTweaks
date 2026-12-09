@@ -156,6 +156,19 @@ pub fn enforce_performance_lock() {
     }
 }
 
+pub fn enforce_lite_lock() {
+    match vendor() {
+        Vendor::Snapdragon => snapdragon::enforce_lite_lock(),
+        Vendor::Exynos => exynos::enforce_lite_lock(),
+        Vendor::Mediatek
+        | Vendor::Tensor
+        | Vendor::Tegra
+        | Vendor::Kirin
+        | Vendor::Unisoc
+        | Vendor::Generic => {}
+    }
+}
+
 pub fn frame_relax() -> usize {
     match vendor() {
         Vendor::Mediatek => mediatek::frame_relax(),

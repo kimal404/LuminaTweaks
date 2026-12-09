@@ -84,6 +84,7 @@ const CGROUP_SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const TASK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(250);
 const PERF_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(3);
+const LITE_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(1);
 const LEGACY_PROFILE_STATE_PATH: &str = "/data/adb/.config/lumina/profile.conf";
 
 extern "C" fn handle_signal(_: i32) {
@@ -729,6 +730,7 @@ fn isolate_process_cpuset() {
 
 fn main() {
     if std::env::args_os().any(|arg| arg == "--restore-all") {
+        engine::unlock_cpu_limits();
         tweaks::state::restore_all();
         engine::restore_boot_profile();
         capability::log_summary("restore_boot");
@@ -818,6 +820,7 @@ fn main() {
     let mut last_verified_pkg: Option<String> = None;
     let mut stale_binder_focus: Option<Option<String>> = None;
     let mut last_perf_lock = Instant::now();
+    let mut last_lite_lock = Instant::now();
     let mut last_cgroup_scan = Instant::now() - CGROUP_SCAN_INTERVAL;
     let mut last_task_check = Instant::now() - TASK_CHECK_INTERVAL;
     let mut pending_files_changed = false;
@@ -877,6 +880,15 @@ fn main() {
         if last_screen_state != Some(screen_awake) {
             if screen_awake {
                 display::reapply_saved_mode();
+                if runtime.current_lite
+                    && matches!(
+                        runtime.current_profile,
+                        Some(Profile::Balance | Profile::Performance)
+                    )
+                {
+                    engine::enforce_lite_lock();
+                    last_lite_lock = Instant::now();
+                }
                 match display::saved_mode_hz() {
                     Some(hz) => log!("[POWER]  Screen ON ({}Hz) \u{2794} Workers resumed", hz),
                     None => log!("[POWER]  Screen ON \u{2794} Workers resumed"),
@@ -1344,6 +1356,16 @@ fn main() {
         {
             engine::enforce_performance_lock();
             last_perf_lock = Instant::now();
+        } else if screen_awake
+            && runtime.current_lite
+            && matches!(
+                runtime.current_profile,
+                Some(Profile::Balance | Profile::Performance)
+            )
+            && last_lite_lock.elapsed() >= LITE_LOCK_REASSERT_INTERVAL
+        {
+            engine::enforce_lite_lock();
+            last_lite_lock = Instant::now();
         }
 
         let fps_profile = runtime
@@ -1383,6 +1405,16 @@ fn main() {
         {
             wait_timeout = wait_timeout.min(
                 PERF_LOCK_REASSERT_INTERVAL.saturating_sub(last_perf_lock.elapsed()),
+            );
+        } else if screen_awake
+            && runtime.current_lite
+            && matches!(
+                runtime.current_profile,
+                Some(Profile::Balance | Profile::Performance)
+            )
+        {
+            wait_timeout = wait_timeout.min(
+                LITE_LOCK_REASSERT_INTERVAL.saturating_sub(last_lite_lock.elapsed()),
             );
         }
         if screen_awake && is_master_enabled() && runtime.active_target_pkg.is_none() && binder_push {

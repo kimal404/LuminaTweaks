@@ -70,7 +70,7 @@ fn apply_epic_cpu(profile: SocProfile) -> usize {
             SocProfile::Balance => (hw_min, hw_max),
             SocProfile::Eco => (hw_min, hw_min),
         };
-        if matches!(profile, SocProfile::Eco) {
+        if matches!(profile, SocProfile::Eco | SocProfile::Lite) {
             applied += usize::from(write_epic_node(&min_path, floor));
             applied += usize::from(write_epic_node(&max_path, cap));
         } else {
@@ -79,6 +79,28 @@ fn apply_epic_cpu(profile: SocProfile) -> usize {
         }
     }
     applied
+}
+
+pub(crate) fn enforce_lite_lock() {
+    let pct = crate::tweaks::engine::lite_cpu_freq_limit();
+    for (cluster, base) in crate::tweaks::engine::cpu_policy_dirs().iter().enumerate() {
+        let (min_path, max_path) = epic_node_paths(cluster);
+        if !Path::new(&min_path).exists() && !Path::new(&max_path).exists() {
+            continue;
+        }
+        let Some((hw_min, hw_max, freqs)) = crate::tweaks::engine::hardware_limits(base) else {
+            continue;
+        };
+        let cap = crate::tweaks::engine::lite_cap(hw_min, hw_max, pct, &freqs);
+        let cur_min = super::read_node(&min_path).and_then(|v| v.parse::<u64>().ok());
+        let cur_max = super::read_node(&max_path).and_then(|v| v.parse::<u64>().ok());
+        if cur_min.map(|v| v > cap).unwrap_or(false) {
+            let _ = write_epic_node(&min_path, hw_min);
+        }
+        if cur_max.map(|v| v > cap).unwrap_or(true) {
+            let _ = write_epic_node(&max_path, cap);
+        }
+    }
 }
 
 fn enforce_epic_lock() {
@@ -95,7 +117,7 @@ fn enforce_epic_lock() {
     }
 }
 
-fn apply_exynos_platform(perf: bool) -> usize {
+fn apply_exynos_platform(perf: bool, mute_booster: bool) -> usize {
     let mut applied = 0;
     for path in EXYNOS_HOTPLUG_PATHS {
         if !Path::new(path).exists() {
@@ -118,8 +140,8 @@ fn apply_exynos_platform(perf: bool) -> usize {
                 continue;
             }
             let path = p.to_string_lossy().into_owned();
-            let ok = if perf {
-                crate::tweaks::state::write_tracked_quiet(&path, "0", false)
+            let ok = if mute_booster {
+                crate::tweaks::engine::apply_tracked_quiet(&path, "0")
             } else {
                 crate::tweaks::state::restore_path(&path)
             };
@@ -262,7 +284,10 @@ pub(crate) fn frame_relax() -> usize {
 
 pub fn apply(profile: SocProfile) -> usize {
     let mut applied = apply_epic_cpu(profile);
-    applied += apply_exynos_platform(matches!(profile, SocProfile::Performance));
+    applied += apply_exynos_platform(
+        matches!(profile, SocProfile::Performance),
+        matches!(profile, SocProfile::Performance | SocProfile::Lite),
+    );
     let effective = if matches!(profile, SocProfile::Lite) {
         SocProfile::Balance
     } else {

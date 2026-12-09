@@ -257,6 +257,19 @@ fn unlock_if_readonly(path: &str) {
     }
 }
 
+fn lock_readonly(path: &str) {
+    if Path::new(path).exists() {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o444));
+    }
+}
+
+pub fn unlock_cpu_limits() {
+    for base in cpu_policy_dirs() {
+        unlock_if_readonly(&format!("{}/scaling_max_freq", base));
+        unlock_if_readonly(&format!("{}/scaling_min_freq", base));
+    }
+}
+
 pub fn write_sysfs(path: &str, val: &str, _lock: bool) -> bool {
     if crate::tweaks::state::is_forbidden_node(path) || is_write_blacklisted(path, val) {
         return false;
@@ -812,12 +825,20 @@ pub(crate) fn lite_cpu_freq_limit() -> u64 {
 pub(crate) fn lite_cap(hw_min: u64, hw_max: u64, percent: u64, freqs: &[u64]) -> u64 {
     let pct = normalize_lite_cpu_limit(percent);
     let target = hw_max.saturating_mul(pct) / 100;
-    crate::tweaks::devfreq::nearest_frequency(freqs, target)
+    let floor_opp = freqs
+        .iter()
+        .copied()
+        .filter(|&f| f >= hw_min && f <= target)
+        .max();
+    let min_opp = freqs.iter().copied().filter(|&f| f >= hw_min).min();
+    floor_opp
+        .or(min_opp)
         .unwrap_or(target)
         .clamp(hw_min, hw_max)
 }
 
 fn apply_cpu_unlock_stock() {
+    unlock_cpu_limits();
     let has_ppm = ppm_available();
     for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
         let Some((hw_min, hw_max, _)) = hardware_limits(base) else {
@@ -859,6 +880,8 @@ fn apply_lite_cpu_limit(percent: u64, tracked: bool) {
         let cap_str = cap.to_string();
         let min_path = format!("{}/scaling_min_freq", base);
         let max_path = format!("{}/scaling_max_freq", base);
+        unlock_if_readonly(&min_path);
+        unlock_if_readonly(&max_path);
         if has_ppm {
             let ppm_min = format!("{} {}", cluster, hw_min);
             let ppm_max = format!("{} {}", cluster, cap);
@@ -883,8 +906,53 @@ fn apply_lite_cpu_limit(percent: u64, tracked: bool) {
             write_sysfs_quiet(&max_path, &cap_str, false);
             write_sysfs_quiet(&min_path, &min_str, false);
         }
+        lock_readonly(&max_path);
     }
     log!("[CPU] Applied Lite Mode (schedutil, cap {}%)", pct);
+}
+
+pub fn enforce_lite_lock() {
+    let pct = lite_cpu_freq_limit();
+    let has_ppm = ppm_available();
+    for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
+        let gov_path = format!("{}/scaling_governor", base);
+        let target_gov = lite_governor(base);
+        if !target_gov.is_empty()
+            && read_string(&gov_path).as_deref() != Some(target_gov.as_str())
+        {
+            write_sysfs_quiet(&gov_path, &target_gov, false);
+        }
+        let Some((hw_min, hw_max, freqs)) = hardware_limits(base) else {
+            continue;
+        };
+        let cap = lite_cap(hw_min, hw_max, pct, &freqs);
+        let min_path = format!("{}/scaling_min_freq", base);
+        let max_path = format!("{}/scaling_max_freq", base);
+        let cur_max = read_u64(&max_path);
+        let cur_min = read_u64(&min_path);
+        let max_exceeded = cur_max.map(|v| v > cap).unwrap_or(true);
+        let min_exceeded = cur_min.map(|v| v > cap).unwrap_or(false);
+        let is_locked = fs::metadata(&max_path)
+            .map(|m| (m.permissions().mode() & 0o777) == 0o444)
+            .unwrap_or(false);
+        if max_exceeded || min_exceeded || !is_locked {
+            unlock_if_readonly(&min_path);
+            unlock_if_readonly(&max_path);
+            if min_exceeded {
+                write_sysfs_quiet(&min_path, &hw_min.to_string(), false);
+            }
+            if max_exceeded {
+                if has_ppm {
+                    let ppm_max = format!("{} {}", cluster, cap);
+                    write_sysfs_quiet(PPM_MAX_PATH, &ppm_max, false);
+                    write_sysfs_quiet(PPM_USER_MAX_PATH, &ppm_max, false);
+                }
+                write_sysfs_quiet(&max_path, &cap.to_string(), false);
+            }
+            lock_readonly(&max_path);
+        }
+    }
+    soc::enforce_lite_lock();
 }
 
 fn ppm_available() -> bool {
@@ -950,6 +1018,7 @@ fn apply_io_latency(perf: bool) {
 pub fn performance_profile(lite: bool) {
     CURRENT_PROFILE.store(PROFILE_PERFORMANCE, Ordering::Relaxed);
     CURRENT_LITE.store(lite, Ordering::Relaxed);
+    unlock_cpu_limits();
     apply_battery_saver(false);
     apply_workqueue_power_efficient(lite);
     set_fixed_performance_mode(!lite);
@@ -959,6 +1028,7 @@ pub fn performance_profile(lite: bool) {
         crate::tweaks::sched::apply_balance();
         crate::tweaks::thermal::set_thermal_bypass(false);
         soc::apply(SocProfile::Lite);
+        apply_migt_tuning();
         apply_lite_cpu_limit(lite_cpu_freq_limit(), true);
     } else {
         crate::tweaks::sched::apply_performance();
@@ -1009,6 +1079,7 @@ pub fn enforce_performance_lock() {
 }
 
 pub fn performance_safety_relax() -> bool {
+    unlock_cpu_limits();
     let mut applied = false;
     for (cluster, base) in cpu_policy_dirs().iter().enumerate() {
         let Some((hw_min, hw_max, freqs)) = hardware_limits(base) else {
@@ -1035,6 +1106,7 @@ pub fn balance_profile(lite: bool) {
     set_fixed_performance_mode(false);
     set_thermal_service_override(false);
     sync_game_boost(None, 0, false);
+    unlock_cpu_limits();
     crate::tweaks::state::restore_all();
     crate::tweaks::thermal::set_thermal_bypass(false);
     apply_battery_saver(false);
@@ -1042,14 +1114,17 @@ pub fn balance_profile(lite: bool) {
     crate::tweaks::sched::apply_balance();
     write_sysfs_quiet("/proc/sys/vm/vfs_cache_pressure", "120", false);
     apply_io_latency(false);
-    soc::apply(SocProfile::Balance);
     if lite {
-        apply_lite_cpu_limit(lite_cpu_freq_limit(), false);
+        soc::apply(SocProfile::Lite);
+        apply_migt_tuning();
+        apply_lite_cpu_limit(lite_cpu_freq_limit(), true);
+        crate::tweaks::state::flush();
     } else {
+        soc::apply(SocProfile::Balance);
         change_cpu_governor(&default_governor());
         apply_cpu_unlock_stock();
+        crate::tweaks::state::discard();
     }
-    crate::tweaks::state::discard();
 }
 
 pub fn restore_balance() {
@@ -1587,11 +1662,9 @@ pub fn sync_global_tweaks() {
     if CURRENT_LITE.load(Ordering::Relaxed) {
         let cur = CURRENT_PROFILE.load(Ordering::Relaxed);
         if cur == PROFILE_BALANCE || cur == PROFILE_PERFORMANCE {
-            let tracked = cur == PROFILE_PERFORMANCE;
-            if tracked {
-                soc::apply(SocProfile::Lite);
-            }
-            apply_lite_cpu_limit(lite_cpu_freq_limit(), tracked);
+            soc::apply(SocProfile::Lite);
+            apply_lite_cpu_limit(lite_cpu_freq_limit(), true);
+            crate::tweaks::state::flush();
         }
     }
 }
@@ -1638,6 +1711,8 @@ mod tests {
         assert_eq!(normalize_lite_cpu_limit(30), 40);
         assert_eq!(normalize_lite_cpu_limit(98), 95);
         assert_eq!(lite_cap(500_000, 2_000_000, 50, &freqs), 1_000_000);
-        assert_eq!(lite_cap(500_000, 2_000_000, 70, &freqs), 1_500_000);
+        assert_eq!(lite_cap(500_000, 2_000_000, 70, &freqs), 1_000_000);
+        assert_eq!(lite_cap(500_000, 2_000_000, 75, &freqs), 1_500_000);
+        assert_eq!(lite_cap(500_000, 2_000_000, 95, &freqs), 1_500_000);
     }
 }
