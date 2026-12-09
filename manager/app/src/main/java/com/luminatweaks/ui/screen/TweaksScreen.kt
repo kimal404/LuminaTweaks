@@ -18,7 +18,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -42,8 +41,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,7 +53,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -123,13 +119,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.luminatweaks.R
 import com.luminatweaks.data.ConfigRepository
@@ -140,7 +133,6 @@ import com.luminatweaks.service.FloatingFpsService
 import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
 import com.luminatweaks.ui.component.LuminaBackButton
-import com.luminatweaks.ui.component.OdometerNumber
 import com.luminatweaks.ui.component.RootAppDialog
 import com.luminatweaks.ui.component.SharedBoundsAnchor
 import com.luminatweaks.ui.component.luminaDialogBoundsTransform
@@ -628,9 +620,6 @@ fun TweaksScreen(
                 }
             }
         ) { innerPadding ->
-            val outerRadius = LocalCornerRadius.current
-            val bentoShape = RoundedCornerShape(outerRadius)
-
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -643,7 +632,81 @@ fun TweaksScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item(key = "performance_display_group") {
+                item(key = "performance_group") {
+                    ConnectedSectionGroup(
+                        title = localizedLabel("Performa", "Performance")
+                    ) {
+                        ConnectedTweakSwitchRow(
+                            index = 0,
+                            count = 3,
+                            icon = Icons.Rounded.BatterySaver,
+                            title = stringResource(R.string.tweaks_lite_mode),
+                            subtitle = if (isGlobalLiteMode) {
+                                localizedLabel("Aktif", "Active")
+                            } else {
+                                localizedLabel("Nonaktif", "Off")
+                            },
+                            highlightSubtitle = isGlobalLiteMode,
+                            checked = isGlobalLiteMode,
+                            onCheckedChange = { newState ->
+                                val previous = isGlobalLiteMode
+                                isGlobalLiteMode = newState
+                                coroutineScope.launch {
+                                    applyTweakChange(
+                                        snackbarHostState = snackbarHostState,
+                                        errorMessage = applyFailedText,
+                                        revert = { isGlobalLiteMode = previous }
+                                    ) { ConfigRepository.setGlobalLiteMode(newState) }
+                                }
+                            }
+                        )
+
+                        CpuFreqLimitExpandableRow(
+                            shape = connectedContainerShape(index = 1, count = 3),
+                            value = cpuFreqSliderValue,
+                            expanded = cpuFreqExpanded,
+                            onToggleExpand = { cpuFreqExpanded = !cpuFreqExpanded },
+                            onValueChange = { cpuFreqSliderValue = it },
+                            onValueChangeFinished = {
+                                val snapped = ((cpuFreqSliderValue / 10f).roundToInt() * 10).coerceIn(40, 100)
+                                val prevLimit = balanceCpuFreqLimit
+                                balanceCpuFreqLimit = snapped
+                                cpuFreqSliderValue = snapped.toFloat()
+                                coroutineScope.launch {
+                                    applyTweakChange(
+                                        snackbarHostState = snackbarHostState,
+                                        errorMessage = applyFailedText,
+                                        revert = {
+                                            balanceCpuFreqLimit = prevLimit
+                                            cpuFreqSliderValue = prevLimit.toFloat()
+                                        }
+                                    ) { ConfigRepository.setBalanceCpuFreqLimit(snapped) }
+                                }
+                            }
+                        )
+
+                        val ioShape = connectedContainerShape(index = 2, count = 3)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SharedBoundsAnchor(
+                                visible = !showIoSchedulerDialog,
+                                sharedKey = "tweaks_shared_io",
+                                shape = ioShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            ConnectedTweakActionRow(
+                                index = 2,
+                                count = 3,
+                                icon = Icons.Rounded.Storage,
+                                title = stringResource(R.string.tweak_io_scheduler),
+                                subtitle = currentIoScheduler,
+                                highlightSubtitle = true,
+                                onClick = { showIoSchedulerDialog = true }
+                            )
+                        }
+                    }
+                }
+
+                item(key = "display_overlay_group") {
                     val telemetrySubtitle = if (fpsConfig.enabled) {
                         val count = fpsConfig.activeModuleCount.coerceAtLeast(1)
                         localizedLabel("Aktif · $count", "Active · $count")
@@ -657,182 +720,78 @@ fun TweaksScreen(
                         localizedLabel("Nonaktif", "Off")
                     }
 
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        TweaksSectionHeader(
-                            title = localizedLabel("Performa & Tampilan", "Performance & Display")
+                    ConnectedSectionGroup(
+                        title = localizedLabel("Tampilan & Overlay", "Display & Overlay")
+                    ) {
+                        val rrShape = connectedContainerShape(index = 0, count = 4)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SharedBoundsAnchor(
+                                visible = !showRefreshRateDialog,
+                                sharedKey = "tweaks_shared_rr",
+                                shape = rrShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            ConnectedTweakActionRow(
+                                index = 0,
+                                count = 4,
+                                icon = Icons.Rounded.Refresh,
+                                title = stringResource(R.string.tweaks_refresh_rate),
+                                subtitle = "$liveRefreshRate Hz",
+                                highlightSubtitle = true,
+                                onClick = { showRefreshRateDialog = true }
+                            )
+                        }
+
+                        val renderShape = connectedContainerShape(index = 1, count = 4)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SharedBoundsAnchor(
+                                visible = !showRenderDialog,
+                                sharedKey = "tweaks_shared_renderer",
+                                shape = renderShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            ConnectedTweakActionRow(
+                                index = 1,
+                                count = 4,
+                                icon = if (isGlobalTextureEnabled) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
+                                title = stringResource(R.string.tweaks_renderer),
+                                subtitle = effectiveRendererText,
+                                enabled = !isGlobalTextureEnabled,
+                                highlightSubtitle = !isGlobalTextureEnabled &&
+                                    normalizeRendererId(currentRendererId) != "default",
+                                onClick = { showRenderDialog = true }
+                            )
+                        }
+
+                        ConnectedTweakActionRow(
+                            modifier = if (onRegisterSubpageBounds != null) {
+                                Modifier.trackSubpageBounds(TweaksSubpage.FLOATING_HUD, onRegisterSubpageBounds)
+                            } else {
+                                Modifier
+                            },
+                            index = 2,
+                            count = 4,
+                            icon = Icons.Rounded.Speed,
+                            title = "Floating HUD",
+                            subtitle = telemetrySubtitle,
+                            highlightSubtitle = fpsConfig.enabled,
+                            onClick = { openSubpage(TweaksSubpage.FLOATING_HUD) }
                         )
 
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                ) {
-                                    SharedBoundsAnchor(
-                                        visible = !showRefreshRateDialog,
-                                        sharedKey = "tweaks_shared_rr",
-                                        shape = bentoShape,
-                                        modifier = Modifier.matchParentSize()
-                                    )
-                                    RefreshRateBentoCard(
-                                        label = stringResource(R.string.tweaks_refresh_rate),
-                                        hzValue = "$liveRefreshRate Hz",
-                                        shape = bentoShape,
-                                        onClick = { showRefreshRateDialog = true },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CompactOverlayBentoTile(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (onRegisterSubpageBounds != null) {
-                                                    Modifier.trackSubpageBounds(TweaksSubpage.FLOATING_HUD, onRegisterSubpageBounds)
-                                                } else {
-                                                    Modifier
-                                                }
-                                            ),
-                                        shape = bentoShape,
-                                        icon = Icons.Rounded.Speed,
-                                        title = "Floating HUD",
-                                        subtitle = telemetrySubtitle,
-                                        active = fpsConfig.enabled,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            openSubpage(TweaksSubpage.FLOATING_HUD)
-                                        }
-                                    )
-
-                                    CompactOverlayBentoTile(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (onRegisterSubpageBounds != null) {
-                                                    Modifier.trackSubpageBounds(TweaksSubpage.GAME_BAR, onRegisterSubpageBounds)
-                                                } else {
-                                                    Modifier
-                                                }
-                                            ),
-                                        shape = bentoShape,
-                                        icon = Icons.Rounded.SportsEsports,
-                                        title = "Game Bar",
-                                        subtitle = gameBarSubtitle,
-                                        active = gameBarEnabled,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            openSubpage(TweaksSubpage.GAME_BAR)
-                                        }
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    SharedBoundsAnchor(
-                                        visible = !showRenderDialog,
-                                        sharedKey = "tweaks_shared_renderer",
-                                        shape = bentoShape,
-                                        modifier = Modifier.matchParentSize()
-                                    )
-                                    CompactValueBentoTile(
-                                        shape = bentoShape,
-                                        icon = if (isGlobalTextureEnabled) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
-                                        title = stringResource(R.string.tweaks_renderer),
-                                        value = effectiveRendererText,
-                                        enabled = !isGlobalTextureEnabled,
-                                        highlightValue = !isGlobalTextureEnabled &&
-                                            normalizeRendererId(currentRendererId) != "default",
-                                        onClick = { showRenderDialog = true }
-                                    )
-                                }
-
-                                Box(modifier = Modifier.weight(1f)) {
-                                    SharedBoundsAnchor(
-                                        visible = !showIoSchedulerDialog,
-                                        sharedKey = "tweaks_shared_io",
-                                        shape = bentoShape,
-                                        modifier = Modifier.matchParentSize()
-                                    )
-                                    CompactValueBentoTile(
-                                        shape = bentoShape,
-                                        icon = Icons.Rounded.Storage,
-                                        title = stringResource(R.string.tweak_io_scheduler),
-                                        value = currentIoScheduler,
-                                        highlightValue = true,
-                                        onClick = { showIoSchedulerDialog = true }
-                                    )
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                LiteModeMasterCapsule(
-                                    title = stringResource(R.string.tweaks_lite_mode),
-                                    subtitle = if (isGlobalLiteMode) {
-                                        localizedLabel("Aktif", "Active")
-                                    } else {
-                                        localizedLabel("Nonaktif", "Off")
-                                    },
-                                    shape = connectedContainerShape(index = 0, count = 2),
-                                    checked = isGlobalLiteMode,
-                                    onCheckedChange = { newState ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val previous = isGlobalLiteMode
-                                        isGlobalLiteMode = newState
-                                        coroutineScope.launch {
-                                            applyTweakChange(
-                                                snackbarHostState = snackbarHostState,
-                                                errorMessage = applyFailedText,
-                                                revert = { isGlobalLiteMode = previous }
-                                            ) { ConfigRepository.setGlobalLiteMode(newState) }
-                                        }
-                                    }
-                                )
-
-                                CpuFreqLimitExpandableRow(
-                                    shape = connectedContainerShape(index = 1, count = 2),
-                                    value = cpuFreqSliderValue,
-                                    expanded = cpuFreqExpanded,
-                                    onToggleExpand = { cpuFreqExpanded = !cpuFreqExpanded },
-                                    onValueChange = { cpuFreqSliderValue = it },
-                                    onValueChangeFinished = {
-                                        val snapped = ((cpuFreqSliderValue / 10f).roundToInt() * 10).coerceIn(40, 100)
-                                        val prevLimit = balanceCpuFreqLimit
-                                        balanceCpuFreqLimit = snapped
-                                        cpuFreqSliderValue = snapped.toFloat()
-                                        coroutineScope.launch {
-                                            applyTweakChange(
-                                                snackbarHostState = snackbarHostState,
-                                                errorMessage = applyFailedText,
-                                                revert = {
-                                                    balanceCpuFreqLimit = prevLimit
-                                                    cpuFreqSliderValue = prevLimit.toFloat()
-                                                }
-                                            ) { ConfigRepository.setBalanceCpuFreqLimit(snapped) }
-                                        }
-                                    }
-                                )
-                            }
-                        }
+                        ConnectedTweakActionRow(
+                            modifier = if (onRegisterSubpageBounds != null) {
+                                Modifier.trackSubpageBounds(TweaksSubpage.GAME_BAR, onRegisterSubpageBounds)
+                            } else {
+                                Modifier
+                            },
+                            index = 3,
+                            count = 4,
+                            icon = Icons.Rounded.SportsEsports,
+                            title = "Game Bar",
+                            subtitle = gameBarSubtitle,
+                            highlightSubtitle = gameBarEnabled,
+                            onClick = { openSubpage(TweaksSubpage.GAME_BAR) }
+                        )
                     }
                 }
 
@@ -1092,92 +1051,6 @@ fun TweaksScreen(
 }
 
 @Composable
-private fun LiteModeMasterCapsule(
-    title: String,
-    subtitle: String,
-    shape: Shape,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val hapticConfig = LocalHapticConfig.current
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(pressScale(interactionSource, 0.975f))
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null
-            ) {
-                LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
-                onCheckedChange(!checked)
-            }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        TweakSquircleIcon(icon = Icons.Rounded.BatterySaver)
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = if (checked) scheme.primary else scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Switch(
-            checked = checked,
-            onCheckedChange = { next ->
-                LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
-                onCheckedChange(next)
-            },
-            interactionSource = interactionSource,
-            thumbContent = {
-                if (checked) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = null,
-                        tint = scheme.surfaceContainerHighest,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                }
-            }
-        )
-    }
-}
-
-@Composable
 private fun CpuFreqLimitExpandableRow(
     shape: Shape,
     value: Float,
@@ -1218,49 +1091,53 @@ private fun CpuFreqLimitExpandableRow(
                     LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
                     onToggleExpand()
                 }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            TweakSquircleIcon(icon = Icons.Rounded.Tune)
+            Box(
+                modifier = Modifier.padding(end = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TweakSquircleIcon(icon = Icons.Rounded.Tune)
+            }
 
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 8.dp)
             ) {
                 Text(
                     text = localizedLabel("Batas Frekuensi CPU", "CPU Frequency Limit"),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
+                    style = MaterialTheme.typography.bodyLarge,
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = if (isLimited) {
                         "$displayed%"
                     } else {
                         localizedLabel("Nonaktif", "Off")
                     },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (isLimited) scheme.primary else scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(20.dp)
-                    .graphicsLayer { rotationZ = arrowRotation }
-            )
+            Box(
+                modifier = Modifier.padding(start = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -1313,233 +1190,6 @@ private fun CpuFreqLimitExpandableRow(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun RefreshRateBentoCard(
-    label: String,
-    hzValue: String,
-    shape: Shape,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        interactionSource = interactionSource,
-        shape = shape,
-        color = scheme.surfaceContainerLow,
-        contentColor = scheme.onSurface,
-        modifier = modifier.then(pressScale(interactionSource, 0.97f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TweakSquircleIcon(icon = Icons.Rounded.Refresh)
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                OdometerNumber(
-                    value = hzValue,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 28.sp,
-                        lineHeight = 32.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.8).sp
-                    ),
-                    color = scheme.onSurface
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactOverlayBentoTile(
-    shape: Shape,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Row(
-        modifier = modifier
-            .heightIn(min = 66.dp)
-            .then(pressScale(interactionSource, 0.965f))
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(scheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (active) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(scheme.primary)
-                    )
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = if (active) scheme.primary else scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactValueBentoTile(
-    shape: Shape,
-    icon: ImageVector,
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    highlightValue: Boolean = false
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(pressScale(interactionSource, 0.97f, enabled))
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-            .alpha(if (enabled) 1f else 0.55f)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TweakSquircleIcon(icon = icon, enabled = enabled)
-            Icon(
-                imageVector = if (enabled) Icons.Rounded.ChevronRight else Icons.Rounded.Lock,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = if (highlightValue) scheme.primary else scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -2089,7 +1739,8 @@ internal fun ConnectedTweakSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    highlightSubtitle: Boolean = false
 ) {
     val shape = connectedContainerShape(index = index, count = count)
     val context = LocalContext.current
@@ -2133,7 +1784,11 @@ internal fun ConnectedTweakSwitchRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (highlightSubtitle) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
         }
         Box(
@@ -2142,7 +1797,10 @@ internal fun ConnectedTweakSwitchRow(
         ) {
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = { next ->
+                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                    onCheckedChange(next)
+                },
                 interactionSource = interactionSource,
                 thumbContent = {
                     if (checked) {

@@ -46,7 +46,10 @@ data class BenchmarkSession(
     val jankCount: Int,
     val tempAvg: Float,
     val tempMax: Float,
-    val timeline: List<BenchmarkPoint>
+    val timeline: List<BenchmarkPoint>,
+    val battStart: Int = -1,
+    val battEnd: Int = -1,
+    val powerAvgW: Float = 0f
 )
 
 object BenchmarkRepository {
@@ -142,7 +145,10 @@ object BenchmarkRepository {
             jankCount = obj.optInt("jank_count", 0),
             tempAvg = obj.optDouble("temp_avg", 0.0).toFloat(),
             tempMax = obj.optDouble("temp_max", 0.0).toFloat(),
-            timeline = timeline
+            timeline = timeline,
+            battStart = obj.optInt("batt_start", -1),
+            battEnd = obj.optInt("batt_end", -1),
+            powerAvgW = obj.optDouble("power_avg_w", 0.0).toFloat()
         )
     }.getOrNull()?.takeIf { it.id.isNotBlank() && it.packageName.isNotBlank() }
 }

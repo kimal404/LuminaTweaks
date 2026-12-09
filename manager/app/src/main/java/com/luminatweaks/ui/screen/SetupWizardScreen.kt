@@ -276,7 +276,7 @@ fun SetupWizardScreen(
             WizardTopBar(
                 page = currentPage,
                 canGoBack = currentPage > 0,
-                canSkip = currentPage < PAGE_COUNT - 1 && isRootGranted,
+                canSkip = currentPage < PAGE_COUNT - 1,
                 onBack = {
                     if (currentPage > 0) {
                         currentPage -= 1

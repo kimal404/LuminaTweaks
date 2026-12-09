@@ -58,6 +58,13 @@ fn round1(value: f32) -> f32 {
     (value * 10.0).round() / 10.0
 }
 
+fn round2(value: f32) -> f32 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    (value * 100.0).round() / 100.0
+}
+
 fn to_x10(value: f32) -> u16 {
     if !value.is_finite() || value <= 0.0 {
         return 0;
@@ -139,6 +146,67 @@ fn read_temp_c() -> f32 {
         val
     };
     c.clamp(0.0, 100.0)
+}
+
+fn battery_supply_dir() -> Option<&'static str> {
+    static DIR: OnceLock<Option<&'static str>> = OnceLock::new();
+    *DIR.get_or_init(|| {
+        for candidate in ["/sys/class/power_supply/battery", "/sys/class/power_supply/bms"] {
+            if Path::new(candidate).is_dir() {
+                return Some(candidate);
+            }
+        }
+        None
+    })
+}
+
+fn read_battery_pct() -> Option<u8> {
+    let dir = battery_supply_dir()?;
+    let raw = fs::read_to_string(format!("{}/capacity", dir)).ok()?;
+    let pct = raw.trim().parse::<i32>().ok()?;
+    Some(pct.clamp(0, 100) as u8)
+}
+
+fn read_discharge_power_w() -> Option<f32> {
+    let dir = battery_supply_dir()?;
+    if let Ok(status) = fs::read_to_string(format!("{}/status", dir)) {
+        let s = status.trim();
+        if s.eq_ignore_ascii_case("Charging") || s.eq_ignore_ascii_case("Full") {
+            return None;
+        }
+    }
+    let raw_v = fs::read_to_string(format!("{}/voltage_now", dir))
+        .ok()?
+        .trim()
+        .parse::<f32>()
+        .ok()?;
+    let raw_c = fs::read_to_string(format!("{}/current_now", dir))
+        .ok()?
+        .trim()
+        .parse::<f32>()
+        .ok()?
+        .abs();
+    if raw_v <= 0.0 || raw_c <= 0.0 {
+        return None;
+    }
+    let volts = if raw_v > 100_000.0 {
+        raw_v / 1_000_000.0
+    } else if raw_v > 100.0 {
+        raw_v / 1_000.0
+    } else {
+        raw_v
+    };
+    let amps = if raw_c > 20_000.0 {
+        raw_c / 1_000_000.0
+    } else {
+        raw_c / 1_000.0
+    };
+    let watts = volts * amps;
+    if watts.is_finite() && (0.1..=35.0).contains(&watts) {
+        Some(watts)
+    } else {
+        None
+    }
 }
 
 fn bucket_index(ft_ms: f32) -> usize {
@@ -224,6 +292,9 @@ struct BenchmarkReport {
     jank_count: u32,
     temp_avg: f32,
     temp_max: f32,
+    batt_start: i16,
+    batt_end: i16,
+    power_avg_w: f32,
     timeline: Vec<[u16; 3]>,
 }
 
@@ -246,6 +317,9 @@ struct ActiveSession {
     temp_sum: f64,
     temp_samples: u32,
     temp_max: f32,
+    batt_start: Option<u8>,
+    power_sum_w: f64,
+    power_samples: u32,
     timeline: Vec<[u16; 3]>,
     pending_slow_frames: Vec<f32>,
     pending_slow_ticks: Vec<(f32, f32, f32)>,
@@ -285,6 +359,9 @@ impl ActiveSession {
             temp_sum: 0.0,
             temp_samples: 0,
             temp_max: 0.0,
+            batt_start: read_battery_pct(),
+            power_sum_w: 0.0,
+            power_samples: 0,
             timeline: Vec::with_capacity(128),
             pending_slow_frames: Vec::with_capacity(32),
             pending_slow_ticks: Vec::with_capacity(4),
@@ -340,6 +417,10 @@ impl ActiveSession {
             if temp > self.temp_max {
                 self.temp_max = temp;
             }
+        }
+        if let Some(power_w) = read_discharge_power_w() {
+            self.power_sum_w += power_w as f64;
+            self.power_samples = self.power_samples.saturating_add(1);
         }
         if fps < self.min_fps {
             self.min_fps = fps;
@@ -627,6 +708,13 @@ impl ActiveSession {
             jank_count: self.jank_count,
             temp_avg: round1(temp_avg),
             temp_max: round1(self.temp_max),
+            batt_start: self.batt_start.map(i16::from).unwrap_or(-1),
+            batt_end: read_battery_pct().map(i16::from).unwrap_or(-1),
+            power_avg_w: if self.power_samples > 0 {
+                round2((self.power_sum_w / self.power_samples as f64) as f32)
+            } else {
+                0.0
+            },
             timeline,
         };
 
