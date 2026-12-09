@@ -64,10 +64,8 @@ fn apply_gpu(profile: SocProfile) -> usize {
     ) else {
         return super::mali::apply_power_policy(profile);
     };
-    let mid = crate::tweaks::devfreq::mid_frequency(&values).unwrap_or(min);
     let (floor, cap) = match profile {
-        SocProfile::Lite => (mid, max),
-        SocProfile::Balance => (min, max),
+        SocProfile::Lite | SocProfile::Balance => (min, max),
         SocProfile::Eco => (min, min),
         SocProfile::Performance => (max, max),
     };

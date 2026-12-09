@@ -59,15 +59,13 @@ fn apply_epic_cpu(profile: SocProfile) -> usize {
         let (floor, cap) = match profile {
             SocProfile::Performance => (hw_max, hw_max),
             SocProfile::Lite => {
-                let target_cap = hw_max * 78 / 100;
-                let cap = crate::tweaks::devfreq::nearest_frequency(&freqs, target_cap)
-                    .unwrap_or(target_cap)
-                    .clamp(hw_min, hw_max);
-                let target_floor = cap * 55 / 100;
-                let floor = crate::tweaks::devfreq::nearest_frequency(&freqs, target_floor)
-                    .unwrap_or(target_floor)
-                    .clamp(hw_min, cap);
-                (floor, cap)
+                let cap = crate::tweaks::engine::lite_cap(
+                    hw_min,
+                    hw_max,
+                    crate::tweaks::engine::lite_cpu_freq_limit(),
+                    &freqs,
+                );
+                (hw_min, cap)
             }
             SocProfile::Balance => (hw_min, hw_max),
             SocProfile::Eco => (hw_min, hw_min),
@@ -265,9 +263,14 @@ pub(crate) fn frame_relax() -> usize {
 pub fn apply(profile: SocProfile) -> usize {
     let mut applied = apply_epic_cpu(profile);
     applied += apply_exynos_platform(matches!(profile, SocProfile::Performance));
-    applied += apply_gpu(profile);
+    let effective = if matches!(profile, SocProfile::Lite) {
+        SocProfile::Balance
+    } else {
+        profile
+    };
+    applied += apply_gpu(effective);
     applied += super::mali::apply_power_policy(profile);
-    applied += mif(profile);
+    applied += mif(effective);
     applied
 }
 

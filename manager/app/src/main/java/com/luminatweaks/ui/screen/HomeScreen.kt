@@ -1,19 +1,3 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 @file:OptIn(
     androidx.compose.animation.ExperimentalSharedTransitionApi::class,
     androidx.compose.foundation.ExperimentalFoundationApi::class,
@@ -39,7 +23,6 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -55,7 +38,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -72,15 +54,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.saveable.SaveableStateHolder
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -89,13 +68,13 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeveloperBoard
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -106,6 +85,7 @@ import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -116,62 +96,47 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpGraphicsColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp as lerpFloat
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -181,30 +146,28 @@ import com.luminatweaks.R
 import com.luminatweaks.data.DaemonManager
 import com.luminatweaks.gamedeck.GameDeckSettingsScreen
 import com.luminatweaks.service.FloatingFpsService
-import com.luminatweaks.ui.component.ExpressiveInfoTile
 import com.luminatweaks.ui.component.AppOverlayHost
 import com.luminatweaks.ui.component.AppOverlayRegistry
 import com.luminatweaks.ui.component.LocalAppHazeState
 import com.luminatweaks.ui.component.LocalAppOverlayRegistry
 import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
 import com.luminatweaks.ui.component.LuminaBottomBar
-import com.luminatweaks.ui.component.LuminaMicroTicker
 import com.luminatweaks.ui.component.OdometerNumber
-import com.luminatweaks.ui.component.TouchOriginDialog
-import com.luminatweaks.ui.component.bouncyClickable
 import com.luminatweaks.ui.component.RootAppDialog
 import com.luminatweaks.ui.component.SharedBoundsAnchor
+import com.luminatweaks.ui.component.TouchOriginDialog
+import com.luminatweaks.ui.component.bouncyClickable
 import com.luminatweaks.ui.component.luminaDialogBoundsTransform
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.theme.ArtworkBannerStyle
+import com.luminatweaks.ui.theme.ArtworkMediaSource
+import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.ui.theme.LocalGlassBlurSettings
 import com.luminatweaks.ui.theme.LocalPageTransition
-import com.luminatweaks.ui.theme.ArtworkBannerStyle
-import com.luminatweaks.ui.theme.ArtworkMediaSource
-import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LuminaArtworkManager
 import com.luminatweaks.ui.theme.LuminaArtworkState
 import com.luminatweaks.ui.theme.PageTransition
@@ -215,8 +178,6 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -527,305 +488,305 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     val overlayRegistry = remember { AppOverlayRegistry() }
 
     SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-    CompositionLocalProvider(
-        LocalAppHazeState provides appHazeState,
-        LocalAppOverlayRegistry provides overlayRegistry,
-        LocalAppSharedTransitionScope provides this
-    ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        val pagerScaleModifier = Modifier.graphicsLayer {
-            scaleX = containerDepthScale
-            scaleY = containerDepthScale
-        }
-
-        if (isFloating) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                LuminaFadeThroughTabHost(
-                    selectedTab = selectedTab,
-                    stateHolder = tabStateHolder,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .hazeSource(state = appHazeState)
-                        .then(pagerScaleModifier)
-                ) { tab ->
-                    when (tab) {
-                        0 -> HomeDashboardContent(
-                            isTabActive = selectedTab == 0 && !isAnyOverlayOpen,
-                            batteryTemp = batteryTemp,
-                            daemonPid = daemonPid,
-                            isChecking = isChecking,
-                            isModuleInstalled = isModuleInstalled,
-                            isRebootRequired = isRebootRequired,
-                            currentProfile = currentProfile,
-                            kernelVersion = kernelVersion,
-                            deviceModel = deviceModel,
-                            isRootGranted = isRootGranted,
-                            onOpenSetupWizard = onOpenSetupWizard,
-                            onRequestRebootDialog = { showRebootDialog = true },
-                            onRestartDaemon = restartAction
-                        )
-                        1 -> AppsScreen()
-                        2 -> TweaksScreen(
-                            onOpenSubpage = { subpage, hz ->
-                                if (subpage == TweaksSubpage.FLOATING_HUD) {
-                                    overlayConfig = FloatingFpsPrefs.load(context)
-                                }
-                                tweaksTargetHz = hz
-                                activeTweaksSubpage = subpage
-                            }
-                        )
-                        3 -> SettingsScreen(
-                            onNavigateToAbout = { currentSubscreen = "about" },
-                            onNavigateToPersonalisasi = { currentSubscreen = "personalisasi" },
-                            onNavigateToCompatibility = { currentSubscreen = "compatibility" },
-                            onNavigateToTweaks = { onTabSelected(2) },
-                            onOpenSetupWizard = onOpenSetupWizard
-                        )
-                    }
-                }
-
-                val barSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-                val barEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-                AnimatedVisibility(
-                    visible = !isAnyOverlayOpen,
-                    enter = slideInVertically(animationSpec = barSpatial) { it } + fadeIn(animationSpec = barEffects),
-                    exit = slideOutVertically(animationSpec = barSpatial) { it } + fadeOut(animationSpec = barEffects),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                ) {
-                    LuminaBottomBar(
-                        selectedTab = selectedTab,
-                        onTabSelected = onTabSelected
-                    )
-                }
-            }
-        } else {
-            Scaffold(
-                contentWindowInsets = WindowInsets(0.dp),
-                bottomBar = {
-                    val barSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-                    val barEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-                    AnimatedVisibility(
-                        visible = !isAnyOverlayOpen,
-                        enter = slideInVertically(animationSpec = barSpatial) { it } + fadeIn(animationSpec = barEffects),
-                        exit = slideOutVertically(animationSpec = barSpatial) { it } + fadeOut(animationSpec = barEffects)
-                    ) {
-                        LuminaBottomBar(
-                            selectedTab = selectedTab,
-                            onTabSelected = onTabSelected
-                        )
-                    }
-                }
-            ) { innerPadding ->
-                LuminaFadeThroughTabHost(
-                    selectedTab = selectedTab,
-                    stateHolder = tabStateHolder,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .hazeSource(state = appHazeState)
-                        .then(pagerScaleModifier)
-                ) { tab ->
-                    when (tab) {
-                        0 -> HomeDashboardContent(
-                            isTabActive = selectedTab == 0 && !isAnyOverlayOpen,
-                            batteryTemp = batteryTemp,
-                            daemonPid = daemonPid,
-                            isChecking = isChecking,
-                            isModuleInstalled = isModuleInstalled,
-                            isRebootRequired = isRebootRequired,
-                            currentProfile = currentProfile,
-                            kernelVersion = kernelVersion,
-                            deviceModel = deviceModel,
-                            isRootGranted = isRootGranted,
-                            onOpenSetupWizard = onOpenSetupWizard,
-                            onRequestRebootDialog = { showRebootDialog = true },
-                            onRestartDaemon = restartAction
-                        )
-                        1 -> AppsScreen()
-                        2 -> TweaksScreen(
-                            onOpenSubpage = { subpage, hz ->
-                                if (subpage == TweaksSubpage.FLOATING_HUD) {
-                                    overlayConfig = FloatingFpsPrefs.load(context)
-                                }
-                                tweaksTargetHz = hz
-                                activeTweaksSubpage = subpage
-                            }
-                        )
-                        3 -> SettingsScreen(
-                            onNavigateToAbout = { currentSubscreen = "about" },
-                            onNavigateToPersonalisasi = { currentSubscreen = "personalisasi" },
-                            onNavigateToCompatibility = { currentSubscreen = "compatibility" },
-                            onNavigateToTweaks = { onTabSelected(2) },
-                            onOpenSetupWizard = onOpenSetupWizard
-                        )
-                    }
-                }
-            }
-        }
-
-        if (containerScrimAlpha > 0.005f) {
+        CompositionLocalProvider(
+            LocalAppHazeState provides appHazeState,
+            LocalAppOverlayRegistry provides overlayRegistry,
+            LocalAppSharedTransitionScope provides this
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(1f)
-                    .background(Color.Black.copy(alpha = containerScrimAlpha))
-            )
-        }
-
-        AnimatedContent(
-            targetState = activeTweaksSubpage,
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(2f),
-            transitionSpec = {
-                if (targetState != null) {
-                    val enter = slideInHorizontally(
-                        animationSpec = tween(
-                            durationMillis = 360,
-                            easing = TabEmphasizedDecelerate
-                        )
-                    ) { (it * 0.24f).toInt() } +
-                        fadeIn(
-                            animationSpec = tween(
-                                durationMillis = 220,
-                                easing = TabEmphasizedDecelerate
-                            )
-                        ) +
-                        scaleIn(
-                            initialScale = 0.965f,
-                            animationSpec = tween(
-                                durationMillis = 360,
-                                easing = TabEmphasizedDecelerate
-                            )
-                        )
-                    (enter togetherWith ExitTransition.None).using(SizeTransform(clip = false))
-                } else {
-                    val exit = slideOutHorizontally(
-                        animationSpec = tween(
-                            durationMillis = 250,
-                            easing = TabEmphasizedAccelerate
-                        )
-                    ) { (it * 0.28f).toInt() } +
-                        fadeOut(
-                            animationSpec = tween(
-                                durationMillis = 180,
-                                easing = TabEmphasizedAccelerate
-                            )
-                        ) +
-                        scaleOut(
-                            targetScale = 0.965f,
-                            animationSpec = tween(
-                                durationMillis = 250,
-                                easing = TabEmphasizedAccelerate
-                            )
-                        )
-                    (EnterTransition.None togetherWith exit).using(SizeTransform(clip = false))
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                val pagerScaleModifier = Modifier.graphicsLayer {
+                    scaleX = containerDepthScale
+                    scaleY = containerDepthScale
                 }
-            },
-            contentKey = { it?.key ?: "no_tweaks_subpage" },
-            label = "tweaksSubpageParallaxTransition"
-        ) { currentSubpage ->
-            if (currentSubpage != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    when (currentSubpage) {
-                        TweaksSubpage.FLOATING_HUD -> TelemetryOverlayScreen(
-                            config = overlayConfig,
-                            targetHz = tweaksTargetHz,
-                            onConfigChange = { updated ->
-                                val wasEnabled = overlayConfig.enabled
-                                overlayConfig = updated
-                                FloatingFpsPrefs.save(context, updated)
-                                if (updated.enabled && !wasEnabled) {
-                                    homeScope.launch {
-                                        val granted = FloatingFpsService.ensureOverlayPermission(context)
-                                        if (granted) {
-                                            FloatingFpsService.sync(context, updated)
-                                        } else {
-                                            val reverted = updated.copy(enabled = false)
-                                            overlayConfig = reverted
-                                            FloatingFpsPrefs.save(context, reverted)
+
+                if (isFloating) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LuminaFadeThroughTabHost(
+                            selectedTab = selectedTab,
+                            stateHolder = tabStateHolder,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = appHazeState)
+                                .then(pagerScaleModifier)
+                        ) { tab ->
+                            when (tab) {
+                                0 -> HomeDashboardContent(
+                                    isTabActive = selectedTab == 0 && !isAnyOverlayOpen,
+                                    batteryTemp = batteryTemp,
+                                    daemonPid = daemonPid,
+                                    isChecking = isChecking,
+                                    isModuleInstalled = isModuleInstalled,
+                                    isRebootRequired = isRebootRequired,
+                                    currentProfile = currentProfile,
+                                    kernelVersion = kernelVersion,
+                                    deviceModel = deviceModel,
+                                    isRootGranted = isRootGranted,
+                                    onOpenSetupWizard = onOpenSetupWizard,
+                                    onRequestRebootDialog = { showRebootDialog = true },
+                                    onRestartDaemon = restartAction
+                                )
+                                1 -> AppsScreen()
+                                2 -> TweaksScreen(
+                                    onOpenSubpage = { subpage, hz ->
+                                        if (subpage == TweaksSubpage.FLOATING_HUD) {
+                                            overlayConfig = FloatingFpsPrefs.load(context)
                                         }
+                                        tweaksTargetHz = hz
+                                        activeTweaksSubpage = subpage
                                     }
-                                } else {
-                                    FloatingFpsService.sync(context, updated)
-                                }
-                            },
-                            onBack = { activeTweaksSubpage = null }
-                        )
-                        TweaksSubpage.GAME_BAR -> GameDeckSettingsScreen(
-                            onBack = { activeTweaksSubpage = null }
-                        )
-                        TweaksSubpage.BENCHMARK -> BenchmarkScreen(
-                            onBack = { activeTweaksSubpage = null }
-                        )
-                        TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
-                            onBack = { activeTweaksSubpage = null }
-                        )
-                        TweaksSubpage.BATTERY -> BatteryScreen(
-                            onBack = { activeTweaksSubpage = null }
-                        )
-                        TweaksSubpage.UTILITY -> UtilityScreen(
-                            onBack = { activeTweaksSubpage = null }
-                        )
+                                )
+                                3 -> SettingsScreen(
+                                    onNavigateToAbout = { currentSubscreen = "about" },
+                                    onNavigateToPersonalisasi = { currentSubscreen = "personalisasi" },
+                                    onNavigateToCompatibility = { currentSubscreen = "compatibility" },
+                                    onNavigateToTweaks = { onTabSelected(2) },
+                                    onOpenSetupWizard = onOpenSetupWizard
+                                )
+                            }
+                        }
+
+                        val barSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+                        val barEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                        AnimatedVisibility(
+                            visible = !isAnyOverlayOpen,
+                            enter = slideInVertically(animationSpec = barSpatial) { it } + fadeIn(animationSpec = barEffects),
+                            exit = slideOutVertically(animationSpec = barSpatial) { it } + fadeOut(animationSpec = barEffects),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.BottomCenter)
+                        ) {
+                            LuminaBottomBar(
+                                selectedTab = selectedTab,
+                                onTabSelected = onTabSelected
+                            )
+                        }
+                    }
+                } else {
+                    Scaffold(
+                        contentWindowInsets = WindowInsets(0.dp),
+                        bottomBar = {
+                            val barSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+                            val barEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                            AnimatedVisibility(
+                                visible = !isAnyOverlayOpen,
+                                enter = slideInVertically(animationSpec = barSpatial) { it } + fadeIn(animationSpec = barEffects),
+                                exit = slideOutVertically(animationSpec = barSpatial) { it } + fadeOut(animationSpec = barEffects)
+                            ) {
+                                LuminaBottomBar(
+                                    selectedTab = selectedTab,
+                                    onTabSelected = onTabSelected
+                                )
+                            }
+                        }
+                    ) { innerPadding ->
+                        LuminaFadeThroughTabHost(
+                            selectedTab = selectedTab,
+                            stateHolder = tabStateHolder,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .hazeSource(state = appHazeState)
+                                .then(pagerScaleModifier)
+                        ) { tab ->
+                            when (tab) {
+                                0 -> HomeDashboardContent(
+                                    isTabActive = selectedTab == 0 && !isAnyOverlayOpen,
+                                    batteryTemp = batteryTemp,
+                                    daemonPid = daemonPid,
+                                    isChecking = isChecking,
+                                    isModuleInstalled = isModuleInstalled,
+                                    isRebootRequired = isRebootRequired,
+                                    currentProfile = currentProfile,
+                                    kernelVersion = kernelVersion,
+                                    deviceModel = deviceModel,
+                                    isRootGranted = isRootGranted,
+                                    onOpenSetupWizard = onOpenSetupWizard,
+                                    onRequestRebootDialog = { showRebootDialog = true },
+                                    onRestartDaemon = restartAction
+                                )
+                                1 -> AppsScreen()
+                                2 -> TweaksScreen(
+                                    onOpenSubpage = { subpage, hz ->
+                                        if (subpage == TweaksSubpage.FLOATING_HUD) {
+                                            overlayConfig = FloatingFpsPrefs.load(context)
+                                        }
+                                        tweaksTargetHz = hz
+                                        activeTweaksSubpage = subpage
+                                    }
+                                )
+                                3 -> SettingsScreen(
+                                    onNavigateToAbout = { currentSubscreen = "about" },
+                                    onNavigateToPersonalisasi = { currentSubscreen = "personalisasi" },
+                                    onNavigateToCompatibility = { currentSubscreen = "compatibility" },
+                                    onNavigateToTweaks = { onTabSelected(2) },
+                                    onOpenSetupWizard = onOpenSetupWizard
+                                )
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        AnimatedContent(
-            targetState = currentSubscreen,
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(3f),
-            transitionSpec = {
-                if (targetState != null) {
-                    HorizontalSharedAxisNavigationTransitions.forwardTransform()
-                } else {
-                    HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                if (containerScrimAlpha > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(1f)
+                            .background(Color.Black.copy(alpha = containerScrimAlpha))
+                    )
                 }
-            },
-            contentKey = { it ?: "no_subscreen" },
-            label = "homeSubscreenSharedAxisTransition"
-        ) { activeSubscreen ->
-            if (activeSubscreen != null) {
-                Box(
+
+                AnimatedContent(
+                    targetState = activeTweaksSubpage,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    when (activeSubscreen) {
-                        "personalisasi" -> PersonalisasiScreen(
-                            onBackClick = { currentSubscreen = null }
-                        )
-                        "compatibility" -> CompatibilityScreen(
-                            onBackClick = { currentSubscreen = null }
-                        )
-                        "about" -> AboutScreen(
-                            onBackClick = { currentSubscreen = null }
-                        )
+                        .zIndex(2f),
+                    transitionSpec = {
+                        if (targetState != null) {
+                            val enter = slideInHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 360,
+                                    easing = TabEmphasizedDecelerate
+                                )
+                            ) { (it * 0.24f).toInt() } +
+                                fadeIn(
+                                    animationSpec = tween(
+                                        durationMillis = 220,
+                                        easing = TabEmphasizedDecelerate
+                                    )
+                                ) +
+                                scaleIn(
+                                    initialScale = 0.965f,
+                                    animationSpec = tween(
+                                        durationMillis = 360,
+                                        easing = TabEmphasizedDecelerate
+                                    )
+                                )
+                            (enter togetherWith ExitTransition.None).using(SizeTransform(clip = false))
+                        } else {
+                            val exit = slideOutHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = 250,
+                                    easing = TabEmphasizedAccelerate
+                                )
+                            ) { (it * 0.28f).toInt() } +
+                                fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis = 180,
+                                        easing = TabEmphasizedAccelerate
+                                    )
+                                ) +
+                                scaleOut(
+                                    targetScale = 0.965f,
+                                    animationSpec = tween(
+                                        durationMillis = 250,
+                                        easing = TabEmphasizedAccelerate
+                                    )
+                                )
+                            (EnterTransition.None togetherWith exit).using(SizeTransform(clip = false))
+                        }
+                    },
+                    contentKey = { it?.key ?: "no_tweaks_subpage" },
+                    label = "tweaksSubpageParallaxTransition"
+                ) { currentSubpage ->
+                    if (currentSubpage != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
+                            when (currentSubpage) {
+                                TweaksSubpage.FLOATING_HUD -> TelemetryOverlayScreen(
+                                    config = overlayConfig,
+                                    targetHz = tweaksTargetHz,
+                                    onConfigChange = { updated ->
+                                        val wasEnabled = overlayConfig.enabled
+                                        overlayConfig = updated
+                                        FloatingFpsPrefs.save(context, updated)
+                                        if (updated.enabled && !wasEnabled) {
+                                            homeScope.launch {
+                                                val granted = FloatingFpsService.ensureOverlayPermission(context)
+                                                if (granted) {
+                                                    FloatingFpsService.sync(context, updated)
+                                                } else {
+                                                    val reverted = updated.copy(enabled = false)
+                                                    overlayConfig = reverted
+                                                    FloatingFpsPrefs.save(context, reverted)
+                                                }
+                                            }
+                                        } else {
+                                            FloatingFpsService.sync(context, updated)
+                                        }
+                                    },
+                                    onBack = { activeTweaksSubpage = null }
+                                )
+                                TweaksSubpage.GAME_BAR -> GameDeckSettingsScreen(
+                                    onBack = { activeTweaksSubpage = null }
+                                )
+                                TweaksSubpage.BENCHMARK -> BenchmarkScreen(
+                                    onBack = { activeTweaksSubpage = null }
+                                )
+                                TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
+                                    onBack = { activeTweaksSubpage = null }
+                                )
+                                TweaksSubpage.BATTERY -> BatteryScreen(
+                                    onBack = { activeTweaksSubpage = null }
+                                )
+                                TweaksSubpage.UTILITY -> UtilityScreen(
+                                    onBack = { activeTweaksSubpage = null }
+                                )
+                            }
+                        }
                     }
                 }
+
+                AnimatedContent(
+                    targetState = currentSubscreen,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(3f),
+                    transitionSpec = {
+                        if (targetState != null) {
+                            HorizontalSharedAxisNavigationTransitions.forwardTransform()
+                        } else {
+                            HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                        }
+                    },
+                    contentKey = { it ?: "no_subscreen" },
+                    label = "homeSubscreenSharedAxisTransition"
+                ) { activeSubscreen ->
+                    if (activeSubscreen != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
+                            when (activeSubscreen) {
+                                "personalisasi" -> PersonalisasiScreen(
+                                    onBackClick = { currentSubscreen = null }
+                                )
+                                "compatibility" -> CompatibilityScreen(
+                                    onBackClick = { currentSubscreen = null }
+                                )
+                                "about" -> AboutScreen(
+                                    onBackClick = { currentSubscreen = null }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AppOverlayHost(
+                    registry = overlayRegistry,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(10f)
+                )
             }
         }
-
-        AppOverlayHost(
-            registry = overlayRegistry,
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(10f)
-        )
-    }
-    }
     }
 }
 
@@ -1146,7 +1107,9 @@ fun HomeDashboardContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.PowerSettingsNew,
-                                contentDescription = stringResource(R.string.power_menu_title)
+                                contentDescription = stringResource(R.string.power_menu_title),
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     },
@@ -1182,18 +1145,18 @@ fun HomeDashboardContent(
             }
 
             val outerRadius = LocalCornerRadius.current
-            val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
+            val innerRadius = if (outerRadius <= 8.dp) outerRadius else 8.dp
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding() + 6.dp,
+                    top = innerPadding.calculateTopPadding() + 12.dp,
                     bottom = bottomPadding,
                     start = 16.dp,
                     end = 16.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (hasCardArtwork) {
                     item(key = "hero_card_banner") {
@@ -1245,16 +1208,20 @@ fun HomeDashboardContent(
                 item(key = "telemetry_connected_group") {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         ThermalLiveStrip(
                             batteryTemp = batteryTemp,
-                            shape = getConnectedContainerShape(ContainerPosition.Top)
+                            shape = getConnectedContainerShape(
+                                position = ContainerPosition.Top,
+                                outerRadius = outerRadius,
+                                innerRadius = innerRadius
+                            )
                         )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             CompactRamCell(
                                 modifier = Modifier.weight(1f),
@@ -1284,10 +1251,14 @@ fun HomeDashboardContent(
                 item(key = "device_specs_group") {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         DeviceSpecsCard(
-                            shape = getConnectedContainerShape(ContainerPosition.Top),
+                            shape = getConnectedContainerShape(
+                                position = ContainerPosition.Top,
+                                outerRadius = outerRadius,
+                                innerRadius = innerRadius
+                            ),
                             deviceLabel = homeLocalizedLabel("Model perangkat", "Device model"),
                             deviceValue = deviceModel,
                             socLabel = "SoC",
@@ -1302,7 +1273,11 @@ fun HomeDashboardContent(
                         )
 
                         UptimeConnectedRow(
-                            shape = getConnectedContainerShape(ContainerPosition.Bottom)
+                            shape = getConnectedContainerShape(
+                                position = ContainerPosition.Bottom,
+                                outerRadius = outerRadius,
+                                innerRadius = innerRadius
+                            )
                         )
                     }
                 }
@@ -1314,7 +1289,7 @@ fun HomeDashboardContent(
                     )
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         HomeLinkActionRow(
                             position = ContainerPosition.Top,
@@ -1483,13 +1458,13 @@ private fun DaemonStatusStrip(
         label = "daemonStripContent"
     )
     val statusText = when {
-        isChecking -> "CHECKING"
-        isRestarting -> "STARTING"
+        isChecking -> homeLocalizedLabel("Memeriksa", "Checking")
+        isRestarting -> homeLocalizedLabel("Memulai", "Starting")
         !isRootGranted -> homeLocalizedLabel("Butuh Akses Root", "Root Required")
-        isAlive -> "ALIVE"
+        isAlive -> homeLocalizedLabel("Aktif", "Active")
         isRebootRequired -> stringResource(R.string.dialog_reboot_required_title)
         !isModuleInstalled -> stringResource(R.string.home_core_module_inactive)
-        else -> "SLEEP"
+        else -> homeLocalizedLabel("Tidak Aktif", "Inactive")
     }
     val cleanPid = daemonPid?.takeIf { it.all(Char::isDigit) }
     val statusSubtitle = when {
@@ -1504,28 +1479,29 @@ private fun DaemonStatusStrip(
         shape = shape,
         color = containerColor,
         contentColor = contentColor,
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .then(pressScale(interactionSource, 0.975f))
+            .then(pressScale(interactionSource, 0.98f))
             .animateContentSize(animationSpec = spring())
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(contentColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 when {
                     isChecking || isRestarting -> CircularWavyProgressIndicator(
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                         color = contentColor,
                         trackColor = contentColor.copy(alpha = 0.24f)
                     )
@@ -1533,25 +1509,25 @@ private fun DaemonStatusStrip(
                         imageVector = Icons.Outlined.CheckCircle,
                         contentDescription = null,
                         tint = contentColor,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                     isRebootRequired -> Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = null,
                         tint = contentColor,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                     !isRootGranted || !isModuleInstalled -> Icon(
                         imageVector = Icons.Rounded.ErrorOutline,
                         contentDescription = null,
                         tint = contentColor,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                     else -> Icon(
                         imageVector = Icons.Rounded.HourglassEmpty,
                         contentDescription = null,
                         tint = contentColor,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
@@ -1562,8 +1538,8 @@ private fun DaemonStatusStrip(
             ) {
                 Text(
                     text = statusText,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Black,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     color = contentColor,
@@ -1573,7 +1549,7 @@ private fun DaemonStatusStrip(
 
                 Text(
                     text = statusSubtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Medium,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
@@ -1588,15 +1564,15 @@ private fun DaemonStatusStrip(
                 color = contentColor.copy(alpha = 0.14f)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Speed,
                         contentDescription = null,
                         tint = contentColor,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     AnimatedContent(
                         targetState = profileName,
@@ -1608,7 +1584,7 @@ private fun DaemonStatusStrip(
                     ) { targetProfile ->
                         Text(
                             text = targetProfile,
-                            style = MaterialTheme.typography.labelMedium.copy(
+                            style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                             ),
@@ -1659,27 +1635,30 @@ private fun ThermalLiveStrip(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             HomeSquircleIcon(
                 icon = Icons.Rounded.Thermostat,
                 tint = thermalAccent,
-                containerColor = thermalAccent.copy(alpha = 0.14f)
+                containerColor = thermalAccent.copy(alpha = 0.14f),
+                size = 42.dp,
+                cornerRadius = 14.dp,
+                iconSize = 22.dp
             )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = homeLocalizedLabel("Suhu", "Thermal"),
-                    style = MaterialTheme.typography.labelMedium.copy(
+                    style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
@@ -1688,8 +1667,8 @@ private fun ThermalLiveStrip(
                 )
                 Text(
                     text = thermalStateLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     color = thermalAccent,
@@ -1699,10 +1678,8 @@ private fun ThermalLiveStrip(
 
             OdometerNumber(
                 value = batteryTemp,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.5).sp
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold
                 ),
                 color = scheme.onSurface
             )
@@ -1714,7 +1691,7 @@ private fun ThermalLiveStrip(
             trackColor = thermalAccent.copy(alpha = 0.2f),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(9.dp)
+                .height(10.dp)
         )
     }
 }
@@ -1740,8 +1717,8 @@ private fun CompactRamCell(
         modifier = modifier
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1751,25 +1728,28 @@ private fun CompactRamCell(
             HomeSquircleIcon(
                 icon = Icons.Rounded.Memory,
                 tint = scheme.primary,
-                containerColor = scheme.primary.copy(alpha = 0.14f)
+                containerColor = scheme.primary.copy(alpha = 0.14f),
+                size = 40.dp,
+                cornerRadius = 12.dp,
+                iconSize = 20.dp
             )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = "RAM",
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = scheme.primary,
+                    color = scheme.onSurface,
                     maxLines = 1
                 )
                 Text(
                     text = homeLocalizedLabel("$usedPct% terpakai", "$usedPct% used"),
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.bodySmall.copy(
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     color = scheme.onSurfaceVariant,
@@ -1781,7 +1761,7 @@ private fun CompactRamCell(
 
         OdometerNumber(
             value = ramValueText,
-            style = MaterialTheme.typography.titleSmall.copy(
+            style = MaterialTheme.typography.titleLarge.copy(
                 fontWeight = FontWeight.Bold
             ),
             color = scheme.onSurface
@@ -1790,7 +1770,7 @@ private fun CompactRamCell(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(6.dp)
                 .clip(CircleShape)
                 .background(scheme.primary.copy(alpha = 0.16f))
         ) {
@@ -1820,7 +1800,7 @@ private fun CompactBatteryCell(
     val accent = when {
         telemetry.isCharging -> scheme.tertiary
         telemetry.batteryPercent <= 20 -> scheme.error
-        else -> scheme.secondary
+        else -> scheme.primary
     }
     val metaText = remember(telemetry.isCharging, telemetry.batteryVoltageV) {
         when {
@@ -1834,8 +1814,8 @@ private fun CompactBatteryCell(
         modifier = modifier
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1849,25 +1829,28 @@ private fun CompactBatteryCell(
                     Icons.Rounded.BatteryStd
                 },
                 tint = accent,
-                containerColor = accent.copy(alpha = 0.14f)
+                containerColor = accent.copy(alpha = 0.14f),
+                size = 40.dp,
+                cornerRadius = 12.dp,
+                iconSize = 20.dp
             )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = homeLocalizedLabel("Baterai", "Battery"),
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = accent,
+                    color = scheme.onSurface,
                     maxLines = 1
                 )
                 Text(
                     text = metaText,
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.bodySmall.copy(
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     color = scheme.onSurfaceVariant,
@@ -1879,7 +1862,7 @@ private fun CompactBatteryCell(
 
         OdometerNumber(
             value = "${telemetry.batteryPercent}%",
-            style = MaterialTheme.typography.titleSmall.copy(
+            style = MaterialTheme.typography.titleLarge.copy(
                 fontWeight = FontWeight.Bold
             ),
             color = scheme.onSurface
@@ -1888,7 +1871,7 @@ private fun CompactBatteryCell(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(6.dp)
                 .clip(CircleShape)
                 .background(accent.copy(alpha = 0.16f))
         ) {
@@ -1923,19 +1906,22 @@ private fun UptimeConnectedRow(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         HomeSquircleIcon(
             icon = Icons.Rounded.Schedule,
             tint = scheme.secondary,
-            containerColor = scheme.secondary.copy(alpha = 0.14f)
+            containerColor = scheme.secondary.copy(alpha = 0.14f),
+            size = 40.dp,
+            cornerRadius = 12.dp,
+            iconSize = 20.dp
         )
 
         Text(
             text = homeLocalizedLabel("Waktu aktif", "Device uptime"),
-            style = MaterialTheme.typography.bodyMedium.copy(
+            style = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -1947,8 +1933,8 @@ private fun UptimeConnectedRow(
 
         OdometerNumber(
             value = uptimeText,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = FontWeight.SemiBold
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold
             ),
             color = scheme.onSurface
         )
@@ -1968,12 +1954,18 @@ private fun HomeLinkActionRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val shape = getConnectedContainerShape(position)
+    val outer = LocalCornerRadius.current
+    val inner = if (outer <= 8.dp) outer else 8.dp
+    val shape = getConnectedContainerShape(
+        position = position,
+        outerRadius = outer,
+        innerRadius = inner
+    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(pressScale(interactionSource, 0.975f))
+            .then(pressScale(interactionSource, 0.98f))
             .clip(shape)
             .background(scheme.surfaceContainerLow)
             .clickable(
@@ -1981,25 +1973,29 @@ private fun HomeLinkActionRow(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         HomeSquircleIcon(
             icon = icon,
             tint = iconTint,
-            containerColor = iconTint.copy(alpha = 0.14f)
+            containerColor = iconTint.copy(alpha = 0.14f),
+            size = 42.dp,
+            cornerRadius = 14.dp,
+            iconSize = 22.dp
         )
 
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2009,7 +2005,7 @@ private fun HomeLinkActionRow(
             } else if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -2020,7 +2016,8 @@ private fun HomeLinkActionRow(
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = scheme.onSurfaceVariant
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
         )
     }
 }
@@ -2040,7 +2037,7 @@ private fun ExpressiveWavyThermalBar(
         val clamped = progress.coerceIn(0f, 1f)
         val activeEnd = halfStroke + usableWidth * clamped
         val waveLength = 13.dp.toPx()
-        val amplitude = 2.1.dp.toPx()
+        val amplitude = 2.0.dp.toPx()
 
         if (activeEnd < size.width - halfStroke) {
             val trackStart = (activeEnd + 4.dp.toPx()).coerceAtMost(size.width - halfStroke)
@@ -2103,8 +2100,8 @@ private fun DeviceSpecsCard(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         HomeSpecRow(
             label = deviceLabel,
@@ -2139,32 +2136,35 @@ private fun HomeSpecRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         HomeSquircleIcon(
             icon = icon,
             tint = scheme.primary,
-            containerColor = scheme.primary.copy(alpha = 0.14f)
+            containerColor = scheme.primary.copy(alpha = 0.14f),
+            size = 40.dp,
+            cornerRadius = 12.dp,
+            iconSize = 20.dp
         )
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
+                style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = scheme.primary,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleSmall.copy(
+                style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
@@ -2452,12 +2452,15 @@ private fun PowerMenuMorphDialog(
 private fun HomeSquircleIcon(
     icon: ImageVector,
     tint: Color = MaterialTheme.colorScheme.primary,
-    containerColor: Color = tint.copy(alpha = 0.12f)
+    containerColor: Color = tint.copy(alpha = 0.14f),
+    size: Dp = 38.dp,
+    cornerRadius: Dp = 12.dp,
+    iconSize: Dp = 20.dp
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
             .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
@@ -2465,7 +2468,7 @@ private fun HomeSquircleIcon(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(iconSize)
         )
     }
 }
@@ -2481,7 +2484,7 @@ private fun PowerActionRow(
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.97f)
+    val pressScaleModifier = pressScale(interactionSource, 0.98f)
     val shape = connectedContainerShape(
         index = index,
         count = count,
@@ -2501,21 +2504,27 @@ private fun PowerActionRow(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        HomeSquircleIcon(icon = icon)
-        Spacer(modifier = Modifier.width(14.dp))
+        HomeSquircleIcon(
+            icon = icon,
+            size = 36.dp,
+            cornerRadius = 10.dp,
+            iconSize = 18.dp
+        )
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
         )
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -2527,19 +2536,21 @@ fun ConnectedCardRow(
     subtitle: String,
     position: ContainerPosition,
     modifier: Modifier = Modifier,
-    iconContainer: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+    iconContainer: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
     iconTint: Color = MaterialTheme.colorScheme.primary
 ) {
+    val outer = LocalCornerRadius.current
+    val inner = if (outer <= 4.dp) outer else 4.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(getConnectedContainerShape(position, outerRadius = 26.dp))
+            .clip(getConnectedContainerShape(position, outerRadius = outer, innerRadius = inner))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.padding(end = 16.dp),
+            modifier = Modifier.padding(end = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             HomeSquircleIcon(icon = icon, tint = iconTint, containerColor = iconContainer)
@@ -2547,11 +2558,11 @@ fun ConnectedCardRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(vertical = 8.dp)
+                .padding(vertical = 2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
@@ -2574,20 +2585,22 @@ fun ConnectedActionCardRow(
     position: ContainerPosition,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    iconContainer: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+    iconContainer: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
     iconTint: Color = MaterialTheme.colorScheme.primary
 ) {
+    val outer = LocalCornerRadius.current
+    val inner = if (outer <= 4.dp) outer else 4.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(getConnectedContainerShape(position, outerRadius = 26.dp))
+            .clip(getConnectedContainerShape(position, outerRadius = outer, innerRadius = inner))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .bouncyClickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.padding(end = 16.dp),
+            modifier = Modifier.padding(end = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             HomeSquircleIcon(icon = icon, tint = iconTint, containerColor = iconContainer)
@@ -2595,11 +2608,11 @@ fun ConnectedActionCardRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(vertical = 8.dp)
+                .padding(vertical = 2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
@@ -2612,13 +2625,14 @@ fun ConnectedActionCardRow(
             )
         }
         Box(
-            modifier = Modifier.padding(start = 16.dp),
+            modifier = Modifier.padding(start = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
         }
     }

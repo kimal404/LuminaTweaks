@@ -24,9 +24,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -65,12 +66,11 @@ import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -119,6 +119,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -265,16 +266,13 @@ fun TweaksScreen(
     val cached = ConfigRepository.cachedTweaksState
 
     var isGlobalLiteMode by remember { mutableStateOf(cached?.isGlobalLiteMode ?: false) }
-    var balanceCpuFreqLimit by remember { mutableIntStateOf(cached?.balanceCpuFreqLimit ?: 100) }
-    var cpuFreqSliderValue by remember { mutableFloatStateOf((cached?.balanceCpuFreqLimit ?: 100).toFloat()) }
-    var cpuFreqExpanded by rememberSaveable { mutableStateOf(false) }
+    var liteCpuFreqLimit by remember { mutableIntStateOf(cached?.liteCpuFreqLimit ?: 80) }
+    var cpuFreqSliderValue by remember { mutableFloatStateOf((cached?.liteCpuFreqLimit ?: 80).toFloat()) }
     var isGlobalTextureEnabled by remember { mutableStateOf(cached?.isGlobalTextureEnabled ?: false) }
     var rrModes by remember { mutableStateOf<List<DisplayRrMode>>(cached?.rrModes ?: emptyList()) }
     var currentRrId by remember { mutableStateOf<Int?>(cached?.currentRrId) }
     var liveRefreshRate by remember { mutableIntStateOf(currentDisplayHz(context) ?: 60) }
     var currentRendererId by remember { mutableStateOf(normalizeRendererId(cached?.currentRendererId ?: "default")) }
-    var currentIoScheduler by remember { mutableStateOf(cached?.currentIoScheduler ?: "mq-deadline") }
-    var availableIoSchedulers by remember { mutableStateOf(emptyList<String>()) }
 
     var physicalRamGb by remember { mutableIntStateOf(8) }
     var zramSizeGb by remember { mutableIntStateOf(cached?.zramSizeGb?.takeIf { it > 0 } ?: 4) }
@@ -318,7 +316,6 @@ fun TweaksScreen(
 
     var showRefreshRateDialog by rememberSaveable { mutableStateOf(false) }
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
-    var showIoSchedulerDialog by rememberSaveable { mutableStateOf(false) }
     var showZramSizeDialog by rememberSaveable { mutableStateOf(false) }
     var showZramAlgoDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -351,16 +348,14 @@ fun TweaksScreen(
         awaitPagerSettled(pagerState)
         val state = ConfigRepository.getTweaksState(forceRefresh = true)
         isGlobalLiteMode = state.isGlobalLiteMode
-        balanceCpuFreqLimit = state.balanceCpuFreqLimit
-        cpuFreqSliderValue = state.balanceCpuFreqLimit.toFloat()
+        liteCpuFreqLimit = state.liteCpuFreqLimit
+        cpuFreqSliderValue = state.liteCpuFreqLimit.toFloat()
         isGlobalTextureEnabled = state.isGlobalTextureEnabled
         rrModes = state.rrModes
         currentRrId = state.currentRrId
         currentRendererId = normalizeRendererId(state.currentRendererId)
-        currentIoScheduler = state.currentIoScheduler
 
         val loaded = withContext(Dispatchers.IO) {
-            val ioScheds = DeviceUtil.getAvailableIoSchedulers()
             val totalRam = DeviceUtil.getTotalRamGb(context)
             val dynMax = (totalRam * 1.5).roundToInt().coerceAtLeast(4)
             val currentZram = DeviceUtil.getCurrentZramDisksizeGb()
@@ -371,7 +366,6 @@ fun TweaksScreen(
             val oem = readInlineZramOemDefault(dynMax)
             val usage = readInlineZramUsage()
             InlineZramInit(
-                ioSchedulers = ioScheds,
                 physicalRamGb = totalRam,
                 zramSizeGb = (if (state.zramSizeGb > 0) state.zramSizeGb else currentZram).coerceIn(1, dynMax),
                 diskBytes = diskBytes,
@@ -382,7 +376,6 @@ fun TweaksScreen(
                 usage = usage
             )
         }
-        availableIoSchedulers = loaded.ioSchedulers
         physicalRamGb = loaded.physicalRamGb
         zramSizeGb = loaded.zramSizeGb
         kernelZramBytes = loaded.diskBytes
@@ -446,12 +439,6 @@ fun TweaksScreen(
         }
     }
 
-    val ioSchedulerOptions = remember(availableIoSchedulers, currentIoScheduler) {
-        (availableIoSchedulers + currentIoScheduler)
-            .filter { it.isNotBlank() }
-            .distinct()
-    }
-
     val maxZramLimit = remember(physicalRamGb) {
         (physicalRamGb * 1.5).roundToInt().coerceAtLeast(4)
     }
@@ -509,27 +496,6 @@ fun TweaksScreen(
                         errorMessage = applyFailedText,
                         revert = { currentRendererId = previous }
                     ) { ConfigRepository.setRenderer(rawId) }
-                }
-            }
-        )
-
-        TweakMorphOptionDialog(
-            visible = showIoSchedulerDialog,
-            sharedKey = "tweaks_shared_io",
-            onDismiss = { showIoSchedulerDialog = false },
-            title = stringResource(R.string.dialog_select_io_scheduler),
-            options = ioSchedulerOptions.map { TweakDialogOption(it, it) },
-            isSelected = { it.equals(currentIoScheduler, ignoreCase = true) },
-            onSelect = { scheduler ->
-                val previous = currentIoScheduler
-                currentIoScheduler = scheduler
-                showIoSchedulerDialog = false
-                coroutineScope.launch {
-                    applyTweakChange(
-                        snackbarHostState = snackbarHostState,
-                        errorMessage = applyFailedText,
-                        revert = { currentIoScheduler = previous }
-                    ) { ConfigRepository.setIoScheduler(scheduler) }
                 }
             }
         )
@@ -614,7 +580,7 @@ fun TweaksScreen(
                 ) { data ->
                     Snackbar(
                         snackbarData = data,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         contentColor = scheme.onErrorContainer
                     )
                 }
@@ -625,29 +591,21 @@ fun TweaksScreen(
                     .fillMaxSize()
                     .hazeSource(state = hazeState),
                 contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding() + 6.dp,
+                    top = innerPadding.calculateTopPadding() + 4.dp,
                     bottom = bottomPadding,
                     start = 16.dp,
                     end = 16.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "performance_group") {
                     ConnectedSectionGroup(
                         title = localizedLabel("Performa", "Performance")
                     ) {
-                        ConnectedTweakSwitchRow(
-                            index = 0,
-                            count = 3,
-                            icon = Icons.Rounded.BatterySaver,
-                            title = stringResource(R.string.tweaks_lite_mode),
-                            subtitle = if (isGlobalLiteMode) {
-                                localizedLabel("Aktif", "Active")
-                            } else {
-                                localizedLabel("Nonaktif", "Off")
-                            },
-                            highlightSubtitle = isGlobalLiteMode,
+                        LiteModeExpandableCard(
+                            shape = connectedContainerShape(index = 0, count = 1),
                             checked = isGlobalLiteMode,
+                            sliderValue = cpuFreqSliderValue,
                             onCheckedChange = { newState ->
                                 val previous = isGlobalLiteMode
                                 isGlobalLiteMode = newState
@@ -658,51 +616,25 @@ fun TweaksScreen(
                                         revert = { isGlobalLiteMode = previous }
                                     ) { ConfigRepository.setGlobalLiteMode(newState) }
                                 }
-                            }
-                        )
-
-                        CpuFreqLimitExpandableRow(
-                            shape = connectedContainerShape(index = 1, count = 3),
-                            value = cpuFreqSliderValue,
-                            expanded = cpuFreqExpanded,
-                            onToggleExpand = { cpuFreqExpanded = !cpuFreqExpanded },
-                            onValueChange = { cpuFreqSliderValue = it },
-                            onValueChangeFinished = {
-                                val snapped = ((cpuFreqSliderValue / 10f).roundToInt() * 10).coerceIn(40, 100)
-                                val prevLimit = balanceCpuFreqLimit
-                                balanceCpuFreqLimit = snapped
+                            },
+                            onSliderChange = { cpuFreqSliderValue = it },
+                            onSliderChangeFinished = {
+                                val snapped = ((cpuFreqSliderValue / 5f).roundToInt() * 5).coerceIn(40, 95)
+                                val prevLimit = liteCpuFreqLimit
+                                liteCpuFreqLimit = snapped
                                 cpuFreqSliderValue = snapped.toFloat()
                                 coroutineScope.launch {
                                     applyTweakChange(
                                         snackbarHostState = snackbarHostState,
                                         errorMessage = applyFailedText,
                                         revert = {
-                                            balanceCpuFreqLimit = prevLimit
+                                            liteCpuFreqLimit = prevLimit
                                             cpuFreqSliderValue = prevLimit.toFloat()
                                         }
-                                    ) { ConfigRepository.setBalanceCpuFreqLimit(snapped) }
+                                    ) { ConfigRepository.setLiteCpuFreqLimit(snapped) }
                                 }
                             }
                         )
-
-                        val ioShape = connectedContainerShape(index = 2, count = 3)
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            SharedBoundsAnchor(
-                                visible = !showIoSchedulerDialog,
-                                sharedKey = "tweaks_shared_io",
-                                shape = ioShape,
-                                modifier = Modifier.matchParentSize()
-                            )
-                            ConnectedTweakActionRow(
-                                index = 2,
-                                count = 3,
-                                icon = Icons.Rounded.Storage,
-                                title = stringResource(R.string.tweak_io_scheduler),
-                                subtitle = currentIoScheduler,
-                                highlightSubtitle = true,
-                                onClick = { showIoSchedulerDialog = true }
-                            )
-                        }
                     }
                 }
 
@@ -800,25 +732,36 @@ fun TweaksScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "zRAM",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Normal
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
                                 ),
                                 color = scheme.primary,
                                 maxLines = 1
                             )
                             if (zramUsage.totalMb > 0L) {
-                                Text(
-                                    text = "${zramUsage.percent}% · ${zramUsage.usedMb} / ${zramUsage.totalMb} MB",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = scheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = "${zramUsage.percent}% · ${zramUsage.usedMb} / ${zramUsage.totalMb} MB",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum",
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -1051,13 +994,13 @@ fun TweaksScreen(
 }
 
 @Composable
-private fun CpuFreqLimitExpandableRow(
+private fun LiteModeExpandableCard(
     shape: Shape,
-    value: Float,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
+    checked: Boolean,
+    sliderValue: Float,
+    onCheckedChange: (Boolean) -> Unit,
+    onSliderChange: (Float) -> Unit,
+    onSliderChangeFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1065,14 +1008,7 @@ private fun CpuFreqLimitExpandableRow(
     val hapticConfig = LocalHapticConfig.current
     val sliderHaptics = rememberSliderHaptics()
     val interactionSource = remember { MutableInteractionSource() }
-    val displayed = ((value / 10f).roundToInt() * 10).coerceIn(40, 100)
-    val isLimited = displayed < 100
-    val arrowRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "cpuFreqExpandArrow"
-    )
-    val stepsList = remember { listOf(40, 50, 60, 70, 80, 90, 100) }
+    val displayed = ((sliderValue / 5f).roundToInt() * 5).coerceIn(40, 95)
 
     Column(
         modifier = modifier
@@ -1083,65 +1019,79 @@ private fun CpuFreqLimitExpandableRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(pressScale(interactionSource, 0.975f))
+                .then(pressScale(interactionSource, 0.985f))
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null
                 ) {
                     LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
-                    onToggleExpand()
+                    onCheckedChange(!checked)
                 }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier.padding(end = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TweakSquircleIcon(icon = Icons.Rounded.Tune)
-            }
+            TweakSquircleIcon(icon = Icons.Rounded.BatterySaver)
 
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 8.dp)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = localizedLabel("Batas Frekuensi CPU", "CPU Frequency Limit"),
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = stringResource(R.string.tweaks_lite_mode),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (isLimited) {
-                        "$displayed%"
+                    text = if (checked) {
+                        localizedLabel("Plafon CPU $displayed% · Schedutil", "CPU cap $displayed% · Schedutil")
                     } else {
-                        localizedLabel("Nonaktif", "Off")
+                        localizedLabel("Nonaktif · Performa penuh", "Off · Full performance")
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isLimited) scheme.primary else scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = if (checked) scheme.primary else scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Box(
-                modifier = Modifier.padding(start = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.graphicsLayer { rotationZ = arrowRotation }
-                )
-            }
+            Switch(
+                checked = checked,
+                onCheckedChange = { next ->
+                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                    onCheckedChange(next)
+                },
+                interactionSource = interactionSource,
+                thumbContent = {
+                    if (checked) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = scheme.surfaceContainerHighest,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
+                }
+            )
         }
 
         AnimatedVisibility(
-            visible = expanded,
+            visible = checked,
             enter = expandVertically(
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
             ) + fadeIn(animationSpec = tween(durationMillis = 180)),
@@ -1152,18 +1102,58 @@ private fun CpuFreqLimitExpandableRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .height(1.dp)
+                        .background(scheme.outlineVariant.copy(alpha = 0.25f))
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = localizedLabel("Batas Frekuensi CPU", "CPU Frequency Limit"),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "$displayed%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
                 Slider(
-                    value = value.coerceIn(40f, 100f),
+                    value = sliderValue.coerceIn(40f, 95f),
                     onValueChange = { raw ->
-                        sliderHaptics(raw, 40f..100f, 5)
-                        onValueChange(raw)
+                        sliderHaptics(raw, 40f..95f, 10)
+                        onSliderChange(raw)
                     },
-                    onValueChangeFinished = onValueChangeFinished,
-                    valueRange = 40f..100f,
-                    steps = 5,
+                    onValueChangeFinished = onSliderChangeFinished,
+                    valueRange = 40f..95f,
+                    steps = 10,
                     colors = SliderDefaults.colors(
                         thumbColor = scheme.primary,
                         activeTrackColor = scheme.primary
@@ -1177,17 +1167,16 @@ private fun CpuFreqLimitExpandableRow(
                         .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    stepsList.forEach { step ->
-                        val active = step == displayed
-                        Text(
-                            text = "$step",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = if (active) scheme.primary else scheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "40%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "95%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -1240,8 +1229,9 @@ private fun TweaksFlexibleTopBar(
 private fun TweaksSectionHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = FontWeight.Normal
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
         ),
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
@@ -1249,7 +1239,7 @@ private fun TweaksSectionHeader(title: String) {
         modifier = Modifier.padding(
             start = 12.dp,
             end = 12.dp,
-            top = 10.dp,
+            top = 6.dp,
             bottom = 6.dp
         )
     )
@@ -1268,7 +1258,7 @@ private fun TweakSquircleIcon(
 
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
@@ -1277,7 +1267,7 @@ private fun TweakSquircleIcon(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -1332,7 +1322,7 @@ private fun ExpressiveTweakTile(
         },
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(LocalCornerRadius.current),
         color = colorScheme.surfaceContainerLow,
         modifier = modifier
             .alpha(if (enabled) 1f else 0.55f)
@@ -1347,8 +1337,8 @@ private fun ExpressiveTweakTile(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .height(80.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .background(iconBoxBgColor),
                 contentAlignment = Alignment.Center
             ) {
@@ -1364,8 +1354,8 @@ private fun ExpressiveTweakTile(
                     contentDescription = null,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(if (enabled) 20.dp else 17.dp),
+                        .padding(10.dp)
+                        .size(if (enabled) 20.dp else 18.dp),
                     tint = iconColor.copy(alpha = 0.6f)
                 )
             }
@@ -1383,7 +1373,7 @@ private fun ExpressiveTweakTile(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = value,
                     style = MaterialTheme.typography.bodySmall,
@@ -1548,7 +1538,7 @@ private fun <T> TweakMorphOptionDialog(
                     ) {
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleLargeEmphasized,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1582,9 +1572,7 @@ private fun <T> TweakMorphOptionDialog(
                                     val selected = isSelected(option.value)
                                     val rowShape = connectedContainerShape(
                                         index = index,
-                                        count = options.size,
-                                        outerRadius = 20.dp,
-                                        innerRadius = 4.dp
+                                        count = options.size
                                     )
                                     val targetRowFill = when {
                                         selected && useGlass -> scheme.secondaryContainer.copy(alpha = 0.86f)
@@ -1613,13 +1601,13 @@ private fun <T> TweakMorphOptionDialog(
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSelect(option.value)
                                             }
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            .padding(horizontal = 16.dp, vertical = 13.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
                                             text = option.label,
                                             style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                             ),
                                             color = textColor,
                                             maxLines = 1,
@@ -1746,7 +1734,7 @@ internal fun ConnectedTweakSwitchRow(
     val context = LocalContext.current
     val hapticConfig = LocalHapticConfig.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f)
 
     Row(
         modifier = Modifier
@@ -1761,66 +1749,67 @@ internal fun ConnectedTweakSwitchRow(
                 LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
                 onCheckedChange(!checked)
             }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier.padding(end = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            TweakSquircleIcon(icon = icon)
-        }
+        TweakSquircleIcon(icon = icon)
+
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = if (highlightSubtitle) FontWeight.SemiBold else FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = if (highlightSubtitle) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
-        Box(
-            modifier = Modifier.padding(start = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Switch(
-                checked = checked,
-                onCheckedChange = { next ->
-                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
-                    onCheckedChange(next)
                 },
-                interactionSource = interactionSource,
-                thumbContent = {
-                    if (checked) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
-                }
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = { next ->
+                LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                onCheckedChange(next)
+            },
+            interactionSource = interactionSource,
+            thumbContent = {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                }
+            }
+        )
     }
 }
 
@@ -1839,7 +1828,7 @@ internal fun ConnectedTweakActionRow(
     val haptic = LocalHapticFeedback.current
     val shape = connectedContainerShape(index = index, count = count)
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f, enabled)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f, enabled)
 
     Row(
         modifier = modifier
@@ -1856,46 +1845,48 @@ internal fun ConnectedTweakActionRow(
                 onClick()
             }
             .alpha(if (enabled) 1f else 0.55f)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier.padding(end = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            TweakSquircleIcon(icon = icon, enabled = enabled)
-        }
+        TweakSquircleIcon(icon = icon, enabled = enabled)
+
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = if (highlightSubtitle) FontWeight.SemiBold else FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = if (highlightSubtitle) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Box(
-            modifier = Modifier.padding(start = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (enabled) Icons.Rounded.ChevronRight else Icons.Rounded.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+
+        Icon(
+            imageVector = if (enabled) Icons.Rounded.ChevronRight else Icons.Rounded.Lock,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -1989,7 +1980,6 @@ private data class InlineZramOemDefault(
 )
 
 private data class InlineZramInit(
-    val ioSchedulers: List<String>,
     val physicalRamGb: Int,
     val zramSizeGb: Int,
     val diskBytes: Long,
@@ -2017,29 +2007,41 @@ private fun SimpleSwappinessRow(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             TweakSquircleIcon(icon = Icons.Rounded.Tune)
-            Spacer(modifier = Modifier.width(16.dp))
             Text(
                 text = "Swappiness",
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.onSurface,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = "$displayed",
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Bold
-                ),
-                color = scheme.primary
-            )
+            Surface(
+                shape = CircleShape,
+                color = scheme.primaryContainer
+            ) {
+                Text(
+                    text = "$displayed",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
         }
 
         Slider(

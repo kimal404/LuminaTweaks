@@ -718,14 +718,6 @@ pub fn get_global_zram_config() -> (Option<u32>, Option<String>, Option<u32>) {
     (size_gb, algo, swappiness)
 }
 
-pub fn get_global_io_scheduler() -> Option<String> {
-    let json = read_global_json()?;
-    json.get("io_scheduler")
-        .or_else(|| json.get("ioScheduler"))
-        .or_else(|| json.get("scheduler"))
-        .and_then(|v| v.as_str().map(|s| s.trim().to_string()))
-}
-
 fn parse_package_set(value: Option<&Value>) -> HashSet<String> {
     let Some(value) = value else {
         return HashSet::new();

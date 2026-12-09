@@ -1,36 +1,11 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 @file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 
 package com.luminatweaks.ui.screen
 
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.annotation.SuppressLint
-import androidx.compose.material.icons.outlined.BatteryAlert
-import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.BatteryStd
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.SignalCellularAlt
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Wifi
-import java.io.File
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -71,7 +46,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.SignalCellularAlt
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Share
@@ -80,8 +60,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -90,8 +69,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -146,6 +123,7 @@ import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.theme.LocalCornerRadius
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -232,7 +210,8 @@ internal fun BenchmarkDetailView(
                                 Icon(
                                     imageVector = Icons.Rounded.CompareArrows,
                                     contentDescription = "Compare",
-                                    tint = scheme.onSurface
+                                    tint = scheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -263,7 +242,8 @@ internal fun BenchmarkDetailView(
                             Icon(
                                 imageVector = Icons.Rounded.Share,
                                 contentDescription = "Export CSV",
-                                tint = scheme.onSurface
+                                tint = scheme.onSurface,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         IconButton(
@@ -275,7 +255,8 @@ internal fun BenchmarkDetailView(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete",
-                                tint = scheme.error
+                                tint = scheme.error,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     },
@@ -382,12 +363,11 @@ private fun SessionHeaderCard(
         listOf(deviceModel, socModel).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
     }
 
-    Card(
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = scheme.surfaceContainerLow
-        )
+        shape = RoundedCornerShape(LocalCornerRadius.current),
+        color = scheme.surfaceContainerLow,
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier.fillMaxWidth()
@@ -395,34 +375,33 @@ private fun SessionHeaderCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(start = 14.dp, end = 14.dp, top = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(modifier = Modifier.padding(end = 12.dp)) {
-                    BenchAppIcon(
-                        packageName = session.packageName,
-                        size = 48.dp,
-                        cornerRadius = 24.dp
-                    )
-                }
+                BenchAppIcon(
+                    packageName = session.packageName,
+                    size = 46.dp,
+                    cornerRadius = 14.dp
+                )
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = appLabel,
                         style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
-                        fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = deviceInfo,
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -431,16 +410,16 @@ private fun SessionHeaderCard(
             }
 
             HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 thickness = 1.dp,
-                color = scheme.outlineVariant.copy(alpha = 0.35f)
+                color = scheme.outlineVariant.copy(alpha = 0.30f)
             )
 
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
+                    .padding(bottom = 12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -516,12 +495,13 @@ private fun ThreeMetricAccentStrip(
     shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
-    val fg = scheme.onSurface
+    val fg = scheme.onPrimaryContainer
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
-        color = scheme.primaryContainer
+        color = scheme.primaryContainer,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -561,12 +541,12 @@ private fun AccentMetricColumn(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = value,
             style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.Black,
+                fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum",
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -579,7 +559,7 @@ private fun AccentMetricColumn(
                 fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            color = contentColor,
+            color = contentColor.copy(alpha = 0.84f),
             maxLines = 1
         )
     }
@@ -783,11 +763,11 @@ private fun DetailMetricRow(
     onClick: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = connectedContainerShape(index, count)
+    val shape = connectedContainerShape(index = index, count = count)
     val interactionSource = remember { MutableInteractionSource() }
     val clickMod = if (onClick != null) {
         Modifier
-            .then(pressScale(interactionSource, 0.98f))
+            .then(pressScale(interactionSource, 0.985f))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -803,7 +783,7 @@ private fun DetailMetricRow(
             .then(clickMod)
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -820,7 +800,7 @@ private fun DetailMetricRow(
         Text(
             text = value,
             style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -882,7 +862,7 @@ private fun InteractiveTelemetryChartCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -891,7 +871,7 @@ private fun InteractiveTelemetryChartCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     metricOptions
@@ -908,20 +888,20 @@ private fun InteractiveTelemetryChartCard(
                 Box {
                     val triggerInteraction = remember { MutableInteractionSource() }
                     val triggerBg by animateColorAsState(
-                        targetValue = if (showMetricsMenu) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                        targetValue = if (showMetricsMenu) scheme.primaryContainer else scheme.surfaceContainerHigh,
                         animationSpec = tween(160),
                         label = "metricsTriggerBg"
                     )
                     val triggerFg by animateColorAsState(
-                        targetValue = if (showMetricsMenu) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        targetValue = if (showMetricsMenu) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                         animationSpec = tween(160),
                         label = "metricsTriggerFg"
                     )
 
                     Row(
                         modifier = Modifier
-                            .height(30.dp)
-                            .then(pressScale(triggerInteraction, 0.94f))
+                            .height(32.dp)
+                            .then(pressScale(triggerInteraction, 0.95f))
                             .clip(CircleShape)
                             .background(triggerBg)
                             .clickable(
@@ -939,7 +919,7 @@ private fun InteractiveTelemetryChartCard(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = localizedLabel("Pilih metrik", "Select metrics"),
                             tint = triggerFg,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = "${activeMetrics.size}/${metricOptions.size}",
@@ -956,15 +936,15 @@ private fun InteractiveTelemetryChartCard(
                     DropdownMenu(
                         expanded = showMetricsMenu,
                         onDismissRequest = { showMetricsMenu = false },
-                        offset = DpOffset(x = 0.dp, y = 6.dp),
+                        offset = DpOffset(x = 0.dp, y = 4.dp),
                         shape = RoundedCornerShape(20.dp),
                         containerColor = scheme.surfaceContainerHigh,
                         tonalElevation = 0.dp,
-                        shadowElevation = 6.dp
+                        shadowElevation = 2.dp
                     ) {
                         Column(
                             modifier = Modifier
-                                .width(176.dp)
+                                .width(180.dp)
                                 .padding(horizontal = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -996,17 +976,17 @@ private fun InteractiveTelemetryChartCard(
                                         .clickable { toggleMetric(metric) }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(8.dp)
+                                            .size(7.dp)
                                             .clip(CircleShape)
                                             .background(if (checked) accent else accent.copy(alpha = 0.35f))
                                     )
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelLarge.copy(
+                                        style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
                                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                                         ),
@@ -1072,7 +1052,7 @@ private fun InteractiveTelemetryChartCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(184.dp)
+                        .height(188.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -1369,7 +1349,7 @@ private fun InteractiveTelemetryChartCard(
                                     ),
                                     color = scheme.onSurface,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -1444,11 +1424,11 @@ private fun ComparePickerSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = localizedLabel("Bandingkan dengan Sesi", "Compare with Session"),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface
             )
@@ -1465,28 +1445,28 @@ private fun ComparePickerSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(connectedContainerShape(index, candidates.size))
+                            .clip(connectedContainerShape(index = index, count = candidates.size))
                             .background(if (sameGame) scheme.surfaceContainer else scheme.surfaceContainerHigh.copy(alpha = 0.55f))
                             .clickable { onSelect(item) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        BenchAppIcon(packageName = item.packageName, size = 36.dp)
+                        BenchAppIcon(packageName = item.packageName, size = 40.dp, cornerRadius = 12.dp)
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = scheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${shortProfileName(item.profile)} · ${formatBenchDate(item.startMs)} · ${formatBenchDuration(item.durationS)}",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1494,8 +1474,8 @@ private fun ComparePickerSheet(
                         }
                         Text(
                             text = "${fmt1(item.avgFps)} FPS",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
                                 fontFeatureSettings = "tnum"
                             ),
                             color = scheme.primary
@@ -1603,13 +1583,13 @@ internal fun BenchmarkCompareView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                        .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = localizedLabel("Perbandingan Metrik", "Metrics Comparison"),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = scheme.onSurface,
+                        color = scheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1.1f)
@@ -1690,14 +1670,14 @@ private fun CompareSessionStrip(
             .fillMaxWidth()
             .clip(shape)
             .background(containerColor)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        BenchAppIcon(packageName = session.packageName, size = 38.dp)
+        BenchAppIcon(packageName = session.packageName, size = 40.dp, cornerRadius = 12.dp)
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1714,13 +1694,13 @@ private fun CompareSessionStrip(
                             fontWeight = FontWeight.Bold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
-                        modifier = Modifier.padding(horizontal = 3.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
                 Text(
                     text = appLabel,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
                     color = contentColor,
@@ -1730,7 +1710,7 @@ private fun CompareSessionStrip(
             }
             Text(
                 text = "${formatBenchDate(session.startMs)} · ${formatBenchDuration(session.durationS)}",
-                style = MaterialTheme.typography.labelSmall.copy(
+                style = MaterialTheme.typography.bodySmall.copy(
                     fontFeatureSettings = "tnum",
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
@@ -1746,7 +1726,7 @@ private fun CompareSessionStrip(
             Text(
                 text = "${fmt1(session.avgFps)} FPS",
                 style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum"
                 ),
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1780,13 +1760,13 @@ private fun CompareTimelineCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp),
+                    .height(156.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -1877,9 +1857,9 @@ private fun CompareMetricRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(connectedContainerShape(index, count))
+            .clip(connectedContainerShape(index = index, count = count))
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -1891,7 +1871,7 @@ private fun CompareMetricRow(
         Text(
             text = fmt(valA),
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-            fontWeight = if (aWins) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (aWins) FontWeight.Bold else FontWeight.SemiBold,
             color = if (aWins) scheme.primary else scheme.onSurface,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(0.85f)
@@ -1899,7 +1879,7 @@ private fun CompareMetricRow(
         Text(
             text = fmt(valB),
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-            fontWeight = if (bWins) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (bWins) FontWeight.Bold else FontWeight.SemiBold,
             color = if (bWins) scheme.tertiary else scheme.onSurface,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(0.85f)
@@ -1928,12 +1908,12 @@ private fun DeleteSessionSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = localizedLabel("Hapus sesi benchmark?", "Delete benchmark session?"),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface
             )
@@ -1942,26 +1922,32 @@ private fun DeleteSessionSheet(
                     "Data sesi untuk $appLabel akan dihapus permanen.",
                     "Session data for $appLabel will be permanently deleted."
                 ),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Text(localizedLabel("Batal", "Cancel"))
                 }
                 Button(
                     onClick = onConfirm,
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = scheme.error,
                         contentColor = scheme.onError
                     ),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Text(localizedLabel("Hapus", "Delete"))
                 }
@@ -1982,15 +1968,16 @@ internal fun BenchSectionHeader(
             .padding(
                 start = 12.dp,
                 end = 12.dp,
-                top = 16.dp,
-                bottom = 8.dp
+                top = 14.dp,
+                bottom = 6.dp
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge.copy(
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.SemiBold,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
             color = scheme.primary,
@@ -2009,7 +1996,7 @@ internal fun BenchSectionHeader(
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
         }

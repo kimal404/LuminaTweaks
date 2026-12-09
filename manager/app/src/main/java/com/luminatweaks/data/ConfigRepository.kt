@@ -42,12 +42,11 @@ data class TweaksUiState(
     val currentRrId: Int? = null,
     val currentRendererId: String = "default",
     val isAutoDnd: Boolean = false,
-    val currentIoScheduler: String = "mq-deadline",
     val zramSizeGb: Int = 8,
     val zramAlgorithm: String = "zstd",
     val swappiness: Int = 100,
     val isLoaded: Boolean = false,
-    val balanceCpuFreqLimit: Int = 100
+    val liteCpuFreqLimit: Int = 80
 )
 
 object ConfigRepository {
@@ -244,9 +243,13 @@ object ConfigRepository {
         } else null
 
         val isLite = globalJson?.optBoolean("lite_mode_global", false) ?: false
-        val balanceCpuFreqLimit = normalizeCpuFreqLimit(globalJson?.optInt("cpu_freq_limit", 100) ?: 100)
+        val rawLiteLimit = when {
+            globalJson == null -> 80
+            globalJson.has("lite_cpu_freq_limit") -> globalJson.optInt("lite_cpu_freq_limit", 80)
+            else -> globalJson.optInt("cpu_freq_limit", 80)
+        }
+        val liteCpuFreqLimit = normalizeLiteCpuFreqLimit(rawLiteLimit)
         val isAutoDnd = globalJson?.optBoolean("auto_dnd", false) ?: false
-        val currentIoSched = globalJson?.optString("io_scheduler", "mq-deadline")?.takeIf { it.isNotBlank() } ?: "mq-deadline"
         val zramSize = globalJson?.optInt("zram_size_gb", 8) ?: 8
         val zramAlgo = globalJson?.optString("zram_algorithm", "zstd")?.takeIf { it.isNotBlank() } ?: "zstd"
         val swappiness = globalJson?.optInt("swappiness", 100) ?: 100
@@ -310,12 +313,11 @@ object ConfigRepository {
             currentRrId = currentRr,
             currentRendererId = currentRenderer,
             isAutoDnd = isAutoDnd,
-            currentIoScheduler = currentIoSched,
             zramSizeGb = zramSize,
             zramAlgorithm = zramAlgo,
             swappiness = swappiness,
             isLoaded = true,
-            balanceCpuFreqLimit = balanceCpuFreqLimit
+            liteCpuFreqLimit = liteCpuFreqLimit
         )
         cachedTweaksState = newState
         newState
@@ -349,25 +351,28 @@ object ConfigRepository {
         parsedList
     }
 
-    private fun normalizeCpuFreqLimit(raw: Int): Int {
-        if (raw <= 0 || raw >= 100) return 100
-        return (((raw + 5) / 10) * 10).coerceIn(40, 100)
+    private fun normalizeLiteCpuFreqLimit(raw: Int): Int {
+        if (raw <= 0 || raw >= 100) return 80
+        return (((raw + 2) / 5) * 5).coerceIn(40, 95)
     }
 
-    suspend fun setBalanceCpuFreqLimit(percent: Int) = withContext(Dispatchers.IO) {
-        val normalized = normalizeCpuFreqLimit(percent)
-        cachedTweaksState = cachedTweaksState?.copy(balanceCpuFreqLimit = normalized)
+    suspend fun setLiteCpuFreqLimit(percent: Int) = withContext(Dispatchers.IO) {
+        val normalized = normalizeLiteCpuFreqLimit(percent)
+        cachedTweaksState = cachedTweaksState?.copy(liteCpuFreqLimit = normalized)
         fileMutex.withLock {
-            updateGlobalConfigInternal { it.put("cpu_freq_limit", normalized) }
+            updateGlobalConfigInternal {
+                it.put("lite_cpu_freq_limit", normalized)
+                it.put("cpu_freq_limit", normalized)
+            }
         }
     }
 
     suspend fun setGlobalLiteMode(enabled: Boolean) = withContext(Dispatchers.IO) {
         cachedTweaksState = cachedTweaksState?.copy(isGlobalLiteMode = enabled)
         fileMutex.withLock {
-            updateGlobalConfigInternal { it.put("lite_mode_global", enabled) }
             val propVal = if (enabled) "1" else "0"
-            runSuCmd("setprop persist.lumina.litemode $propVal && echo '$propVal' > $CONFIG_DIR/lite_mode.conf", 4)
+            runSuCmd("mkdir -p $CONFIG_DIR && setprop persist.lumina.litemode $propVal && echo '$propVal' > $CONFIG_DIR/lite_mode.conf", 4)
+            updateGlobalConfigInternal { it.put("lite_mode_global", enabled) }
         }
     }
 
@@ -449,13 +454,6 @@ object ConfigRepository {
             updateGlobalConfigInternal { it.put("auto_dnd", enabled) }
             val propVal = if (enabled) "1" else "0"
             runSuCmd("setprop persist.lumina.autodnd $propVal", 4)
-        }
-    }
-
-    suspend fun setIoScheduler(scheduler: String) = withContext(Dispatchers.IO) {
-        cachedTweaksState = cachedTweaksState?.copy(currentIoScheduler = scheduler)
-        fileMutex.withLock {
-            updateGlobalConfigInternal { it.put("io_scheduler", scheduler) }
         }
     }
 

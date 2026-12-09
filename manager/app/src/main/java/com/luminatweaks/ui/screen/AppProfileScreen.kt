@@ -1,19 +1,3 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 @file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 
 package com.luminatweaks.ui.screen
@@ -48,7 +32,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -74,13 +57,13 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,22 +85,24 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.R
 import com.luminatweaks.data.AppProfileConfig
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.data.DisplayRrMode
 import com.luminatweaks.model.AppItem
 import com.luminatweaks.ui.component.LuminaBackButton
+import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -221,11 +206,13 @@ fun AppProfileScreen(
             }
 
             val isMasterEnabled = !profile.disabled && profile.saklarUtama
+            val scheme = MaterialTheme.colorScheme
+            val outerRadius = LocalCornerRadius.current
 
             val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
             val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-            val fadeSurface = MaterialTheme.colorScheme.background
+            val fadeSurface = scheme.background
             val hazeState = remember { HazeState() }
 
             fun toggleMaster(nextEnabled: Boolean) {
@@ -250,7 +237,7 @@ fun AppProfileScreen(
             Scaffold(
                 modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentWindowInsets = WindowInsets(0.dp),
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = scheme.background,
                 topBar = {
                     Box(
                         modifier = Modifier
@@ -288,7 +275,8 @@ fun AppProfileScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Info,
                                         contentDescription = stringResource(R.string.profile_app_info),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             },
@@ -303,67 +291,78 @@ fun AppProfileScreen(
                 }
             ) { innerPadding ->
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState),
                     contentPadding = PaddingValues(
-                        top = innerPadding.calculateTopPadding(),
+                        top = innerPadding.calculateTopPadding() + 4.dp,
                         bottom = bottomPadding,
                         start = 16.dp,
                         end = 16.dp
                     )
                 ) {
                     item(key = "app_header") {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(26.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(outerRadius),
+                            color = scheme.surfaceContainerLow,
+                            shadowElevation = 0.dp
                         ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(remember(app.packageName) {
-                                        try {
-                                            packageManager.getApplicationIcon(app.packageName)
-                                        } catch (_: Exception) {
-                                            null
-                                        }
-                                    })
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
+                            Row(
                                 modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(RoundedCornerShape(15.dp))
-                            )
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(remember(app.packageName) {
+                                            try {
+                                                packageManager.getApplicationIcon(app.packageName)
+                                            } catch (_: Exception) {
+                                                null
+                                            }
+                                        })
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
 
-                            Spacer(modifier = Modifier.width(16.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = app.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "$versionName ($versionCode)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(1.dp))
-                                Text(
-                                    text = app.packageName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = app.name,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$versionName ($versionCode)",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Medium,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
+                                        color = scheme.primary
+                                    )
+                                    Text(
+                                        text = app.packageName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -393,21 +392,21 @@ fun AppProfileScreen(
 
                     item(key = "override_notice") {
                         if (!isMasterEnabled) {
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(26.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .clip(RoundedCornerShape(outerRadius))
+                                    .background(scheme.surfaceContainerLow)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 ProfileSquircleIcon(icon = Icons.Rounded.Info)
-                                Spacer(modifier = Modifier.width(16.dp))
                                 Text(
                                     text = stringResource(R.string.profile_override_notice),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -441,6 +440,7 @@ fun AppProfileScreen(
                                         icon = Icons.Rounded.Tune,
                                         title = stringResource(R.string.profile_texture),
                                         subtitle = currentTextureLabel,
+                                        highlightSubtitle = isTextureLocked,
                                         onClick = { inTeksturRinganScreen = true }
                                     )
                                     ProfileActionRow(
@@ -449,7 +449,7 @@ fun AppProfileScreen(
                                         icon = Icons.Rounded.Speed,
                                         title = stringResource(R.string.profile_refresh_rate),
                                         subtitle = currentHzLabel,
-                                        highlightSubtitle = true,
+                                        highlightSubtitle = profile.refreshRate != "default" && profile.refreshRate.isNotBlank(),
                                         onClick = { showRefreshRateSheet = true }
                                     )
                                 }
@@ -535,15 +535,18 @@ fun AppProfileScreen(
 private fun ProfileSectionHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(
             start = 12.dp,
             end = 12.dp,
-            top = 16.dp,
-            bottom = 8.dp
+            top = 14.dp,
+            bottom = 6.dp
         )
     )
 }
@@ -561,16 +564,16 @@ private fun ProfileSquircleIcon(
 
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -585,9 +588,16 @@ private fun ProfileSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    val shape = connectedContainerShape(index = index, count = count)
+    val outerRadius = LocalCornerRadius.current
+    val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
+    val shape = connectedContainerShape(
+        index = index,
+        count = count,
+        outerRadius = outerRadius,
+        innerRadius = innerRadius
+    )
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -598,59 +608,57 @@ private fun ProfileSwitchRow(
                 interactionSource = interactionSource,
                 indication = null
             ) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier.padding(end = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            ProfileSquircleIcon(icon = icon)
-        }
+        ProfileSquircleIcon(icon = icon)
+
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Box(
-            modifier = Modifier.padding(start = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                interactionSource = interactionSource,
-                thumbContent = {
-                    if (checked) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            interactionSource = interactionSource,
+            thumbContent = {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
                 }
-            )
-        }
+            }
+        )
     }
 }
 
@@ -666,9 +674,16 @@ private fun ProfileActionRow(
     highlightSubtitle: Boolean = false
 ) {
     val haptic = LocalHapticFeedback.current
-    val shape = connectedContainerShape(index = index, count = count)
+    val outerRadius = LocalCornerRadius.current
+    val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
+    val shape = connectedContainerShape(
+        index = index,
+        count = count,
+        outerRadius = outerRadius,
+        innerRadius = innerRadius
+    )
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f, enabled)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f, enabled)
 
     Row(
         modifier = Modifier
@@ -685,46 +700,48 @@ private fun ProfileActionRow(
                 onClick()
             }
             .alpha(if (enabled) 1f else 0.55f)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier.padding(end = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            ProfileSquircleIcon(icon = icon, enabled = enabled)
-        }
+        ProfileSquircleIcon(icon = icon, enabled = enabled)
+
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = if (highlightSubtitle) FontWeight.SemiBold else FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = if (highlightSubtitle) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Box(
-            modifier = Modifier.padding(start = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (enabled) Icons.Rounded.ChevronRight else Icons.Rounded.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+
+        Icon(
+            imageVector = if (enabled) Icons.Rounded.ChevronRight else Icons.Rounded.Lock,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -743,6 +760,8 @@ private fun <T> ProfileOptionSheet(
     val sheetState = rememberModalBottomSheetState()
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val scheme = MaterialTheme.colorScheme
+    val outerRadius = LocalCornerRadius.current
+    val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
 
     val hideSheet: (() -> Unit) -> Unit = { afterHide ->
         scope.launch {
@@ -783,17 +802,17 @@ private fun <T> ProfileOptionSheet(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(32.dp)
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(36.dp)
                     .height(4.dp)
                     .background(scheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape)
             )
 
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = scheme.onSurface,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp)
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 4.dp)
             )
 
             LazyColumn(
@@ -804,21 +823,21 @@ private fun <T> ProfileOptionSheet(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = 16.dp
+                    bottom = 18.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 itemsIndexed(options) { index, option ->
                     val selected = isSelected(option.value)
-                    val rowShape = RoundedCornerShape(
-                        topStart = if (index == 0) 20.dp else 0.dp,
-                        topEnd = if (index == 0) 20.dp else 0.dp,
-                        bottomStart = if (index == options.lastIndex) 20.dp else 0.dp,
-                        bottomEnd = if (index == options.lastIndex) 20.dp else 0.dp
+                    val rowShape = connectedContainerShape(
+                        index = index,
+                        count = options.size,
+                        outerRadius = outerRadius,
+                        innerRadius = innerRadius
                     )
                     val haptic = LocalHapticFeedback.current
                     val interactionSource = remember { MutableInteractionSource() }
-                    val pressScaleModifier = pressScale(interactionSource, 0.97f)
+                    val pressScaleModifier = pressScale(interactionSource, 0.985f)
 
                     Row(
                         modifier = Modifier
@@ -836,13 +855,13 @@ private fun <T> ProfileOptionSheet(
                                 hideSheet {}
                                 onSelect(option.value)
                             }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = option.label,
                             style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             ),
                             color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
                             maxLines = 1,
@@ -893,10 +912,13 @@ fun ProfileSectionTitle(
 ) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 6.dp)
     )
 }

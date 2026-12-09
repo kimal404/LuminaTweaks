@@ -533,19 +533,19 @@ fn fpsgo_tuning(profile: SocProfile) -> usize {
         ),
         SocProfile::Lite => (
             "1",
-            "60",
+            "0",
             &[
                 ("enable_ceiling", "1"),
                 ("engine_cooler_enable", "1"),
-                ("boost_ta", "1"),
+                ("boost_ta", "0"),
                 ("boost_VIP", "1"),
-                ("ultra_rescue", "1"),
+                ("ultra_rescue", "0"),
                 ("rescue_enhance_f", "0"),
-                ("bhr_opp", "3"),
+                ("bhr_opp", "5"),
                 ("switch_idleprefer", "1"),
             ],
             "0",
-            "1",
+            "0",
         ),
         SocProfile::Balance => (
             "2",
@@ -877,13 +877,47 @@ fn performance_profile() -> usize {
 }
 
 fn lite_profile() -> usize {
-    let mut applied = performance_base_profile(true);
-    applied += usize::from(super::write_node(CCI_MODE_PATH, "1"));
-    applied += usize::from(super::write_node(POWER_MODE_PATH, "3"));
-    applied += usize::from(super::write_node(DRAMBOOST_PATH, "0"));
-    applied += gpu_sustained_performance();
-    applied += gpu_devfreq_profile(SocProfile::Lite);
+    let mut applied = ppm_policies(true);
+    applied += fpsgo_tuning(SocProfile::Lite);
+    applied += task_turbo(SocProfile::Balance);
+    for (name, value) in [
+        ("gx_game_mode", "1"),
+        ("gx_force_cpu_boost", "0"),
+        ("disp_dejitter", "1"),
+        ("gpu_boost_level", "0"),
+    ] {
+        if let Some(path) = ged_hal_node(name) {
+            if super::write_node(&path, value) {
+                applied += 1;
+            }
+        }
+    }
+    applied += ged_gpu_opp_bounds(SocProfile::Balance);
+    applied += ged_parameters(SocProfile::Balance);
+    for (path, value) in [
+        (CCI_MODE_PATH, "0"),
+        (POWER_MODE_PATH, "0"),
+        (DRAMBOOST_PATH, "0"),
+        (EAS_PATH, "2"),
+        (GED_KPI_PATH, "1"),
+        (BATOC_PATH, "stop 0"),
+        (EARA_THERMAL_PATH, "1"),
+    ] {
+        if super::write_node(path, value) {
+            applied += 1;
+        }
+    }
+    for path in POWER_LIMITED_V2_PATHS {
+        if super::write_node(path, "1") {
+            applied += 1;
+        }
+    }
+    applied += power_limited("0");
+    applied += mtk_extra_limiters(false);
+    applied += gpu_balance_or_devfreq();
+    applied += ddr_balance();
     applied += super::mali::apply_power_policy(SocProfile::Lite);
+    applied += apply_sugov_ext(SocProfile::Lite);
     applied
 }
 

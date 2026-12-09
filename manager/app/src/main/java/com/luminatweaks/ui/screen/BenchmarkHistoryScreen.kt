@@ -40,8 +40,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,12 +47,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -165,6 +161,34 @@ internal val LuminaBenchmarkIcon: ImageVector by lazy {
     }.build()
 }
 
+private val LuminaRefreshIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LuminaRefresh",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(6.10f, 7.87f)
+            arcTo(7.2f, 7.2f, 0f, false, true, 18.53f, 8.96f)
+            moveTo(19.44f, 6.00f)
+            lineTo(18.53f, 8.96f)
+            lineTo(15.68f, 7.75f)
+            moveTo(17.90f, 16.13f)
+            arcTo(7.2f, 7.2f, 0f, false, true, 5.47f, 15.04f)
+            moveTo(4.56f, 18.00f)
+            lineTo(5.47f, 15.04f)
+            lineTo(8.32f, 16.25f)
+        }
+    }.build()
+}
+
 private sealed interface BenchmarkRoute {
     data object History : BenchmarkRoute
     data class Detail(val session: BenchmarkSession) : BenchmarkRoute
@@ -183,15 +207,11 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
     var route by remember { mutableStateOf<BenchmarkRoute>(BenchmarkRoute.History) }
     var compareMode by remember { mutableStateOf(false) }
     var compareSelection by remember { mutableStateOf<List<String>>(emptyList()) }
-    var selectedPkgFilter by remember { mutableStateOf<String?>(null) }
 
     fun refresh() {
         scope.launch {
             isLoading = true
             sessions = BenchmarkRepository.loadSessions()
-            if (selectedPkgFilter != null && sessions.none { it.packageName == selectedPkgFilter }) {
-                selectedPkgFilter = null
-            }
             isLoading = false
         }
     }
@@ -270,12 +290,10 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
                     isLoading = isLoading,
                     compareMode = compareMode,
                     compareSelection = compareSelection,
-                    selectedPkgFilter = selectedPkgFilter,
                     onToggleCompareMode = {
                         compareMode = !compareMode
                         compareSelection = emptyList()
                     },
-                    onSelectPkgFilter = { selectedPkgFilter = it },
                     onRefresh = { refresh() },
                     onSessionClick = { session ->
                         if (compareMode) {
@@ -309,9 +327,7 @@ private fun BenchmarkHistoryView(
     isLoading: Boolean,
     compareMode: Boolean,
     compareSelection: List<String>,
-    selectedPkgFilter: String?,
     onToggleCompareMode: () -> Unit,
-    onSelectPkgFilter: (String?) -> Unit,
     onRefresh: () -> Unit,
     onSessionClick: (BenchmarkSession) -> Unit,
     onBack: () -> Unit
@@ -322,13 +338,6 @@ private fun BenchmarkHistoryView(
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hazeState = remember { HazeState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-
-    val distinctPackages = remember(sessions) {
-        sessions.map { it.packageName }.distinct()
-    }
-    val visibleSessions = remember(sessions, selectedPkgFilter) {
-        if (selectedPkgFilter == null) sessions else sessions.filter { it.packageName == selectedPkgFilter }
-    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -387,8 +396,9 @@ private fun BenchmarkHistoryView(
                                 }
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh"
+                                    imageVector = LuminaRefreshIcon,
+                                    contentDescription = "Refresh",
+                                    tint = scheme.onSurface
                                 )
                             }
                         }
@@ -414,37 +424,6 @@ private fun BenchmarkHistoryView(
                 end = 16.dp
             )
         ) {
-            if (distinctPackages.size >= 2) {
-                item(key = "pkg_filter_row") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp)
-                    ) {
-                        item(key = "filter_all") {
-                            FilterChip(
-                                selected = selectedPkgFilter == null,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectPkgFilter(null)
-                                },
-                                label = { Text(localizedLabel("Semua", "All")) }
-                            )
-                        }
-                        items(distinctPackages, key = { it }) { pkg ->
-                            val label = remember(pkg) { resolveBenchAppLabel(context, pkg) }
-                            FilterChip(
-                                selected = selectedPkgFilter == pkg,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectPkgFilter(if (selectedPkgFilter == pkg) null else pkg)
-                                },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                }
-            }
-
             if (isLoading) {
                 item(key = "loading") {
                     Box(
@@ -456,7 +435,7 @@ private fun BenchmarkHistoryView(
                         CircularWavyProgressIndicator(color = scheme.primary)
                     }
                 }
-            } else if (visibleSessions.isEmpty()) {
+            } else if (sessions.isEmpty()) {
                 item(key = "empty") {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
@@ -507,11 +486,11 @@ private fun BenchmarkHistoryView(
                 item(key = "history_header") {
                     BenchSectionHeader(
                         title = localizedLabel("Riwayat Sesi", "Session History"),
-                        badge = visibleSessions.size.toString()
+                        badge = sessions.size.toString()
                     )
                 }
 
-                itemsIndexed(visibleSessions, key = { _, item -> item.id }) { index, session ->
+                itemsIndexed(sessions, key = { _, item -> item.id }) { index, session ->
                     val isSelected = session.id in compareSelection
                     val appLabel = remember(session.packageName) {
                         resolveBenchAppLabel(context, session.packageName)
@@ -522,7 +501,7 @@ private fun BenchmarkHistoryView(
                     BenchmarkHistoryRow(
                         session = session,
                         appLabel = appLabel,
-                        shape = connectedContainerShape(index = index, count = visibleSessions.size),
+                        shape = connectedContainerShape(index = index, count = sessions.size),
                         compareMode = compareMode,
                         selected = isSelected,
                         onClick = {

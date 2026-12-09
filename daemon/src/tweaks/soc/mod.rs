@@ -365,7 +365,7 @@ pub(crate) fn devfreq_min_perf(base: &str) -> usize {
 
 pub(crate) fn devfreq_profile(base: &str, profile: SocProfile) -> usize {
     match profile {
-        SocProfile::Lite => devfreq_mid_perf(base),
+        SocProfile::Lite => devfreq_unlock(base),
         SocProfile::Balance => devfreq_unlock(base),
         SocProfile::Eco => devfreq_min_perf(base),
         SocProfile::Performance => devfreq_max_perf(base),
@@ -440,7 +440,7 @@ fn cpudcvs_mode(base: &str, mode: DevfreqMode) -> usize {
 
 fn profile_devfreq_mode(profile: SocProfile) -> Option<DevfreqMode> {
     match profile {
-        SocProfile::Lite => Some(DevfreqMode::Mid),
+        SocProfile::Lite => Some(DevfreqMode::Unlock),
         SocProfile::Balance => Some(DevfreqMode::Unlock),
         SocProfile::Eco => None,
         SocProfile::Performance => Some(DevfreqMode::Max),

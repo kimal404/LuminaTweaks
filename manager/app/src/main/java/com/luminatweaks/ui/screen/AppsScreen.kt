@@ -24,7 +24,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +45,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -56,7 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +62,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
@@ -96,10 +95,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luminatweaks.R
@@ -110,6 +111,7 @@ import com.luminatweaks.model.AppItem
 import com.luminatweaks.ui.component.AospStatusPill
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -119,12 +121,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private enum class AppsFilter {
-    ALL,
-    GAMES,
-    ACTIVE
-}
 
 private object LuminaAppIconCache {
     private val cache = LruCache<String, ImageBitmap>(150)
@@ -235,7 +231,6 @@ fun AppsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
     var hideSystemApps by remember { mutableStateOf(true) }
-    var selectedFilter by remember { mutableStateOf(AppsFilter.ALL) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var isGlobalLiteMode by remember {
         mutableStateOf(ConfigRepository.cachedTweaksState?.isGlobalLiteMode ?: false)
@@ -299,12 +294,6 @@ fun AppsScreen(
         }
     }
 
-    LaunchedEffect(selectedFilter) {
-        if (listState.firstVisibleItemIndex > 1) {
-            listState.scrollToItem(0)
-        }
-    }
-
     DisposableEffect(Unit) {
         onDispose { focusManager.clearFocus() }
     }
@@ -317,33 +306,11 @@ fun AppsScreen(
 
     val configSnapshot = appConfigs.toMap()
 
-    val gamesCount = remember(visibleBaseApps) {
-        visibleBaseApps.count { ConfigRepository.defaultGames.contains(it.packageName) }
-    }
-
-    val activeCount = remember(visibleBaseApps, configSnapshot) {
-        visibleBaseApps.count { app ->
-            configSnapshot[app.packageName]?.let { !it.disabled && it.saklarUtama }
-                ?: ConfigRepository.isAppActive(app.packageName)
-        }
-    }
-
-    val filteredApps = remember(visibleBaseApps, searchQuery, selectedFilter, configSnapshot) {
-        val byFilter = when (selectedFilter) {
-            AppsFilter.ALL -> visibleBaseApps
-            AppsFilter.GAMES -> visibleBaseApps.filter { app ->
-                ConfigRepository.defaultGames.contains(app.packageName)
-            }
-            AppsFilter.ACTIVE -> visibleBaseApps.filter { app ->
-                configSnapshot[app.packageName]?.let { !it.disabled && it.saklarUtama }
-                    ?: ConfigRepository.isAppActive(app.packageName)
-            }
-        }
-
+    val filteredApps = remember(visibleBaseApps, searchQuery, configSnapshot) {
         val filtered = if (searchQuery.isBlank()) {
-            byFilter
+            visibleBaseApps
         } else {
-            byFilter.filter { app ->
+            visibleBaseApps.filter { app ->
                 app.name.contains(searchQuery, ignoreCase = true) ||
                     app.packageName.contains(searchQuery, ignoreCase = true)
             }
@@ -391,10 +358,12 @@ fun AppsScreen(
             }
 
             val scheme = MaterialTheme.colorScheme
+            val outerRadius = LocalCornerRadius.current
+            val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
             val hazeState = remember { HazeState() }
             val pullToRefreshState = rememberPullToRefreshState()
 
-            val topBarBodyHeight = 56.dp
+            val topBarBodyHeight = 64.dp
             val topBarTotalHeight = statusBarTop + topBarBodyHeight
 
             val isScrolled by remember {
@@ -425,7 +394,7 @@ fun AppsScreen(
                             .padding(top = topBarTotalHeight),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = scheme.primary)
+                        CircularWavyProgressIndicator(color = scheme.primary)
                     }
                 } else {
                     LazyColumn(
@@ -442,24 +411,30 @@ fun AppsScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         item(key = "search_bar") {
-                            Box(
+                            val searchBg by animateColorAsState(
+                                targetValue = if (isSearchFocused) {
+                                    scheme.surfaceContainerHighest
+                                } else {
+                                    scheme.surfaceContainerHigh
+                                },
+                                animationSpec = tween(durationMillis = 180),
+                                label = "searchBarBg"
+                            )
+
+                            Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 8.dp)
-                                    .height(48.dp)
-                                    .clip(CircleShape)
-                                    .background(scheme.surfaceContainerLow)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        focusRequester.requestFocus()
-                                    }
-                                    .padding(horizontal = 16.dp),
-                                contentAlignment = Alignment.CenterStart
+                                    .height(50.dp),
+                                shape = CircleShape,
+                                color = searchBg,
+                                shadowElevation = 0.dp,
+                                onClick = { focusRequester.requestFocus() }
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
@@ -518,16 +493,15 @@ fun AppsScreen(
                                             modifier = Modifier
                                                 .size(28.dp)
                                                 .clip(CircleShape)
-                                                .clickable {
-                                                    searchQuery = ""
-                                                },
+                                                .background(scheme.surfaceContainerLow)
+                                                .clickable { searchQuery = "" },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Clear,
                                                 contentDescription = stringResource(R.string.action_clear),
                                                 tint = scheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
@@ -535,68 +509,30 @@ fun AppsScreen(
                             }
                         }
 
-                        item(key = "filter_row") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 10.dp)
-                                    .horizontalScroll(rememberScrollState()),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AppsFilterPill(
-                                    label = "${appsLocalizedLabel("Semua", "All")} (${visibleBaseApps.size})",
-                                    selected = selectedFilter == AppsFilter.ALL,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedFilter = AppsFilter.ALL
-                                    }
-                                )
-                                AppsFilterPill(
-                                    label = "${appsLocalizedLabel("Game", "Games")} ($gamesCount)",
-                                    selected = selectedFilter == AppsFilter.GAMES,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedFilter = if (selectedFilter == AppsFilter.GAMES) {
-                                            AppsFilter.ALL
-                                        } else {
-                                            AppsFilter.GAMES
-                                        }
-                                    }
-                                )
-                                AppsFilterPill(
-                                    label = "${appsLocalizedLabel("Aktif", "Active")} ($activeCount)",
-                                    selected = selectedFilter == AppsFilter.ACTIVE,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedFilter = if (selectedFilter == AppsFilter.ACTIVE) {
-                                            AppsFilter.ALL
-                                        } else {
-                                            AppsFilter.ACTIVE
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
                         if (filteredApps.isEmpty() && !isRefreshing) {
                             item(key = "empty_state") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(26.dp))
-                                        .background(scheme.surfaceContainerLow)
-                                        .padding(vertical = 40.dp, horizontal = 20.dp),
-                                    contentAlignment = Alignment.Center
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(outerRadius),
+                                    color = scheme.surfaceContainerLow,
+                                    shadowElevation = 0.dp
                                 ) {
-                                    Text(
-                                        text = appsLocalizedLabel(
-                                            "Tidak ada aplikasi yang cocok",
-                                            "No matching applications found"
-                                        ),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = scheme.onSurfaceVariant
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 36.dp, horizontal = 20.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = appsLocalizedLabel(
+                                                "Tidak ada aplikasi yang cocok",
+                                                "No matching applications found"
+                                            ),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            color = scheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -664,7 +600,9 @@ fun AppsScreen(
                                     },
                                     shape = connectedContainerShape(
                                         index = index,
-                                        count = filteredApps.size
+                                        count = filteredApps.size,
+                                        outerRadius = outerRadius,
+                                        innerRadius = innerRadius
                                     )
                                 )
                             }
@@ -694,14 +632,15 @@ fun AppsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(topBarBodyHeight)
-                            .padding(horizontal = 20.dp),
+                            .padding(start = 16.dp, end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = stringResource(R.string.apps_title),
-                            fontSize = 26.sp,
-                            letterSpacing = (-0.5).sp,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
                             color = scheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -709,26 +648,38 @@ fun AppsScreen(
                         )
 
                         Box {
-                            IconButton(onClick = { showMoreMenu = true }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable { showMoreMenu = true },
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
                                     contentDescription = stringResource(R.string.action_more),
-                                    tint = scheme.onSurfaceVariant
+                                    tint = scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
 
                             DropdownMenu(
                                 expanded = showMoreMenu,
-                                onDismissRequest = { showMoreMenu = false }
+                                onDismissRequest = { showMoreMenu = false },
+                                offset = DpOffset(x = 0.dp, y = 4.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                containerColor = scheme.surfaceContainerHigh,
+                                shadowElevation = 2.dp
                             ) {
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (hideSystemApps) {
+                                            text = if (hideSystemApps) {
                                                 stringResource(R.string.apps_show_system)
                                             } else {
                                                 stringResource(R.string.apps_hide_system)
-                                            }
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium
                                         )
                                     },
                                     onClick = {
@@ -746,51 +697,6 @@ fun AppsScreen(
 }
 
 @Composable
-private fun AppsFilterPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.96f)
-
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
-        animationSpec = tween(durationMillis = 180),
-        label = "filterPillContainer"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = tween(durationMillis = 180),
-        label = "filterPillContent"
-    )
-
-    Box(
-        modifier = Modifier
-            .height(34.dp)
-            .then(pressScaleModifier)
-            .clip(CircleShape)
-            .background(containerColor)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = contentColor,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
 private fun AppMicroChip(
     label: String,
     highlighted: Boolean = false
@@ -798,15 +704,15 @@ private fun AppMicroChip(
     val scheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(
                 if (highlighted) {
-                    scheme.secondaryContainer.copy(alpha = 0.85f)
+                    scheme.primaryContainer
                 } else {
-                    scheme.surfaceContainerHigh
+                    scheme.surfaceContainerHighest
                 }
             )
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 7.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -814,9 +720,10 @@ private fun AppMicroChip(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
-                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            color = if (highlighted) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+            color = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
             maxLines = 1
         )
     }
@@ -826,7 +733,8 @@ private fun AppMicroChip(
 private fun AppIconImage(
     packageName: String,
     contentDescription: String,
-    size: Dp = 44.dp
+    size: Dp = 44.dp,
+    cornerRadius: Dp = 12.dp
 ) {
     val context = LocalContext.current
     val pm = remember(context) { context.packageManager }
@@ -857,7 +765,7 @@ private fun AppIconImage(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(cornerRadius))
                         .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
                 )
             } else {
@@ -866,7 +774,7 @@ private fun AppIconImage(
                     contentDescription = contentDescription,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(cornerRadius))
                 )
             }
         }
@@ -882,140 +790,166 @@ fun AppRowCard(
     onToggleActive: () -> Unit = {},
     onOpenAppInfo: () -> Unit = {},
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(26.dp)
+    shape: Shape = RoundedCornerShape(24.dp)
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var showRowMenu by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f)
     val rowBg by animateColorAsState(
         targetValue = if (isEnabled) scheme.surfaceContainer else scheme.surfaceContainerLow,
         animationSpec = tween(durationMillis = 180),
         label = "appRowBg"
     )
 
-    Row(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .then(pressScaleModifier)
-            .clip(shape)
-            .background(rowBg)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .then(pressScaleModifier),
+        shape = shape,
+        color = rowBg,
+        shadowElevation = 0.dp
     ) {
-        Box(
-            modifier = Modifier.padding(end = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            AppIconImage(
-                packageName = app.packageName,
-                contentDescription = app.name,
-                size = 44.dp
-            )
-        }
-
-        Column(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 2.dp)
-        ) {
-            Text(
-                text = app.name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = app.packageName,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            AnimatedVisibility(visible = isEnabled && configChips.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null
                 ) {
-                    val visibleChips = configChips.take(3)
-                    visibleChips.forEachIndexed { idx, chip ->
-                        AppMicroChip(label = chip, highlighted = idx == 0)
-                    }
-                    if (configChips.size > 3) {
-                        AppMicroChip(label = "+${configChips.size - 3}")
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+                .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.padding(end = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AppIconImage(
+                    packageName = app.packageName,
+                    contentDescription = app.name,
+                    size = 44.dp
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 2.dp)
+            ) {
+                Text(
+                    text = app.name,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = app.packageName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                AnimatedVisibility(visible = isEnabled && configChips.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val visibleChips = configChips.take(3)
+                        visibleChips.forEachIndexed { idx, chip ->
+                            AppMicroChip(label = chip, highlighted = idx == 0)
+                        }
+                        if (configChips.size > 3) {
+                            AppMicroChip(label = "+${configChips.size - 3}")
+                        }
                     }
                 }
             }
-        }
 
-        AnimatedVisibility(visible = isEnabled) {
-            AospStatusPill(
-                text = appsLocalizedLabel("Aktif", "Active"),
-                containerColor = scheme.primaryContainer,
-                contentColor = scheme.onPrimaryContainer
-            )
-        }
-
-        Spacer(modifier = Modifier.width(2.dp))
-
-        Box {
-            IconButton(onClick = { showRowMenu = true }) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(R.string.action_more),
-                    tint = scheme.onSurfaceVariant
+            AnimatedVisibility(visible = isEnabled) {
+                AospStatusPill(
+                    text = appsLocalizedLabel("Aktif", "Active"),
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer
                 )
             }
 
-            DropdownMenu(
-                expanded = showRowMenu,
-                onDismissRequest = { showRowMenu = false }
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = if (isEnabled) {
-                                appsLocalizedLabel("Nonaktifkan Profil", "Disable Profile")
-                            } else {
-                                appsLocalizedLabel("Aktifkan Profil", "Enable Profile")
-                            }
-                        )
-                    },
-                    onClick = {
-                        showRowMenu = false
-                        onToggleActive()
-                    }
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(text = stringResource(R.string.profile_title))
-                    },
-                    onClick = {
-                        showRowMenu = false
-                        onClick()
-                    }
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(text = stringResource(R.string.profile_app_info))
-                    },
-                    onClick = {
-                        showRowMenu = false
-                        onOpenAppInfo()
-                    }
-                )
+            Spacer(modifier = Modifier.width(2.dp))
+
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable { showRowMenu = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.action_more),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showRowMenu,
+                    onDismissRequest = { showRowMenu = false },
+                    offset = DpOffset(x = 0.dp, y = 4.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = scheme.surfaceContainerHigh,
+                    shadowElevation = 2.dp
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isEnabled) {
+                                    appsLocalizedLabel("Nonaktifkan Profil", "Disable Profile")
+                                } else {
+                                    appsLocalizedLabel("Aktifkan Profil", "Enable Profile")
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        onClick = {
+                            showRowMenu = false
+                            onToggleActive()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.profile_title),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        onClick = {
+                            showRowMenu = false
+                            onClick()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.profile_app_info),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        onClick = {
+                            showRowMenu = false
+                            onOpenAppInfo()
+                        }
+                    )
+                }
             }
         }
     }

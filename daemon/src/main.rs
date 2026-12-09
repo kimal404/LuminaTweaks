@@ -141,6 +141,7 @@ impl Profile {
 
     pub fn display_name(&self, lite: bool) -> &'static str {
         match (self, lite) {
+            (Profile::Balance, true) => "Balance Lite",
             (Profile::Performance, true) => "Performance Lite",
             _ => self.as_str(),
         }
@@ -149,7 +150,10 @@ impl Profile {
     pub fn from_name(name: &str) -> Option<Profile> {
         match name.trim().to_ascii_lowercase().as_str() {
             "eco" | "powersave" | "power save" | "hemat daya" => Some(Profile::Eco),
-            "balanced" | "balance" | "seimbang" => Some(Profile::Balance),
+            "balanced" | "balance" | "seimbang" | "balance lite" | "balance_lite"
+            | "balance-lite" | "balanced lite" | "balanced_lite" | "balanced-lite" => {
+                Some(Profile::Balance)
+            }
             "performance" | "performa" | "performance lite" | "performance_lite"
             | "performance-lite" => Some(Profile::Performance),
             _ => None,
@@ -160,7 +164,7 @@ impl Profile {
 fn apply_profile(profile: Profile, lite: bool) {
     match profile {
         Profile::Eco => engine::eco_profile(),
-        Profile::Balance => engine::balance_profile(),
+        Profile::Balance => engine::balance_profile(lite),
         Profile::Performance => engine::performance_profile(lite),
     }
     capability::log_summary("profile");
@@ -207,6 +211,7 @@ fn decode_profile_override(name: &str) -> Option<(Profile, bool)> {
     match name.trim().to_ascii_lowercase().as_str() {
         "eco" => Some((Profile::Eco, false)),
         "balanced" => Some((Profile::Balance, false)),
+        "balance_lite" | "balanced_lite" => Some((Profile::Balance, true)),
         "performance" => Some((Profile::Performance, false)),
         "performance_lite" => Some((Profile::Performance, true)),
         _ => None,
@@ -255,7 +260,8 @@ fn dispatch_profile_feedback(
     let message = match (profile, lite) {
         (Profile::Performance, false) => "Applying Performance",
         (Profile::Performance, true) => "Applying Performance Lite",
-        (Profile::Balance, _) => "Applying Balanced",
+        (Profile::Balance, true) => "Applying Balance Lite",
+        (Profile::Balance, false) => "Applying Balanced",
         (Profile::Eco, _) => "Applying Eco Mode",
     };
     send_toast_with_fallback(binder, message);
@@ -358,7 +364,8 @@ struct EngineRuntime {
 
 impl EngineRuntime {
     fn new(shared_state: Arc<SharedState>) -> Self {
-        set_system_profile_prop("Balanced");
+        let init_lite = is_master_enabled() && is_lite_mode_active();
+        set_system_profile_prop(Profile::Balance.display_name(init_lite));
         set_profile_override_prop("Auto");
         TextureController::ensure_setup();
 
@@ -436,7 +443,8 @@ impl EngineRuntime {
             let message = match (profile, lite) {
                 (Profile::Performance, false) => "Applying Performance",
                 (Profile::Performance, true) => "Applying Performance Lite",
-                (Profile::Balance, _) => "Applying Balanced",
+                (Profile::Balance, true) => "Applying Balance Lite",
+                (Profile::Balance, false) => "Applying Balanced",
                 (Profile::Eco, _) => "Applying Eco Mode",
             };
             dispatch_profile_feedback(
@@ -510,13 +518,17 @@ impl EngineRuntime {
             } else {
                 Profile::Balance
             };
-            let target_lite = match target_cfg.as_ref() {
-                Some(cfg) => match cfg.lite_mode.as_str() {
-                    "on" => true,
-                    "off" => false,
-                    _ => is_global_lite,
-                },
-                None => is_global_lite,
+            let target_lite = if target_profile == Profile::Eco {
+                false
+            } else {
+                match target_cfg.as_ref() {
+                    Some(cfg) => match cfg.lite_mode.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => is_global_lite,
+                    },
+                    None => is_global_lite,
+                }
             };
 
             let had_profile = self.current_profile.is_some();
@@ -533,9 +545,10 @@ impl EngineRuntime {
                     }
                     Profile::Balance => {
                         log!(
-                            "[RESET]  {} ({}) \u{2794} BALANCED [Trigger: Inactive]",
+                            "[RESET]  {} ({}) \u{2794} BALANCED{} [Trigger: Inactive]",
                             target_pkg.unwrap_or("system"),
-                            self.active_target_pid
+                            self.active_target_pid,
+                            if target_lite { " LITE" } else { "" }
                         );
                     }
                     Profile::Performance => {
@@ -609,12 +622,22 @@ impl EngineRuntime {
     }
 
     fn reset_to_balance(&mut self, binder: &mut binder_client::BinderClient) {
-        self.reset_to_balance_triggered("Inactive", binder);
+        self.reset_to_balance_with_lite("Inactive", false, binder);
     }
 
     fn reset_to_balance_triggered(
         &mut self,
         trigger: &str,
+        binder: &mut binder_client::BinderClient,
+    ) {
+        let lite = is_master_enabled() && is_lite_mode_active();
+        self.reset_to_balance_with_lite(trigger, lite, binder);
+    }
+
+    fn reset_to_balance_with_lite(
+        &mut self,
+        trigger: &str,
+        lite: bool,
         binder: &mut binder_client::BinderClient,
     ) {
         self.clear_profile_override(trigger);
@@ -628,41 +651,47 @@ impl EngineRuntime {
 
         let had_profile = self.current_profile.is_some();
         let had_game = self.active_target_pkg.is_some();
-        if self.current_profile != Some(Profile::Balance) || self.current_lite || had_game {
-            engine::balance_profile();
-            set_system_profile_prop("Balanced");
+        let display = Profile::Balance.display_name(lite);
+        if self.current_profile != Some(Profile::Balance) || self.current_lite != lite || had_game {
+            engine::balance_profile(lite);
+            set_system_profile_prop(display);
             if had_profile {
                 let toast_override = if had_game {
-                    Some("Game closed, restored Balanced")
+                    Some(if lite {
+                        "Game closed, restored Balance Lite"
+                    } else {
+                        "Game closed, restored Balanced"
+                    })
                 } else {
                     None
                 };
                 dispatch_profile_feedback(
                     binder,
                     Profile::Balance,
-                    false,
+                    lite,
                     None,
                     toast_override,
                 );
             }
             log!(
-                "[RESET]  {} ({}) \u{2794} BALANCED [Trigger: {}]",
+                "[RESET]  {} ({}) \u{2794} BALANCED{} [Trigger: {}]",
                 self.active_target_pkg.as_deref().unwrap_or("system"),
                 self.active_target_pid,
+                if lite { " LITE" } else { "" },
                 trigger
             );
             capability::log_summary("reset");
         }
 
         self.current_profile = Some(Profile::Balance);
-        self.current_lite = false;
+        self.current_lite = lite;
         self.left_foreground_at = None;
         self.screen_off_at = None;
         self.active_target_pkg = None;
         self.last_notified_target = None;
         self.active_target_pid = 0;
         self.target_game_pid = 0;
-        self.update_shared_state(Profile::Balance, false, None);
+        self.update_shared_state(Profile::Balance, lite, None);
 
         let global_rr = display::get_saved_mode_id();
         if global_rr != self.current_applied_rr {
@@ -745,9 +774,14 @@ fn main() {
     engine::apply_boot_profile();
 
     let _ = std::fs::remove_file(LEGACY_PROFILE_STATE_PATH);
-    engine::balance_profile();
-    set_system_profile_prop("Balanced");
-    log!("[PROFILE] Boot reset -> auto/Balanced (legacy manual state cleared)");
+    let boot_lite = is_master_enabled() && is_lite_mode_active();
+    engine::balance_profile(boot_lite);
+    let boot_display = Profile::Balance.display_name(boot_lite);
+    set_system_profile_prop(boot_display);
+    log!(
+        "[PROFILE] Boot reset -> auto/{} (legacy manual state cleared)",
+        boot_display
+    );
     capability::log_summary("boot");
     soc::vendor();
     if !crate::tweaks::mitigation::active_items().is_empty() {
@@ -1502,6 +1536,10 @@ mod profile_tests {
             Some((Profile::Balance, false))
         );
         assert_eq!(
+            decode_profile_override("balance_lite"),
+            Some((Profile::Balance, true))
+        );
+        assert_eq!(
             decode_profile_override("performance"),
             Some((Profile::Performance, false))
         );
@@ -1529,6 +1567,7 @@ mod profile_tests {
         assert_eq!(Profile::from_name("Eco"), Some(Profile::Eco));
         assert_eq!(Profile::from_name("Balanced"), Some(Profile::Balance));
         assert_eq!(Profile::Performance.as_str(), "Performance");
+        assert_eq!(Profile::Balance.display_name(true), "Balance Lite");
         assert_eq!(Profile::Performance.display_name(true), "Performance Lite");
     }
 }

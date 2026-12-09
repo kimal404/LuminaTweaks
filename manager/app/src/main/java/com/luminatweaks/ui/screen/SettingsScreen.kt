@@ -108,11 +108,11 @@ import androidx.compose.ui.unit.sp
 import com.luminatweaks.BuildConfig
 import com.luminatweaks.R
 import com.luminatweaks.data.ConfigRepository
-import com.luminatweaks.ui.component.ExpressiveInfoTile
 import com.luminatweaks.ui.component.TouchOriginDialog
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.component.rememberDialogOrigin
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.util.DeviceUtil
 import com.luminatweaks.util.LogUtil
@@ -347,7 +347,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 8.dp,
+                top = innerPadding.calculateTopPadding() + 4.dp,
                 bottom = bottomPadding,
                 start = 16.dp,
                 end = 16.dp
@@ -400,7 +400,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ExpressiveInfoTile(
+                    SettingsQuickToolTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Description,
                         title = if (isGeneratingLog) {
@@ -421,12 +421,12 @@ fun SettingsScreen(
                         }
                     )
 
-                    ExpressiveInfoTile(
+                    SettingsQuickToolTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.AutoFixHigh,
                         title = stringResource(R.string.settings_setup_wizard),
                         subtitle = settingsLocalizedLabel("Panduan awal", "Initial guide"),
-                        accentColor = scheme.tertiary,
+                        accentColor = scheme.primary,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenSetupWizard()
@@ -699,7 +699,7 @@ private fun MonetPersonalizationTile(
         modifier = modifier
             .fillMaxWidth()
             .then(scaleModifier)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(scheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
@@ -767,7 +767,7 @@ private fun DeviceSpecsOverviewTile(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(scheme.surfaceContainerLow)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -804,7 +804,7 @@ private fun EditorialSpecItem(
                 fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            color = scheme.primary,
+            color = scheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
@@ -869,7 +869,7 @@ private fun LockscreenHeroTile(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(scheme.surfaceContainerHighest)
     ) {
         if (wallpaper != null) {
@@ -980,6 +980,95 @@ private fun LockscreenHeroTile(
 }
 
 @Composable
+private fun SettingsQuickToolTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val scaleModifier = pressScale(interactionSource, 0.975f, enabled)
+
+    Column(
+        modifier = modifier
+            .then(scaleModifier)
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
+            .background(scheme.surfaceContainerLow)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .alpha(if (enabled) 1f else 0.55f)
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun SettingsSwitchRow(
     index: Int,
     count: Int,
@@ -994,7 +1083,7 @@ private fun SettingsSwitchRow(
     val scheme = MaterialTheme.colorScheme
     val shape = connectedContainerShape(index = index, count = count)
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f, enabled)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f, enabled)
 
     Row(
         modifier = Modifier
@@ -1011,42 +1100,39 @@ private fun SettingsSwitchRow(
                 onCheckedChange(!checked)
             }
             .alpha(if (enabled) 1f else 0.55f)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
-            modifier = Modifier.padding(end = 16.dp),
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
         }
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -1055,43 +1141,38 @@ private fun SettingsSwitchRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Box(
-            modifier = Modifier.padding(start = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Switch(
-                checked = checked,
-                onCheckedChange = { next ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCheckedChange(next)
-                },
-                enabled = enabled,
-                interactionSource = interactionSource,
-                thumbContent = {
-                    if (checked) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = scheme.onPrimary,
-                    checkedIconColor = scheme.primary,
-                    checkedTrackColor = scheme.primary,
-                    uncheckedThumbColor = scheme.outline,
-                    uncheckedIconColor = scheme.surfaceContainerHighest,
-                    uncheckedTrackColor = scheme.surfaceContainerHighest
-                )
+        Switch(
+            checked = checked,
+            onCheckedChange = { next ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(next)
+            },
+            enabled = enabled,
+            interactionSource = interactionSource,
+            thumbContent = {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                }
+            },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = scheme.onPrimary,
+                checkedIconColor = scheme.primary,
+                checkedTrackColor = scheme.primary,
+                uncheckedThumbColor = scheme.outline,
+                uncheckedIconColor = scheme.surfaceContainerHighest,
+                uncheckedTrackColor = scheme.surfaceContainerHighest
             )
-        }
+        )
     }
 }
 
@@ -1112,7 +1193,7 @@ private fun SettingsActionRow(
     val scheme = MaterialTheme.colorScheme
     val shape = connectedContainerShape(index = index, count = count)
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f, enabled)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f, enabled)
     val titleColor = if (accentColor == scheme.error) {
         scheme.error
     } else {
@@ -1134,42 +1215,44 @@ private fun SettingsActionRow(
                 onClick()
             }
             .alpha(if (enabled) 1f else 0.55f)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
-            modifier = Modifier.padding(end = 16.dp),
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accentColor.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
+            )
         }
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = titleColor
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = if (highlightSubtitle) FontWeight.SemiBold else FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = if (highlightSubtitle) {
                     scheme.primary
                 } else {
@@ -1179,20 +1262,16 @@ private fun SettingsActionRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Box(
-            modifier = Modifier.padding(start = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = if (accentColor == scheme.error) {
-                    scheme.error
-                } else {
-                    scheme.onSurfaceVariant
-                }
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = if (accentColor == scheme.error) {
+                scheme.error
+            } else {
+                scheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -1252,17 +1331,17 @@ private fun <T> SettingsOptionSheet(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .padding(top = 12.dp, bottom = 4.dp)
-                    .width(32.dp)
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(36.dp)
                     .height(4.dp)
                     .background(scheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape)
             )
 
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = scheme.onSurface,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp)
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 4.dp)
             )
 
             LazyColumn(
@@ -1273,21 +1352,16 @@ private fun <T> SettingsOptionSheet(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = 16.dp
+                    bottom = 18.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 itemsIndexed(options) { index, option ->
                     val selected = selectable && isSelected(option.value)
-                    val rowShape = RoundedCornerShape(
-                        topStart = if (index == 0) 20.dp else 0.dp,
-                        topEnd = if (index == 0) 20.dp else 0.dp,
-                        bottomStart = if (index == options.lastIndex) 20.dp else 0.dp,
-                        bottomEnd = if (index == options.lastIndex) 20.dp else 0.dp
-                    )
+                    val rowShape = connectedContainerShape(index = index, count = options.size)
                     val haptic = LocalHapticFeedback.current
                     val interactionSource = remember { MutableInteractionSource() }
-                    val pressScaleModifier = pressScale(interactionSource, 0.97f)
+                    val pressScaleModifier = pressScale(interactionSource, 0.985f)
 
                     Row(
                         modifier = Modifier
@@ -1305,14 +1379,14 @@ private fun <T> SettingsOptionSheet(
                                 hideSheet {}
                                 onSelect(option.value)
                             }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = option.label,
                                 style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 ),
                                 color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
                                 maxLines = 1,
@@ -1336,7 +1410,8 @@ private fun <T> SettingsOptionSheet(
                             Icon(
                                 imageVector = Icons.Rounded.ChevronRight,
                                 contentDescription = null,
-                                tint = scheme.onSurfaceVariant
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

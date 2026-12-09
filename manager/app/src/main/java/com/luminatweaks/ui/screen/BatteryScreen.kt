@@ -1,19 +1,3 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 @file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 
 package com.luminatweaks.ui.screen
@@ -119,6 +103,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,6 +113,7 @@ import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.OdometerNumber
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.rememberSliderHaptics
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -528,7 +514,7 @@ fun BatteryScreen(
     val scheme = MaterialTheme.colorScheme
     val isFloating = LocalFloatingNavBar.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = if (isFloating) 100.dp + navInset else 28.dp + navInset
+    val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val hazeState = remember { HazeState() }
     val listState = rememberLazyListState()
@@ -693,7 +679,8 @@ fun BatteryScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                                 contentDescription = localizedLabel("Panduan fitur", "Feature guide"),
-                                tint = scheme.onSurfaceVariant
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     },
@@ -713,7 +700,7 @@ fun BatteryScreen(
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 6.dp,
+                top = innerPadding.calculateTopPadding() + 4.dp,
                 bottom = bottomPadding,
                 start = 16.dp,
                 end = 16.dp
@@ -807,8 +794,8 @@ fun BatteryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer { alpha = controlContentAlpha }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -818,11 +805,11 @@ fun BatteryScreen(
                                     Row(
                                         modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(36.dp)
+                                                .size(38.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(limitIconBg),
                                             contentAlignment = Alignment.Center
@@ -837,15 +824,17 @@ fun BatteryScreen(
 
                                         Text(
                                             text = localizedLabel("Batas Pengisian", "Charge Limit"),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
                                             color = scheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
-                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
 
                                     Box(
                                         modifier = Modifier
@@ -860,8 +849,8 @@ fun BatteryScreen(
                                     ) {
                                         OdometerNumber(
                                             value = "$targetInt%",
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.Bold
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.SemiBold
                                             ),
                                             color = pillContentColor
                                         )
@@ -939,13 +928,13 @@ fun BatteryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer { alpha = controlContentAlpha }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .padding(end = 14.dp)
-                                        .size(36.dp)
+                                        .size(38.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(
                                             if (isSupported) {
@@ -967,29 +956,35 @@ fun BatteryScreen(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         text = localizedLabel("Metode Pemutus Arus", "Charge Cut-off Method"),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
                                         color = scheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = nodeSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = if (isSupported) FontWeight.SemiBold else FontWeight.Normal,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
                                         color = if (isSupported) scheme.primary else scheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 if (isSupported) {
-                                    Spacer(modifier = Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
-                                            .size(34.dp)
+                                            .size(36.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 if (calibrationSnapshot.isRunning) {
@@ -1055,9 +1050,8 @@ private fun ChargeCalibrationSheetContent(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = localizedLabel("Kalibrasi Pemutus Arus", "Charge Switch Calibration"),
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 24.sp
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold
                 ),
                 color = scheme.onSurface
             )
@@ -1088,7 +1082,7 @@ private fun ChargeCalibrationSheetContent(
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 color = scheme.surfaceContainerHigh
             ) {
                 Column(
@@ -1177,7 +1171,7 @@ private fun ChargeCalibrationSheetContent(
                 onClick = onCancel,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(50.dp),
                 shape = CircleShape
             ) {
                 Text(localizedLabel("Batalkan", "Cancel"))
@@ -1186,14 +1180,14 @@ private fun ChargeCalibrationSheetContent(
             if (!canStart) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = scheme.surfaceContainerHigh
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CalibrationCheckRow(
                             label = localizedLabel("Charger terhubung", "Charger connected"),
@@ -1235,7 +1229,7 @@ private fun ChargeCalibrationSheetContent(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = if (isVerifiedDone) {
                         scheme.primaryContainer.copy(alpha = 0.55f)
                     } else {
@@ -1245,14 +1239,14 @@ private fun ChargeCalibrationSheetContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(13.dp))
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(scheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1260,16 +1254,16 @@ private fun ChargeCalibrationSheetContent(
                                 imageVector = Icons.Rounded.Verified,
                                 contentDescription = null,
                                 tint = scheme.primary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
                                 text = heroName,
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isVerifiedDone) scheme.onPrimaryContainer else scheme.onSurface,
                                 maxLines = 1,
@@ -1305,11 +1299,11 @@ private fun ChargeCalibrationSheetContent(
                                         scheme.surfaceContainerHighest
                                     }
                                 )
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Text(
                                 text = modeBadgeLabel(heroMode),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isVerifiedDone) scheme.primary else scheme.onSurfaceVariant
                             )
@@ -1340,7 +1334,7 @@ private fun ChargeCalibrationSheetContent(
                     if (showDetails) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(22.dp),
                             color = scheme.surfaceContainerHigh
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1349,18 +1343,18 @@ private fun ChargeCalibrationSheetContent(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(
                                             modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text(
                                                 text = friendlyNodeName(item.node, item.label),
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = FontWeight.SemiBold,
                                                 color = scheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -1387,7 +1381,7 @@ private fun ChargeCalibrationSheetContent(
                                         HorizontalDivider(
                                             thickness = 1.dp,
                                             color = scheme.outlineVariant.copy(alpha = 0.25f),
-                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                            modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
                                 }
@@ -1402,15 +1396,17 @@ private fun ChargeCalibrationSheetContent(
                 enabled = canStart,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(50.dp),
                 shape = CircleShape
             ) {
                 Text(
-                    if (calibration.state == "done") {
+                    text = if (calibration.state == "done") {
                         localizedLabel("Kalibrasi Ulang", "Recalibrate")
                     } else {
                         localizedLabel("Mulai Kalibrasi", "Start Calibration")
-                    }
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
@@ -1432,7 +1428,7 @@ private fun CalibrationCheckRow(
             imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
             contentDescription = null,
             tint = if (ok) scheme.primary else scheme.error,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(20.dp)
         )
         Text(
             text = label,
@@ -1495,9 +1491,8 @@ private fun BatteryGuideSheetContent() {
     ) {
         Text(
             text = localizedLabel("Panduan Baterai", "Battery Guide"),
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontWeight = FontWeight.Normal,
-                fontSize = 26.sp
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold
             ),
             color = scheme.onSurface
         )
@@ -1581,17 +1576,15 @@ private fun BatteryGuideSection(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Normal,
-                fontSize = 20.sp
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold
             ),
             color = scheme.onSurface
         )
         Text(
             text = "• $subtitle",
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = FontWeight.Normal,
-                fontSize = 15.sp
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.Medium
             ),
             color = scheme.onSurfaceVariant
         )
@@ -1633,28 +1626,28 @@ private fun BatteryWarningBanner(
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = scheme.errorContainer.copy(alpha = 0.78f)
+        shape = RoundedCornerShape(LocalCornerRadius.current),
+        color = scheme.errorContainer.copy(alpha = 0.82f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(scheme.onErrorContainer.copy(alpha = 0.12f)),
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.onErrorContainer.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = null,
                     tint = scheme.onErrorContainer,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Column(
@@ -1732,9 +1725,9 @@ private fun LiveWattageSparklineCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
@@ -1748,7 +1741,7 @@ private fun LiveWattageSparklineCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(waveAccent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
@@ -1761,11 +1754,13 @@ private fun LiveWattageSparklineCard(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = localizedLabel("Daya Pengisian", "Charging Power"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         color = scheme.onSurface
                     )
                     Box(
@@ -1777,8 +1772,10 @@ private fun LiveWattageSparklineCard(
                     ) {
                         Text(
                             text = statusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
                             color = badgeFg,
                             maxLines = 1,
                             softWrap = false
@@ -1789,9 +1786,8 @@ private fun LiveWattageSparklineCard(
 
             OdometerNumber(
                 value = displayedWattsText,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold
                 ),
                 color = if (isFlowing || isPausedAtLimit) waveAccent else scheme.onSurface
             )
@@ -1804,10 +1800,10 @@ private fun LiveWattageSparklineCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(84.dp)
+                .height(88.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(scheme.surfaceContainer)
-                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -1893,7 +1889,7 @@ private fun LiveWattageSparklineCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             TelemetryMetricPill(
                 label = localizedLabel("Tegangan", "Voltage"),
@@ -1938,16 +1934,19 @@ private fun TelemetryMetricPill(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
             color = scheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontFeatureSettings = "tnum"
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
             color = scheme.onSurface,
             maxLines = 1,
@@ -2565,7 +2564,10 @@ private fun buildRoundedPolyline(points: List<Offset>, radius: Float): Path {
 private fun BatterySectionHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -2573,7 +2575,7 @@ private fun BatterySectionHeader(title: String) {
             start = 12.dp,
             end = 12.dp,
             top = 4.dp,
-            bottom = 8.dp
+            bottom = 6.dp
         )
     )
 }

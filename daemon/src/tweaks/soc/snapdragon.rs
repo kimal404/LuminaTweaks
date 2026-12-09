@@ -78,16 +78,14 @@ fn msm_perf_cpu(profile: SocProfile) -> usize {
                 min_pairs.push(format!("{}:{}", cpu, hw_max));
             }
             SocProfile::Lite => {
-                let target_cap = hw_max * 78 / 100;
-                let cap = crate::tweaks::devfreq::nearest_frequency(&freqs, target_cap)
-                    .unwrap_or(target_cap)
-                    .clamp(hw_min, hw_max);
-                let target_floor = cap * 55 / 100;
-                let floor = crate::tweaks::devfreq::nearest_frequency(&freqs, target_floor)
-                    .unwrap_or(target_floor)
-                    .clamp(hw_min, cap);
+                let cap = crate::tweaks::engine::lite_cap(
+                    hw_min,
+                    hw_max,
+                    crate::tweaks::engine::lite_cpu_freq_limit(),
+                    &freqs,
+                );
                 max_pairs.push(format!("{}:{}", cpu, cap));
-                min_pairs.push(format!("{}:{}", cpu, floor));
+                min_pairs.push(format!("{}:0", cpu));
             }
             SocProfile::Balance => {
                 max_pairs.push(format!("{}:9999000", cpu));
@@ -515,11 +513,11 @@ fn ddr_eco() -> usize {
 }
 
 fn lite_profile() -> usize {
-    let mut applied = ddr_profile(true) + gpu_devfreq_profile(SocProfile::Lite);
+    let mut applied = ddr_balance() + gpu_devfreq_profile(SocProfile::Balance);
     if let Some(base) = kgsl_devfreq() {
-        applied += super::devfreq_mid_perf(&base);
+        applied += super::devfreq_unlock(&base);
     }
-    applied += set_pwrlevels(SocProfile::Lite);
+    applied += set_pwrlevels(SocProfile::Balance);
     applied += kgsl_flags(SocProfile::Lite);
     applied += adreno_idler(SocProfile::Lite);
     applied += lpm_and_core_ctl(false);

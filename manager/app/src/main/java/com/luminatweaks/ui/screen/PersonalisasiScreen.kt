@@ -128,6 +128,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -307,7 +308,7 @@ fun PersonalisasiScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
                 contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding(),
+                    top = innerPadding.calculateTopPadding() + 4.dp,
                     bottom = bottomPaddingResolved,
                     start = 16.dp,
                     end = 16.dp
@@ -321,7 +322,7 @@ fun PersonalisasiScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, top = 12.dp),
+                                .padding(start = 12.dp, end = 12.dp, top = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -333,7 +334,10 @@ fun PersonalisasiScreen(
                             )
                             Text(
                                 text = stringResource(R.string.personalization_color),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -484,9 +488,12 @@ fun PersonalisasiScreen(
                 item(key = "custom_artwork_section") {
                     Text(
                         text = persLocalizedLabel("Ilustrasi Header", "Header Artwork"),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 8.dp)
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 6.dp)
                     )
                     HeaderBannerStudioCard(
                         state = artworkState,
@@ -527,9 +534,12 @@ fun PersonalisasiScreen(
                 item(key = "haptic_feedback_section") {
                     Text(
                         text = persLocalizedLabel("Umpan Balik Haptik", "Haptic Feedback"),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 8.dp)
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 6.dp)
                     )
                     PersHapticFeedbackCard(
                         enabled = hapticEnabled,
@@ -562,9 +572,12 @@ fun PersonalisasiScreen(
                 item(key = "appearance_and_nav") {
                     Text(
                         text = persLocalizedLabel("Tampilan & Navigasi", "Appearance & Navigation"),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 8.dp)
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 6.dp)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         PersGlassBlurRow(
@@ -685,17 +698,20 @@ private fun HeaderBannerStudioCard(
                     interactionSource = interactionSource,
                     indication = null
                 ) { onToggle(!state.enabled) }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PersSquircleIcon(icon = Icons.Rounded.Wallpaper)
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = persLocalizedLabel("Banner Header Beranda", "Home Header Banner"),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1161,8 +1177,8 @@ private fun AccentIntensityCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(LocalCornerRadius.current))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1172,7 +1188,10 @@ private fun AccentIntensityCard(
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = persLocalizedLabel("Intensitas aksen", "Accent intensity"),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1181,8 +1200,8 @@ private fun AccentIntensityCard(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = accentIntensityDisplayName(entries[snappedIdx]),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
             )
@@ -1229,16 +1248,16 @@ private fun AccentIntensityCard(
 private fun PersSquircleIcon(icon: ImageVector) {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -1257,7 +1276,7 @@ private fun PersGlassBlurRow(
     val haptic = LocalHapticFeedback.current
     val shape = connectedContainerShape(index = index, count = count)
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f)
 
     val minRadius = ThemeController.MIN_GLASS_BLUR_RADIUS
     val maxRadius = ThemeController.MAX_GLASS_BLUR_RADIUS
@@ -1271,8 +1290,7 @@ private fun PersGlassBlurRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(vertical = 4.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(
@@ -1283,24 +1301,25 @@ private fun PersGlassBlurRow(
                     interactionSource = interactionSource,
                     indication = null
                 ) { onEnabledChange(!enabled) }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             PersSquircleIcon(icon = Icons.Rounded.BlurOn)
-            Spacer(modifier = Modifier.width(16.dp))
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 4.dp)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = persLocalizedLabel("Efek kaca buram", "Glass blur effect"),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = persLocalizedLabel(
                         "Aktifkan efek buram kaca pada dialog, bilah bawah, dan header",
@@ -1312,7 +1331,6 @@ private fun PersGlassBlurRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
             Switch(
                 checked = enabled,
                 onCheckedChange = onEnabledChange,
@@ -1341,8 +1359,8 @@ private fun PersGlassBlurRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -1357,8 +1375,8 @@ private fun PersGlassBlurRow(
                         )
                         Text(
                             text = "${radiusSlider.roundToInt()} dp",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1407,8 +1425,8 @@ private fun PersGlassBlurRow(
                         )
                         Text(
                             text = "${(alphaSlider * 100f).roundToInt()}%",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1457,7 +1475,7 @@ private fun PersFloatingNavRow(
 ) {
     val shape = connectedContainerShape(index = index, count = count)
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1468,24 +1486,25 @@ private fun PersFloatingNavRow(
                 interactionSource = interactionSource,
                 indication = null
             ) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         PersSquircleIcon(icon = Icons.Rounded.Waves)
-        Spacer(modifier = Modifier.width(16.dp))
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 6.dp)
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = stringResource(R.string.personalization_floating_navbar_short),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = stringResource(R.string.personalization_floating_navbar_desc),
                 style = MaterialTheme.typography.bodySmall,
@@ -1494,7 +1513,6 @@ private fun PersFloatingNavRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -1541,8 +1559,8 @@ private fun PersCornerRadiusRow(
             .fillMaxWidth()
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1552,7 +1570,10 @@ private fun PersCornerRadiusRow(
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = stringResource(R.string.personalization_corner_radius),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1561,8 +1582,8 @@ private fun PersCornerRadiusRow(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "$displayedRadius dp",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
             )
@@ -1613,7 +1634,7 @@ private fun PersHapticFeedbackCard(
 ) {
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.975f)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f)
     val minVal = ThemeController.MIN_HAPTIC_INTENSITY
     val maxVal = ThemeController.MAX_HAPTIC_INTENSITY
     var sliderPos by remember(intensity) { mutableFloatStateOf(intensity.coerceIn(minVal, maxVal)) }
@@ -1625,9 +1646,8 @@ private fun PersHapticFeedbackCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(cardRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1638,24 +1658,25 @@ private fun PersHapticFeedbackCard(
                     interactionSource = interactionSource,
                     indication = null
                 ) { onEnabledChange(!enabled) }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             PersSquircleIcon(icon = Icons.Rounded.Vibration)
-            Spacer(modifier = Modifier.width(16.dp))
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 4.dp)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = persLocalizedLabel("Getaran UI Global", "Global UI Haptics"),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = persLocalizedLabel(
                         "Terapkan toggle & kekuatan getaran ke seluruh layar",
@@ -1667,7 +1688,6 @@ private fun PersHapticFeedbackCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
             Switch(
                 checked = enabled,
                 onCheckedChange = onEnabledChange,
@@ -1695,8 +1715,8 @@ private fun PersHapticFeedbackCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1710,8 +1730,8 @@ private fun PersHapticFeedbackCard(
                 )
                 Text(
                     text = "$pct%",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.width(4.dp))

@@ -1,18 +1,4 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 
 package com.luminatweaks.ui.screen
 
@@ -50,16 +36,17 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,17 +65,18 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.luminatweaks.BuildConfig
 import com.luminatweaks.R
-import com.luminatweaks.ui.component.AospTopBar
 import com.luminatweaks.ui.component.LuminaBackButton
+import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -99,7 +87,6 @@ private const val GITHUB_AVATAR_URL = "https://github.com/kimal404.png?size=256"
 private const val TELEGRAM_GROUP_URL = "https://t.me/LuminaChatID"
 private const val TELEGRAM_CHANNEL_URL = "https://t.me/LuminaArchID"
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
     onBackClick: () -> Unit = {}
@@ -107,13 +94,14 @@ fun AboutScreen(
     BackHandler(onBack = onBackClick)
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    val outerRadius = LocalCornerRadius.current
     var showLicenseDialog by remember { mutableStateOf(false) }
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val hazeState = remember { HazeState() }
     val isFloating = LocalFloatingNavBar.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = if (isFloating) 100.dp + navInset else 28.dp + navInset
+    val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
 
     val localAvatarRes = remember(context) {
         context.resources.getIdentifier("avatar_kimal", "drawable", context.packageName)
@@ -131,12 +119,34 @@ fun AboutScreen(
         contentWindowInsets = WindowInsets(0.dp),
         containerColor = scheme.background,
         topBar = {
-            AospTopBar(
-                title = stringResource(R.string.about_title),
-                hazeState = hazeState,
-                scrollBehavior = scrollBehavior,
-                navigationIcon = { LuminaBackButton(onBack = onBackClick) }
-            )
+            Box(
+                modifier = Modifier.luminaHazeHeader(
+                    hazeState = hazeState,
+                    surfaceColor = scheme.background,
+                    overlappedFraction = scrollBehavior.state.overlappedFraction
+                )
+            ) {
+                LargeFlexibleTopAppBar(
+                    navigationIcon = { LuminaBackButton(onBack = onBackClick) },
+                    title = {
+                        Text(
+                            text = stringResource(R.string.about_title),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    actions = {
+                        Spacer(modifier = Modifier.size(48.dp))
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
+                    ),
+                    scrollBehavior = scrollBehavior,
+                    windowInsets = TopAppBarDefaults.windowInsets
+                )
+            }
         }
     ) { innerPadding ->
         LazyColumn(
@@ -144,66 +154,84 @@ fun AboutScreen(
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 8.dp,
+                top = innerPadding.calculateTopPadding() + 4.dp,
                 bottom = bottomPadding,
                 start = 16.dp,
                 end = 16.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "about_hero") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(outerRadius),
+                    color = scheme.surfaceContainerLow,
+                    shadowElevation = 0.dp
                 ) {
-                    AsyncImage(
-                        model = R.mipmap.ic_launcher,
-                        contentDescription = stringResource(R.string.about_logo_content_desc),
+                    Column(
                         modifier = Modifier
-                            .size(80.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = stringResource(
-                            R.string.about_version_format,
-                            BuildConfig.VERSION_NAME.removeSuffix(".0")
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        HeroPillButton(
-                            label = localizedLabel("Grup dukungan", "Support group"),
-                            icon = TelegramVectorIcon,
-                            onClick = { openExternalUrl(context, TELEGRAM_GROUP_URL) }
+                        AsyncImage(
+                            model = R.mipmap.ic_launcher,
+                            contentDescription = stringResource(R.string.about_logo_content_desc),
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape),
+                            contentScale = ContentScale.Crop
                         )
 
-                        HeroPillButton(
-                            label = localizedLabel("Saluran", "Channel"),
-                            icon = ChannelVectorIcon,
-                            onClick = { openExternalUrl(context, TELEGRAM_CHANNEL_URL) }
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onSurface
                         )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Surface(
+                            shape = CircleShape,
+                            color = scheme.primaryContainer
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.about_version_format,
+                                    BuildConfig.VERSION_NAME.removeSuffix(".0")
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                color = scheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HeroPillButton(
+                                label = localizedLabel("Grup dukungan", "Support group"),
+                                icon = TelegramVectorIcon,
+                                onClick = { openExternalUrl(context, TELEGRAM_GROUP_URL) }
+                            )
+
+                            HeroPillButton(
+                                label = localizedLabel("Saluran", "Channel"),
+                                icon = ChannelVectorIcon,
+                                onClick = { openExternalUrl(context, TELEGRAM_CHANNEL_URL) }
+                            )
+                        }
                     }
                 }
             }
@@ -215,23 +243,22 @@ fun AboutScreen(
                     val maintainerSource = remember { MutableInteractionSource() }
                     val maintainerPress = pressScale(maintainerSource, 0.985f)
 
-                    Card(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(maintainerPress)
-                            .clickable(
-                                interactionSource = maintainerSource,
-                                indication = null
-                            ) { openExternalUrl(context, GITHUB_PROFILE_URL) },
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = scheme.surfaceContainerLow
-                        )
+                            .then(maintainerPress),
+                        shape = RoundedCornerShape(outerRadius),
+                        color = scheme.surfaceContainerLow,
+                        shadowElevation = 0.dp
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .clickable(
+                                    interactionSource = maintainerSource,
+                                    indication = null
+                                ) { openExternalUrl(context, GITHUB_PROFILE_URL) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AsyncImage(
@@ -241,24 +268,28 @@ fun AboutScreen(
                                 error = avatarFallback,
                                 fallback = avatarFallback,
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(46.dp)
                                     .clip(CircleShape)
                                     .background(scheme.surfaceContainerHighest),
                                 contentScale = ContentScale.Crop
                             )
 
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = "kimal404",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    ),
                                     color = scheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = stringResource(R.string.about_maintainer_role),
                                     style = MaterialTheme.typography.bodySmall,
@@ -268,10 +299,10 @@ fun AboutScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
 
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 SocialCircleButton(
@@ -320,11 +351,13 @@ fun AboutScreen(
     if (showLicenseDialog) {
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
+            shape = RoundedCornerShape(outerRadius),
+            containerColor = scheme.surfaceContainerHigh,
             title = {
                 Text(
                     text = stringResource(R.string.about_license_dialog_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
@@ -356,10 +389,7 @@ fun AboutScreen(
                             See the License for the specific language governing permissions and
                             limitations under the License.
                         """.trimIndent(),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp
-                        ),
+                        style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )
                 }
@@ -384,24 +414,25 @@ private fun HeroPillButton(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.94f)
+    val scaleModifier = pressScale(interactionSource, 0.96f)
 
     Surface(
         modifier = Modifier
-            .then(scaleModifier)
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
+            .height(40.dp)
+            .then(scaleModifier),
         shape = CircleShape,
-        color = scheme.surfaceContainerLow
+        color = scheme.surfaceContainerHigh
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+            modifier = Modifier
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick
+                )
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -411,8 +442,10 @@ private fun HeroPillButton(
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
                 color = scheme.onSurface,
                 maxLines = 1
             )
@@ -424,11 +457,14 @@ private fun HeroPillButton(
 private fun AboutSectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
     )
 }
 
@@ -440,14 +476,14 @@ private fun SocialCircleButton(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.9f)
+    val scaleModifier = pressScale(interactionSource, 0.94f)
 
     Box(
         modifier = Modifier
             .size(38.dp)
             .then(scaleModifier)
             .clip(CircleShape)
-            .background(scheme.surfaceContainerHighest)
+            .background(scheme.surfaceContainerHigh)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -474,71 +510,67 @@ private fun AboutActionRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.98f)
+    val scaleModifier = pressScale(interactionSource, 0.985f)
 
-    Card(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(scaleModifier)
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
-            ),
-        shape = shape,
-        colors = CardDefaults.cardColors(
-            containerColor = scheme.surfaceContainerLow
-        )
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.surfaceContainerHighest),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = leadingIcon,
                 contentDescription = null,
-                tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                tint = scheme.primary,
                 modifier = Modifier.size(20.dp)
             )
         }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

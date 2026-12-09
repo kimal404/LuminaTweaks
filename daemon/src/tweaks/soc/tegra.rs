@@ -43,10 +43,8 @@ fn gpu(profile: SocProfile) -> usize {
     ) else {
         return 0;
     };
-    let mid = crate::tweaks::devfreq::mid_frequency(&values).unwrap_or(min);
     let (floor, cap) = match profile {
-        SocProfile::Lite => (mid, max),
-        SocProfile::Balance => (min, max),
+        SocProfile::Lite | SocProfile::Balance => (min, max),
         SocProfile::Eco => (min, min),
         SocProfile::Performance => (max, max),
     };
