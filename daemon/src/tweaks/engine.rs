@@ -40,6 +40,26 @@ const PPM_MAX_PATH: &str = "/proc/ppm/policy/hard_userlimit_max_cpu_freq";
 const PPM_MIN_PATH: &str = "/proc/ppm/policy/hard_userlimit_min_cpu_freq";
 const PPM_USER_MAX_PATH: &str = "/proc/ppm/policy/userlimit_max_cpu_freq";
 const PPM_USER_MIN_PATH: &str = "/proc/ppm/policy/userlimit_min_cpu_freq";
+const UCLAMP_MAX_PATHS: &[&str] = &[
+    "/dev/cpuctl/top-app/cpu.uclamp.max",
+    "/dev/cpuctl/foreground/cpu.uclamp.max",
+    "/dev/cpuctl/foreground_window/cpu.uclamp.max",
+    "/dev/cpuctl/background/cpu.uclamp.max",
+    "/dev/cpuctl/system-background/cpu.uclamp.max",
+    "/sys/fs/cgroup/top-app/cpu.uclamp.max",
+    "/sys/fs/cgroup/foreground/cpu.uclamp.max",
+    "/sys/fs/cgroup/foreground_window/cpu.uclamp.max",
+    "/sys/fs/cgroup/background/cpu.uclamp.max",
+    "/sys/fs/cgroup/system-background/cpu.uclamp.max",
+];
+const UCLAMP_MIN_PATHS: &[&str] = &[
+    "/dev/cpuctl/top-app/cpu.uclamp.min",
+    "/dev/cpuctl/foreground/cpu.uclamp.min",
+    "/dev/cpuctl/foreground_window/cpu.uclamp.min",
+    "/sys/fs/cgroup/top-app/cpu.uclamp.min",
+    "/sys/fs/cgroup/foreground/cpu.uclamp.min",
+    "/sys/fs/cgroup/foreground_window/cpu.uclamp.min",
+];
 
 pub(crate) fn apply_tracked(target: &str, value: &str) -> bool {
     if !Path::new(target).exists() {
@@ -263,11 +283,96 @@ fn lock_readonly(path: &str) {
     }
 }
 
+fn lite_uclamp_target(pct: u64) -> u64 {
+    let norm = normalize_lite_cpu_limit(pct);
+    (norm.saturating_mul(80) / 100).clamp(25, 95)
+}
+
+fn uclamp_exceeds_pct(path: &str, target: u64) -> bool {
+    let Some(raw) = read_string(path) else {
+        return false;
+    };
+    if raw.eq_ignore_ascii_case("max") {
+        return true;
+    }
+    raw.parse::<f32>()
+        .map(|v| v > (target as f32) + 0.5)
+        .unwrap_or(true)
+}
+
+fn uclamp_min_elevated(path: &str) -> bool {
+    read_string(path)
+        .and_then(|raw| raw.parse::<f32>().ok())
+        .map(|v| v > 0.5)
+        .unwrap_or(false)
+}
+
+fn apply_lite_uclamp(pct: u64, tracked: bool) {
+    let target = lite_uclamp_target(pct);
+    let max_val = format!("{:.2}", target as f32);
+    for path in UCLAMP_MIN_PATHS {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        if tracked {
+            let _ = crate::tweaks::state::write_tracked_quiet(path, "0", false);
+        } else {
+            write_sysfs_quiet(path, "0", false);
+        }
+    }
+    for path in UCLAMP_MAX_PATHS {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        let _ = crate::tweaks::state::restore_path(path);
+        if !uclamp_exceeds_pct(path, target) {
+            continue;
+        }
+        if tracked {
+            let _ = crate::tweaks::state::write_tracked_quiet(path, &max_val, false);
+        } else {
+            write_sysfs_quiet(path, &max_val, false);
+        }
+    }
+}
+
+fn enforce_lite_uclamp(pct: u64) {
+    let target = lite_uclamp_target(pct);
+    let max_val = format!("{:.2}", target as f32);
+    for path in UCLAMP_MIN_PATHS {
+        if Path::new(path).exists() && uclamp_min_elevated(path) {
+            write_sysfs_quiet(path, "0", false);
+        }
+    }
+    for path in UCLAMP_MAX_PATHS {
+        if Path::new(path).exists() && uclamp_exceeds_pct(path, target) {
+            write_sysfs_quiet(path, &max_val, false);
+        }
+    }
+}
+
+fn restore_lite_uclamp() {
+    for path in UCLAMP_MAX_PATHS {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        if !crate::tweaks::state::restore_path(path) && path.contains("top-app") {
+            write_sysfs_quiet(path, "max", false);
+        }
+    }
+    for path in UCLAMP_MIN_PATHS {
+        if Path::new(path).exists() {
+            let _ = crate::tweaks::state::restore_path(path);
+        }
+    }
+}
+
 pub fn unlock_cpu_limits() {
     for base in cpu_policy_dirs() {
         unlock_if_readonly(&format!("{}/scaling_max_freq", base));
         unlock_if_readonly(&format!("{}/scaling_min_freq", base));
     }
+    restore_lite_uclamp();
 }
 
 pub fn write_sysfs(path: &str, val: &str, _lock: bool) -> bool {
@@ -908,6 +1013,7 @@ fn apply_lite_cpu_limit(percent: u64, tracked: bool) {
         }
         lock_readonly(&max_path);
     }
+    apply_lite_uclamp(pct, tracked);
     log!("[CPU] Applied Lite Mode (schedutil, cap {}%)", pct);
 }
 
@@ -952,6 +1058,7 @@ pub fn enforce_lite_lock() {
             lock_readonly(&max_path);
         }
     }
+    enforce_lite_uclamp(pct);
     soc::enforce_lite_lock();
 }
 
