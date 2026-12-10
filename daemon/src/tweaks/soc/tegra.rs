@@ -99,9 +99,6 @@ pub(crate) fn enforce_performance_lock() {
 }
 
 fn bus(profile: SocProfile) -> usize {
-    if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
-        return 0;
-    }
     super::devfreq_group_profile(BUS_NEEDLES, profile)
 }
 

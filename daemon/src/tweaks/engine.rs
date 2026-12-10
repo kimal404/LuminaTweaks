@@ -638,8 +638,7 @@ fn performance_governor(base: &str, lite: bool) -> String {
     }
     let available =
         fs::read_to_string(format!("{}/scaling_available_governors", base)).unwrap_or_default();
-    if !crate::tweaks::mitigation::has("NO_PERFORMANCE_CPUGOV")
-        && available
+    if available
             .split_whitespace()
             .any(|item| item == "performance")
     {

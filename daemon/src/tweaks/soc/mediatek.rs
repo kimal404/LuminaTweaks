@@ -681,9 +681,6 @@ fn release_dvfsrc_node(path: &str) -> bool {
 }
 
 fn ddr_performance(lite: bool) -> usize {
-    if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
-        return 0;
-    }
     let mut applied = 0;
     if lite {
         if release_dvfsrc_node(HELIO_FORCE_PATH) {

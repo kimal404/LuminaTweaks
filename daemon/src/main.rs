@@ -786,9 +786,6 @@ fn main() {
     );
     capability::log_summary("boot");
     soc::vendor();
-    if !crate::tweaks::mitigation::active_items().is_empty() {
-        log!("[MITIGATION] {}", crate::tweaks::mitigation::summary());
-    }
 
     let shared_state = Arc::new(SharedState::new());
     WAKE_FD.store(shared_state.wake_fd().unwrap_or(-1), Ordering::Relaxed);

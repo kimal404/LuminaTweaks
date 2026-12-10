@@ -523,9 +523,6 @@ fn cpudcvs_eco(base: &str) -> usize {
 }
 
 fn ddr_profile(lite: bool) -> usize {
-    if crate::tweaks::mitigation::has("DISABLE_DDR_TWEAK") {
-        return 0;
-    }
     let mut applied = 0;
     for base in super::devfreq_matching(DDR_NEEDLES) {
         applied += if lite {
@@ -618,9 +615,6 @@ fn balance_profile() -> usize {
 }
 
 fn powersave_profile() -> usize {
-    if crate::tweaks::mitigation::has("QCOM_NO_GPU_POWERSAVE") {
-        return ddr_eco() + lpm_and_core_ctl(false, false) + msm_perf_cpu(SocProfile::Eco);
-    }
     let mut applied = ddr_eco() + gpu_devfreq_profile(SocProfile::Eco);
     if let Some(base) = kgsl_devfreq() {
         applied += super::devfreq_min_perf(&base);
