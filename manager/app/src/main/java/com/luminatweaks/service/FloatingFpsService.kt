@@ -83,9 +83,9 @@ data class LiveFpsTelemetry(
     val fps: Int = 0,
     val targetHz: Int = 120,
     val frametimeMs: Float = 8.3f,
-    val cpuClusterLabel: String = "-- GHz",
+    val cpuClusterLabel: String = "--GHz",
     val tempLabel: String = "37.0°C",
-    val ramLabel: String = "RAM --%",
+    val ramLabel: String = "--%",
     val profileLabel: String = "Balanced",
     val gameActive: Boolean = false,
     val isRecording: Boolean = false
@@ -210,9 +210,9 @@ class FloatingFpsService : Service() {
             }
         }
     }
-    private var cachedCpuCluster = "-- GHz"
+    private var cachedCpuCluster = "--GHz"
     private var cachedTemp = "37.0°C"
-    private var cachedRam = "RAM --%"
+    private var cachedRam = "--%"
     private var cachedProfile = "Balanced"
     private var sensorStampMs = 0L
     private var cacheStampMs = 0L
@@ -625,9 +625,9 @@ class FloatingFpsService : Service() {
                 }.getOrNull()
                 raw?.toLongOrNull()?.takeIf { it > 0L }
             }.maxOrNull()
-            if (peakKhz == null) "-- GHz" else String.format(Locale.US, "%.1f GHz", peakKhz / 1_000_000f)
+            if (peakKhz == null) "--GHz" else String.format(Locale.US, "%.1fGHz", peakKhz / 1_000_000f)
         } catch (_: Exception) {
-            "-- GHz"
+            "--GHz"
         }
     }
 
@@ -637,16 +637,16 @@ class FloatingFpsService : Service() {
 
     private fun readRamUsageLabel(): String {
         return try {
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return "RAM --%"
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return "--%"
             val info = ActivityManager.MemoryInfo()
             am.getMemoryInfo(info)
-            if (info.totalMem <= 0L) return "RAM --%"
+            if (info.totalMem <= 0L) return "--%"
             val usedPct = (((info.totalMem - info.availMem).toDouble() / info.totalMem.toDouble()) * 100.0)
                 .roundToInt()
                 .coerceIn(1, 99)
             "$usedPct%"
         } catch (_: Exception) {
-            "RAM --%"
+            "--%"
         }
     }
 
@@ -913,9 +913,15 @@ private class FpsOverlayView(context: Context) : View(context) {
     )
 
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val heroPillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val recDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFF453A.toInt()
+    }
+    private val sepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
     private val fpsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         fontFeatureSettings = "tnum"
@@ -947,11 +953,12 @@ private class FpsOverlayView(context: Context) : View(context) {
         this.config = config
         this.telemetry = telemetry
         val scale = config.scale.coerceIn(0.8f, 1.3f)
-        fpsPaint.textSize = 14f * scale * scaledDensity
+        fpsPaint.textSize = 13f * scale * scaledDensity
         labelPaint.textSize = 9f * scale * scaledDensity
-        extraPaint.textSize = 11f * scale * scaledDensity
+        extraPaint.textSize = 11.5f * scale * scaledDensity
+        sepPaint.textSize = 12f * scale * scaledDensity
         val items = metricItems()
-        val sig = "$scale|${config.showFps}|${fpsLabel().length.coerceAtLeast(3)}|${items.joinToString("|") { it.length.toString() }}"
+        val sig = "$scale|${config.showFps}|${telemetry.isRecording}|${fpsLabel().length.coerceAtLeast(3)}|${items.joinToString("|") { it.length.toString() }}"
         contentDescription = buildList {
             if (config.showFps) add("FPS ${fpsLabel()}")
             addAll(items)
@@ -968,11 +975,8 @@ private class FpsOverlayView(context: Context) : View(context) {
     private fun metricItems(): List<String> {
         val items = ArrayList<String>(5)
         if (config.showFrametime) {
-            val msText = if (telemetry.fps > 0) String.format(Locale.US, "%.1f ms", telemetry.frametimeMs) else "-- ms"
+            val msText = if (telemetry.fps > 0) String.format(Locale.US, "%.1fms", telemetry.frametimeMs) else "--ms"
             items.add(msText)
-        }
-        if (config.showProfile) {
-            items.add(telemetry.profileLabel)
         }
         if (config.showCpuCluster) {
             items.add(telemetry.cpuClusterLabel)
@@ -982,6 +986,9 @@ private class FpsOverlayView(context: Context) : View(context) {
         }
         if (config.showRam) {
             items.add(telemetry.ramLabel)
+        }
+        if (config.showProfile) {
+            items.add(telemetry.profileLabel)
         }
         return items
     }
@@ -994,38 +1001,39 @@ private class FpsOverlayView(context: Context) : View(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val s = scale()
         val dp = density * s
-        val padX = 10f * dp
+        val padX = 12f * dp
         val padY = 6f * dp
-        val itemGap = 8f * dp
-        val divW = 1f * dp
+        val sepGap = 5.5f * dp
+        val sepW = sepPaint.measureText("·")
         val items = metricItems()
 
         var width = padX * 2f
         var contentH = 0f
         var blockCount = 0
 
+        if (telemetry.isRecording) {
+            val recDot = 5.5f * dp
+            width += recDot + 6f * dp
+            contentH = max(contentH, recDot)
+        }
+
         if (config.showFps) {
-            val dot = 7f * dp
-            val pillPadH = 8f * dp
-            val pillPadV = 3f * dp
             val numW = max(fpsPaint.measureText("120"), fpsPaint.measureText(fpsLabel()))
             val unitW = labelPaint.measureText("FPS")
-            val heroW = pillPadH * 2f + dot + 5f * dp + numW + 3f * dp + unitW
-            val heroH = max(textHeight(fpsPaint), dot) + pillPadV * 2f
-            width += heroW
-            contentH = max(contentH, heroH)
+            width += numW + 3f * dp + unitW
+            contentH = max(contentH, textHeight(fpsPaint))
             blockCount++
         }
 
         items.forEach { itemText ->
-            if (blockCount > 0) width += itemGap + divW + itemGap
+            if (blockCount > 0) width += sepGap + sepW + sepGap
             width += extraPaint.measureText(itemText)
             contentH = max(contentH, textHeight(extraPaint))
             blockCount++
         }
 
         if (blockCount == 0) {
-            width += 48f * dp
+            width += 44f * dp
             contentH = textHeight(fpsPaint)
         }
 
@@ -1044,64 +1052,61 @@ private class FpsOverlayView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val status = statusColor()
         val alpha = config.bgAlpha.coerceIn(0.20f, 1f)
-
         backgroundPaint.color = palette.background
         backgroundPaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
         val radius = h / 2f
         rect.set(0f, 0f, w, h)
         canvas.drawRoundRect(rect, radius, radius, backgroundPaint)
 
-        val padX = 10f * dp
-        val itemGap = 8f * dp
-        val divW = 1f * dp
+        val strokeW = 1f * dp
+        borderPaint.strokeWidth = strokeW
+        borderPaint.color = palette.onSurface
+        borderPaint.alpha = 30
+        val halfStroke = strokeW / 2f
+        rect.set(halfStroke, halfStroke, w - halfStroke, h - halfStroke)
+        canvas.drawRoundRect(rect, radius - halfStroke, radius - halfStroke, borderPaint)
+
+        val padX = 12f * dp
+        val sepGap = 5.5f * dp
+        val sepW = sepPaint.measureText("·")
         val cy = h / 2f
         var cursorX = padX
         var hasDrawnBlock = false
 
+        if (telemetry.isRecording) {
+            val recDot = 5.5f * dp
+            canvas.drawCircle(cursorX + recDot / 2f, cy, recDot / 2f, recDotPaint)
+            cursorX += recDot + 6f * dp
+        }
+
         if (config.showFps) {
-            val dot = 7f * dp
-            val pillPadH = 8f * dp
-            val pillPadV = 3f * dp
-            val numW = max(fpsPaint.measureText("120"), fpsPaint.measureText(fpsLabel()))
+            val numText = fpsLabel()
+            val numW = max(fpsPaint.measureText("120"), fpsPaint.measureText(numText))
             val unitW = labelPaint.measureText("FPS")
-            val heroW = pillPadH * 2f + dot + 5f * dp + numW + 3f * dp + unitW
-            val heroH = max(textHeight(fpsPaint), dot) + pillPadV * 2f
 
-            heroPillPaint.color = status
-            heroPillPaint.alpha = 40
-            rect.set(cursorX, cy - heroH / 2f, cursorX + heroW, cy + heroH / 2f)
-            canvas.drawRoundRect(rect, heroH / 2f, heroH / 2f, heroPillPaint)
+            fpsPaint.color = palette.onSurface
+            val numOffset = numW - fpsPaint.measureText(numText)
+            drawCentered(canvas, numText, fpsPaint, cursorX + numOffset, cy)
+            cursorX += numW + 3f * dp
 
-            var x = cursorX + pillPadH
-            dotPaint.color = if (telemetry.isRecording) 0xFFFF3B30.toInt() else status
-            canvas.drawCircle(x + dot / 2f, cy, dot / 2f, dotPaint)
-            x += dot + 5f * dp
-
-            fpsPaint.color = status
-            drawCentered(canvas, fpsLabel(), fpsPaint, x, cy)
-            x += numW + 3f * dp
-
-            labelPaint.color = status
-            labelPaint.alpha = 215
-            drawCentered(canvas, "FPS", labelPaint, x, cy)
-
-            cursorX += heroW
+            labelPaint.color = palette.onSurface
+            labelPaint.alpha = 158
+            drawCentered(canvas, "FPS", labelPaint, cursorX, cy)
+            cursorX += unitW
             hasDrawnBlock = true
         }
 
         val items = metricItems()
         if (items.isNotEmpty()) {
             extraPaint.color = palette.onSurface
-            dividerPaint.color = palette.onSurface
-            dividerPaint.alpha = 56
-            val divH = 10f * dp
+            sepPaint.color = palette.onSurface
+            sepPaint.alpha = 88
             items.forEach { itemText ->
                 if (hasDrawnBlock) {
-                    cursorX += itemGap
-                    canvas.drawRect(cursorX, cy - divH / 2f, cursorX + divW, cy + divH / 2f, dividerPaint)
-                    cursorX += divW + itemGap
+                    cursorX += sepGap
+                    drawCentered(canvas, "·", sepPaint, cursorX, cy)
+                    cursorX += sepW + sepGap
                 }
                 drawCentered(canvas, itemText, extraPaint, cursorX, cy)
                 cursorX += extraPaint.measureText(itemText)
@@ -1116,16 +1121,6 @@ private class FpsOverlayView(context: Context) : View(context) {
         val metrics = paint.fontMetrics
         val baseline = centerY - (metrics.ascent + metrics.descent) / 2f
         canvas.drawText(text, x, baseline, paint)
-    }
-
-    private fun statusColor(): Int {
-        if (telemetry.fps <= 0) return palette.onSurfaceVariant
-        val ratio = telemetry.fps.toFloat() / telemetry.targetHz.coerceAtLeast(1)
-        return when {
-            ratio >= 0.90f -> palette.primary
-            ratio >= 0.65f -> palette.tertiary
-            else -> palette.error
-        }
     }
 
     private var downRawX = 0f

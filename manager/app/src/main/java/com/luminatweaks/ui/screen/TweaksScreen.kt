@@ -66,7 +66,6 @@ import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -111,9 +110,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -157,6 +160,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -318,6 +322,7 @@ fun TweaksScreen(
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
     var showZramSizeDialog by rememberSaveable { mutableStateOf(false) }
     var showZramAlgoDialog by rememberSaveable { mutableStateOf(false) }
+    var zramApplyJob by remember { mutableStateOf<Job?>(null) }
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
 
@@ -510,10 +515,13 @@ fun TweaksScreen(
             onSelect = { sizeGb ->
                 val prevSize = zramSizeGb
                 val prevBytes = kernelZramBytes
+                val targetBytes = sizeGb.toLong() * 1024L * 1024L * 1024L
+                val activeAlgo = selectedZramAlgo
                 zramSizeGb = sizeGb
-                kernelZramBytes = sizeGb.toLong() * 1024L * 1024L * 1024L
+                kernelZramBytes = targetBytes
                 showZramSizeDialog = false
-                coroutineScope.launch {
+                zramApplyJob?.cancel()
+                zramApplyJob = coroutineScope.launch {
                     applyTweakChange(
                         snackbarHostState = snackbarHostState,
                         errorMessage = applyFailedText,
@@ -521,11 +529,13 @@ fun TweaksScreen(
                             zramSizeGb = prevSize
                             kernelZramBytes = prevBytes
                         }
-                    ) { ConfigRepository.setZramConfig(sizeGb = sizeGb) }
-                    delay(800L)
-                    val refreshed = withContext(Dispatchers.IO) {
-                        readInlineZramUsage() to readInlineZramDisksizeBytes()
+                    ) {
+                        ConfigRepository.setZramConfig(
+                            sizeGb = sizeGb,
+                            algorithm = activeAlgo
+                        )
                     }
+                    val refreshed = awaitInlineZramApplied(targetBytes)
                     zramUsage = refreshed.first
                     if (refreshed.second > 0L) kernelZramBytes = refreshed.second
                 }
@@ -541,14 +551,21 @@ fun TweaksScreen(
             isSelected = { it.equals(selectedZramAlgo, ignoreCase = true) },
             onSelect = { algo ->
                 val previous = selectedZramAlgo
+                val activeSize = zramSizeGb
                 selectedZramAlgo = algo
                 showZramAlgoDialog = false
-                coroutineScope.launch {
+                zramApplyJob?.cancel()
+                zramApplyJob = coroutineScope.launch {
                     applyTweakChange(
                         snackbarHostState = snackbarHostState,
                         errorMessage = applyFailedText,
                         revert = { selectedZramAlgo = previous }
-                    ) { ConfigRepository.setZramConfig(algorithm = algo) }
+                    ) {
+                        ConfigRepository.setZramConfig(
+                            sizeGb = activeSize,
+                            algorithm = algo
+                        )
+                    }
                 }
             }
         )
@@ -666,7 +683,7 @@ fun TweaksScreen(
                             ConnectedTweakActionRow(
                                 index = 0,
                                 count = 4,
-                                icon = Icons.Rounded.Refresh,
+                                icon = LuminaRefreshRateIcon,
                                 title = stringResource(R.string.tweaks_refresh_rate),
                                 subtitle = "$liveRefreshRate Hz",
                                 highlightSubtitle = true,
@@ -849,11 +866,13 @@ fun TweaksScreen(
                                     val prevBytes = kernelZramBytes
                                     val prevAlgo = selectedZramAlgo
                                     val prevSwap = swappinessValue
+                                    val targetBytes = target.sizeGb.toLong() * 1024L * 1024L * 1024L
                                     zramSizeGb = target.sizeGb
-                                    kernelZramBytes = target.sizeGb.toLong() * 1024L * 1024L * 1024L
+                                    kernelZramBytes = targetBytes
                                     selectedZramAlgo = target.algorithm
                                     swappinessValue = target.swappiness.toFloat()
-                                    coroutineScope.launch {
+                                    zramApplyJob?.cancel()
+                                    zramApplyJob = coroutineScope.launch {
                                         applyTweakChange(
                                             snackbarHostState = snackbarHostState,
                                             errorMessage = applyFailedText,
@@ -870,10 +889,7 @@ fun TweaksScreen(
                                                 swappiness = target.swappiness
                                             )
                                         }
-                                        delay(800L)
-                                        val refreshed = withContext(Dispatchers.IO) {
-                                            readInlineZramUsage() to readInlineZramDisksizeBytes()
-                                        }
+                                        val refreshed = awaitInlineZramApplied(targetBytes)
                                         zramUsage = refreshed.first
                                         if (refreshed.second > 0L) kernelZramBytes = refreshed.second
                                     }
@@ -2118,6 +2134,77 @@ private fun readInlineZramOemDefault(maxGb: Int): InlineZramOemDefault? {
         algorithm = algo,
         swappiness = swap
     )
+}
+
+private val LuminaRefreshRateIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LuminaRefreshRateIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(13.7f, 4.5f)
+            lineTo(18.3f, 4.5f)
+            quadTo(20.5f, 4.5f, 20.5f, 6.7f)
+            lineTo(20.5f, 17.3f)
+            quadTo(20.5f, 19.5f, 18.3f, 19.5f)
+            lineTo(13.7f, 19.5f)
+            quadTo(11.5f, 19.5f, 11.5f, 17.3f)
+            lineTo(11.5f, 6.7f)
+            quadTo(11.5f, 4.5f, 13.7f, 4.5f)
+            close()
+        }
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(8.8f, 6.5f)
+            quadTo(7.5f, 6.5f, 7.5f, 7.8f)
+            lineTo(7.5f, 16.2f)
+            quadTo(7.5f, 17.5f, 8.8f, 17.5f)
+        }
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4.8f, 8.5f)
+            quadTo(3.5f, 8.5f, 3.5f, 9.8f)
+            lineTo(3.5f, 14.2f)
+            quadTo(3.5f, 15.5f, 4.8f, 15.5f)
+        }
+    }.build()
+}
+
+private suspend fun awaitInlineZramApplied(expectedBytes: Long): Pair<InlineZramUsage, Long> {
+    val tolerance = 64L * 1024L * 1024L
+    var lastBytes = 0L
+    repeat(16) {
+        delay(350L)
+        val curBytes = withContext(Dispatchers.IO) { readInlineZramDisksizeBytes() }
+        if (curBytes > 0L) {
+            lastBytes = curBytes
+            if (abs(curBytes - expectedBytes) <= tolerance) {
+                val usage = withContext(Dispatchers.IO) { readInlineZramUsage() }
+                return usage to curBytes
+            }
+        }
+    }
+    val usage = withContext(Dispatchers.IO) { readInlineZramUsage() }
+    return usage to lastBytes
 }
 
 private fun runInlineZramSu(cmd: String): String {

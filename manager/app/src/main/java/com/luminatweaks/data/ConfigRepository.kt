@@ -6,20 +6,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
 import com.luminatweaks.model.AppItem
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 data class DisplayRrMode(val id: Int, val hz: Int)
 
@@ -92,9 +86,6 @@ object ConfigRepository {
     )
 
     private val fileMutex = Mutex()
-
-    private val zramPatches = Channel<JSONObject>(Channel.UNLIMITED)
-    private val zramWriterStarted = AtomicBoolean(false)
 
     @Volatile
     var cachedTweaksState: TweaksUiState? = null
@@ -250,9 +241,21 @@ object ConfigRepository {
         }
         val liteCpuFreqLimit = normalizeLiteCpuFreqLimit(rawLiteLimit)
         val isAutoDnd = globalJson?.optBoolean("auto_dnd", false) ?: false
-        val zramSize = globalJson?.optInt("zram_size_gb", 8) ?: 8
-        val zramAlgo = globalJson?.optString("zram_algorithm", "zstd")?.takeIf { it.isNotBlank() } ?: "zstd"
-        val swappiness = globalJson?.optInt("swappiness", 100) ?: 100
+        val zramSize = if (globalJson != null && globalJson.has("zram_size_gb")) {
+            globalJson.optInt("zram_size_gb", 0)
+        } else {
+            0
+        }
+        val zramAlgo = if (globalJson != null && globalJson.has("zram_algorithm")) {
+            globalJson.optString("zram_algorithm", "")
+        } else {
+            ""
+        }
+        val swappiness = if (globalJson != null && globalJson.has("swappiness")) {
+            globalJson.optInt("swappiness", -1)
+        } else {
+            -1
+        }
 
         globalJson?.let {
             cachedToastEnabled = it.optBoolean("toast_notifications", true)
@@ -457,36 +460,6 @@ object ConfigRepository {
         }
     }
 
-    private fun mergeJsonInto(target: JSONObject, source: JSONObject) {
-        val keys = source.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            target.put(key, source.get(key))
-        }
-    }
-
-    private fun enqueueZramPatch(patch: JSONObject) {
-        if (patch.length() == 0) return
-        if (zramWriterStarted.compareAndSet(false, true)) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                var merged = JSONObject()
-                for (first in zramPatches) {
-                    mergeJsonInto(merged, first)
-                    while (true) {
-                        val next = withTimeoutOrNull(350L) { zramPatches.receive() } ?: break
-                        mergeJsonInto(merged, next)
-                    }
-                    val snapshot = merged
-                    merged = JSONObject()
-                    fileMutex.withLock {
-                        updateGlobalConfigInternal { json -> mergeJsonInto(json, snapshot) }
-                    }
-                }
-            }
-        }
-        zramPatches.trySend(patch)
-    }
-
     suspend fun setZramConfig(
         sizeGb: Int? = null,
         algorithm: String? = null,
@@ -497,19 +470,32 @@ object ConfigRepository {
         }
 
         val cached = cachedTweaksState
+        val resolvedSize = sizeGb ?: cached?.zramSizeGb?.takeIf { it > 0 }
+        val resolvedAlgo = algorithm?.takeIf { it.isNotBlank() }
+            ?: cached?.zramAlgorithm?.takeIf { it.isNotBlank() }
+
         if (cached != null) {
             cachedTweaksState = cached.copy(
-                zramSizeGb = sizeGb ?: cached.zramSizeGb,
-                zramAlgorithm = algorithm ?: cached.zramAlgorithm,
+                zramSizeGb = resolvedSize ?: cached.zramSizeGb,
+                zramAlgorithm = resolvedAlgo ?: cached.zramAlgorithm,
                 swappiness = swappiness ?: cached.swappiness
             )
         }
 
-        val patch = JSONObject()
-        sizeGb?.let { patch.put("zram_size_gb", it) }
-        algorithm?.let { patch.put("zram_algorithm", it) }
-        swappiness?.let { patch.put("swappiness", it) }
-        enqueueZramPatch(patch)
+        fileMutex.withLock {
+            updateGlobalConfigInternal { json ->
+                sizeGb?.let { json.put("zram_size_gb", it) }
+                algorithm?.takeIf { it.isNotBlank() }?.let { json.put("zram_algorithm", it) }
+                swappiness?.let { json.put("swappiness", it) }
+                if (sizeGb != null && !json.has("zram_algorithm") && resolvedAlgo != null) {
+                    json.put("zram_algorithm", resolvedAlgo)
+                }
+                if (algorithm != null && !json.has("zram_size_gb") && resolvedSize != null) {
+                    json.put("zram_size_gb", resolvedSize)
+                }
+            }
+        }
+        DaemonManager.reloadConfig()
     }
 
     private fun loadAppConfigsInternal(): Map<String, AppProfileConfig> {
