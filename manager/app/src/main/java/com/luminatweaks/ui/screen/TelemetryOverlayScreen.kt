@@ -19,10 +19,17 @@
 package com.luminatweaks.ui.screen
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,11 +56,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -74,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -82,6 +93,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luminatweaks.R
@@ -217,15 +231,33 @@ private fun FpsViewportStage(
     config: FloatingFpsConfig,
     telemetry: SimulatedFpsTelemetry
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val dotColor = scheme.outlineVariant.copy(alpha = 0.45f)
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(92.dp)
+            .height(104.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(scheme.surfaceContainerLow)
+            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
             .clipToBounds(),
         contentAlignment = Alignment.Center
     ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 14.dp.toPx()
+            val radius = 1.dp.toPx()
+            var y = step / 2f
+            while (y < size.height) {
+                var x = step / 2f
+                while (x < size.width) {
+                    drawCircle(color = dotColor, radius = radius, center = Offset(x, y))
+                    x += step
+                }
+                y += step
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -249,15 +281,51 @@ private fun FpsViewportStage(
 }
 
 @Composable
+private fun UniformPillRow(
+    spacing: Dp,
+    pillHeight: Dp,
+    minPillWidth: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Layout(
+        content = content,
+        modifier = modifier
+    ) { measurables, constraints ->
+        if (measurables.isEmpty()) {
+            return@Layout layout(0, 0) {}
+        }
+        val spacingPx = spacing.roundToPx()
+        val heightPx = pillHeight.roundToPx()
+        val minWidthPx = minPillWidth.roundToPx()
+        val uniformWidth = measurables.fold(minWidthPx) { acc, measurable ->
+            maxOf(acc, measurable.maxIntrinsicWidth(heightPx))
+        }
+        val childConstraints = Constraints.fixed(uniformWidth, heightPx)
+        val placeables = measurables.map { it.measure(childConstraints) }
+        val totalWidth = uniformWidth * placeables.size + spacingPx * (placeables.size - 1)
+        layout(
+            width = totalWidth.coerceIn(constraints.minWidth, constraints.maxWidth),
+            height = heightPx.coerceIn(constraints.minHeight, constraints.maxHeight)
+        ) {
+            var x = 0
+            placeables.forEach { placeable ->
+                placeable.placeRelative(x, 0)
+                x += uniformWidth + spacingPx
+            }
+        }
+    }
+}
+
+@Composable
 private fun FpsOverlayPreviewBadge(
     config: FloatingFpsConfig,
     telemetry: SimulatedFpsTelemetry
 ) {
     val scheme = MaterialTheme.colorScheme
-    val containerColor = scheme.surface.copy(alpha = config.bgAlpha)
-    val textColor = scheme.onSurface
-    val mutedColor = textColor.copy(alpha = 0.62f)
-    val sepColor = textColor.copy(alpha = 0.34f)
+    val outerAlpha = config.bgAlpha.coerceIn(0.25f, 1.0f)
+    val pillBg = scheme.secondaryContainer.copy(alpha = (outerAlpha + 0.08f).coerceAtMost(1.0f))
+    val pillFg = scheme.onSecondaryContainer
 
     val items = remember(config, telemetry) {
         buildList {
@@ -271,65 +339,73 @@ private fun FpsOverlayPreviewBadge(
 
     Surface(
         shape = CircleShape,
-        color = containerColor,
-        border = BorderStroke(1.dp, textColor.copy(alpha = 0.12f)),
-        shadowElevation = 0.dp
+        color = scheme.surfaceContainerHigh.copy(alpha = outerAlpha),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.60f)),
+        shadowElevation = 2.dp
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        UniformPillRow(
+            spacing = 4.dp,
+            pillHeight = 24.dp,
+            minPillWidth = 60.dp,
+            modifier = Modifier.padding(4.dp)
         ) {
             if (config.showFps) {
-                Text(
-                    text = "${telemetry.fps}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = "FPS",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = mutedColor,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
-            items.forEachIndexed { index, itemText ->
-                if (index > 0 || config.showFps) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "·",
-                        fontSize = 12.sp,
+                        text = "${telemetry.fps}",
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = sepColor,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        color = pillFg,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "FPS",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pillFg.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         maxLines = 1,
                         softWrap = false
                     )
                 }
-                Text(
-                    text = itemText,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textColor,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
+            }
+
+            items.forEach { itemText ->
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = itemText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pillFg,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
@@ -610,31 +686,57 @@ private fun HudMetricPill(
 ) {
     val scheme = MaterialTheme.colorScheme
     val containerColor by animateColorAsState(
-        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest,
+        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
         animationSpec = tween(180),
         label = "hudMetricPillBg"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
         animationSpec = tween(180),
         label = "hudMetricPillFg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else scheme.outlineVariant.copy(alpha = 0.6f),
+        animationSpec = tween(180),
+        label = "hudMetricPillBorder"
     )
     val interactionSource = remember { MutableInteractionSource() }
     val pressScaleMod = pressScale(interactionSource, 0.95f)
 
-    Box(
+    Row(
         modifier = Modifier
             .then(pressScaleMod)
             .clip(CircleShape)
             .background(containerColor)
+            .border(1.dp, borderColor, CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
+            .padding(
+                start = if (selected) 10.dp else 14.dp,
+                end = 14.dp,
+                top = 8.dp,
+                bottom = 8.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        AnimatedVisibility(
+            visible = selected,
+            enter = fadeIn(tween(150)) + expandHorizontally(tween(180)),
+            exit = fadeOut(tween(120)) + shrinkHorizontally(tween(150))
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+            }
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(

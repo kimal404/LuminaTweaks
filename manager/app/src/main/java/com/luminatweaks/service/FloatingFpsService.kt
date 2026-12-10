@@ -36,6 +36,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
@@ -916,11 +917,9 @@ private class FpsOverlayView(context: Context) : View(context) {
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
+    private val itemPillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val recDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFF453A.toInt()
-    }
-    private val sepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     private val fpsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -953,12 +952,13 @@ private class FpsOverlayView(context: Context) : View(context) {
         this.config = config
         this.telemetry = telemetry
         val scale = config.scale.coerceIn(0.8f, 1.3f)
-        fpsPaint.textSize = 13f * scale * scaledDensity
-        labelPaint.textSize = 9f * scale * scaledDensity
+        fpsPaint.textSize = 11.5f * scale * scaledDensity
+        labelPaint.textSize = 8.5f * scale * scaledDensity
         extraPaint.textSize = 11.5f * scale * scaledDensity
-        sepPaint.textSize = 12f * scale * scaledDensity
+        val dp = density * scale
         val items = metricItems()
-        val sig = "$scale|${config.showFps}|${telemetry.isRecording}|${fpsLabel().length.coerceAtLeast(3)}|${items.joinToString("|") { it.length.toString() }}"
+        val pillW = computeUniformPillWidth(dp, config.showFps, items).roundToInt()
+        val sig = "$scale|${config.showFps}|${items.size}|$pillW|${telemetry.isRecording}"
         contentDescription = buildList {
             if (config.showFps) add("FPS ${fpsLabel()}")
             addAll(items)
@@ -998,46 +998,49 @@ private class FpsOverlayView(context: Context) : View(context) {
         return metrics.descent - metrics.ascent
     }
 
+    private fun blendColor(base: Int, tint: Int, ratio: Float): Int {
+        val r = ratio.coerceIn(0f, 1f)
+        val inv = 1f - r
+        val red = (Color.red(base) * inv + Color.red(tint) * r).roundToInt().coerceIn(0, 255)
+        val green = (Color.green(base) * inv + Color.green(tint) * r).roundToInt().coerceIn(0, 255)
+        val blue = (Color.blue(base) * inv + Color.blue(tint) * r).roundToInt().coerceIn(0, 255)
+        return Color.rgb(red, green, blue)
+    }
+
+    private fun computeUniformPillWidth(dp: Float, hasFps: Boolean, items: List<String>): Float {
+        val pillPadH = 8f * dp
+        val recDot = 5.5f * dp
+        val fpsNumW = max(fpsPaint.measureText("120"), fpsPaint.measureText(fpsLabel()))
+        val fpsUnitW = labelPaint.measureText("FPS")
+        val fpsRecExtra = if (hasFps && telemetry.isRecording) recDot + 5f * dp else 0f
+        var maxW = max(60f * dp, pillPadH * 2f + fpsRecExtra + fpsNumW + 3f * dp + fpsUnitW)
+
+        items.forEachIndexed { idx, itemText ->
+            val recExtra = if (!hasFps && idx == 0 && telemetry.isRecording) recDot + 5f * dp else 0f
+            val itemW = pillPadH * 2f + recExtra + extraPaint.measureText(itemText)
+            if (itemW > maxW) maxW = itemW
+        }
+        return maxW
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val s = scale()
         val dp = density * s
-        val padX = 12f * dp
-        val padY = 6f * dp
-        val sepGap = 5.5f * dp
-        val sepW = sepPaint.measureText("·")
+        val padOuter = 4f * dp
+        val pillGap = 4f * dp
+        val hasFps = config.showFps
         val items = metricItems()
+        val pillCount = (if (hasFps) 1 else 0) + items.size
 
-        var width = padX * 2f
-        var contentH = 0f
-        var blockCount = 0
-
-        if (telemetry.isRecording) {
-            val recDot = 5.5f * dp
-            width += recDot + 6f * dp
-            contentH = max(contentH, recDot)
+        val width = if (pillCount > 0) {
+            val pillW = computeUniformPillWidth(dp, hasFps, items)
+            padOuter * 2f + pillW * pillCount + pillGap * (pillCount - 1)
+        } else {
+            padOuter * 2f + 44f * dp
         }
 
-        if (config.showFps) {
-            val numW = max(fpsPaint.measureText("120"), fpsPaint.measureText(fpsLabel()))
-            val unitW = labelPaint.measureText("FPS")
-            width += numW + 3f * dp + unitW
-            contentH = max(contentH, textHeight(fpsPaint))
-            blockCount++
-        }
-
-        items.forEach { itemText ->
-            if (blockCount > 0) width += sepGap + sepW + sepGap
-            width += extraPaint.measureText(itemText)
-            contentH = max(contentH, textHeight(extraPaint))
-            blockCount++
-        }
-
-        if (blockCount == 0) {
-            width += 44f * dp
-            contentH = textHeight(fpsPaint)
-        }
-
-        val height = contentH + padY * 2f
+        val contentH = max(24f * dp, max(textHeight(fpsPaint), textHeight(extraPaint)) + 8f * dp)
+        val height = contentH + padOuter * 2f
         setMeasuredDimension(
             resolveSize(width.roundToInt().coerceAtLeast(1), widthMeasureSpec),
             resolveSize(height.roundToInt().coerceAtLeast(1), heightMeasureSpec)
@@ -1052,66 +1055,87 @@ private class FpsOverlayView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val alpha = config.bgAlpha.coerceIn(0.20f, 1f)
-        backgroundPaint.color = palette.background
-        backgroundPaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        val outerAlpha = config.bgAlpha.coerceIn(0.25f, 1f)
+        val pillAlpha = (outerAlpha + 0.08f).coerceAtMost(1f)
+
+        val surfaceColor = blendColor(palette.background, palette.primary, 0.06f)
+        backgroundPaint.color = surfaceColor
+        backgroundPaint.alpha = (outerAlpha * 255f).roundToInt().coerceIn(0, 255)
         val radius = h / 2f
         rect.set(0f, 0f, w, h)
         canvas.drawRoundRect(rect, radius, radius, backgroundPaint)
 
         val strokeW = 1f * dp
         borderPaint.strokeWidth = strokeW
-        borderPaint.color = palette.onSurface
-        borderPaint.alpha = 30
+        borderPaint.color = blendColor(palette.onSurface, palette.primary, 0.35f)
+        borderPaint.alpha = 52
         val halfStroke = strokeW / 2f
         rect.set(halfStroke, halfStroke, w - halfStroke, h - halfStroke)
         canvas.drawRoundRect(rect, radius - halfStroke, radius - halfStroke, borderPaint)
 
-        val padX = 12f * dp
-        val sepGap = 5.5f * dp
-        val sepW = sepPaint.measureText("·")
+        itemPillPaint.color = blendColor(palette.background, palette.primary, 0.17f)
+        itemPillPaint.alpha = (pillAlpha * 255f).roundToInt().coerceIn(0, 255)
+
+        val padOuter = 4f * dp
+        val pillGap = 4f * dp
+        val recDot = 5.5f * dp
+        val innerH = (h - padOuter * 2f).coerceAtLeast(1f)
+        val innerR = innerH / 2f
         val cy = h / 2f
-        var cursorX = padX
-        var hasDrawnBlock = false
+        val hasFps = config.showFps
+        val items = metricItems()
+        val pillW = computeUniformPillWidth(dp, hasFps, items)
 
-        if (telemetry.isRecording) {
-            val recDot = 5.5f * dp
-            canvas.drawCircle(cursorX + recDot / 2f, cy, recDot / 2f, recDotPaint)
-            cursorX += recDot + 6f * dp
-        }
+        var cursorX = padOuter
+        var drawn = 0
 
-        if (config.showFps) {
+        if (hasFps) {
+            val recExtra = if (telemetry.isRecording) recDot + 5f * dp else 0f
             val numText = fpsLabel()
-            val numW = max(fpsPaint.measureText("120"), fpsPaint.measureText(numText))
+            val numW = fpsPaint.measureText(numText)
             val unitW = labelPaint.measureText("FPS")
+            val contentW = recExtra + numW + 3f * dp + unitW
+
+            rect.set(cursorX, padOuter, cursorX + pillW, padOuter + innerH)
+            canvas.drawRoundRect(rect, innerR, innerR, itemPillPaint)
+
+            var x = cursorX + (pillW - contentW) / 2f
+            if (telemetry.isRecording) {
+                canvas.drawCircle(x + recDot / 2f, cy, recDot / 2f, recDotPaint)
+                x += recDot + 5f * dp
+            }
 
             fpsPaint.color = palette.onSurface
-            val numOffset = numW - fpsPaint.measureText(numText)
-            drawCentered(canvas, numText, fpsPaint, cursorX + numOffset, cy)
-            cursorX += numW + 3f * dp
+            drawCentered(canvas, numText, fpsPaint, x, cy)
+            x += numW + 3f * dp
 
             labelPaint.color = palette.onSurface
-            labelPaint.alpha = 158
-            drawCentered(canvas, "FPS", labelPaint, cursorX, cy)
-            cursorX += unitW
-            hasDrawnBlock = true
+            labelPaint.alpha = 180
+            drawCentered(canvas, "FPS", labelPaint, x, cy)
+
+            cursorX += pillW
+            drawn++
         }
 
-        val items = metricItems()
-        if (items.isNotEmpty()) {
-            extraPaint.color = palette.onSurface
-            sepPaint.color = palette.onSurface
-            sepPaint.alpha = 88
-            items.forEach { itemText ->
-                if (hasDrawnBlock) {
-                    cursorX += sepGap
-                    drawCentered(canvas, "·", sepPaint, cursorX, cy)
-                    cursorX += sepW + sepGap
-                }
-                drawCentered(canvas, itemText, extraPaint, cursorX, cy)
-                cursorX += extraPaint.measureText(itemText)
-                hasDrawnBlock = true
+        extraPaint.color = palette.onSurface
+        items.forEachIndexed { idx, itemText ->
+            if (drawn > 0) cursorX += pillGap
+            val showRec = !hasFps && idx == 0 && telemetry.isRecording
+            val recExtra = if (showRec) recDot + 5f * dp else 0f
+            val contentW = recExtra + extraPaint.measureText(itemText)
+
+            rect.set(cursorX, padOuter, cursorX + pillW, padOuter + innerH)
+            canvas.drawRoundRect(rect, innerR, innerR, itemPillPaint)
+
+            var x = cursorX + (pillW - contentW) / 2f
+            if (showRec) {
+                canvas.drawCircle(x + recDot / 2f, cy, recDot / 2f, recDotPaint)
+                x += recDot + 5f * dp
             }
+            drawCentered(canvas, itemText, extraPaint, x, cy)
+
+            cursorX += pillW
+            drawn++
         }
     }
 
