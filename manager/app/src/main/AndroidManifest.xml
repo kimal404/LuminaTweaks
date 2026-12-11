@@ -36,6 +36,29 @@
         android:theme="@style/Theme.LuminaTweaks">
 
         <activity
+            android:name=".gamedeck.LuminaSpaceActivity"
+            android:configChanges="locale|layoutDirection|orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="true"
+            android:label="Lumina Space"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.LuminaTweaks" />
+
+        <activity-alias
+            android:name=".gamedeck.LuminaSpaceLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_lumina_space_shortcut"
+            android:label="Lumina Space"
+            android:roundIcon="@drawable/ic_lumina_space_shortcut"
+            android:targetActivity=".gamedeck.LuminaSpaceActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity
             android:name=".MainActivity"
             android:configChanges="locale|layoutDirection|orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"

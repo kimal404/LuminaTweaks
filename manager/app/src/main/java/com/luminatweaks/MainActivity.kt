@@ -39,6 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import com.luminatweaks.data.LuminaBridge
 import com.luminatweaks.gamedeck.GameDeckPrefs
 import com.luminatweaks.gamedeck.GameDeckService
+import com.luminatweaks.gamedeck.syncLuminaSpaceDynamicShortcut
 import com.luminatweaks.ui.screen.HomeScreen
 import com.luminatweaks.ui.screen.SetupWizardScreen
 import com.luminatweaks.ui.theme.HapticSettings
@@ -109,6 +110,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        syncLuminaSpaceDynamicShortcut(this)
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val initialSetupCompleted = prefs.getBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, false)

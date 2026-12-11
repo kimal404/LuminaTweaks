@@ -8,9 +8,12 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.view.KeyEvent
+import java.util.concurrent.CopyOnWriteArraySet
 
 data class LiveMediaInfo(
     val title: String = "",
@@ -45,9 +48,24 @@ class LuminaMediaListenerService : NotificationListenerService() {
         @Volatile
         private var onChangedCallback: (() -> Unit)? = null
 
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val listeners = CopyOnWriteArraySet<() -> Unit>()
+
         private var sessionListenerRegistered = false
         private var lastArtSource: Bitmap? = null
         private var lastArtScaled: Bitmap? = null
+
+        private fun notifyListeners() {
+            val dispatch = {
+                runCatching { onChangedCallback?.invoke() }
+                listeners.forEach { listener -> runCatching { listener.invoke() } }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                dispatch()
+            } else {
+                mainHandler.post(dispatch)
+            }
+        }
 
         private val controllerCallback = object : MediaController.Callback() {
             override fun onMetadataChanged(metadata: MediaMetadata?) {
@@ -63,7 +81,7 @@ class LuminaMediaListenerService : NotificationListenerService() {
             override fun onSessionDestroyed() {
                 detachController()
                 currentMedia = LiveMediaInfo()
-                onChangedCallback?.invoke()
+                notifyListeners()
             }
         }
 
@@ -78,7 +96,21 @@ class LuminaMediaListenerService : NotificationListenerService() {
 
         fun unbind() {
             onChangedCallback = null
-            detachController()
+            if (listeners.isEmpty()) {
+                detachController()
+            }
+        }
+
+        fun addListener(context: Context, listener: () -> Unit) {
+            listeners.add(listener)
+            syncSessions(context)
+        }
+
+        fun removeListener(listener: () -> Unit) {
+            listeners.remove(listener)
+            if (onChangedCallback == null && listeners.isEmpty()) {
+                detachController()
+            }
         }
 
         fun syncSessions(context: Context) {
@@ -87,7 +119,7 @@ class LuminaMediaListenerService : NotificationListenerService() {
             val component = ComponentName(appCtx, LuminaMediaListenerService::class.java)
             runCatching {
                 if (!sessionListenerRegistered) {
-                    msm.addOnActiveSessionsChangedListener(sessionsListener, component)
+                    msm.addOnActiveSessionsChangedListener(sessionsListener, component, mainHandler)
                     sessionListenerRegistered = true
                 }
                 val controllers = msm.getActiveSessions(component)
@@ -100,7 +132,7 @@ class LuminaMediaListenerService : NotificationListenerService() {
                 detachController()
                 if (currentMedia.title.isNotEmpty() || currentMedia.isPlaying) {
                     currentMedia = LiveMediaInfo()
-                    onChangedCallback?.invoke()
+                    notifyListeners()
                 }
                 return
             }
@@ -113,7 +145,7 @@ class LuminaMediaListenerService : NotificationListenerService() {
             if (activeController?.sessionToken != chosen.sessionToken) {
                 detachController()
                 activeController = chosen
-                runCatching { chosen.registerCallback(controllerCallback) }
+                runCatching { chosen.registerCallback(controllerCallback, mainHandler) }
             }
             publishFromController(chosen)
         }
@@ -183,7 +215,7 @@ class LuminaMediaListenerService : NotificationListenerService() {
                 positionMs = livePos,
                 durationMs = duration
             )
-            onChangedCallback?.invoke()
+            notifyListeners()
         }
 
         fun playPause(context: Context) {
@@ -223,7 +255,7 @@ class LuminaMediaListenerService : NotificationListenerService() {
             val target = positionMs.coerceAtLeast(0L)
             ctrl.transportControls.seekTo(target)
             currentMedia = currentMedia.copy(positionMs = target)
-            onChangedCallback?.invoke()
+            notifyListeners()
         }
 
         private fun dispatchMediaKey(context: Context, keyCode: Int) {

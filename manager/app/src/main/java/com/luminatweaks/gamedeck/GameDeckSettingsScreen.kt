@@ -18,8 +18,16 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,11 +53,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Opacity
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.ViewSidebar
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -63,11 +71,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +113,17 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
 
     var config by remember { mutableStateOf(GameDeckPrefs.load(context)) }
     var busy by remember { mutableStateOf(false) }
+    var showLuminaSpace by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(showLuminaSpace) {
+        if (!showLuminaSpace) {
+            config = GameDeckPrefs.load(context)
+        }
+    }
+
+    BackHandler(enabled = showLuminaSpace) {
+        showLuminaSpace = false
+    }
 
     fun save(updated: GameDeckConfig) {
         config = updated
@@ -133,101 +154,119 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
 
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        contentWindowInsets = WindowInsets(0.dp),
-        containerColor = scheme.background,
-        topBar = {
-            Box(
-                modifier = Modifier.luminaHazeHeader(
-                    hazeState = hazeState,
-                    surfaceColor = scheme.background,
-                    overlappedFraction = scrollBehavior.state.overlappedFraction
-                )
-            ) {
-                LargeFlexibleTopAppBar(
-                    title = {
-                        Text(
-                            text = "Game Bar",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+    AnimatedContent(
+        targetState = showLuminaSpace,
+        transitionSpec = {
+            if (targetState) {
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } +
+                    fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 8 } +
+                        fadeOut(tween(150)))
+            } else {
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 8 } +
+                    fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
+                        fadeOut(tween(150)))
+            }
+        },
+        label = "gameDeckSpaceTransition"
+    ) { inSpace ->
+        if (inSpace) {
+            LuminaSpaceScreen(onBack = { showLuminaSpace = false })
+        } else {
+            Scaffold(
+                modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentWindowInsets = WindowInsets(0.dp),
+                containerColor = scheme.background,
+                topBar = {
+                    Box(
+                        modifier = Modifier.luminaHazeHeader(
+                            hazeState = hazeState,
+                            surfaceColor = scheme.background,
+                            overlappedFraction = scrollBehavior.state.overlappedFraction
                         )
-                    },
-                    navigationIcon = {
-                        LuminaBackButton(onBack = onBack, contentDescription = "Kembali")
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent
-                    ),
-                    scrollBehavior = scrollBehavior,
-                    windowInsets = WindowInsets(0, 0, 0, 0)
-                )
-            }
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = hazeState),
-            contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 6.dp,
-                bottom = navBottomInset + 28.dp,
-                start = 16.dp,
-                end = 16.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            item(key = "hero_stage") {
-                GameDeckHeroStage(
-                    enabled = config.enabled,
-                    busy = busy,
-                    onToggleEnabled = { setEnabled(it) },
-                    onPreviewShow = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        busy = true
-                        scope.launch {
-                            val granted = GameDeckService.ensureOverlayPermission(context)
-                            busy = false
-                            if (granted) GameDeckService.showNow(context)
-                        }
-                    },
-                    onPreviewHide = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        GameDeckService.hideNow(context)
-                    }
-                )
-            }
-
-            item(key = "appearance_group") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    DeckSectionLabel(title = "Tampilan")
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        DeckConnectedSideSelectorRow(
-                            index = 0,
-                            count = 2,
-                            side = config.side,
-                            onSelectSide = { newSide ->
-                                if (newSide != config.side) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    save(config.copy(side = newSide))
-                                }
-                            }
+                        LargeFlexibleTopAppBar(
+                            title = {
+                                Text(
+                                    text = "Game Bar",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            navigationIcon = {
+                                LuminaBackButton(onBack = onBack, contentDescription = "Kembali")
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = Color.Transparent
+                            ),
+                            scrollBehavior = scrollBehavior,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
                         )
+                    }
+                }
+            ) { innerPadding ->
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState),
+                    contentPadding = PaddingValues(
+                        top = innerPadding.calculateTopPadding() + 6.dp,
+                        bottom = navBottomInset + 28.dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    item(key = "hero_stage") {
+                        GameDeckHeroStage(
+                            enabled = config.enabled,
+                            busy = busy,
+                            onToggleEnabled = { setEnabled(it) }
+                        )
+                    }
 
-                        DeckConnectedOpacityRow(
-                            index = 1,
-                            count = 2,
-                            opacity = config.opacity,
-                            onOpacityChange = { newOpacity ->
-                                save(config.copy(opacity = newOpacity))
+                    item(key = "lumina_space_entry") {
+                        LuminaSpaceEntryCard(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showLuminaSpace = true
                             }
                         )
+                    }
+
+                    item(key = "appearance_group") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DeckSectionLabel(title = "Tampilan")
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                DeckConnectedSideSelectorRow(
+                                    index = 0,
+                                    count = 2,
+                                    side = config.side,
+                                    onSelectSide = { newSide ->
+                                        if (newSide != config.side) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            save(config.copy(side = newSide))
+                                        }
+                                    }
+                                )
+
+                                DeckConnectedOpacityRow(
+                                    index = 1,
+                                    count = 2,
+                                    opacity = config.opacity,
+                                    onOpacityChange = { newOpacity ->
+                                        save(config.copy(opacity = newOpacity))
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -239,9 +278,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
 private fun GameDeckHeroStage(
     enabled: Boolean,
     busy: Boolean,
-    onToggleEnabled: (Boolean) -> Unit,
-    onPreviewShow: () -> Unit,
-    onPreviewHide: () -> Unit
+    onToggleEnabled: (Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val heroContainer by animateColorAsState(
@@ -263,156 +300,131 @@ private fun GameDeckHeroStage(
     val toggleSource = remember { MutableInteractionSource() }
     val toggleScale = pressScale(toggleSource, 0.985f)
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(toggleScale)
             .clip(RoundedCornerShape(28.dp))
             .background(heroContainer)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .clickable(
+                interactionSource = toggleSource,
+                indication = null,
+                enabled = !busy
+            ) { onToggleEnabled(!enabled) }
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .then(toggleScale)
-                .clip(RoundedCornerShape(20.dp))
-                .clickable(
-                    interactionSource = toggleSource,
-                    indication = null,
-                    enabled = !busy
-                ) { onToggleEnabled(!enabled) }
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (enabled) scheme.primary else scheme.primary.copy(alpha = 0.14f)
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (enabled) scheme.primary else scheme.primary.copy(alpha = 0.14f)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SportsEsports,
-                    contentDescription = null,
-                    tint = if (enabled) scheme.onPrimary else scheme.primary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.SportsEsports,
+                contentDescription = null,
+                tint = if (enabled) scheme.onPrimary else scheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+        }
 
-            Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Side Panel",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = heroContent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Munculkan saat bermain game",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = subContent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Side Panel",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = heroContent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Munculkan saat bermain game",
+                style = MaterialTheme.typography.bodySmall,
+                color = subContent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
-            Switch(
-                checked = enabled,
-                enabled = !busy,
-                onCheckedChange = onToggleEnabled,
-                thumbContent = {
-                    if (enabled) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = scheme.primary,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = null,
-                            tint = scheme.surfaceContainerHighest,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
+        Switch(
+            checked = enabled,
+            enabled = !busy,
+            onCheckedChange = onToggleEnabled,
+            thumbContent = {
+                if (enabled) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        tint = scheme.surfaceContainerHighest,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
                 }
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StageControlPill(
-                icon = Icons.Rounded.PlayArrow,
-                label = "Tampilkan",
-                containerColor = if (enabled) scheme.primary else scheme.secondaryContainer,
-                contentColor = if (enabled) scheme.onPrimary else scheme.onSecondaryContainer,
-                enabled = !busy,
-                modifier = Modifier.weight(1f),
-                onClick = onPreviewShow
-            )
-            StageControlPill(
-                icon = Icons.Rounded.VisibilityOff,
-                label = "Sembunyikan",
-                containerColor = scheme.surfaceContainerHighest.copy(alpha = 0.85f),
-                contentColor = scheme.onSurface,
-                enabled = true,
-                modifier = Modifier.weight(1f),
-                onClick = onPreviewHide
-            )
-        }
+            }
+        )
     }
 }
 
 @Composable
-private fun StageControlPill(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
+private fun LuminaSpaceEntryCard(
     onClick: () -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val scaleModifier = pressScale(interactionSource, 0.965f, enabled)
+    val scaleModifier = pressScale(interactionSource, 0.985f)
 
     Row(
-        modifier = modifier
+        modifier = Modifier
+            .fillMaxWidth()
             .then(scaleModifier)
-            .clip(CircleShape)
-            .background(containerColor)
+            .clip(RoundedCornerShape(26.dp))
+            .background(scheme.surfaceContainerHigh)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                enabled = enabled,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.Center,
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        DeckSquircleIcon(icon = Icons.Rounded.Apps)
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Lumina Space",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Masuk ke Game Space & pustaka game",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
         Icon(
-            imageVector = icon,
+            imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(17.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = contentColor,
-            maxLines = 1
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
