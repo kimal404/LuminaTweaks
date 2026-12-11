@@ -30,6 +30,18 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -91,6 +103,9 @@ import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VideogameAsset
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
+import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -116,6 +131,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -150,6 +166,7 @@ private const val PAGE_COUNT = 4
 private val CardShape = RoundedCornerShape(24.dp)
 
 private enum class CheckState { CHECKING, READY, MISSING }
+private enum class WizardFinishPhase { IDLE, PREPARING, CELEBRATE, EXITING }
 
 private data class DecorIconSpec(
     val icon: ImageVector,
@@ -179,10 +196,34 @@ fun SetupWizardScreen(
     onComplete: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val savedTheme = remember { ThemeController.getAppSettings(context) }
 
     var currentPage by rememberSaveable { mutableIntStateOf(0) }
+    var finishPhase by remember { mutableStateOf(WizardFinishPhase.IDLE) }
+    val isBusy = finishPhase != WizardFinishPhase.IDLE
+    val wizardHidden = finishPhase == WizardFinishPhase.CELEBRATE || finishPhase == WizardFinishPhase.EXITING
+    val wizardContentAlpha by animateFloatAsState(
+        targetValue = if (wizardHidden) 0f else 1f,
+        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+        label = "wizardContentAlpha"
+    )
+    val wizardContentScale by animateFloatAsState(
+        targetValue = if (wizardHidden) 0.93f else 1f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "wizardContentScale"
+    )
+    val glowIntensity by animateFloatAsState(
+        targetValue = when (finishPhase) {
+            WizardFinishPhase.IDLE -> 0f
+            WizardFinishPhase.PREPARING -> 0.42f
+            WizardFinishPhase.CELEBRATE -> 1f
+            WizardFinishPhase.EXITING -> 0.30f
+        },
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "wizardGlowIntensity"
+    )
 
     var isCheckingRoot by remember { mutableStateOf(true) }
     var isRootGranted by remember { mutableStateOf(false) }
@@ -247,7 +288,7 @@ fun SetupWizardScreen(
         }
     }
 
-    BackHandler(enabled = currentPage > 0) {
+    BackHandler(enabled = currentPage > 0 && !isBusy) {
         currentPage = (currentPage - 1).coerceAtLeast(0)
     }
 
@@ -261,24 +302,83 @@ fun SetupWizardScreen(
     }
 
     val goNext: () -> Unit = {
-        if (currentPage < PAGE_COUNT - 1) {
-            currentPage += 1
-        } else {
-            onComplete()
+        if (!isBusy) {
+            if (currentPage < PAGE_COUNT - 1) {
+                currentPage += 1
+            } else {
+                finishPhase = WizardFinishPhase.PREPARING
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                scope.launch {
+                    val startMs = System.currentTimeMillis()
+                    withTimeoutOrNull(2500L) {
+                        withContext(Dispatchers.IO) {
+                            if (isRootGranted) {
+                                val detectedPkgs = runCatching {
+                                    ConfigRepository.detectInstalledGames(context.packageManager)
+                                        .map { it.packageName }
+                                }.getOrDefault(emptyList())
+                                if (detectedPkgs.isNotEmpty()) {
+                                    runCatching {
+                                        ConfigRepository.syncInstalledGameWhitelist(detectedPkgs)
+                                    }
+                                }
+                                val pid = runCatching { DaemonManager.getDaemonPid() }.getOrNull()
+                                if (pid == null) {
+                                    val installed = runCatching {
+                                        DaemonManager.isModuleInstalled()
+                                    }.getOrDefault(false)
+                                    val needsReboot = runCatching {
+                                        DaemonManager.isRebootRequired()
+                                    }.getOrDefault(false)
+                                    if (installed && !needsReboot) {
+                                        runCatching { DaemonManager.startDaemon(context) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val elapsed = System.currentTimeMillis() - startMs
+                    if (elapsed < 850L) {
+                        delay(850L - elapsed)
+                    }
+                    finishPhase = WizardFinishPhase.CELEBRATE
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    delay(1150L)
+                    finishPhase = WizardFinishPhase.EXITING
+                    delay(400L)
+                    onComplete()
+                }
+            }
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        WizardAmbientGlowBackground(
+            page = currentPage,
+            glowIntensity = glowIntensity
+        )
+
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = wizardContentScale
+                    scaleY = wizardContentScale
+                    alpha = wizardContentAlpha
+                },
+            containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             WizardTopBar(
                 page = currentPage,
-                canGoBack = currentPage > 0,
-                canSkip = currentPage < PAGE_COUNT - 1,
+                canGoBack = currentPage > 0 && !isBusy,
+                canSkip = currentPage < PAGE_COUNT - 1 && !isBusy,
                 onBack = {
-                    if (currentPage > 0) {
+                    if (currentPage > 0 && !isBusy) {
                         currentPage -= 1
                     }
                 },
@@ -289,6 +389,7 @@ fun SetupWizardScreen(
             WizardFooter(
                 page = currentPage,
                 enabled = isRootGranted,
+                finishPhase = finishPhase,
                 onNext = goNext
             )
         }
@@ -339,6 +440,9 @@ fun SetupWizardScreen(
                 else -> GamesPage(isRootGranted = isRootGranted)
             }
         }
+        }
+
+        WizardCompletionOverlay(phase = finishPhase)
     }
 }
 
@@ -465,11 +569,24 @@ private fun WizardSkipButton(
 }
 
 @Composable
+private fun wizardLocalizedLabel(id: String, en: String): String {
+    val isIndonesian = remember {
+        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
+        lang == "in" || lang == "id"
+    }
+    return if (isIndonesian) id else en
+}
+
+@Composable
 private fun WizardFooter(
     page: Int,
     enabled: Boolean,
+    finishPhase: WizardFinishPhase,
     onNext: () -> Unit
 ) {
+    val isLastPage = page == PAGE_COUNT - 1
+    val isBusy = finishPhase != WizardFinishPhase.IDLE
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -501,7 +618,7 @@ private fun WizardFooter(
         Spacer(modifier = Modifier.height(14.dp))
 
         Button(
-            onClick = onNext,
+            onClick = { if (!isBusy) onNext() },
             enabled = enabled,
             shape = CircleShape,
             contentPadding = PaddingValues(horizontal = 24.dp),
@@ -509,23 +626,69 @@ private fun WizardFooter(
                 .fillMaxWidth()
                 .height(54.dp)
         ) {
-            Text(
-                text = stringResource(
-                    if (page == PAGE_COUNT - 1) R.string.setup_start else R.string.setup_next
-                ),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = if (page == PAGE_COUNT - 1) {
-                    Icons.Rounded.RocketLaunch
-                } else {
-                    Icons.Rounded.ArrowForward
+            AnimatedContent(
+                targetState = if (isLastPage) finishPhase else WizardFinishPhase.IDLE,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220))) togetherWith
+                        (fadeOut(tween(160)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)))
                 },
-                contentDescription = null,
-                modifier = Modifier.size(20.dp)
-            )
+                label = "wizardFooterButtonContent"
+            ) { phase ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    when (phase) {
+                        WizardFinishPhase.PREPARING -> {
+                            CircularWavyProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.28f)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = wizardLocalizedLabel("Menyiapkan...", "Preparing..."),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        WizardFinishPhase.CELEBRATE, WizardFinishPhase.EXITING -> {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = wizardLocalizedLabel("Siap", "Ready"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        WizardFinishPhase.IDLE -> {
+                            Text(
+                                text = stringResource(
+                                    if (isLastPage) R.string.setup_start else R.string.setup_next
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = if (isLastPage) {
+                                    Icons.Rounded.RocketLaunch
+                                } else {
+                                    Icons.Rounded.ArrowForward
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -536,6 +699,307 @@ private fun footerNoteForPage(page: Int): Int = when (page) {
     1 -> R.string.setup_diag_note
     2 -> R.string.setup_appearance_note
     else -> R.string.setup_games_note
+}
+
+@Composable
+private fun WizardAmbientGlowBackground(
+    page: Int,
+    glowIntensity: Float = 0f,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminance() < 0.5f
+
+    val primaryGlow by animateColorAsState(
+        targetValue = scheme.primary,
+        animationSpec = tween(durationMillis = 450),
+        label = "wizardGlowPrimary"
+    )
+    val tertiaryGlow by animateColorAsState(
+        targetValue = scheme.tertiary,
+        animationSpec = tween(durationMillis = 450),
+        label = "wizardGlowTertiary"
+    )
+    val secondaryGlow by animateColorAsState(
+        targetValue = scheme.secondary,
+        animationSpec = tween(durationMillis = 450),
+        label = "wizardGlowSecondary"
+    )
+
+    val pageShift by animateFloatAsState(
+        targetValue = page.toFloat() / (PAGE_COUNT - 1).coerceAtLeast(1).toFloat(),
+        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        label = "wizardGlowPageShift"
+    )
+
+    val infiniteTransition = rememberInfiniteTransition(label = "wizardAmbientGlow")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wizardGlowPhase"
+    )
+
+    val boost = glowIntensity.coerceIn(0f, 1f)
+    val ambientMult = 1f + boost * 0.40f
+    val primaryPeak = (if (isDark) 0.28f else 0.22f) * ambientMult
+    val tertiaryPeak = (if (isDark) 0.22f else 0.17f) * ambientMult
+    val secondaryPeak = (if (isDark) 0.16f else 0.13f) * ambientMult
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        val driftX = cos(phase) * w * 0.045f
+        val driftY = sin(phase) * h * 0.03f
+        val radiusBoost = 1f + boost * 0.22f
+
+        val orb1Center = Offset(
+            x = w * (0.82f - pageShift * 0.48f) + driftX,
+            y = h * 0.15f + driftY
+        )
+        val orb1Radius = w * 0.88f * radiusBoost
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.0f to primaryGlow.copy(alpha = primaryPeak.coerceAtMost(0.50f)),
+                0.38f to primaryGlow.copy(alpha = (primaryPeak * 0.45f).coerceAtMost(0.30f)),
+                0.72f to primaryGlow.copy(alpha = (primaryPeak * 0.12f).coerceAtMost(0.12f)),
+                1.0f to Color.Transparent,
+                center = orb1Center,
+                radius = orb1Radius
+            ),
+            radius = orb1Radius,
+            center = orb1Center
+        )
+
+        val orb2Center = Offset(
+            x = w * (0.16f + pageShift * 0.36f) - driftX,
+            y = h * 0.84f - driftY
+        )
+        val orb2Radius = w * 0.82f * radiusBoost
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.0f to tertiaryGlow.copy(alpha = tertiaryPeak.coerceAtMost(0.42f)),
+                0.40f to tertiaryGlow.copy(alpha = (tertiaryPeak * 0.42f).coerceAtMost(0.24f)),
+                0.74f to tertiaryGlow.copy(alpha = (tertiaryPeak * 0.10f).coerceAtMost(0.10f)),
+                1.0f to Color.Transparent,
+                center = orb2Center,
+                radius = orb2Radius
+            ),
+            radius = orb2Radius,
+            center = orb2Center
+        )
+
+        val orb3Center = Offset(
+            x = w * (0.90f - pageShift * 0.22f) + driftY,
+            y = h * (0.54f + (pageShift - 0.5f) * 0.14f) - driftX * 0.5f
+        )
+        val orb3Radius = w * 0.68f * radiusBoost
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.0f to secondaryGlow.copy(alpha = secondaryPeak.coerceAtMost(0.35f)),
+                0.42f to secondaryGlow.copy(alpha = (secondaryPeak * 0.38f).coerceAtMost(0.20f)),
+                0.75f to secondaryGlow.copy(alpha = (secondaryPeak * 0.08f).coerceAtMost(0.08f)),
+                1.0f to Color.Transparent,
+                center = orb3Center,
+                radius = orb3Radius
+            ),
+            radius = orb3Radius,
+            center = orb3Center
+        )
+
+        if (boost > 0.01f) {
+            val centerAlpha = (if (isDark) 0.44f else 0.34f) * boost
+            val burstCenter = Offset(x = w * 0.5f, y = h * (0.56f - boost * 0.08f))
+            val burstRadius = w * (0.38f + boost * 0.82f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to primaryGlow.copy(alpha = centerAlpha),
+                    0.42f to primaryGlow.copy(alpha = centerAlpha * 0.52f),
+                    0.74f to tertiaryGlow.copy(alpha = centerAlpha * 0.18f),
+                    1.0f to Color.Transparent,
+                    center = burstCenter,
+                    radius = burstRadius
+                ),
+                radius = burstRadius,
+                center = burstCenter
+            )
+        }
+    }
+}
+
+@Composable
+private fun WizardCompletionOverlay(
+    phase: WizardFinishPhase
+) {
+    if (phase != WizardFinishPhase.CELEBRATE && phase != WizardFinishPhase.EXITING) return
+
+    val scheme = MaterialTheme.colorScheme
+    val isExiting = phase == WizardFinishPhase.EXITING
+
+    var revealed by remember { mutableStateOf(false) }
+    var textRevealed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        revealed = true
+        delay(160L)
+        textRevealed = true
+    }
+
+    val overlayAlpha by animateFloatAsState(
+        targetValue = when {
+            !revealed -> 0f
+            isExiting -> 0f
+            else -> 1f
+        },
+        animationSpec = tween(
+            durationMillis = if (isExiting) 380 else 320,
+            easing = FastOutSlowInEasing
+        ),
+        label = "completionOverlayAlpha"
+    )
+
+    val badgeScale by animateFloatAsState(
+        targetValue = when {
+            !revealed -> 0.42f
+            isExiting -> 1.10f
+            else -> 1f
+        },
+        animationSpec = if (isExiting) {
+            tween(durationMillis = 380, easing = FastOutSlowInEasing)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        },
+        label = "completionBadgeScale"
+    )
+
+    val ringProgress by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0f,
+        animationSpec = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+        label = "completionRingProgress"
+    )
+
+    val textAlpha by animateFloatAsState(
+        targetValue = if (textRevealed && !isExiting) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isExiting) 240 else 340,
+            easing = FastOutSlowInEasing
+        ),
+        label = "completionTextAlpha"
+    )
+
+    val textOffsetY by animateDpAsState(
+        targetValue = if (textRevealed) 0.dp else 18.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "completionTextOffsetY"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = overlayAlpha },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(200.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val startR = 44.dp.toPx()
+
+                    val r1 = startR + ringProgress * 54.dp.toPx()
+                    val a1 = ((1f - ringProgress) * 0.50f).coerceIn(0f, 1f)
+                    if (a1 > 0.005f) {
+                        drawCircle(
+                            color = scheme.primary.copy(alpha = a1),
+                            radius = r1,
+                            center = center,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+
+                    val p2 = ((ringProgress - 0.16f) / 0.84f).coerceIn(0f, 1f)
+                    val r2 = startR + p2 * 76.dp.toPx()
+                    val a2 = ((1f - p2) * 0.34f).coerceIn(0f, 1f)
+                    if (p2 > 0f && a2 > 0.005f) {
+                        drawCircle(
+                            color = scheme.tertiary.copy(alpha = a2),
+                            radius = r2,
+                            center = center,
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(88.dp)
+                        .graphicsLayer {
+                            scaleX = badgeScale
+                            scaleY = badgeScale
+                        }
+                        .clip(CircleShape)
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = scheme.onPrimary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .offset(y = textOffsetY)
+                    .graphicsLayer { alpha = textAlpha }
+            ) {
+                Text(
+                    text = wizardLocalizedLabel("LuminaTweaks Siap", "LuminaTweaks Ready"),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = wizardLocalizedLabel(
+                        "Profil game & modul telah disiapkan",
+                        "Game profiles & modules are ready"
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
 }
 
 @Composable

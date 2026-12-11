@@ -286,9 +286,9 @@ class FloatingFpsService : Service() {
         overlayView?.setPalette(ThemeController.overlayPalette(this))
         val lp = layoutParams
         if (lp != null) {
-            val metrics = resources.displayMetrics
-            lp.x = lp.x.coerceIn(0, (metrics.widthPixels - 60).coerceAtLeast(0))
-            lp.y = lp.y.coerceIn(0, (metrics.heightPixels - 44).coerceAtLeast(0))
+            val (screenW, screenH) = screenBoundsPx()
+            lp.x = lp.x.coerceIn(0, (screenW - 60).coerceAtLeast(0))
+            lp.y = lp.y.coerceIn(0, (screenH - 44).coerceAtLeast(0))
         }
         overlayView?.post { applyLayoutParamsUpdate() }
     }
@@ -738,11 +738,14 @@ class FloatingFpsService : Service() {
                     dragStartY = lp.y
                 }
             }
+            onSizeChangedCallback = {
+                applyLayoutParamsUpdate()
+            }
             onDrag = drag@{ totalDx, totalDy ->
                 val lp = this@FloatingFpsService.layoutParams ?: return@drag
-                val metrics = resources.displayMetrics
-                val maxX = (metrics.widthPixels - width.coerceAtLeast(80)).coerceAtLeast(0)
-                val maxY = (metrics.heightPixels - height.coerceAtLeast(36)).coerceAtLeast(0)
+                val (screenW, screenH) = screenBoundsPx()
+                val maxX = (screenW - width.coerceAtLeast(80)).coerceAtLeast(0)
+                val maxY = (screenH - height.coerceAtLeast(36)).coerceAtLeast(0)
                 val targetX = (dragStartX + totalDx.roundToInt()).coerceIn(0, maxX)
                 val targetY = (dragStartY + totalDy.roundToInt()).coerceIn(0, maxY)
                 if (targetX != lp.x || targetY != lp.y) {
@@ -805,32 +808,45 @@ class FloatingFpsService : Service() {
         }
     }
 
+    private fun screenBoundsPx(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager?.maximumWindowMetrics?.bounds
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() to bounds.height()
+            }
+        }
+        val metrics = resources.displayMetrics
+        return metrics.widthPixels to metrics.heightPixels
+    }
+
     private fun applyLayoutParamsUpdate() {
         val wm = windowManager ?: return
         val view = overlayView ?: return
         val lp = layoutParams ?: return
-        val metrics = resources.displayMetrics
-        val maxX = (metrics.widthPixels - view.measuredWidth.coerceAtLeast(80)).coerceAtLeast(0)
-        val maxY = (metrics.heightPixels - view.measuredHeight.coerceAtLeast(36)).coerceAtLeast(0)
+        val (screenW, screenH) = screenBoundsPx()
+        val viewW = view.width.takeIf { it > 0 } ?: view.measuredWidth
+        val viewH = view.height.takeIf { it > 0 } ?: view.measuredHeight
+        val maxX = (screenW - viewW.coerceAtLeast(80)).coerceAtLeast(0)
+        val maxY = (screenH - viewH.coerceAtLeast(36)).coerceAtLeast(0)
         lp.x = lp.x.coerceIn(0, maxX)
         lp.y = lp.y.coerceIn(0, maxY)
         runCatching { wm.updateViewLayout(view, lp) }
     }
 
     private fun computeInitialCoordinates(config: FloatingFpsConfig): Pair<Int, Int> {
-        val metrics = resources.displayMetrics
+        val (screenW, screenH) = screenBoundsPx()
         val saved = FloatingFpsPrefs.loadPosition(this)
         if (saved != null) {
-            val maxX = (metrics.widthPixels - 80).coerceAtLeast(0)
-            val maxY = (metrics.heightPixels - 36).coerceAtLeast(0)
+            val maxX = (screenW - 80).coerceAtLeast(0)
+            val maxY = (screenH - 36).coerceAtLeast(0)
             return saved.first.coerceIn(0, maxX) to saved.second.coerceIn(0, maxY)
         }
-        val density = metrics.density
+        val density = resources.displayMetrics.density
         val marginX = (14f * density).roundToInt()
         val topMargin = (38f * density).roundToInt()
         val scale = config.scale.coerceIn(0.8f, 1.3f)
         val estWidth = (168f * density * scale).roundToInt()
-        return (metrics.widthPixels - estWidth - marginX).coerceAtLeast(marginX) to topMargin
+        return (screenW - estWidth - marginX).coerceAtLeast(marginX) to topMargin
     }
 
     private fun createNotificationChannel() {
@@ -941,6 +957,18 @@ private class FpsOverlayView(context: Context) : View(context) {
     var onDragStart: (() -> Unit)? = null
     var onDrag: ((Float, Float) -> Unit)? = null
     var onTapToggleBench: (() -> Unit)? = null
+    var onSizeChangedCallback: (() -> Unit)? = null
+
+    private data class HudLayout(
+        val dp: Float,
+        val padOuter: Float,
+        val pillGap: Float,
+        val recDot: Float,
+        val basePillW: Float,
+        val profilePillW: Float,
+        val desiredW: Float,
+        val desiredH: Float
+    )
 
     fun setPalette(next: OverlayPalette) {
         palette = next
@@ -955,13 +983,14 @@ private class FpsOverlayView(context: Context) : View(context) {
         fpsPaint.textSize = 11.5f * scale * scaledDensity
         labelPaint.textSize = 8.5f * scale * scaledDensity
         extraPaint.textSize = 11.5f * scale * scaledDensity
-        val dp = density * scale
-        val items = metricItems()
-        val pillW = computeUniformPillWidth(dp, config.showFps, items).roundToInt()
-        val sig = "$scale|${config.showFps}|${items.size}|$pillW|${telemetry.isRecording}"
+        val numItems = numericItems()
+        val layout = computeLayout(config.showFps, numItems, config.showProfile)
+        val sig = "$scale|${config.showFps}|${config.showProfile}|${numItems.size}|" +
+            "${layout.basePillW.roundToInt()}|${layout.profilePillW.roundToInt()}|${telemetry.isRecording}"
         contentDescription = buildList {
             if (config.showFps) add("FPS ${fpsLabel()}")
-            addAll(items)
+            addAll(numItems)
+            if (config.showProfile) add(telemetry.profileLabel)
         }.joinToString(", ")
         if (relayout || sig != lastLayoutSignature) {
             lastLayoutSignature = sig
@@ -970,10 +999,17 @@ private class FpsOverlayView(context: Context) : View(context) {
         invalidate()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw || h != oldh) {
+            post { onSizeChangedCallback?.invoke() }
+        }
+    }
+
     private fun scale(): Float = config.scale.coerceIn(0.8f, 1.3f)
 
-    private fun metricItems(): List<String> {
-        val items = ArrayList<String>(5)
+    private fun numericItems(): List<String> {
+        val items = ArrayList<String>(4)
         if (config.showFrametime) {
             val msText = if (telemetry.fps > 0) String.format(Locale.US, "%.1fms", telemetry.frametimeMs) else "--ms"
             items.add(msText)
@@ -986,9 +1022,6 @@ private class FpsOverlayView(context: Context) : View(context) {
         }
         if (config.showRam) {
             items.add(telemetry.ramLabel)
-        }
-        if (config.showProfile) {
-            items.add(telemetry.profileLabel)
         }
         return items
     }
@@ -1007,54 +1040,113 @@ private class FpsOverlayView(context: Context) : View(context) {
         return Color.rgb(red, green, blue)
     }
 
-    private fun computeUniformPillWidth(dp: Float, hasFps: Boolean, items: List<String>): Float {
-        val pillPadH = 8f * dp
-        val recDot = 5.5f * dp
-        val fpsNumW = max(fpsPaint.measureText("120"), fpsPaint.measureText(fpsLabel()))
-        val fpsUnitW = labelPaint.measureText("FPS")
-        val fpsRecExtra = if (hasFps && telemetry.isRecording) recDot + 5f * dp else 0f
-        var maxW = max(60f * dp, pillPadH * 2f + fpsRecExtra + fpsNumW + 3f * dp + fpsUnitW)
-
-        items.forEachIndexed { idx, itemText ->
-            val recExtra = if (!hasFps && idx == 0 && telemetry.isRecording) recDot + 5f * dp else 0f
-            val itemW = pillPadH * 2f + recExtra + extraPaint.measureText(itemText)
-            if (itemW > maxW) maxW = itemW
-        }
-        return maxW
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    private fun computeLayout(hasFps: Boolean, numItems: List<String>, hasProfile: Boolean): HudLayout {
         val s = scale()
         val dp = density * s
         val padOuter = 4f * dp
         val pillGap = 4f * dp
-        val hasFps = config.showFps
-        val items = metricItems()
-        val pillCount = (if (hasFps) 1 else 0) + items.size
+        val pillPadH = 8f * dp
+        val recDot = 5.5f * dp
 
-        val width = if (pillCount > 0) {
-            val pillW = computeUniformPillWidth(dp, hasFps, items)
-            padOuter * 2f + pillW * pillCount + pillGap * (pillCount - 1)
+        val fpsNumW = max(fpsPaint.measureText("120"), fpsPaint.measureText(fpsLabel()))
+        val fpsUnitW = labelPaint.measureText("FPS")
+        val fpsRecExtra = if (hasFps && telemetry.isRecording) recDot + 5f * dp else 0f
+        var baseW = max(56f * dp, pillPadH * 2f + fpsRecExtra + fpsNumW + 3f * dp + fpsUnitW)
+
+        numItems.forEachIndexed { idx, itemText ->
+            val recExtra = if (!hasFps && idx == 0 && telemetry.isRecording) recDot + 5f * dp else 0f
+            val itemW = pillPadH * 2f + recExtra + extraPaint.measureText(itemText)
+            if (itemW > baseW) baseW = itemW
+        }
+
+        val profileW = if (hasProfile) {
+            val recExtra = if (!hasFps && numItems.isEmpty() && telemetry.isRecording) recDot + 5f * dp else 0f
+            max(baseW, pillPadH * 2f + recExtra + extraPaint.measureText(telemetry.profileLabel))
+        } else {
+            0f
+        }
+
+        val numericPillCount = (if (hasFps) 1 else 0) + numItems.size
+        val totalPillCount = numericPillCount + (if (hasProfile) 1 else 0)
+        val desiredW = if (totalPillCount > 0) {
+            padOuter * 2f +
+                baseW * numericPillCount +
+                profileW +
+                pillGap * (totalPillCount - 1)
         } else {
             padOuter * 2f + 44f * dp
         }
 
         val contentH = max(24f * dp, max(textHeight(fpsPaint), textHeight(extraPaint)) + 8f * dp)
-        val height = contentH + padOuter * 2f
+        val desiredH = contentH + padOuter * 2f
+
+        return HudLayout(
+            dp = dp,
+            padOuter = padOuter,
+            pillGap = pillGap,
+            recDot = recDot,
+            basePillW = baseW,
+            profilePillW = profileW,
+            desiredW = desiredW,
+            desiredH = desiredH
+        )
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val hasFps = config.showFps
+        val numItems = numericItems()
+        val hasProfile = config.showProfile
+        val layout = computeLayout(hasFps, numItems, hasProfile)
+
+        val specMode = MeasureSpec.getMode(widthMeasureSpec)
+        val specWidth = MeasureSpec.getSize(widthMeasureSpec)
+        val fitScale = if (specMode != MeasureSpec.UNSPECIFIED && specWidth > 0 && layout.desiredW > specWidth) {
+            (specWidth.toFloat() / layout.desiredW).coerceIn(0.45f, 1f)
+        } else {
+            1f
+        }
+
+        val measuredW = (layout.desiredW * fitScale).roundToInt().coerceAtLeast(1)
+        val measuredH = (layout.desiredH * fitScale).roundToInt().coerceAtLeast(1)
         setMeasuredDimension(
-            resolveSize(width.roundToInt().coerceAtLeast(1), widthMeasureSpec),
-            resolveSize(height.roundToInt().coerceAtLeast(1), heightMeasureSpec)
+            resolveSize(measuredW, widthMeasureSpec),
+            resolveSize(measuredH, heightMeasureSpec)
         )
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val s = scale()
-        val dp = density * s
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        val viewW = width.toFloat()
+        val viewH = height.toFloat()
+        if (viewW <= 0f || viewH <= 0f) return
 
+        val hasFps = config.showFps
+        val numItems = numericItems()
+        val hasProfile = config.showProfile
+        val layout = computeLayout(hasFps, numItems, hasProfile)
+
+        val needsScale = layout.desiredW > viewW + 0.5f || layout.desiredH > viewH + 0.5f
+        val fitScale = if (needsScale) {
+            minOf(viewW / layout.desiredW, viewH / layout.desiredH).coerceIn(0.45f, 1f)
+        } else {
+            1f
+        }
+
+        val w = if (needsScale) layout.desiredW else viewW
+        val h = if (needsScale) layout.desiredH else viewH
+
+        val savedCount = if (needsScale) {
+            val count = canvas.save()
+            val tx = ((viewW - w * fitScale) / 2f).coerceAtLeast(0f)
+            val ty = ((viewH - h * fitScale) / 2f).coerceAtLeast(0f)
+            canvas.translate(tx, ty)
+            canvas.scale(fitScale, fitScale)
+            count
+        } else {
+            -1
+        }
+
+        val dp = layout.dp
         val outerAlpha = config.bgAlpha.coerceIn(0.25f, 1f)
         val pillAlpha = (outerAlpha + 0.08f).coerceAtMost(1f)
 
@@ -1076,20 +1168,18 @@ private class FpsOverlayView(context: Context) : View(context) {
         itemPillPaint.color = blendColor(palette.background, palette.primary, 0.17f)
         itemPillPaint.alpha = (pillAlpha * 255f).roundToInt().coerceIn(0, 255)
 
-        val padOuter = 4f * dp
-        val pillGap = 4f * dp
-        val recDot = 5.5f * dp
+        val padOuter = layout.padOuter
+        val pillGap = layout.pillGap
+        val recDot = layout.recDot
         val innerH = (h - padOuter * 2f).coerceAtLeast(1f)
         val innerR = innerH / 2f
         val cy = h / 2f
-        val hasFps = config.showFps
-        val items = metricItems()
-        val pillW = computeUniformPillWidth(dp, hasFps, items)
 
         var cursorX = padOuter
         var drawn = 0
 
         if (hasFps) {
+            val pillW = layout.basePillW
             val recExtra = if (telemetry.isRecording) recDot + 5f * dp else 0f
             val numText = fpsLabel()
             val numW = fpsPaint.measureText(numText)
@@ -1118,8 +1208,9 @@ private class FpsOverlayView(context: Context) : View(context) {
         }
 
         extraPaint.color = palette.onSurface
-        items.forEachIndexed { idx, itemText ->
+        numItems.forEachIndexed { idx, itemText ->
             if (drawn > 0) cursorX += pillGap
+            val pillW = layout.basePillW
             val showRec = !hasFps && idx == 0 && telemetry.isRecording
             val recExtra = if (showRec) recDot + 5f * dp else 0f
             val contentW = recExtra + extraPaint.measureText(itemText)
@@ -1136,6 +1227,28 @@ private class FpsOverlayView(context: Context) : View(context) {
 
             cursorX += pillW
             drawn++
+        }
+
+        if (hasProfile) {
+            if (drawn > 0) cursorX += pillGap
+            val pillW = layout.profilePillW
+            val showRec = !hasFps && numItems.isEmpty() && telemetry.isRecording
+            val recExtra = if (showRec) recDot + 5f * dp else 0f
+            val contentW = recExtra + extraPaint.measureText(telemetry.profileLabel)
+
+            rect.set(cursorX, padOuter, cursorX + pillW, padOuter + innerH)
+            canvas.drawRoundRect(rect, innerR, innerR, itemPillPaint)
+
+            var x = cursorX + (pillW - contentW) / 2f
+            if (showRec) {
+                canvas.drawCircle(x + recDot / 2f, cy, recDot / 2f, recDotPaint)
+                x += recDot + 5f * dp
+            }
+            drawCentered(canvas, telemetry.profileLabel, extraPaint, x, cy)
+        }
+
+        if (savedCount != -1) {
+            canvas.restoreToCount(savedCount)
         }
     }
 

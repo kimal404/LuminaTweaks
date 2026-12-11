@@ -7,10 +7,6 @@
 
 package com.luminatweaks.ui.screen
 
-import android.app.ActivityManager
-import android.content.Context
-import android.content.IntentFilter
-import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
@@ -25,9 +21,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -37,7 +37,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -49,7 +48,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,15 +63,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -83,6 +81,7 @@ import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
@@ -113,13 +112,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -177,8 +171,6 @@ import com.luminatweaks.util.RootUtil
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -193,15 +185,6 @@ private object HomeArtworkMediaCache {
 enum class ContainerPosition {
     Top, Middle, Bottom, Single
 }
-
-private data class SystemTelemetrySnapshot(
-    val ramUsedGb: Float,
-    val ramTotalGb: Float,
-    val ramPercent: Float,
-    val batteryPercent: Int,
-    val batteryVoltageV: Float,
-    val isCharging: Boolean
-)
 
 @Composable
 fun getConnectedContainerShape(
@@ -455,6 +438,27 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
 
     val isFloating = LocalFloatingNavBar.current
 
+    var isRecheckingRoot by remember { mutableStateOf(false) }
+
+    val recheckRootAction: () -> Unit = {
+        if (!isRecheckingRoot && !isChecking) {
+            isRecheckingRoot = true
+            coroutineScope.launch {
+                val rootOk = withContext(Dispatchers.IO) { checkHomeRootAccess() }
+                val status = if (rootOk) withContext(Dispatchers.IO) { DaemonManager.getStatus() } else null
+                isRootGranted = rootOk
+                daemonPid = status?.pid
+                if (status?.pid != null) {
+                    currentProfile = status.profile
+                }
+                isRecheckingRoot = false
+                if (!rootOk) {
+                    onOpenSetupWizard()
+                }
+            }
+        }
+    }
+
     val restartAction: suspend () -> Unit = {
         daemonPid = null
         DaemonManager.restartDaemon(context)
@@ -525,6 +529,8 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                                     kernelVersion = kernelVersion,
                                     deviceModel = deviceModel,
                                     isRootGranted = isRootGranted,
+                                    isRecheckingRoot = isRecheckingRoot,
+                                    onRecheckRoot = recheckRootAction,
                                     onOpenSetupWizard = onOpenSetupWizard,
                                     onRequestRebootDialog = { showRebootDialog = true },
                                     onRestartDaemon = restartAction
@@ -604,6 +610,8 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                                     kernelVersion = kernelVersion,
                                     deviceModel = deviceModel,
                                     isRootGranted = isRootGranted,
+                                    isRecheckingRoot = isRecheckingRoot,
+                                    onRecheckRoot = recheckRootAction,
                                     onOpenSetupWizard = onOpenSetupWizard,
                                     onRequestRebootDialog = { showRebootDialog = true },
                                     onRestartDaemon = restartAction
@@ -958,6 +966,8 @@ fun HomeDashboardContent(
     kernelVersion: String,
     deviceModel: String,
     isRootGranted: Boolean = true,
+    isRecheckingRoot: Boolean = false,
+    onRecheckRoot: () -> Unit = {},
     selinuxStatus: String = "",
     onOpenSetupWizard: () -> Unit = {},
     onRequestRebootDialog: () -> Unit,
@@ -1004,15 +1014,6 @@ fun HomeDashboardContent(
         } else {
             null
         } ?: Build.HARDWARE
-    }
-
-    var telemetry by remember { mutableStateOf(readSystemTelemetry(context)) }
-
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            telemetry = readSystemTelemetry(context)
-            delay(3000L)
-        }
     }
 
     val restartScope = rememberCoroutineScope()
@@ -1206,46 +1207,17 @@ fun HomeDashboardContent(
                 }
 
                 item(key = "telemetry_connected_group") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        ThermalLiveStrip(
-                            batteryTemp = batteryTemp,
-                            shape = getConnectedContainerShape(
-                                position = ContainerPosition.Top,
-                                outerRadius = outerRadius,
-                                innerRadius = innerRadius
-                            )
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CompactRamCell(
-                                modifier = Modifier.weight(1f),
-                                telemetry = telemetry,
-                                shape = RoundedCornerShape(
-                                    topStart = innerRadius,
-                                    topEnd = innerRadius,
-                                    bottomStart = outerRadius,
-                                    bottomEnd = innerRadius
-                                )
-                            )
-
-                            CompactBatteryCell(
-                                modifier = Modifier.weight(1f),
-                                telemetry = telemetry,
-                                shape = RoundedCornerShape(
-                                    topStart = innerRadius,
-                                    topEnd = innerRadius,
-                                    bottomStart = innerRadius,
-                                    bottomEnd = outerRadius
-                                )
-                            )
+                    HomeDualStatusCard(
+                        batteryTemp = batteryTemp,
+                        isChecking = isChecking,
+                        isRecheckingRoot = isRecheckingRoot,
+                        isRootGranted = isRootGranted,
+                        outerRadius = outerRadius,
+                        onRecheckRoot = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRecheckRoot()
                         }
-                    }
+                    )
                 }
 
                 item(key = "device_specs_group") {
@@ -1600,287 +1572,316 @@ private fun DaemonStatusStrip(
 }
 
 @Composable
-private fun ThermalLiveStrip(
+private fun HomeDualStatusCard(
     batteryTemp: String,
-    shape: RoundedCornerShape,
+    isChecking: Boolean,
+    isRecheckingRoot: Boolean,
+    isRootGranted: Boolean,
+    outerRadius: Dp,
+    onRecheckRoot: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        TempCompactCard(
+            batteryTemp = batteryTemp,
+            outerRadius = outerRadius,
+            modifier = Modifier.weight(1f)
+        )
+        RootCompactCard(
+            granted = isRootGranted,
+            checking = isChecking || isRecheckingRoot,
+            outerRadius = outerRadius,
+            onRecheck = onRecheckRoot,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun TempCompactCard(
+    batteryTemp: String,
+    outerRadius: Dp,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val tempCelsius = remember(batteryTemp) {
+    val tempC = remember(batteryTemp) {
         val normalized = batteryTemp.replace(',', '.')
         Regex("-?\\d+(\\.\\d+)?").find(normalized)?.value?.toFloatOrNull() ?: 35f
     }
-    val tempProgressTarget = ((tempCelsius - 25f) / 25f).coerceIn(0.08f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = tempProgressTarget,
-        animationSpec = spring(stiffness = 300f),
-        label = "tempProgress"
-    )
-    val thermalAccent by animateColorAsState(
-        targetValue = when {
-            tempCelsius >= 44f -> scheme.error
-            tempCelsius >= 40f -> scheme.tertiary
-            else -> scheme.primary
+    val tier = when {
+        tempC >= 45f -> 2
+        tempC >= 40f -> 1
+        else -> 0
+    }
+    val tileBg by animateColorAsState(
+        targetValue = when (tier) {
+            2 -> scheme.errorContainer
+            1 -> scheme.tertiaryContainer
+            else -> scheme.primaryContainer
         },
-        label = "thermalAccent"
+        animationSpec = tween(260),
+        label = "tempTileBg"
     )
-    val thermalStateLabel = when {
-        tempCelsius >= 44f -> homeLocalizedLabel("Tinggi", "High")
-        tempCelsius >= 40f -> homeLocalizedLabel("Hangat", "Warm")
+    val tileFg by animateColorAsState(
+        targetValue = when (tier) {
+            2 -> scheme.onErrorContainer
+            1 -> scheme.onTertiaryContainer
+            else -> scheme.onPrimaryContainer
+        },
+        animationSpec = tween(260),
+        label = "tempTileFg"
+    )
+    val status = when (tier) {
+        2 -> homeLocalizedLabel("Panas", "Hot")
+        1 -> homeLocalizedLabel("Hangat", "Warm")
         else -> homeLocalizedLabel("Normal", "Normal")
     }
+    val loadTarget = ((tempC - 25f) / 25f).coerceIn(0.08f, 1f)
+    val animatedLoad by animateFloatAsState(
+        targetValue = loadTarget,
+        animationSpec = spring(stiffness = 300f),
+        label = "tempWavyLoad"
+    )
+    val innerCorner = (outerRadius - 6.dp).coerceAtLeast(14.dp)
 
     Column(
         modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
+            .clip(RoundedCornerShape(outerRadius))
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .clip(RoundedCornerShape(innerCorner))
+                .background(tileBg)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            HomeSquircleIcon(
-                icon = Icons.Rounded.Thermostat,
-                tint = thermalAccent,
-                containerColor = thermalAccent.copy(alpha = 0.14f),
-                size = 42.dp,
-                cornerRadius = 14.dp,
-                iconSize = 22.dp
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = homeLocalizedLabel("Suhu", "Thermal"),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1
+                Icon(
+                    imageVector = Icons.Rounded.Thermostat,
+                    contentDescription = null,
+                    tint = tileFg.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp)
                 )
-                Text(
-                    text = thermalStateLabel,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = thermalAccent,
-                    maxLines = 1
-                )
+                Surface(shape = CircleShape, color = tileFg.copy(alpha = 0.16f)) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = tileFg,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
-
             OdometerNumber(
                 value = batteryTemp,
                 style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.ExtraBold
                 ),
-                color = scheme.onSurface
+                color = tileFg
+            )
+            LinearWavyProgressIndicator(
+                progress = { animatedLoad },
+                color = tileFg,
+                trackColor = tileFg.copy(alpha = 0.25f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
             )
         }
-
-        ExpressiveWavyThermalBar(
-            progress = animatedProgress,
-            activeColor = thermalAccent,
-            trackColor = thermalAccent.copy(alpha = 0.2f),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(10.dp)
-        )
+        Column(
+            modifier = Modifier.padding(start = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = homeLocalizedLabel("Suhu", "Thermal"),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = homeLocalizedLabel("Baterai · aman < 45°C", "Battery · safe < 45°C"),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 @Composable
-private fun CompactRamCell(
-    telemetry: SystemTelemetrySnapshot,
-    shape: RoundedCornerShape,
+private fun RootCompactCard(
+    granted: Boolean,
+    checking: Boolean,
+    outerRadius: Dp,
+    onRecheck: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val animatedRam by animateFloatAsState(
-        targetValue = telemetry.ramPercent.coerceIn(0.05f, 1f),
-        animationSpec = spring(stiffness = 320f),
-        label = "ramProgress"
+    val interactionSource = remember { MutableInteractionSource() }
+    val tileBg by animateColorAsState(
+        targetValue = when {
+            checking -> scheme.surfaceContainerHighest
+            granted -> scheme.primaryContainer
+            else -> scheme.errorContainer
+        },
+        animationSpec = tween(260),
+        label = "rootTileBg"
     )
-    val ramValueText = remember(telemetry.ramUsedGb, telemetry.ramTotalGb) {
-        String.format(Locale.US, "%.1f / %.1f GB", telemetry.ramUsedGb, telemetry.ramTotalGb)
-    }
-    val usedPct = (telemetry.ramPercent * 100f).toInt().coerceIn(0, 100)
+    val tileFg by animateColorAsState(
+        targetValue = when {
+            checking -> scheme.onSurfaceVariant
+            granted -> scheme.onPrimaryContainer
+            else -> scheme.onErrorContainer
+        },
+        animationSpec = tween(260),
+        label = "rootTileFg"
+    )
+    val statusColor by animateColorAsState(
+        targetValue = when {
+            checking -> scheme.onSurfaceVariant
+            granted -> scheme.primary
+            else -> scheme.error
+        },
+        animationSpec = tween(260),
+        label = "rootStatusColor"
+    )
+    val innerCorner = (outerRadius - 6.dp).coerceAtLeast(14.dp)
 
     Column(
         modifier = modifier
-            .clip(shape)
+            .clip(RoundedCornerShape(outerRadius))
             .background(scheme.surfaceContainerLow)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            HomeSquircleIcon(
-                icon = Icons.Rounded.Memory,
-                tint = scheme.primary,
-                containerColor = scheme.primary.copy(alpha = 0.14f),
-                size = 40.dp,
-                cornerRadius = 12.dp,
-                iconSize = 20.dp
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = "RAM",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1
-                )
-                Text(
-                    text = homeLocalizedLabel("$usedPct% terpakai", "$usedPct% used"),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        OdometerNumber(
-            value = ramValueText,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold
-            ),
-            color = scheme.onSurface
-        )
-
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape)
-                .background(scheme.primary.copy(alpha = 0.16f))
+                .height(92.dp)
+                .clip(RoundedCornerShape(innerCorner))
+                .background(tileBg)
+                .then(pressScale(interactionSource, 0.97f, !checking))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = !checking,
+                    onClick = onRecheck
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animatedRam)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(scheme.primary)
+            if (checking) {
+                CircularWavyProgressIndicator(
+                    color = tileFg,
+                    trackColor = tileFg.copy(alpha = 0.24f),
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(tileFg.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (granted) Icons.Rounded.Check else Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = tileFg,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Text(
+                            text = if (granted) "GRANTED" else "DENIED",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = tileFg,
+                            maxLines = 1
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = if (granted) "UID 0" else "No Root",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = tileFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = homeLocalizedLabel("Ketuk cek ulang", "Tap to recheck"),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = tileFg.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.padding(start = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = homeLocalizedLabel("Akses Root", "Root Access"),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@Composable
-private fun CompactBatteryCell(
-    telemetry: SystemTelemetrySnapshot,
-    shape: RoundedCornerShape,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val animatedLevel by animateFloatAsState(
-        targetValue = (telemetry.batteryPercent / 100f).coerceIn(0.05f, 1f),
-        animationSpec = spring(stiffness = 320f),
-        label = "batteryProgress"
-    )
-    val accent = when {
-        telemetry.isCharging -> scheme.tertiary
-        telemetry.batteryPercent <= 20 -> scheme.error
-        else -> scheme.primary
-    }
-    val metaText = remember(telemetry.isCharging, telemetry.batteryVoltageV) {
-        when {
-            telemetry.batteryVoltageV > 0f -> String.format(Locale.US, "%.2f V", telemetry.batteryVoltageV)
-            telemetry.isCharging -> "Charging"
-            else -> "Discharging"
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            HomeSquircleIcon(
-                icon = if (telemetry.isCharging) {
-                    Icons.Rounded.BatteryChargingFull
-                } else {
-                    Icons.Rounded.BatteryStd
+            Text(
+                text = when {
+                    checking -> homeLocalizedLabel("Memeriksa...", "Checking...")
+                    granted -> homeLocalizedLabel("Diizinkan", "Granted")
+                    else -> homeLocalizedLabel("Ditolak", "Denied")
                 },
-                tint = accent,
-                containerColor = accent.copy(alpha = 0.14f),
-                size = 40.dp,
-                cornerRadius = 12.dp,
-                iconSize = 20.dp
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = homeLocalizedLabel("Baterai", "Battery"),
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1
-                )
-                Text(
-                    text = metaText,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        OdometerNumber(
-            value = "${telemetry.batteryPercent}%",
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold
-            ),
-            color = scheme.onSurface
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.16f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(animatedLevel)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(accent)
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = statusColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1893,13 +1894,22 @@ private fun UptimeConnectedRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     var uptimeText by remember { mutableStateOf(formatHomeUptime()) }
-
     LaunchedEffect(Unit) {
         while (isActive) {
             uptimeText = formatHomeUptime()
             delay(1000L)
         }
     }
+    val pulseTransition = rememberInfiniteTransition(label = "uptimePulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "uptimePulseAlpha"
+    )
 
     Row(
         modifier = modifier
@@ -1918,19 +1928,28 @@ private fun UptimeConnectedRow(
             cornerRadius = 12.dp,
             iconSize = 20.dp
         )
-
-        Text(
-            text = homeLocalizedLabel("Waktu aktif", "Device uptime"),
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = FontWeight.Medium,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = scheme.onSurfaceVariant,
+        Row(
             modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(scheme.secondary.copy(alpha = pulseAlpha))
+            )
+            Text(
+                text = homeLocalizedLabel("Waktu aktif", "Device uptime"),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         OdometerNumber(
             value = uptimeText,
             style = MaterialTheme.typography.titleMedium.copy(
@@ -2019,65 +2038,6 @@ private fun HomeLinkActionRow(
             tint = scheme.onSurfaceVariant,
             modifier = Modifier.size(22.dp)
         )
-    }
-}
-
-@Composable
-private fun ExpressiveWavyThermalBar(
-    progress: Float,
-    activeColor: Color,
-    trackColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val strokeWidth = 2.8.dp.toPx()
-        val halfStroke = strokeWidth / 2f
-        val centerY = size.height / 2f
-        val usableWidth = (size.width - strokeWidth).coerceAtLeast(1f)
-        val clamped = progress.coerceIn(0f, 1f)
-        val activeEnd = halfStroke + usableWidth * clamped
-        val waveLength = 13.dp.toPx()
-        val amplitude = 2.0.dp.toPx()
-
-        if (activeEnd < size.width - halfStroke) {
-            val trackStart = (activeEnd + 4.dp.toPx()).coerceAtMost(size.width - halfStroke)
-            drawLine(
-                color = trackColor,
-                start = Offset(trackStart, centerY),
-                end = Offset(size.width - halfStroke, centerY),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-        }
-
-        if (clamped > 0f) {
-            val wavePath = Path()
-            var x = halfStroke
-            var isFirst = true
-            while (x <= activeEnd) {
-                val angle = ((x - halfStroke) / waveLength) * 2f * PI.toFloat()
-                val y = centerY + sin(angle) * amplitude
-                if (isFirst) {
-                    wavePath.moveTo(x, y)
-                    isFirst = false
-                } else {
-                    wavePath.lineTo(x, y)
-                }
-                x += 2f
-            }
-            val endAngle = ((activeEnd - halfStroke) / waveLength) * 2f * PI.toFloat()
-            wavePath.lineTo(activeEnd, centerY + sin(endAngle) * amplitude)
-
-            drawPath(
-                path = wavePath,
-                color = activeColor,
-                style = Stroke(
-                    width = strokeWidth,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-        }
     }
 }
 
@@ -2175,44 +2135,6 @@ private fun HomeSpecRow(
             )
         }
     }
-}
-
-private fun readSystemTelemetry(context: Context): SystemTelemetrySnapshot {
-    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val memInfo = ActivityManager.MemoryInfo()
-    am?.getMemoryInfo(memInfo)
-    val totalBytes = memInfo.totalMem.coerceAtLeast(1L)
-    val availBytes = memInfo.availMem.coerceIn(0L, totalBytes)
-    val usedBytes = totalBytes - availBytes
-    val bytesPerGb = 1024f * 1024f * 1024f
-    val ramTotalGb = totalBytes / bytesPerGb
-    val ramUsedGb = usedBytes / bytesPerGb
-    val ramPercent = (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-
-    val batteryIntent = runCatching {
-        context.registerReceiver(null, IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-    }.getOrNull()
-    val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-    val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-    val batteryPercent = if (level >= 0 && scale > 0) {
-        ((level * 100f) / scale.toFloat()).toInt().coerceIn(0, 100)
-    } else {
-        0
-    }
-    val voltageMv = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
-    val batteryVoltageV = if (voltageMv > 100) voltageMv / 1000f else voltageMv.toFloat()
-    val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-    val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-        status == BatteryManager.BATTERY_STATUS_FULL
-
-    return SystemTelemetrySnapshot(
-        ramUsedGb = ramUsedGb,
-        ramTotalGb = ramTotalGb,
-        ramPercent = ramPercent,
-        batteryPercent = batteryPercent,
-        batteryVoltageV = batteryVoltageV,
-        isCharging = isCharging
-    )
 }
 
 private suspend fun checkHomeRootAccess(): Boolean {

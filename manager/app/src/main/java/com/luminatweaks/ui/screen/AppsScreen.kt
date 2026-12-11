@@ -632,7 +632,7 @@ fun AppsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(topBarBodyHeight)
-                            .padding(start = 16.dp, end = 12.dp),
+                            .padding(start = 16.dp, end = 21.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
