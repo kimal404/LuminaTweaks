@@ -22,5 +22,5 @@ jobs:
           curl --fail-with-body -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
             --form-string "chat_id=${CHAT_ID}" \
             -F "document=@test-ci.txt" \
-            --form-string "caption=Tes AhAh)."
+            --form-string "caption=tes ahah"
           echo ""
