@@ -1,0 +1,26 @@
+name: Test Channel CI
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create dummy file
+        run: echo "CI channel test ok" > test-ci.txt
+
+      - name: Send test to Telegram
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ]; then
+            echo "Secret TELEGRAM_BOT_TOKEN atau TELEGRAM_CHAT_ID kosong"
+            exit 1
+          fi
+          curl --fail-with-body -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
+            --form-string "chat_id=${CHAT_ID}" \
+            -F "document=@test-ci.txt" \
+            --form-string "caption=Tes kirim CI ke channel publik (tanpa build)."
+          echo ""
