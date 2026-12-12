@@ -762,18 +762,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         if (sysfsUnlocked) return
         sysfsUnlocked = true
         val pkg = packageName
-        RootUtil.runAsRoot(
-            "appops set $pkg GET_USAGE_STATS allow 2>/dev/null; " +
-                "echo 1 > /sys/module/ged/parameters/is_GED_KPI_enabled 2>/dev/null; " +
-                "echo 1 > /sys/module/sspm_v3/holders/ged/parameters/is_GED_KPI_enabled 2>/dev/null; " +
-                "chmod 0444 /proc/stat 2>/dev/null; " +
-                "chmod 0755 /sys/kernel/ged /sys/kernel/ged/hal /sys/class/devfreq " +
-                "/sys/class/kgsl/kgsl-3d0 /sys/class/misc/mali0/device 2>/dev/null; " +
-                "chmod 0444 /sys/kernel/ged/hal/* /sys/module/ged/parameters/* " +
-                "/sys/class/kgsl/kgsl-3d0/* /sys/class/kgsl/kgsl-3d0/devfreq/* " +
-                "/sys/class/misc/mali0/device/* /proc/mali/utilization " +
-                "/sys/class/devfreq/*/* /sys/devices/platform/*.mali/* 2>/dev/null"
-        )
+        RootUtil.runAsRoot("appops set $pkg GET_USAGE_STATS allow 2>/dev/null")
     }
 
     private fun estimateGpuPercent(cpu: Int, fps: Int, hz: Int): Int {

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -24,7 +24,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kala_ebpf::FrameProbe;
 use crate::core::ipc::BenchRequest;
 use crate::tweaks::benchmark::BenchmarkRecorder;
 
@@ -45,14 +44,6 @@ const STALE_NS: u64 = 1_000_000_000;
 const TIMESTATS_ARM_WARMUP: Duration = Duration::from_millis(450);
 const TASK_FPS_WARMUP: Duration = Duration::from_millis(2500);
 const TASK_FPS_STALE: Duration = Duration::from_millis(2500);
-const EBPF_WINDOW: Duration = Duration::from_millis(500);
-const EBPF_MAX_AGE: Duration = Duration::from_millis(1000);
-const EBPF_STALE_AFTER: Duration = Duration::from_millis(1000);
-const EBPF_WARMUP_TIMEOUT: Duration = Duration::from_secs(3);
-const EBPF_RETRY_AFTER: Duration = Duration::from_secs(30);
-const EBPF_RESCAN_INTERVAL: Duration = Duration::from_secs(4);
-const EBPF_MAX_HISTORY: usize = 144;
-const EBPF_MAX_FRAME_TIME: Duration = Duration::from_secs(2);
 const IDLE_MARKER: f32 = -1.0;
 const FPSGO_STATUS_PATHS: &[&str] = &[
     "/sys/kernel/debug/fpsgo/fstb/fpsgo_status",
@@ -83,19 +74,6 @@ fn monotonic_ns() -> u64 {
     (value.tv_sec as u64)
         .saturating_mul(1_000_000_000)
         .saturating_add(value.tv_nsec.max(0) as u64)
-}
-
-fn bump_memlock() {
-    static DONE: OnceLock<()> = OnceLock::new();
-    DONE.get_or_init(|| {
-        let limit = libc::rlimit {
-            rlim_cur: libc::RLIM_INFINITY,
-            rlim_max: libc::RLIM_INFINITY,
-        };
-        unsafe {
-            libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit);
-        }
-    });
 }
 
 fn write_status_file(path: &str, frame: &str) {
@@ -1120,265 +1098,6 @@ impl Source {
     }
 }
 
-struct EbpfSource {
-    probe: FrameProbe,
-    pid: i32,
-    attached_at: Instant,
-    frames: VecDeque<(Instant, Duration)>,
-    last_frame: Option<Instant>,
-}
-
-impl EbpfSource {
-    fn attach(pid: i32) -> Result<Self, String> {
-        bump_memlock();
-        let mut probe = FrameProbe::new().map_err(|e| format!("init: {:?}", e))?;
-        probe
-            .attach(pid)
-            .map_err(|e| format!("attach(pid={}): {:?}", pid, e))?;
-        Ok(Self {
-            probe,
-            pid,
-            attached_at: Instant::now(),
-            frames: VecDeque::new(),
-            last_frame: None,
-        })
-    }
-
-    fn drain(&mut self, bench: &mut BenchmarkRecorder) {
-        while let Some((pid, frametime)) = self.probe.recv_with_deadline(Duration::ZERO) {
-            if pid != self.pid || frametime.is_zero() || frametime > EBPF_MAX_FRAME_TIME {
-                continue;
-            }
-            let now = Instant::now();
-            self.frames.push_back((now, frametime));
-            self.last_frame = Some(now);
-            bench.push_raw_frame(frametime.as_secs_f32() * 1000.0);
-        }
-
-        let now = Instant::now();
-        while self
-            .frames
-            .front()
-            .map(|(at, _)| now.saturating_duration_since(*at) > EBPF_MAX_FRAME_TIME)
-            .unwrap_or(false)
-        {
-            self.frames.pop_front();
-        }
-        while self.frames.len() > EBPF_MAX_HISTORY {
-            self.frames.pop_front();
-        }
-    }
-
-    fn reading(&self) -> Option<(f32, f32)> {
-        let last = self.last_frame?;
-        if last.elapsed() > EBPF_STALE_AFTER {
-            return None;
-        }
-
-        let now = Instant::now();
-        let mut count = 0usize;
-        let mut total = Duration::ZERO;
-        for (at, frametime) in self.frames.iter().rev() {
-            if now.saturating_duration_since(*at) > EBPF_MAX_AGE {
-                break;
-            }
-            total = total.saturating_add(*frametime);
-            count += 1;
-            if count >= 2 && total >= EBPF_WINDOW {
-                break;
-            }
-        }
-        if count < 2 {
-            return None;
-        }
-
-        let total_ns = total.as_nanos().max(1) as f64;
-        let fps = count as f64 * 1_000_000_000.0 / total_ns;
-        if !fps.is_finite() || !(0.1..=360.0).contains(&fps) {
-            return None;
-        }
-        let frametime_ms = (total_ns / count as f64 / 1_000_000.0) as f32;
-        Some((fps as f32, frametime_ms))
-    }
-
-    fn has_recent_frames(&self) -> bool {
-        self.last_frame
-            .map(|at| at.elapsed() <= EBPF_STALE_AFTER)
-            .unwrap_or(false)
-    }
-
-    fn warming_up(&self) -> bool {
-        self.last_frame.is_none() && self.attached_at.elapsed() < EBPF_WARMUP_TIMEOUT
-    }
-
-    fn timed_out(&self) -> bool {
-        self.last_frame.is_none() && self.attached_at.elapsed() >= EBPF_WARMUP_TIMEOUT
-    }
-
-    fn has_produced(&self) -> bool {
-        self.last_frame.is_some()
-    }
-
-    fn idle_for(&self) -> Option<Duration> {
-        self.last_frame.map(|at| at.elapsed())
-    }
-}
-
-fn proc_cmdline_name(pid: i32) -> Option<String> {
-    let raw = fs::read(format!("/proc/{}/cmdline", pid)).ok()?;
-    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-    let name = String::from_utf8_lossy(&raw[..end]).trim().to_string();
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
-}
-
-fn is_aux_process(name: &str) -> bool {
-    let Some((_, suffix)) = name.split_once(':') else {
-        return false;
-    };
-    let lower = suffix.to_ascii_lowercase();
-    [
-        "push",
-        "xg_vip",
-        "remote",
-        "channel",
-        "daemon",
-        "download",
-        "crash",
-        "report",
-        "sandbox",
-        "webview",
-    ]
-    .iter()
-    .any(|kw| lower.contains(kw))
-}
-
-fn score_render_process(name: &str, pid: i32, hint_pid: i32) -> (usize, bool, i32) {
-    let threads = fs::read_dir(format!("/proc/{}/task", pid))
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    let suffix_bonus = match name.to_ascii_lowercase().split_once(':') {
-        Some((_, suffix))
-            if suffix.contains("unity")
-                || suffix.contains("game")
-                || suffix.contains("render") =>
-        {
-            32
-        }
-        _ => 0,
-    };
-    (threads.saturating_add(suffix_bonus), pid == hint_pid, pid)
-}
-
-fn find_package_pids(package: &str, hint_pid: i32) -> Vec<i32> {
-    let prefix = format!("{}:", package);
-    let mut candidates: Vec<((usize, bool, i32), i32)> = Vec::new();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return if hint_pid > 0 { vec![hint_pid] } else { Vec::new() };
-    };
-    for entry in entries.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|s| s.parse::<i32>().ok())
-            .filter(|&p| p > 0)
-        else {
-            continue;
-        };
-        let Some(name) = proc_cmdline_name(pid) else {
-            continue;
-        };
-        if name != package && !name.starts_with(&prefix) {
-            continue;
-        }
-        if is_aux_process(&name) {
-            continue;
-        }
-        let key = score_render_process(&name, pid, hint_pid);
-        candidates.push((key, pid));
-    }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-    candidates.into_iter().map(|(_, pid)| pid).collect()
-}
-
-fn maintain_ebpf(
-    ebpf: &mut Option<EbpfSource>,
-    failed_pids: &mut HashSet<i32>,
-    failed_at: &mut Option<Instant>,
-    last_scan: &mut Option<Instant>,
-    package: &str,
-    hint_pid: i32,
-) {
-    if let Some(source) = ebpf.as_ref() {
-        let alive = Path::new(&format!("/proc/{}", source.pid)).exists();
-        if !alive {
-            *ebpf = None;
-            *last_scan = None;
-        } else if source.timed_out() {
-            failed_pids.insert(source.pid);
-            *ebpf = None;
-            *last_scan = None;
-        } else if source
-            .idle_for()
-            .map(|d| d >= EBPF_RESCAN_INTERVAL)
-            .unwrap_or(false)
-            && last_scan
-                .map(|at| at.elapsed() >= EBPF_RESCAN_INTERVAL)
-                .unwrap_or(true)
-        {
-            *last_scan = Some(Instant::now());
-            let candidates = find_package_pids(package, hint_pid);
-            if let Some(best_pid) = candidates.into_iter().find(|p| !failed_pids.contains(p)) {
-                if best_pid != source.pid {
-                    *ebpf = None;
-                    *last_scan = None;
-                } else {
-                    return;
-                }
-            } else {
-                return;
-            }
-        } else {
-            return;
-        }
-    }
-
-    if failed_at
-        .map(|at| at.elapsed() < EBPF_RETRY_AFTER)
-        .unwrap_or(false)
-    {
-        return;
-    }
-
-    if last_scan
-        .map(|at| at.elapsed() < EBPF_RESCAN_INTERVAL)
-        .unwrap_or(false)
-    {
-        return;
-    }
-    *last_scan = Some(Instant::now());
-
-    let candidates = find_package_pids(package, hint_pid);
-    let Some(pid) = candidates.into_iter().find(|p| !failed_pids.contains(p)) else {
-        return;
-    };
-
-    match EbpfSource::attach(pid) {
-        Ok(source) => {
-            *ebpf = Some(source);
-            *failed_at = None;
-        }
-        Err(err) => {
-            failed_pids.insert(pid);
-            *failed_at = Some(Instant::now());
-            log!("[FPS] ebpf gagal (pkg={}, pid={}): {}", package, pid, err);
-        }
-    }
-}
-
 enum Request {
     Track {
         package: Option<String>,
@@ -1479,28 +1198,18 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut latency = LatencyTracker::new();
     let mut bench = BenchmarkRecorder::new();
     let mut slow = false;
-    let mut ebpf: Option<EbpfSource> = None;
-    let mut ebpf_failed_pids: HashSet<i32> = HashSet::new();
-    let mut ebpf_failed_at: Option<Instant> = None;
-    let mut ebpf_last_scan: Option<Instant> = None;
 
     loop {
         if stopped.lock().map(|s| *s).unwrap_or(true) {
             bench.shutdown();
             timestats.disable();
             taskfps.reset();
-            drop(ebpf.take());
             write_idle(false, None);
             return;
         }
 
-        let ebpf_active = ebpf
-            .as_ref()
-            .map(|s| s.has_recent_frames() || s.warming_up())
-            .unwrap_or(false);
-
         let wait = if package.is_some() {
-            if ebpf_active || source == Source::Vendor {
+            if source == Source::Vendor {
                 FAST_INTERVAL
             } else if slow {
                 SLOW_INTERVAL
@@ -1528,13 +1237,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     source = Source::TimeStats;
                     active_source = None;
                     unavailable_at = None;
-                    ebpf = None;
-                    ebpf_failed_pids.clear();
-                    ebpf_failed_at = None;
-                    ebpf_last_scan = None;
-                }
-                if next_pid != pid {
-                    ebpf_last_scan = None;
                 }
                 package = next;
                 game_active = next_game;
@@ -1547,10 +1249,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         timestats.disable();
                         taskfps.reset();
                         latency.reset();
-                        drop(ebpf.take());
-                        ebpf_failed_pids.clear();
-                        ebpf_failed_at = None;
-                        ebpf_last_scan = None;
                         active_source = None;
                         write_idle(false, None);
                         continue;
@@ -1584,7 +1282,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 bench.shutdown();
                 timestats.disable();
                 taskfps.reset();
-                drop(ebpf.take());
                 write_idle(false, None);
                 return;
             }
@@ -1594,58 +1291,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
         let Some(ref target) = package else {
             continue;
         };
-
-        maintain_ebpf(
-            &mut ebpf,
-            &mut ebpf_failed_pids,
-            &mut ebpf_failed_at,
-            &mut ebpf_last_scan,
-            target,
-            pid,
-        );
-        if let Some(probe) = ebpf.as_mut() {
-            probe.drain(&mut bench);
-        }
-
-        let ebpf_reading = ebpf.as_ref().and_then(EbpfSource::reading);
-        let ebpf_fresh = ebpf
-            .as_ref()
-            .map(EbpfSource::has_recent_frames)
-            .unwrap_or(false);
-        let ebpf_proven = ebpf
-            .as_ref()
-            .map(EbpfSource::has_produced)
-            .unwrap_or(false);
-
-        if let Some((fps, frametime)) = ebpf_reading {
-            missing = 0;
-            slow = fps < 1.0;
-            source = Source::TimeStats;
-            unavailable_at = None;
-            timestats.disable();
-            taskfps.reset();
-            latency.reset();
-            if active_source != Some("ebpf") {
-                active_source = Some("ebpf");
-                let active_pid = ebpf.as_ref().map(|s| s.pid).unwrap_or(pid);
-                log!("[FPS] active: ebpf ({}, pid={})", target, active_pid);
-            }
-            bench.push_ebpf_tick(fps, frametime);
-            write_status(fps, frametime, game_active, package.as_deref());
-            continue;
-        }
-        if ebpf_fresh {
-            continue;
-        }
-        if ebpf_proven {
-            slow = true;
-            timestats.disable();
-            taskfps.reset();
-            latency.reset();
-            bench.heartbeat();
-            write_status(0.0, 0.0, game_active, package.as_deref());
-            continue;
-        }
 
         if source == Source::Unavailable {
             if unavailable_at

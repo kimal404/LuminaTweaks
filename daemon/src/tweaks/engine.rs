@@ -1128,7 +1128,7 @@ pub fn performance_profile(lite: bool) {
     apply_battery_saver(false);
     apply_workqueue_power_efficient(lite);
     set_fixed_performance_mode(!lite);
-    set_thermal_service_override(!lite);
+    set_thermal_service_override(false);
     if lite {
         sync_game_boost(None, 0, false);
         crate::tweaks::sched::apply_balance();
@@ -1445,8 +1445,7 @@ pub fn apply_boot_profile() {
         false,
     );
 
-    let zones = crate::tweaks::thermal::apply_kernel_governor();
-    log!("[BOOT] Thermal governor step_wise on {} zone(s)", zones);
+    log!("[BOOT] Thermal zone policies left at stock kernel defaults");
     log!("[BOOT] Boot performance tuning applied");
 }
 
