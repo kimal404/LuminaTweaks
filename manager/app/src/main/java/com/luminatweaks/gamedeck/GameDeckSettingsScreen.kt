@@ -229,13 +229,15 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                         )
                     }
 
-                    item(key = "lumina_space_entry") {
-                        LuminaSpaceEntryCard(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showLuminaSpace = true
-                            }
-                        )
+                    if (LUMINA_SPACE_ENABLED) {
+                        item(key = "lumina_space_entry") {
+                            LuminaSpaceEntryCard(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showLuminaSpace = true
+                                }
+                            )
+                        }
                     }
 
                     item(key = "appearance_group") {

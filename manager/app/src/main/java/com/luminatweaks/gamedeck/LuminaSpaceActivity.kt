@@ -123,11 +123,40 @@ private fun buildLuminaSpaceShortcut(context: Context): ShortcutInfo {
         .build()
 }
 
+internal const val LUMINA_SPACE_ENABLED = false
+
 internal fun syncLuminaSpaceDynamicShortcut(context: Context) {
+    if (!LUMINA_SPACE_ENABLED) {
+        runCatching {
+            val alias = android.content.ComponentName(
+                context.packageName,
+                "com.luminatweaks.gamedeck.LuminaSpaceLauncherAlias"
+            )
+            val pm = context.packageManager
+            if (pm.getComponentEnabledSetting(alias) == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                pm.setComponentEnabledSetting(
+                    alias,
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    android.content.pm.PackageManager.DONT_KILL_APP
+                )
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            runCatching {
+                val sm = context.getSystemService(ShortcutManager::class.java) ?: return
+                val spaceId = buildLuminaSpaceShortcut(context).id
+                sm.removeDynamicShortcuts(listOf(spaceId))
+                sm.disableShortcuts(listOf(spaceId))
+            }
+        }
+        return
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
     runCatching {
         val sm = context.getSystemService(ShortcutManager::class.java) ?: return
-        sm.dynamicShortcuts = listOf(buildLuminaSpaceShortcut(context))
+        val shortcut = buildLuminaSpaceShortcut(context)
+        sm.enableShortcuts(listOf(shortcut.id))
+        sm.dynamicShortcuts = listOf(shortcut)
     }
 }
 
