@@ -655,6 +655,50 @@ fun TweaksScreen(
                     }
                 }
 
+                item(key = "display_tiles_row") {
+                    val tileShape = RoundedCornerShape(LocalCornerRadius.current)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SharedBoundsAnchor(
+                                visible = !showRefreshRateDialog,
+                                sharedKey = "tweaks_shared_rr",
+                                shape = tileShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            ExpressiveTweakTile(
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = LuminaRefreshRateIcon,
+                                label = stringResource(R.string.tweaks_refresh_rate),
+                                value = "$liveRefreshRate Hz",
+                                highlight = true,
+                                onClick = { showRefreshRateDialog = true }
+                            )
+                        }
+
+                        Box(modifier = Modifier.weight(1f)) {
+                            SharedBoundsAnchor(
+                                visible = !showRenderDialog,
+                                sharedKey = "tweaks_shared_renderer",
+                                shape = tileShape,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            ExpressiveTweakTile(
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = if (isGlobalTextureEnabled) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
+                                label = stringResource(R.string.tweaks_renderer),
+                                value = effectiveRendererText,
+                                highlight = !isGlobalTextureEnabled &&
+                                    normalizeRendererId(currentRendererId) != "default",
+                                enabled = !isGlobalTextureEnabled,
+                                onClick = { showRenderDialog = true }
+                            )
+                        }
+                    }
+                }
+
                 item(key = "display_overlay_group") {
                     val telemetrySubtitle = if (fpsConfig.enabled) {
                         val count = fpsConfig.activeModuleCount.coerceAtLeast(1)
@@ -670,56 +714,16 @@ fun TweaksScreen(
                     }
 
                     ConnectedSectionGroup(
-                        title = localizedLabel("Tampilan & Overlay", "Display & Overlay")
+                        title = "Overlay"
                     ) {
-                        val rrShape = connectedContainerShape(index = 0, count = 4)
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            SharedBoundsAnchor(
-                                visible = !showRefreshRateDialog,
-                                sharedKey = "tweaks_shared_rr",
-                                shape = rrShape,
-                                modifier = Modifier.matchParentSize()
-                            )
-                            ConnectedTweakActionRow(
-                                index = 0,
-                                count = 4,
-                                icon = LuminaRefreshRateIcon,
-                                title = stringResource(R.string.tweaks_refresh_rate),
-                                subtitle = "$liveRefreshRate Hz",
-                                highlightSubtitle = true,
-                                onClick = { showRefreshRateDialog = true }
-                            )
-                        }
-
-                        val renderShape = connectedContainerShape(index = 1, count = 4)
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            SharedBoundsAnchor(
-                                visible = !showRenderDialog,
-                                sharedKey = "tweaks_shared_renderer",
-                                shape = renderShape,
-                                modifier = Modifier.matchParentSize()
-                            )
-                            ConnectedTweakActionRow(
-                                index = 1,
-                                count = 4,
-                                icon = if (isGlobalTextureEnabled) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
-                                title = stringResource(R.string.tweaks_renderer),
-                                subtitle = effectiveRendererText,
-                                enabled = !isGlobalTextureEnabled,
-                                highlightSubtitle = !isGlobalTextureEnabled &&
-                                    normalizeRendererId(currentRendererId) != "default",
-                                onClick = { showRenderDialog = true }
-                            )
-                        }
-
                         ConnectedTweakActionRow(
                             modifier = if (onRegisterSubpageBounds != null) {
                                 Modifier.trackSubpageBounds(TweaksSubpage.FLOATING_HUD, onRegisterSubpageBounds)
                             } else {
                                 Modifier
                             },
-                            index = 2,
-                            count = 4,
+                            index = 0,
+                            count = 2,
                             icon = Icons.Rounded.Speed,
                             title = "Floating HUD",
                             subtitle = telemetrySubtitle,
@@ -733,8 +737,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 3,
-                            count = 4,
+                            index = 1,
+                            count = 2,
                             icon = Icons.Rounded.SportsEsports,
                             title = "Game Bar",
                             subtitle = gameBarSubtitle,
