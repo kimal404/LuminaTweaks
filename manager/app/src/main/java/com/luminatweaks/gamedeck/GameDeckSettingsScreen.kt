@@ -189,7 +189,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                         LargeFlexibleTopAppBar(
                             title = {
                                 Text(
-                                    text = "Game Bar",
+                                    text = "Side Panel",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

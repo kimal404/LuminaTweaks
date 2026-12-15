@@ -23,10 +23,9 @@ package com.luminatweaks.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-val LocalCornerRadius = compositionLocalOf { 18.dp }
+val LocalCornerRadius = compositionLocalOf { 24.dp }
 val LocalFloatingNavBar = compositionLocalOf { false }
 val LocalScrollAnimation = compositionLocalOf { true }
 val LocalEdgeSwipeBack = compositionLocalOf { true }
@@ -40,21 +39,21 @@ val LocalPageTransition = compositionLocalOf { PageTransition.CrossAxis }
 val LocalGlassBlurSettings = compositionLocalOf { GlassBlurSettings() }
 
 val LuminaShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(32.dp)
 )
 
 fun createLuminaShapes(baseRadius: Int): Shapes {
-    val r = baseRadius.toFloat()
-    val ratio = r / 18f
+    val r = baseRadius.toFloat().coerceIn(0f, 32f)
+    val ratio = r / 24f
     return Shapes(
-        extraSmall = RoundedCornerShape((6f * ratio).dp),
-        small = RoundedCornerShape((10f * ratio).dp),
+        extraSmall = RoundedCornerShape((8f * ratio).dp),
+        small = RoundedCornerShape((12f * ratio).dp),
         medium = RoundedCornerShape(r.dp),
-        large = RoundedCornerShape((24f * ratio).dp),
-        extraLarge = RoundedCornerShape((30f * ratio).dp)
+        large = RoundedCornerShape((28f * ratio).dp),
+        extraLarge = RoundedCornerShape((32f * ratio).dp)
     )
 }

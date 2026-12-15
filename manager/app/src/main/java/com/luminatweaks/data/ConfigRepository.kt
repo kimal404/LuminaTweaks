@@ -883,4 +883,246 @@ object ConfigRepository {
         cachedAngleStatus = parsed
         parsed
     }
+
+    suspend fun readBackupSnapshot(): LuminaBackupSnapshot = withContext(Dispatchers.IO) {
+        fileMutex.withLock {
+            val batchScript = listOf(
+                "cat $GLOBAL_CONFIG_PATH 2>/dev/null",
+                "echo '$BATCH_SEP'",
+                "cat $CONFIG_DIR/rr_modes.json 2>/dev/null",
+                "echo '$BATCH_SEP'",
+                "cat $CONFIG_DIR/current_rr.txt 2>/dev/null",
+                "echo '$BATCH_SEP'",
+                "ren=\$(cat $CONFIG_DIR/current_renderer.txt 2>/dev/null); [ -z \"\$ren\" ] && ren=\$(getprop persist.lumina.renderer); [ -z \"\$ren\" ] && ren=\$(getprop debug.hwui.renderer); [ -z \"\$ren\" ] && ren=\"default\"; echo \"\$ren\"",
+                "echo '$BATCH_SEP'",
+                "cat $APP_CONFIG_PATH 2>/dev/null"
+            ).joinToString(" ; ")
+
+            val output = runSuCmd(batchScript, 6)
+            val parts = output.split(BATCH_SEP).map { it.trim() }
+
+            val globalObj = parts.getOrNull(0)?.takeIf { it.isNotBlank() }?.let {
+                runCatching { JSONObject(it) }.getOrNull()
+            }
+            val rrModes = parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching {
+                    val arr = JSONArray(raw)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            add(DisplayRrMode(obj.getInt("id"), obj.getInt("hz")))
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            } ?: emptyList()
+
+            val currentRrId = parts.getOrNull(2)?.toIntOrNull()
+            val currentRrHz = currentRrId?.let { id -> rrModes.firstOrNull { it.id == id }?.hz }
+            val currentRenderer = parts.getOrNull(3)?.takeIf { it.isNotBlank() } ?: "default"
+            val appArr = parts.getOrNull(4)?.takeIf { it.isNotBlank() }?.let {
+                runCatching { JSONArray(it) }.getOrNull()
+            }
+
+            LuminaBackupSnapshot(
+                globalConfigJson = globalObj,
+                currentRrId = currentRrId,
+                currentRrHz = currentRrHz,
+                currentRenderer = currentRenderer,
+                appProfilesJson = appArr
+            )
+        }
+    }
+
+    suspend fun restoreBackupSnapshot(
+        globalConfig: JSONObject?,
+        currentRrId: Int?,
+        currentRrHz: Int?,
+        currentRenderer: String?,
+        appProfiles: JSONArray?,
+        isSocMismatch: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            fileMutex.withLock {
+                ensureDir()
+
+                var restoredAppMap: Map<String, AppProfileConfig>? = null
+                if (appProfiles != null) {
+                    val parsed = mutableMapOf<String, AppProfileConfig>()
+                    for (i in 0 until appProfiles.length()) {
+                        val obj = appProfiles.optJSONObject(i) ?: continue
+                        val pkg = obj.optString("pkg").trim()
+                        if (pkg.isEmpty()) continue
+                        val rawDetail = obj.optInt("texture_detail", 0).coerceIn(0, 4)
+                        val resolvedLod = (if (obj.has("texture_lod")) obj.optInt("texture_lod", rawDetail) else rawDetail).coerceIn(0, 4)
+                        val rawDriver = obj.optString("texture_driver", "").trim().lowercase()
+                        val legacyEnabled = obj.optBoolean("texture_enabled", false)
+                        val resolvedDriver = when {
+                            rawDriver == "angle" || rawDriver == "native" -> rawDriver
+                            legacyEnabled || resolvedLod > 0 -> "angle"
+                            else -> "native"
+                        }
+                        val rawProfile = obj.optString("profile", "default")
+                        val rawLite = obj.optString("lite_mode", "default")
+                        val resolvedLite = if (isPerformanceLiteProfile(rawProfile) && rawLite == "default") "on" else rawLite
+
+                        parsed[pkg] = AppProfileConfig(
+                            pkg = pkg,
+                            saklarUtama = obj.optBoolean("saklar_utama", false),
+                            disabled = obj.optBoolean("disabled", false),
+                            custom = if (obj.has("custom")) obj.optBoolean("custom", false) else obj.optBoolean("saklar_utama", false),
+                            liteMode = resolvedLite,
+                            refreshRate = obj.optString("refresh_rate", "default"),
+                            dnd = obj.optString("dnd", "default"),
+                            textureDriver = resolvedDriver,
+                            textureLod = resolvedLod,
+                            textureEnabled = resolvedDriver == "angle" || legacyEnabled,
+                            textureDetail = resolvedLod,
+                            pixelSharp = obj.optBoolean("pixel_sharp", false),
+                            hardDistance = obj.optBoolean("hard_distance", false),
+                            benchmark = obj.optBoolean("benchmark", false)
+                        )
+                    }
+                    restoredAppMap = parsed
+
+                    val normalizedArr = JSONArray()
+                    for (item in parsed.values) {
+                        normalizedArr.put(
+                            JSONObject().apply {
+                                put("pkg", item.pkg)
+                                put("saklar_utama", item.saklarUtama)
+                                put("disabled", item.disabled)
+                                put("custom", item.custom)
+                                put("lite_mode", item.liteMode)
+                                put("refresh_rate", item.refreshRate)
+                                put("dnd", item.dnd)
+                                put("texture_driver", item.textureDriver)
+                                put("texture_lod", item.textureLod)
+                                put("texture_enabled", item.textureEnabled)
+                                put("texture_detail", item.textureLod)
+                                put("pixel_sharp", item.pixelSharp)
+                                put("hard_distance", item.hardDistance)
+                                put("benchmark", item.benchmark)
+                            }
+                        )
+                    }
+                    writeFileAtomically(APP_CONFIG_PATH, normalizedArr.toString(), reloadDaemon = false)
+                    cachedAppConfigs = parsed
+                    refreshGameSets(parsed)
+                }
+
+                if (globalConfig != null) {
+                    val existingGlobal = runSuCmd("cat $GLOBAL_CONFIG_PATH 2>/dev/null", 4)
+                        .takeIf { it.isNotBlank() }
+                        ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    val merged = JSONObject(globalConfig.toString())
+
+                    if (restoredAppMap != null) {
+                        val disabledArr = JSONArray()
+                        restoredAppMap.values.filter { it.disabled }.forEach { disabledArr.put(it.pkg) }
+                        merged.put("disabled_games", disabledArr)
+                    } else if (existingGlobal != null && existingGlobal.has("disabled_games")) {
+                        merged.put("disabled_games", existingGlobal.optJSONArray("disabled_games") ?: JSONArray())
+                    }
+
+                    ensureNotificationDefaults(merged)
+                    writeFileAtomically(GLOBAL_CONFIG_PATH, merged.toString(), reloadDaemon = false)
+
+                    val liteProp = if (merged.optBoolean("lite_mode_global", false)) "1" else "0"
+                    val dndProp = if (merged.optBoolean("auto_dnd", false)) "1" else "0"
+                    val toastProp = if (merged.optBoolean("toast_notifications", true)) "1" else "0"
+                    val profNotifProp = if (merged.optBoolean("profile_notifications", true)) "1" else "0"
+                    cachedToastEnabled = merged.optBoolean("toast_notifications", true)
+                    cachedProfileNotifEnabled = merged.optBoolean("profile_notifications", true)
+
+                    runSuCmd(
+                        "setprop persist.lumina.litemode $liteProp && " +
+                            "echo '$liteProp' > $CONFIG_DIR/lite_mode.conf && " +
+                            "setprop persist.lumina.autodnd $dndProp && " +
+                            "setprop persist.lumina.toast $toastProp && " +
+                            "setprop persist.lumina.profilenotif $profNotifProp && " +
+                            "setprop persist.lumina.startupnotif 1",
+                        5
+                    )
+
+                    if (currentRenderer != null) {
+                        val normRen = when (currentRenderer.trim().lowercase()) {
+                            "skiavk", "skiavkthreaded", "vulkan", "vk" -> "skiavk"
+                            "skiagl", "skiaglthreaded", "opengl", "openglthreaded", "gles" -> "skiagl"
+                            else -> "default"
+                        }
+                        val renCmds = mutableListOf(
+                            "echo '$normRen' > $CONFIG_DIR/current_renderer.txt",
+                            "setprop persist.lumina.renderer '$normRen'",
+                            "setprop debug.hwui.render_thread ''",
+                            "setprop debug.skia.threaded_mode ''",
+                            "resetprop --delete ro.hwui.use_vulkan 2>/dev/null || resetprop ro.hwui.use_vulkan ''"
+                        )
+                        when (normRen) {
+                            "skiavk" -> {
+                                renCmds.add("setprop debug.hwui.renderer 'skiavk'")
+                                renCmds.add("setprop debug.renderengine.backend 'vulkan'")
+                            }
+                            "skiagl" -> {
+                                renCmds.add("setprop debug.hwui.renderer 'skiagl'")
+                                renCmds.add("setprop debug.renderengine.backend 'gles'")
+                            }
+                            else -> {
+                                renCmds.add("setprop debug.hwui.renderer ''")
+                                renCmds.add("setprop debug.renderengine.backend ''")
+                            }
+                        }
+                        runSuCmd(renCmds.joinToString(" && "), 5)
+                    }
+
+                    val rrContent = runSuCmd("cat $CONFIG_DIR/rr_modes.json 2>/dev/null", 4)
+                    val availableModes = if (rrContent.isNotBlank()) {
+                        runCatching {
+                            val arr = JSONArray(rrContent)
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.optJSONObject(i) ?: continue
+                                    add(DisplayRrMode(obj.getInt("id"), obj.getInt("hz")))
+                                }
+                            }
+                        }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+
+                    val matchedMode = when {
+                        currentRrHz != null && currentRrHz > 0 ->
+                            availableModes.firstOrNull { it.hz == currentRrHz }
+                        !isSocMismatch && currentRrId != null ->
+                            availableModes.firstOrNull { it.id == currentRrId }
+                        else -> null
+                    }
+
+                    if (matchedMode != null) {
+                        runSuCmd(
+                            "echo ${matchedMode.id} > $CONFIG_DIR/current_rr.txt && " +
+                                "/system/bin/service call SurfaceFlinger 1035 i32 ${matchedMode.id}",
+                            4
+                        )
+                    } else if (currentRrId == null && currentRrHz == null && !isSocMismatch) {
+                        runSuCmd("rm -f $CONFIG_DIR/current_rr.txt", 3)
+                    }
+                } else if (restoredAppMap != null) {
+                    val globalContent = runSuCmd("cat $GLOBAL_CONFIG_PATH 2>/dev/null", 4)
+                    val globalJson = runCatching {
+                        if (globalContent.isNotBlank()) JSONObject(globalContent) else JSONObject()
+                    }.getOrElse { JSONObject() }
+                    val disabledArr = JSONArray()
+                    restoredAppMap.values.filter { it.disabled }.forEach { disabledArr.put(it.pkg) }
+                    globalJson.put("disabled_games", disabledArr)
+                    ensureNotificationDefaults(globalJson)
+                    writeFileAtomically(GLOBAL_CONFIG_PATH, globalJson.toString(), reloadDaemon = false)
+                }
+
+                cachedTweaksState = null
+                notifyDaemonReload()
+            }
+            DaemonManager.reloadConfig()
+            true
+        }.getOrDefault(false)
+    }
 }

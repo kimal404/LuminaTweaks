@@ -6,11 +6,44 @@
 
 package com.luminatweaks.ui.screen
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import com.luminatweaks.data.BackupParseResult
+import com.luminatweaks.data.BackupRepository
+import com.luminatweaks.data.LuminaBackupPreview
+import java.text.SimpleDateFormat
+import java.util.Date
+
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -62,6 +95,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Layers
@@ -69,6 +103,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -216,6 +251,16 @@ private data class TweakDialogOption<T>(
     val label: String
 )
 
+private data class TweakSearchEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val keywords: String,
+    val icon: ImageVector,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit
+)
+
 internal fun localizedLabel(id: String, en: String): String {
     val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
     val isIndonesian = lang == "in" || lang == "id"
@@ -323,8 +368,78 @@ fun TweaksScreen(
     var showZramSizeDialog by rememberSaveable { mutableStateOf(false) }
     var showZramAlgoDialog by rememberSaveable { mutableStateOf(false) }
     var zramApplyJob by remember { mutableStateOf<Job?>(null) }
+    var isDroppingCaches by remember { mutableStateOf(false) }
+    var isTrimmingStorage by remember { mutableStateOf(false) }
+
+    val focusManager = LocalFocusManager.current
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showBackupDialog by rememberSaveable { mutableStateOf(false) }
+    var optBackupGlobal by rememberSaveable { mutableStateOf(true) }
+    var optBackupApps by rememberSaveable { mutableStateOf(true) }
+    var pendingRestorePreview by remember { mutableStateOf<LuminaBackupPreview?>(null) }
+    var optRestoreGlobal by remember { mutableStateOf(true) }
+    var optRestoreApps by remember { mutableStateOf(true) }
+    var isBackupBusy by remember { mutableStateOf(false) }
 
     var fallbackSubpage by rememberSaveable { mutableStateOf<TweaksSubpage?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isBackupBusy = true
+                val ok = runCatching {
+                    BackupRepository.exportToUri(
+                        context = context,
+                        uri = uri,
+                        includeGlobal = optBackupGlobal,
+                        includeAppProfiles = optBackupApps
+                    )
+                }.getOrDefault(false)
+                isBackupBusy = false
+                Toast.makeText(
+                    context,
+                    if (ok) {
+                        localizedLabel("Cadangan berhasil disimpan", "Backup saved")
+                    } else {
+                        localizedLabel("Gagal mencadangkan konfigurasi", "Failed to export backup")
+                    },
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isBackupBusy = true
+                val result = runCatching { BackupRepository.parseFromUri(context, uri) }.getOrNull()
+                isBackupBusy = false
+                when (result) {
+                    is BackupParseResult.Valid -> {
+                        optRestoreGlobal = result.preview.hasGlobal && !result.preview.isSocMismatch
+                        optRestoreApps = result.preview.hasAppProfiles
+                        pendingRestorePreview = result.preview
+                    }
+                    is BackupParseResult.Invalid -> {
+                        Toast.makeText(context, result.reason, Toast.LENGTH_LONG).show()
+                    }
+                    null -> {
+                        Toast.makeText(
+                            context,
+                            localizedLabel("Gagal membaca file cadangan", "Failed to read backup file"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(fallbackSubpage) {
         if (fallbackSubpage == null) {
@@ -460,6 +575,241 @@ fun TweaksScreen(
             .map { TweakDialogOption(it, it) }
     }
 
+    val triggerDropCaches: () -> Unit = {
+        if (!isDroppingCaches) {
+            isDroppingCaches = true
+            coroutineScope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val proc = Runtime.getRuntime()
+                            .exec(arrayOf("su", "-c", "echo 3 > /proc/sys/vm/drop_caches"))
+                        if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()
+                    }
+                }
+                isDroppingCaches = false
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.toast_drop_caches_success),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+    val triggerFstrim: () -> Unit = {
+        if (!isTrimmingStorage) {
+            isTrimmingStorage = true
+            coroutineScope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val proc = Runtime.getRuntime()
+                            .exec(arrayOf("su", "-c", "fstrim -v /data"))
+                        if (!proc.waitFor(15, TimeUnit.SECONDS)) proc.destroyForcibly()
+                    }
+                }
+                isTrimmingStorage = false
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.toast_fstrim_success),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val closeSearch: () -> Unit = {
+        focusManager.clearFocus()
+        searchQuery = ""
+        isSearchOpen = false
+    }
+
+    val allSearchEntries = listOf(
+        TweakSearchEntry(
+            id = "lite_mode",
+            title = stringResource(R.string.tweaks_lite_mode),
+            subtitle = if (isGlobalLiteMode) {
+                localizedLabel("Aktif · Plafon CPU $liteCpuFreqLimit%", "On · CPU cap $liteCpuFreqLimit%")
+            } else {
+                localizedLabel("Nonaktif", "Off")
+            },
+            keywords = "lite mode performa cpu freq hemat",
+            icon = Icons.Rounded.BatterySaver,
+            onClick = {
+                closeSearch()
+                val previous = isGlobalLiteMode
+                val next = !isGlobalLiteMode
+                isGlobalLiteMode = next
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { isGlobalLiteMode = previous }
+                    ) { ConfigRepository.setGlobalLiteMode(next) }
+                }
+            }
+        ),
+        TweakSearchEntry(
+            id = "refresh_rate",
+            title = stringResource(R.string.tweaks_refresh_rate),
+            subtitle = "$liveRefreshRate Hz",
+            keywords = "refresh rate hz layar display",
+            icon = LuminaRefreshRateIcon,
+            onClick = {
+                closeSearch()
+                showRefreshRateDialog = true
+            }
+        ),
+        TweakSearchEntry(
+            id = "renderer",
+            title = stringResource(R.string.tweaks_renderer),
+            subtitle = effectiveRendererText,
+            keywords = "renderer render vulkan opengl skia hwui grafis",
+            icon = if (isGlobalTextureEnabled) Icons.Rounded.Lock else Icons.Rounded.DeveloperBoard,
+            enabled = !isGlobalTextureEnabled,
+            onClick = {
+                closeSearch()
+                showRenderDialog = true
+            }
+        ),
+        TweakSearchEntry(
+            id = "fps_meter",
+            title = "FPS Meter",
+            subtitle = if (fpsConfig.enabled) localizedLabel("Aktif", "Active") else localizedLabel("Nonaktif", "Off"),
+            keywords = "fps meter floating hud overlay frametime",
+            icon = Icons.Rounded.Speed,
+            onClick = {
+                closeSearch()
+                openSubpage(TweaksSubpage.FLOATING_HUD)
+            }
+        ),
+        TweakSearchEntry(
+            id = "side_panel",
+            title = "Side Panel",
+            subtitle = if (gameBarEnabled) localizedLabel("Aktif", "Active") else localizedLabel("Nonaktif", "Off"),
+            keywords = "side panel game bar overlay dock",
+            icon = Icons.Rounded.SportsEsports,
+            onClick = {
+                closeSearch()
+                openSubpage(TweaksSubpage.GAME_BAR)
+            }
+        ),
+        TweakSearchEntry(
+            id = "benchmark",
+            title = "Benchmark",
+            subtitle = localizedLabel("Riwayat FPS, grafik suhu & bandingkan sesi", "FPS history, thermal chart & session compare"),
+            keywords = "benchmark fps riwayat history grafik chart suhu",
+            icon = LuminaBenchmarkIcon,
+            onClick = {
+                closeSearch()
+                openSubpage(TweaksSubpage.BENCHMARK)
+            }
+        ),
+        TweakSearchEntry(
+            id = "zram_size",
+            title = localizedLabel("Ukuran zRAM", "zRAM size"),
+            subtitle = zramSizeDisplay,
+            keywords = "zram ram ukuran size memori swap",
+            icon = Icons.Rounded.DataSaverOn,
+            onClick = {
+                closeSearch()
+                showZramSizeDialog = true
+            }
+        ),
+        TweakSearchEntry(
+            id = "zram_algo",
+            title = stringResource(R.string.memory_zram_compression),
+            subtitle = selectedZramAlgo,
+            keywords = "zram kompresi compression algo zstd lz4 lzo",
+            icon = Icons.Rounded.Layers,
+            onClick = {
+                closeSearch()
+                showZramAlgoDialog = true
+            }
+        ),
+        TweakSearchEntry(
+            id = "drop_caches",
+            title = stringResource(R.string.memory_action_drop_caches),
+            subtitle = stringResource(R.string.memory_action_drop_caches_desc),
+            keywords = "bersihkan ram drop caches cache memori pemeliharaan",
+            icon = Icons.Rounded.CleaningServices,
+            enabled = !isDroppingCaches,
+            onClick = {
+                closeSearch()
+                triggerDropCaches()
+            }
+        ),
+        TweakSearchEntry(
+            id = "fstrim",
+            title = stringResource(R.string.memory_action_fstrim),
+            subtitle = stringResource(R.string.memory_action_fstrim_desc),
+            keywords = "fstrim storage penyimpanan trim pemeliharaan",
+            icon = Icons.Rounded.Storage,
+            enabled = !isTrimmingStorage,
+            onClick = {
+                closeSearch()
+                triggerFstrim()
+            }
+        ),
+        TweakSearchEntry(
+            id = "hardware",
+            title = stringResource(R.string.hardware_diag_title),
+            subtitle = stringResource(R.string.hardware_diag_desc),
+            keywords = "hardware diagnostik sensor cpu gpu baterai ufs",
+            icon = Icons.Rounded.DeveloperBoard,
+            onClick = {
+                closeSearch()
+                openSubpage(TweaksSubpage.HARDWARE)
+            }
+        ),
+        TweakSearchEntry(
+            id = "battery",
+            title = localizedLabel("Baterai", "Battery"),
+            subtitle = localizedLabel("Batas pengisian otomatis & kontrol node", "Auto charge limit & switch diagnostics"),
+            keywords = "baterai battery charge charging batas pengisian",
+            icon = Icons.Rounded.BatteryChargingFull,
+            onClick = {
+                closeSearch()
+                openSubpage(TweaksSubpage.BATTERY)
+            }
+        ),
+        TweakSearchEntry(
+            id = "utility",
+            title = stringResource(R.string.utility_screen_title),
+            subtitle = stringResource(R.string.utility_screen_desc),
+            keywords = "utility utilitas doze gms hemat daya",
+            icon = Icons.Rounded.Widgets,
+            onClick = {
+                closeSearch()
+                openSubpage(TweaksSubpage.UTILITY)
+            }
+        ),
+        TweakSearchEntry(
+            id = "backup_restore",
+            title = localizedLabel("Cadangkan & Pulihkan", "Backup & Restore"),
+            subtitle = localizedLabel("Ekspor atau impor preset pengaturan JSON", "Export or import JSON settings preset"),
+            keywords = "backup restore cadangkan pulihkan preset impor ekspor",
+            icon = Icons.Rounded.SettingsBackupRestore,
+            enabled = !isBackupBusy,
+            onClick = {
+                closeSearch()
+                showBackupDialog = true
+            }
+        )
+    )
+
+    RootAppDialog(key = "tweaks_search_overlay") {
+        TweaksSearchFullScreen(
+            visible = isSearchOpen,
+            query = searchQuery,
+            placeholder = localizedLabel(
+                "Cari ${stringResource(R.string.tweaks_title)}",
+                "Search ${stringResource(R.string.tweaks_title)}"
+            ),
+            entries = allSearchEntries,
+            onQueryChange = { searchQuery = it },
+            onDismiss = closeSearch
+        )
+    }
+
     RootAppDialog(key = "tweaks_option_dialogs") {
         TweakMorphOptionDialog(
             visible = showRefreshRateDialog,
@@ -569,6 +919,72 @@ fun TweaksScreen(
                 }
             }
         )
+
+        TweakBackupHubDialog(
+            visible = showBackupDialog,
+            includeGlobal = optBackupGlobal,
+            includeApps = optBackupApps,
+            busy = isBackupBusy,
+            onIncludeGlobalChange = { optBackupGlobal = it },
+            onIncludeAppsChange = { optBackupApps = it },
+            onStartBackup = {
+                showBackupDialog = false
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                runCatching { exportBackupLauncher.launch("lumina_backup_$stamp.json") }
+            },
+            onStartRestore = {
+                showBackupDialog = false
+                runCatching { importBackupLauncher.launch(arrayOf("application/json", "*/*")) }
+            },
+            onDismiss = { showBackupDialog = false }
+        )
+
+        TweakRestoreConfirmDialog(
+            preview = pendingRestorePreview,
+            restoreGlobal = optRestoreGlobal,
+            restoreApps = optRestoreApps,
+            busy = isBackupBusy,
+            onRestoreGlobalChange = { optRestoreGlobal = it },
+            onRestoreAppsChange = { optRestoreApps = it },
+            onConfirm = { target ->
+                coroutineScope.launch {
+                    isBackupBusy = true
+                    val ok = runCatching {
+                        BackupRepository.restoreFromPreview(
+                            preview = target,
+                            restoreGlobal = optRestoreGlobal && target.hasGlobal,
+                            restoreAppProfiles = optRestoreApps && target.hasAppProfiles
+                        )
+                    }.getOrDefault(false)
+                    if (ok) {
+                        val refreshed = ConfigRepository.getTweaksState(forceRefresh = true)
+                        isGlobalLiteMode = refreshed.isGlobalLiteMode
+                        liteCpuFreqLimit = refreshed.liteCpuFreqLimit
+                        cpuFreqSliderValue = refreshed.liteCpuFreqLimit.toFloat()
+                        isGlobalTextureEnabled = refreshed.isGlobalTextureEnabled
+                        rrModes = refreshed.rrModes
+                        currentRrId = refreshed.currentRrId
+                        currentRendererId = normalizeRendererId(refreshed.currentRendererId)
+                        if (refreshed.zramSizeGb > 0) zramSizeGb = refreshed.zramSizeGb
+                        if (refreshed.zramAlgorithm.isNotBlank()) selectedZramAlgo = refreshed.zramAlgorithm
+                        if (refreshed.swappiness in 0..200) swappinessValue = refreshed.swappiness.toFloat()
+                        currentDisplayHz(context)?.let { liveRefreshRate = it }
+                    }
+                    isBackupBusy = false
+                    pendingRestorePreview = null
+                    Toast.makeText(
+                        context,
+                        if (ok) {
+                            localizedLabel("Konfigurasi berhasil dipulihkan", "Configuration restored")
+                        } else {
+                            localizedLabel("Gagal memulihkan konfigurasi", "Failed to restore configuration")
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onDismiss = { if (!isBackupBusy) pendingRestorePreview = null }
+        )
     }
 
     val scheme = MaterialTheme.colorScheme
@@ -587,6 +1003,15 @@ fun TweaksScreen(
                     title = stringResource(R.string.tweaks_title),
                     scrollBehavior = scrollBehavior,
                     hazeState = hazeState,
+                    isBackupBusy = isBackupBusy,
+                    onOpenSearch = {
+                        searchQuery = ""
+                        isSearchOpen = true
+                    },
+                    onOpenBackup = {
+                        focusManager.clearFocus()
+                        showBackupDialog = true
+                    },
                     onBackClick = onBackClick
                 )
             },
@@ -723,9 +1148,9 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 0,
-                            count = 2,
+                            count = 3,
                             icon = Icons.Rounded.Speed,
-                            title = "Floating HUD",
+                            title = "FPS Meter",
                             subtitle = telemetrySubtitle,
                             highlightSubtitle = fpsConfig.enabled,
                             onClick = { openSubpage(TweaksSubpage.FLOATING_HUD) }
@@ -738,12 +1163,29 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 1,
-                            count = 2,
+                            count = 3,
                             icon = Icons.Rounded.SportsEsports,
-                            title = "Game Bar",
+                            title = "Side Panel",
                             subtitle = gameBarSubtitle,
                             highlightSubtitle = gameBarEnabled,
                             onClick = { openSubpage(TweaksSubpage.GAME_BAR) }
+                        )
+
+                        ConnectedTweakActionRow(
+                            modifier = if (onRegisterSubpageBounds != null) {
+                                Modifier.trackSubpageBounds(TweaksSubpage.BENCHMARK, onRegisterSubpageBounds)
+                            } else {
+                                Modifier
+                            },
+                            index = 2,
+                            count = 3,
+                            icon = LuminaBenchmarkIcon,
+                            title = "Benchmark",
+                            subtitle = localizedLabel(
+                                "Riwayat FPS, grafik suhu & bandingkan sesi",
+                                "FPS history, thermal chart & session compare"
+                            ),
+                            onClick = { openSubpage(TweaksSubpage.BENCHMARK) }
                         )
                     }
                 }
@@ -903,35 +1345,86 @@ fun TweaksScreen(
                     }
                 }
 
+                item(key = "maintenance_group") {
+                    ConnectedSectionGroup(
+                        title = stringResource(R.string.memory_section_maintenance)
+                    ) {
+                        ConnectedTweakActionRow(
+                            index = 0,
+                            count = 2,
+                            icon = Icons.Rounded.CleaningServices,
+                            title = stringResource(R.string.memory_action_drop_caches),
+                            subtitle = if (isDroppingCaches) {
+                                localizedLabel("Membersihkan cache...", "Clearing caches...")
+                            } else {
+                                stringResource(R.string.memory_action_drop_caches_desc)
+                            },
+                            enabled = !isDroppingCaches,
+                            onClick = {
+                                isDroppingCaches = true
+                                coroutineScope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val proc = Runtime.getRuntime()
+                                                .exec(arrayOf("su", "-c", "echo 3 > /proc/sys/vm/drop_caches"))
+                                            if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()
+                                        }
+                                    }
+                                    isDroppingCaches = false
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.toast_drop_caches_success),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+
+                        ConnectedTweakActionRow(
+                            index = 1,
+                            count = 2,
+                            icon = Icons.Rounded.Storage,
+                            title = stringResource(R.string.memory_action_fstrim),
+                            subtitle = if (isTrimmingStorage) {
+                                localizedLabel("Menjalankan FSTRIM...", "Running FSTRIM...")
+                            } else {
+                                stringResource(R.string.memory_action_fstrim_desc)
+                            },
+                            enabled = !isTrimmingStorage,
+                            onClick = {
+                                isTrimmingStorage = true
+                                coroutineScope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val proc = Runtime.getRuntime()
+                                                .exec(arrayOf("su", "-c", "fstrim -v /data"))
+                                            if (!proc.waitFor(15, TimeUnit.SECONDS)) proc.destroyForcibly()
+                                        }
+                                    }
+                                    isTrimmingStorage = false
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.toast_fstrim_success),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                    }
+                }
+
                 item(key = "system_modules_group") {
                     ConnectedSectionGroup(
                         title = localizedLabel("Sistem", "System")
                     ) {
                         ConnectedTweakActionRow(
                             modifier = if (onRegisterSubpageBounds != null) {
-                                Modifier.trackSubpageBounds(TweaksSubpage.BENCHMARK, onRegisterSubpageBounds)
-                            } else {
-                                Modifier
-                            },
-                            index = 0,
-                            count = 4,
-                            icon = LuminaBenchmarkIcon,
-                            title = localizedLabel("Benchmark Game", "Game Benchmark"),
-                            subtitle = localizedLabel(
-                                "Riwayat FPS, grafik suhu & bandingkan sesi",
-                                "FPS history, thermal chart & session compare"
-                            ),
-                            onClick = { openSubpage(TweaksSubpage.BENCHMARK) }
-                        )
-
-                        ConnectedTweakActionRow(
-                            modifier = if (onRegisterSubpageBounds != null) {
                                 Modifier.trackSubpageBounds(TweaksSubpage.HARDWARE, onRegisterSubpageBounds)
                             } else {
                                 Modifier
                             },
-                            index = 1,
-                            count = 4,
+                            index = 0,
+                            count = 3,
                             icon = Icons.Rounded.DeveloperBoard,
                             title = stringResource(R.string.hardware_diag_title),
                             subtitle = stringResource(R.string.hardware_diag_desc),
@@ -944,8 +1437,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 2,
-                            count = 4,
+                            index = 1,
+                            count = 3,
                             icon = Icons.Rounded.BatteryChargingFull,
                             title = localizedLabel("Baterai", "Battery"),
                             subtitle = localizedLabel(
@@ -961,8 +1454,8 @@ fun TweaksScreen(
                             } else {
                                 Modifier
                             },
-                            index = 3,
-                            count = 4,
+                            index = 2,
+                            count = 3,
                             icon = Icons.Rounded.Widgets,
                             title = stringResource(R.string.utility_screen_title),
                             subtitle = stringResource(R.string.utility_screen_desc),
@@ -1208,9 +1701,14 @@ private fun TweaksFlexibleTopBar(
     title: String,
     scrollBehavior: TopAppBarScrollBehavior,
     hazeState: HazeState,
+    isBackupBusy: Boolean,
+    onOpenSearch: () -> Unit,
+    onOpenBackup: () -> Unit,
     onBackClick: (() -> Unit)? = null
 ) {
-    val fadeSurface = MaterialTheme.colorScheme.background
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val fadeSurface = scheme.background
     Box(
         modifier = Modifier.luminaHazeHeader(
             hazeState = hazeState,
@@ -1233,7 +1731,31 @@ private fun TweaksFlexibleTopBar(
                 }
             },
             actions = {
-                Spacer(modifier = Modifier.size(48.dp))
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenSearch()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = localizedLabel("Cari", "Search"),
+                        tint = scheme.onSurface
+                    )
+                }
+                IconButton(
+                    enabled = !isBackupBusy,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenBackup()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SettingsBackupRestore,
+                        contentDescription = localizedLabel("Cadangkan & Pulihkan", "Backup & Restore"),
+                        tint = scheme.onSurface
+                    )
+                }
             },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = Color.Transparent,
@@ -2220,4 +2742,713 @@ private fun runInlineZramSu(cmd: String): String {
         }
         output
     }.getOrDefault("")
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun TweaksSearchFullScreen(
+    visible: Boolean,
+    query: String,
+    placeholder: String,
+    entries: List<TweakSearchEntry>,
+    onQueryChange: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    val outerRadius = LocalCornerRadius.current
+
+    BackHandler(enabled = visible) {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        onDismiss()
+    }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            delay(80L)
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        } else {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
+            scaleIn(initialScale = 0.97f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
+        exit = fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 0.98f, animationSpec = tween(160, easing = FastOutSlowInEasing))
+    ) {
+        val normalizedQuery = query.trim().lowercase(Locale.getDefault())
+        val filteredEntries = remember(entries, normalizedQuery) {
+            if (normalizedQuery.isEmpty()) {
+                emptyList()
+            } else {
+                entries.filter { item ->
+                    item.title.lowercase(Locale.getDefault()).contains(normalizedQuery) ||
+                        item.subtitle.lowercase(Locale.getDefault()).contains(normalizedQuery) ||
+                        item.keywords.contains(normalizedQuery)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scheme.background)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                        onDismiss()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowBack,
+                        contentDescription = localizedLabel("Kembali", "Back"),
+                        tint = scheme.onBackground,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                    shape = CircleShape,
+                    color = scheme.surfaceContainerHigh,
+                    shadowElevation = 0.dp,
+                    onClick = { runCatching { focusRequester.requestFocus() } }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = onQueryChange,
+                                singleLine = true,
+                                cursorBrush = SolidColor(scheme.primary),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = query.isNotEmpty(),
+                            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.8f),
+                            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.surfaceContainerLow)
+                                    .clickable { onQueryChange("") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = localizedLabel("Hapus", "Clear"),
+                                    tint = scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (normalizedQuery.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = scheme.primary.copy(alpha = 0.42f),
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Text(
+                            text = localizedLabel("Ketik untuk mencari", "Type to search"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 4.dp,
+                            bottom = 24.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (filteredEntries.isEmpty()) {
+                            item(key = "tweaks_search_empty") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(outerRadius),
+                                    color = scheme.surfaceContainerLow,
+                                    shadowElevation = 0.dp
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 36.dp, horizontal = 20.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = localizedLabel(
+                                                "Tidak ada pengaturan yang cocok",
+                                                "No matching tweaks found"
+                                            ),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            color = scheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = filteredEntries,
+                                key = { _, entry -> entry.id }
+                            ) { index, entry ->
+                                ConnectedTweakActionRow(
+                                    index = index,
+                                    count = filteredEntries.size,
+                                    icon = entry.icon,
+                                    title = entry.title,
+                                    subtitle = entry.subtitle,
+                                    enabled = entry.enabled,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        entry.onClick()
+                                    },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = null,
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessLow
+                                        ),
+                                        fadeOutSpec = null
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TweakBackupToggleRow(
+    index: Int,
+    count: Int,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    useGlass: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = connectedContainerShape(index = index, count = count)
+    val rowBg = if (useGlass) {
+        scheme.surfaceContainerLow.copy(alpha = 0.56f)
+    } else {
+        scheme.surfaceContainerLow
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(rowBg, shape)
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        TweakSquircleIcon(icon = icon, enabled = enabled)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            thumbContent = {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        tint = scheme.surfaceContainerHighest,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TweakBackupHubDialog(
+    visible: Boolean,
+    includeGlobal: Boolean,
+    includeApps: Boolean,
+    busy: Boolean,
+    onIncludeGlobalChange: (Boolean) -> Unit,
+    onIncludeAppsChange: (Boolean) -> Unit,
+    onStartBackup: () -> Unit,
+    onStartRestore: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val blurSettings = LocalGlassBlurSettings.current
+    val appHazeState = LocalAppHazeState.current
+    val useGlass = blurSettings.enabled && appHazeState != null
+    val cardShape = RoundedCornerShape(28.dp)
+    val canBackup = !busy && (includeGlobal || includeApps)
+
+    BackHandler(enabled = visible, onBack = onDismiss)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scheme.scrim.copy(alpha = 0.44f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2f)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                ),
+                exit = fadeOut(tween(150)) + scaleOut(
+                    targetScale = 0.90f,
+                    animationSpec = tween(170, easing = FastOutSlowInEasing)
+                )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(min = 290.dp, max = 368.dp)
+                        .clip(cardShape)
+                        .luminaGlassSurface(
+                            hazeState = appHazeState,
+                            baseColor = scheme.surfaceContainerHigh,
+                            blurSettings = blurSettings
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = localizedLabel("Cadangkan & Pulihkan", "Backup & Restore"),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = localizedLabel(
+                                    "Pilih cakupan data lalu cadangkan atau pulihkan file JSON.",
+                                    "Choose scope to export or import a JSON preset."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TweakBackupToggleRow(
+                                index = 0,
+                                count = 2,
+                                icon = Icons.Rounded.Tune,
+                                title = localizedLabel("Pengaturan Global", "Global Settings"),
+                                subtitle = localizedLabel("Lite Mode, zRAM, Refresh Rate & Renderer", "Lite Mode, zRAM, Refresh Rate & Renderer"),
+                                checked = includeGlobal,
+                                enabled = !busy,
+                                useGlass = useGlass,
+                                onCheckedChange = onIncludeGlobalChange
+                            )
+                            TweakBackupToggleRow(
+                                index = 1,
+                                count = 2,
+                                icon = Icons.Rounded.Apps,
+                                title = localizedLabel("Profil Per-Aplikasi", "Per-App Profiles"),
+                                subtitle = localizedLabel("Daftar game & setelan tiap aplikasi", "Game list & individual app tweaks"),
+                                checked = includeApps,
+                                enabled = !busy,
+                                useGlass = useGlass,
+                                onCheckedChange = onIncludeAppsChange
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onStartRestore,
+                                enabled = !busy,
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = localizedLabel("Pulihkan", "Restore"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Button(
+                                onClick = onStartBackup,
+                                enabled = canBackup,
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Upload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = localizedLabel("Cadangkan", "Backup"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = onDismiss, enabled = !busy) {
+                                Text(
+                                    text = localizedLabel("Tutup", "Close"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TweakRestoreConfirmDialog(
+    preview: LuminaBackupPreview?,
+    restoreGlobal: Boolean,
+    restoreApps: Boolean,
+    busy: Boolean,
+    onRestoreGlobalChange: (Boolean) -> Unit,
+    onRestoreAppsChange: (Boolean) -> Unit,
+    onConfirm: (LuminaBackupPreview) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val blurSettings = LocalGlassBlurSettings.current
+    val appHazeState = LocalAppHazeState.current
+    val useGlass = blurSettings.enabled && appHazeState != null
+    val cardShape = RoundedCornerShape(28.dp)
+    var lastPreview by remember { mutableStateOf<LuminaBackupPreview?>(null) }
+    if (preview != null) {
+        lastPreview = preview
+    }
+    val visible = preview != null
+
+    BackHandler(enabled = visible && !busy, onBack = onDismiss)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scheme.scrim.copy(alpha = 0.44f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(2f)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible && lastPreview != null,
+                enter = fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.90f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                ),
+                exit = fadeOut(tween(150)) + scaleOut(
+                    targetScale = 0.90f,
+                    animationSpec = tween(170, easing = FastOutSlowInEasing)
+                )
+            ) {
+                val target = lastPreview ?: return@AnimatedVisibility
+                val dateLabel = remember(target.exportedAtMs) {
+                    if (target.exportedAtMs > 0L) {
+                        SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()).format(Date(target.exportedAtMs))
+                    } else {
+                        "-"
+                    }
+                }
+                val canConfirm = !busy && ((restoreGlobal && target.hasGlobal) || (restoreApps && target.hasAppProfiles))
+
+                Box(
+                    modifier = Modifier
+                        .widthIn(min = 290.dp, max = 368.dp)
+                        .clip(cardShape)
+                        .luminaGlassSurface(
+                            hazeState = appHazeState,
+                            baseColor = scheme.surfaceContainerHigh,
+                            blurSettings = blurSettings
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = localizedLabel("Pulihkan Konfigurasi", "Restore Configuration"),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = "${target.deviceModel} · ${target.socModel} · $dateLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (target.isSocMismatch) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = scheme.errorContainer,
+                                contentColor = scheme.onErrorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = localizedLabel(
+                                        "SoC berbeda (${target.socModel}). Disarankan hanya pulihkan profil aplikasi.",
+                                        "Different SoC (${target.socModel}). Restoring app profiles only is recommended."
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TweakBackupToggleRow(
+                                index = 0,
+                                count = 2,
+                                icon = Icons.Rounded.Tune,
+                                title = localizedLabel("Pengaturan Global", "Global Settings"),
+                                subtitle = if (target.hasGlobal) {
+                                    localizedLabel("Tersedia di cadangan", "Included in backup")
+                                } else {
+                                    localizedLabel("Tidak tersedia", "Not included")
+                                },
+                                checked = restoreGlobal && target.hasGlobal,
+                                enabled = target.hasGlobal && !busy,
+                                useGlass = useGlass,
+                                onCheckedChange = onRestoreGlobalChange
+                            )
+                            TweakBackupToggleRow(
+                                index = 1,
+                                count = 2,
+                                icon = Icons.Rounded.Apps,
+                                title = localizedLabel("Profil Per-Aplikasi", "Per-App Profiles"),
+                                subtitle = if (target.hasAppProfiles) {
+                                    localizedLabel("${target.appProfileCount} profil aplikasi", "${target.appProfileCount} app profiles")
+                                } else {
+                                    localizedLabel("Tidak tersedia", "Not included")
+                                },
+                                checked = restoreApps && target.hasAppProfiles,
+                                enabled = target.hasAppProfiles && !busy,
+                                useGlass = useGlass,
+                                onCheckedChange = onRestoreAppsChange
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = onDismiss, enabled = !busy) {
+                                Text(localizedLabel("Batal", "Cancel"))
+                            }
+                            Button(
+                                onClick = { onConfirm(target) },
+                                enabled = canConfirm,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = if (busy) localizedLabel("Memulihkan...", "Restoring...") else localizedLabel("Pulihkan", "Restore"),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

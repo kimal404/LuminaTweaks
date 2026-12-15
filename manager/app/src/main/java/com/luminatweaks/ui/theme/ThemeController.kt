@@ -222,7 +222,7 @@ data class AppThemeSettings(
 )
 
 object ThemeController {
-    const val DEFAULT_CORNER_RADIUS = 18
+    const val DEFAULT_CORNER_RADIUS = 24
     const val MIN_CORNER_RADIUS = 0
     const val MAX_CORNER_RADIUS = 32
 

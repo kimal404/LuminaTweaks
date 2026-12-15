@@ -458,7 +458,7 @@ internal fun TelemetryOverlayScreen(
                     },
                     title = {
                         Text(
-                            text = "Floating HUD",
+                            text = "FPS Meter",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -500,7 +500,7 @@ internal fun TelemetryOverlayScreen(
                         index = 0,
                         count = 2,
                         icon = Icons.Rounded.Speed,
-                        title = localizedLabel("Aktifkan Floating HUD", "Enable Floating HUD"),
+                        title = localizedLabel("Aktifkan FPS Meter", "Enable FPS Meter"),
                         subtitle = if (config.enabled) {
                             localizedLabel("Overlay aktif", "Active")
                         } else {
