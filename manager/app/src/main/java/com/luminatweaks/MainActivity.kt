@@ -94,17 +94,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun verifyRootPrivilege(): Boolean = withContext(Dispatchers.IO) {
-        if (runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)) {
-            return@withContext true
-        }
-        runCatching {
-            val process = ProcessBuilder("su", "-c", "id")
-                .redirectErrorStream(true)
-                .start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val exitCode = process.waitFor()
-            exitCode == 0 && output.contains("uid=0")
-        }.getOrDefault(false)
+        runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,8 +145,6 @@ class MainActivity : ComponentActivity() {
             ) {
                 LuminaTheme {
                     var isSetupFinished by remember { mutableStateOf(initialSetupCompleted) }
-                    var isRootGranted by remember { mutableStateOf(false) }
-                    var isCheckingStartup by remember { mutableStateOf(initialSetupCompleted) }
                     var resumeCheckTick by remember { mutableIntStateOf(0) }
 
                     DisposableEffect(context) {
@@ -170,55 +158,41 @@ class MainActivity : ComponentActivity() {
                     }
 
                     LaunchedEffect(resumeCheckTick) {
-                        val granted = verifyRootPrivilege()
-                        isRootGranted = granted
-                        if (granted) {
+                        if (verifyRootPrivilege()) {
                             ensureRootServicesStarted()
                         }
-                        isCheckingStartup = false
                     }
 
-                    if (isCheckingStartup) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularWavyProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary
+                    AnimatedContent(
+                        targetState = isSetupFinished,
+                        transitionSpec = {
+                            (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.95f, animationSpec = tween(340, easing = FastOutSlowInEasing))) togetherWith
+                                (fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                                    scaleOut(targetScale = 1.03f, animationSpec = tween(200, easing = FastOutSlowInEasing)))
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "setupToHome"
+                    ) { ready ->
+                        if (!ready) {
+                            SetupWizardScreen(
+                                onComplete = {
+                                    prefs.edit().putBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, true).apply()
+                                    isSetupFinished = true
+                                    lifecycleScope.launch {
+                                        if (verifyRootPrivilege()) {
+                                            ensureRootServicesStarted()
+                                        }
+                                    }
+                                }
                             )
-                        }
-                    } else {
-                        val canEnterHome = isSetupFinished && isRootGranted
-                        AnimatedContent(
-                            targetState = canEnterHome,
-                            transitionSpec = {
-                                (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
-                                    scaleIn(initialScale = 0.95f, animationSpec = tween(340, easing = FastOutSlowInEasing))) togetherWith
-                                    (fadeOut(tween(200, easing = FastOutSlowInEasing)) +
-                                        scaleOut(targetScale = 1.03f, animationSpec = tween(200, easing = FastOutSlowInEasing)))
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                            label = "setupToHome"
-                        ) { ready ->
-                            if (!ready) {
-                                SetupWizardScreen(
-                                    onComplete = {
-                                        prefs.edit().putBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, true).apply()
-                                        isSetupFinished = true
-                                        isRootGranted = true
-                                        ensureRootServicesStarted()
-                                    }
-                                )
-                            } else {
-                                HomeScreen(
-                                    onOpenSetupWizard = {
-                                        prefs.edit().putBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, false).apply()
-                                        isSetupFinished = false
-                                    }
-                                )
-                            }
+                        } else {
+                            HomeScreen(
+                                onOpenSetupWizard = {
+                                    prefs.edit().putBoolean(KEY_SETUP_WIZARD_V2_COMPLETED, false).apply()
+                                    isSetupFinished = false
+                                }
+                            )
                         }
                     }
                 }

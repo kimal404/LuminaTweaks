@@ -30,13 +30,25 @@ object RootUtil {
     }
 
     suspend fun checkRootAccess(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val process = ProcessBuilder("su", "-c", "id").start()
-            if (!await(process)) return@withContext false
-            process.exitValue() == 0
-        } catch (_: Exception) {
-            false
+        val candidates = arrayOf("su", "/system/bin/su", "/sbin/su", "/vendor/bin/su")
+        for (bin in candidates) {
+            val granted = try {
+                val process = ProcessBuilder(bin, "-c", "id")
+                    .redirectErrorStream(true)
+                    .start()
+                if (!process.waitFor(3L, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    false
+                } else {
+                    val output = process.inputStream.bufferedReader().use { it.readText() }
+                    process.exitValue() == 0 && output.contains("uid=0")
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (granted) return@withContext true
         }
+        false
     }
 
     suspend fun detectRootProvider(): String? = withContext(Dispatchers.IO) {

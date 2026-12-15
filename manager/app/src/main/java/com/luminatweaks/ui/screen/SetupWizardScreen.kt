@@ -155,6 +155,8 @@ import com.luminatweaks.ui.theme.ColorEngine
 import com.luminatweaks.ui.theme.ColorMode
 import com.luminatweaks.ui.theme.ThemeController
 import com.luminatweaks.util.RootUtil
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -234,15 +236,25 @@ fun SetupWizardScreen(
     var colorMode by remember { mutableStateOf(savedTheme.colorMode) }
     var colorEngine by remember { mutableStateOf(savedTheme.colorSpec) }
 
-    suspend fun verifyRoot(showSpinner: Boolean = false) {
-        if (showSpinner && !isRootGranted) {
-            isCheckingRoot = true
+    val rootCheckMutex = remember { Mutex() }
+
+    suspend fun verifyRoot(
+        showSpinner: Boolean = false,
+        delayMs: Long = 0L
+    ) {
+        rootCheckMutex.withLock {
+            if (showSpinner && !isRootGranted) {
+                isCheckingRoot = true
+            }
+            if (delayMs > 0L) {
+                delay(delayMs)
+            }
+            val granted = probeRootAccess()
+            val provider = if (granted) detectRootManagerName(context) else null
+            isRootGranted = granted
+            rootProvider = provider
+            isCheckingRoot = false
         }
-        val granted = probeRootAccess()
-        val provider = if (granted) detectRootManagerName(context) else null
-        isRootGranted = granted
-        rootProvider = provider
-        isCheckingRoot = false
     }
 
     fun persistTheme(
@@ -283,8 +295,8 @@ fun SetupWizardScreen(
     }
 
     LaunchedEffect(resumeTrigger) {
-        if (resumeTrigger > 0) {
-            verifyRoot(showSpinner = false)
+        if (resumeTrigger > 0 && !isRootGranted) {
+            verifyRoot(showSpinner = true, delayMs = 300L)
         }
     }
 
@@ -388,7 +400,7 @@ fun SetupWizardScreen(
         bottomBar = {
             WizardFooter(
                 page = currentPage,
-                enabled = isRootGranted,
+                enabled = true,
                 finishPhase = finishPhase,
                 onNext = goNext
             )
@@ -414,7 +426,7 @@ fun SetupWizardScreen(
                     isCheckingRoot = isCheckingRoot,
                     isRootGranted = isRootGranted,
                     rootProvider = rootProvider,
-                    onRetry = { scope.launch { verifyRoot(showSpinner = true) } }
+                    onRetry = { scope.launch { verifyRoot(showSpinner = true, delayMs = 400L) } }
                 )
 
                 1 -> DiagnosticsPage(isActive = currentPage == 1)
@@ -1228,6 +1240,43 @@ private fun WelcomePage(
                 }
             }
         )
+
+        AnimatedVisibility(
+            visible = !isCheckingRoot && !isRootGranted,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(150))
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = wizardLocalizedLabel(
+                            "Jika izin baru diberikan manual di KernelSU/APatch dan belum terbaca, tutup lalu buka ulang aplikasi.",
+                            "If root was just granted manually in KernelSU/APatch and is not detected yet, close and reopen the app."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1998,17 +2047,7 @@ private fun StatusHeroCard(
 }
 
 private suspend fun probeRootAccess(): Boolean = withContext(Dispatchers.IO) {
-    if (runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)) {
-        return@withContext true
-    }
-    runCatching {
-        val process = ProcessBuilder("su", "-c", "id")
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        val exitCode = process.waitFor()
-        exitCode == 0 && output.contains("uid=0")
-    }.getOrDefault(false)
+    runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)
 }
 
 private suspend fun detectRootManagerName(context: Context): String? = withContext(Dispatchers.IO) {
