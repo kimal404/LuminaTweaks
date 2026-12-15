@@ -14,7 +14,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,6 +23,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,12 +39,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -53,24 +53,29 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,11 +89,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -121,6 +128,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private enum class AppFilterTab {
+    ALL,
+    GAMES,
+    SYSTEM
+}
+
+private enum class AppSortMode {
+    ACTIVE_FIRST,
+    NAME_ASC
+}
 
 private object LuminaAppIconCache {
     private val cache = LruCache<String, ImageBitmap>(150)
@@ -224,14 +242,18 @@ fun AppsScreen(
     val packageManager = remember { context.packageManager }
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val topAppBarState = rememberTopAppBarState()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
+    val hazeState = remember { HazeState() }
 
     var rawApps by remember { mutableStateOf(emptyList<AppItem>()) }
+    var detectedGamePkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
-    var hideSystemApps by remember { mutableStateOf(true) }
-    var showMoreMenu by remember { mutableStateOf(false) }
+    var activeFilter by remember { mutableStateOf(AppFilterTab.ALL) }
+    var sortMode by remember { mutableStateOf(AppSortMode.ACTIVE_FIRST) }
     var isGlobalLiteMode by remember {
         mutableStateOf(ConfigRepository.cachedTweaksState?.isGlobalLiteMode ?: false)
     }
@@ -256,6 +278,13 @@ fun AppsScreen(
 
         val apps = ConfigRepository.cachedApps ?: ConfigRepository.loadInstalledApps(packageManager)
         rawApps = apps
+        detectedGamePkgs = withContext(Dispatchers.IO) {
+            runCatching {
+                ConfigRepository.detectInstalledGames(packageManager)
+                    .map { it.packageName }
+                    .toSet()
+            }.getOrDefault(emptySet())
+        }
         isLoading = false
 
         val syncedConfigs = ConfigRepository.syncInstalledGameWhitelist(apps.map { it.packageName })
@@ -281,6 +310,13 @@ fun AppsScreen(
                         forceRefresh = true
                     )
                     rawApps = refreshedApps
+                    detectedGamePkgs = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ConfigRepository.detectInstalledGames(packageManager)
+                                .map { it.packageName }
+                                .toSet()
+                        }.getOrDefault(emptySet())
+                    }
                     val syncedConfigs = ConfigRepository.syncInstalledGameWhitelist(
                         refreshedApps.map { it.packageName }
                     )
@@ -299,34 +335,44 @@ fun AppsScreen(
     }
 
     val activeApp = rawApps.find { it.packageName == selectedPackageName }
-
-    val visibleBaseApps = remember(rawApps, hideSystemApps) {
-        rawApps.filter { app -> if (hideSystemApps) !app.isSystemApp else true }
-    }
-
     val configSnapshot = appConfigs.toMap()
 
-    val filteredApps = remember(visibleBaseApps, searchQuery, configSnapshot) {
-        val filtered = if (searchQuery.isBlank()) {
-            visibleBaseApps
+    fun isAppEnabled(pkg: String): Boolean {
+        return configSnapshot[pkg]?.let { !it.disabled && it.saklarUtama }
+            ?: ConfigRepository.isAppActive(pkg)
+    }
+
+    val filteredApps = remember(rawApps, activeFilter, searchQuery, sortMode, configSnapshot, detectedGamePkgs) {
+        val base = when (activeFilter) {
+            AppFilterTab.ALL -> rawApps.filter { !it.isSystemApp }
+            AppFilterTab.GAMES -> rawApps.filter {
+                it.isGame ||
+                    detectedGamePkgs.contains(it.packageName) ||
+                    ConfigRepository.defaultGames.contains(it.packageName)
+            }
+            AppFilterTab.SYSTEM -> rawApps.filter { it.isSystemApp }
+        }
+
+        val queried = if (searchQuery.isBlank()) {
+            base
         } else {
-            visibleBaseApps.filter { app ->
+            base.filter { app ->
                 app.name.contains(searchQuery, ignoreCase = true) ||
                     app.packageName.contains(searchQuery, ignoreCase = true)
             }
         }
 
-        filtered.sortedWith(
-            compareByDescending<AppItem> { app ->
-                configSnapshot[app.packageName]?.let { !it.disabled && it.saklarUtama }
-                    ?: ConfigRepository.isAppActive(app.packageName)
-            }.thenBy { it.name.lowercase() }
-        )
+        when (sortMode) {
+            AppSortMode.ACTIVE_FIRST -> queried.sortedWith(
+                compareByDescending<AppItem> { isAppEnabled(it.packageName) }
+                    .thenBy { it.name.lowercase() }
+            )
+            AppSortMode.NAME_ASC -> queried.sortedBy { it.name.lowercase() }
+        }
     }
 
     val isFloating = LocalFloatingNavBar.current
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     LuminaDrillTransition(
         targetState = activeApp,
@@ -360,335 +406,407 @@ fun AppsScreen(
             val scheme = MaterialTheme.colorScheme
             val outerRadius = LocalCornerRadius.current
             val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
-            val hazeState = remember { HazeState() }
+
             val pullToRefreshState = rememberPullToRefreshState()
 
-            val topBarBodyHeight = 64.dp
-            val topBarTotalHeight = statusBarTop + topBarBodyHeight
-
-            val isScrolled by remember {
-                derivedStateOf {
-                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12
-                }
-            }
-            val overlappedFraction by animateFloatAsState(
-                targetValue = if (isScrolled) 1f else 0f,
-                animationSpec = tween(durationMillis = 180),
-                label = "appsHeaderOverlap"
-            )
-
-            Box(
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(scheme.background)
-                    .pullToRefresh(
-                        state = pullToRefreshState,
-                        isRefreshing = isRefreshing,
-                        onRefresh = refreshApps
-                    )
-            ) {
-                if (isLoading) {
+            Scaffold(
+                modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentWindowInsets = WindowInsets(0.dp),
+                containerColor = scheme.background,
+                topBar = {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = topBarTotalHeight),
-                        contentAlignment = Alignment.Center
+                        modifier = Modifier.luminaHazeHeader(
+                            hazeState = hazeState,
+                            surfaceColor = scheme.background,
+                            overlappedFraction = scrollBehavior.state.overlappedFraction
+                        )
                     ) {
-                        CircularWavyProgressIndicator(color = scheme.primary)
+                        LargeFlexibleTopAppBar(
+                            title = {
+                                Text(
+                                    text = stringResource(R.string.apps_title),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                scrolledContainerColor = Color.Transparent
+                            ),
+                            scrollBehavior = scrollBehavior,
+                            windowInsets = TopAppBarDefaults.windowInsets
+                        )
                     }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .hazeSource(state = hazeState),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = topBarTotalHeight + 4.dp,
-                            bottom = if (isFloating) 112.dp + navBottomInset else 28.dp + navBottomInset
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        item(key = "search_bar") {
-                            val searchBg by animateColorAsState(
-                                targetValue = if (isSearchFocused) {
-                                    scheme.surfaceContainerHighest
-                                } else {
-                                    scheme.surfaceContainerHigh
-                                },
-                                animationSpec = tween(durationMillis = 180),
-                                label = "searchBarBg"
-                            )
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pullToRefresh(
+                            state = pullToRefreshState,
+                            isRefreshing = isRefreshing,
+                            onRefresh = refreshApps
+                        )
+                ) {
+                    if (isLoading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = innerPadding.calculateTopPadding()),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularWavyProgressIndicator(color = scheme.primary)
+                        }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = hazeState),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = innerPadding.calculateTopPadding() + 4.dp,
+                                bottom = if (isFloating) 112.dp + navBottomInset else 28.dp + navBottomInset
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            item(key = "search_bar") {
+                                val searchBg by animateColorAsState(
+                                    targetValue = if (isSearchFocused) {
+                                        scheme.surfaceContainerHighest
+                                    } else {
+                                        scheme.surfaceContainerHigh
+                                    },
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "searchBarBg"
+                                )
 
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .height(50.dp),
-                                shape = CircleShape,
-                                color = searchBg,
-                                shadowElevation = 0.dp,
-                                onClick = { focusRequester.requestFocus() }
-                            ) {
-                                Row(
+                                Surface(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp)
+                                        .height(50.dp),
+                                    shape = CircleShape,
+                                    color = searchBg,
+                                    shadowElevation = 0.dp,
+                                    onClick = { focusRequester.requestFocus() }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = if (isSearchFocused) scheme.primary else scheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-
-                                    Box(
-                                        modifier = Modifier.weight(1f),
-                                        contentAlignment = Alignment.CenterStart
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        if (searchQuery.isEmpty()) {
-                                            Text(
-                                                text = stringResource(R.string.apps_search_placeholder),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = scheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = if (isSearchFocused) scheme.primary else scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+
+                                        Box(
+                                            modifier = Modifier.weight(1f),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (searchQuery.isEmpty()) {
+                                                Text(
+                                                    text = stringResource(R.string.apps_search_placeholder),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = scheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            BasicTextField(
+                                                value = searchQuery,
+                                                onValueChange = { searchQuery = it },
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = scheme.onSurface
+                                                ),
+                                                cursorBrush = SolidColor(scheme.primary),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                                keyboardActions = KeyboardActions(
+                                                    onSearch = {
+                                                        focusManager.clearFocus()
+                                                        keyboardController?.hide()
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusRequester(focusRequester)
+                                                    .onFocusChanged { state ->
+                                                        isSearchFocused = state.isFocused
+                                                    }
                                             )
                                         }
 
-                                        BasicTextField(
-                                            value = searchQuery,
-                                            onValueChange = { searchQuery = it },
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                color = scheme.onSurface
-                                            ),
-                                            cursorBrush = SolidColor(scheme.primary),
-                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                            keyboardActions = KeyboardActions(
-                                                onSearch = {
-                                                    focusManager.clearFocus()
-                                                    keyboardController?.hide()
-                                                }
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .focusRequester(focusRequester)
-                                                .onFocusChanged { state ->
-                                                    isSearchFocused = state.isFocused
-                                                }
-                                        )
+                                        AnimatedVisibility(
+                                            visible = searchQuery.isNotEmpty(),
+                                            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.8f),
+                                            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(scheme.surfaceContainerLow)
+                                                    .clickable { searchQuery = "" },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Clear,
+                                                    contentDescription = stringResource(R.string.action_clear),
+                                                    tint = scheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(key = "filter_and_actions") {
+                                val tabs = listOf(
+                                    AppFilterTab.ALL to appsLocalizedLabel("Semua", "All"),
+                                    AppFilterTab.GAMES to "Game",
+                                    AppFilterTab.SYSTEM to appsLocalizedLabel("Sistem", "System")
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        tabs.forEach { (tab, label) ->
+                                            val selected = activeFilter == tab
+                                            val bg by animateColorAsState(
+                                                targetValue = if (selected) scheme.primary else scheme.surfaceContainerHigh,
+                                                animationSpec = tween(180),
+                                                label = "filterPillBg"
+                                            )
+                                            val fg by animateColorAsState(
+                                                targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                                animationSpec = tween(180),
+                                                label = "filterPillFg"
+                                            )
+
+                                            Surface(
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    activeFilter = tab
+                                                },
+                                                shape = CircleShape,
+                                                color = bg
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                    ),
+                                                    color = fg,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                                )
+                                            }
+                                        }
                                     }
 
-                                    AnimatedVisibility(
-                                        visible = searchQuery.isNotEmpty(),
-                                        enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.8f),
-                                        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                sortMode = if (sortMode == AppSortMode.ACTIVE_FIRST) {
+                                                    AppSortMode.NAME_ASC
+                                                } else {
+                                                    AppSortMode.ACTIVE_FIRST
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(
+                                                topStart = 18.dp,
+                                                bottomStart = 18.dp,
+                                                topEnd = 6.dp,
+                                                bottomEnd = 6.dp
+                                            ),
+                                            color = if (sortMode == AppSortMode.NAME_ASC) {
+                                                scheme.secondaryContainer
+                                            } else {
+                                                scheme.surfaceContainerHigh
+                                            }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(width = 42.dp, height = 36.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (sortMode == AppSortMode.NAME_ASC) {
+                                                        Icons.Rounded.SortByAlpha
+                                                    } else {
+                                                        Icons.Rounded.SwapVert
+                                                    },
+                                                    contentDescription = appsLocalizedLabel("Urutkan", "Sort"),
+                                                    tint = if (sortMode == AppSortMode.NAME_ASC) {
+                                                        scheme.onSecondaryContainer
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                refreshApps()
+                                            },
+                                            shape = RoundedCornerShape(
+                                                topStart = 6.dp,
+                                                bottomStart = 6.dp,
+                                                topEnd = 18.dp,
+                                                bottomEnd = 18.dp
+                                            ),
+                                            color = scheme.surfaceContainerHigh
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(width = 42.dp, height = 36.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = appsLocalizedLabel("Muat ulang", "Refresh"),
+                                                    tint = scheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (filteredApps.isEmpty() && !isRefreshing) {
+                                item(key = "empty_state") {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(outerRadius),
+                                        color = scheme.surfaceContainerLow,
+                                        shadowElevation = 0.dp
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(scheme.surfaceContainerLow)
-                                                .clickable { searchQuery = "" },
+                                                .fillMaxWidth()
+                                                .padding(vertical = 36.dp, horizontal = 20.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Clear,
-                                                contentDescription = stringResource(R.string.action_clear),
-                                                tint = scheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
+                                            Text(
+                                                text = appsLocalizedLabel(
+                                                    "Tidak ada aplikasi yang cocok",
+                                                    "No matching applications found"
+                                                ),
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = FontWeight.Medium,
+                                                color = scheme.onSurfaceVariant
                                             )
                                         }
                                     }
                                 }
-                            }
-                        }
-
-                        if (filteredApps.isEmpty() && !isRefreshing) {
-                            item(key = "empty_state") {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(outerRadius),
-                                    color = scheme.surfaceContainerLow,
-                                    shadowElevation = 0.dp
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 36.dp, horizontal = 20.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = appsLocalizedLabel(
-                                                "Tidak ada aplikasi yang cocok",
-                                                "No matching applications found"
-                                            ),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Medium,
-                                            color = scheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            itemsIndexed(
-                                filteredApps,
-                                key = { _, appItem -> appItem.packageName }
-                            ) { index, appItem ->
-                                val currentCfg = appConfigs[appItem.packageName]
-                                    ?: AppProfileConfig(pkg = appItem.packageName)
-                                val isEnabled = if (appConfigs.containsKey(appItem.packageName)) {
-                                    !currentCfg.disabled && currentCfg.saklarUtama
-                                } else {
-                                    ConfigRepository.isAppActive(appItem.packageName)
-                                }
-                                val configChips = remember(currentCfg, isEnabled, isGlobalLiteMode, rrModes) {
-                                    if (isEnabled) {
-                                        buildAppMicroChips(currentCfg, isGlobalLiteMode, rrModes)
-                                    } else {
-                                        emptyList()
-                                    }
-                                }
-
-                                AppRowCard(
-                                    app = appItem,
-                                    isEnabled = isEnabled,
-                                    configChips = configChips,
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        selectedPackageName = appItem.packageName
-                                    },
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = null,
-                                        placementSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessLow
-                                        ),
-                                        fadeOutSpec = null
-                                    ),
-                                    onToggleActive = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val updated = if (!isEnabled) {
-                                            currentCfg.copy(
-                                                saklarUtama = true,
-                                                disabled = false,
-                                                custom = currentCfg.custom || !ConfigRepository.defaultGames.contains(appItem.packageName)
-                                            )
+                            } else {
+                                itemsIndexed(
+                                    filteredApps,
+                                    key = { _, appItem -> appItem.packageName }
+                                ) { index, appItem ->
+                                    val currentCfg = appConfigs[appItem.packageName]
+                                        ?: AppProfileConfig(pkg = appItem.packageName)
+                                    val isEnabled = isAppEnabled(appItem.packageName)
+                                    val configChips = remember(currentCfg, isEnabled, isGlobalLiteMode, rrModes) {
+                                        if (isEnabled) {
+                                            buildAppMicroChips(currentCfg, isGlobalLiteMode, rrModes)
                                         } else {
-                                            currentCfg.copy(
-                                                saklarUtama = false,
-                                                disabled = true,
-                                                custom = false
-                                            )
+                                            emptyList()
                                         }
-                                        appConfigs[appItem.packageName] = updated
-                                        coroutineScope.launch {
-                                            ConfigRepository.saveAppConfig(updated)
-                                        }
-                                    },
-                                    onOpenAppInfo = {
-                                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                            data = Uri.fromParts("package", appItem.packageName, null)
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    },
-                                    shape = connectedContainerShape(
+                                    }
+
+                                    val rowShape = connectedContainerShape(
                                         index = index,
                                         count = filteredApps.size,
                                         outerRadius = outerRadius,
                                         innerRadius = innerRadius
                                     )
-                                )
-                            }
-                        }
-                    }
 
-                    PullToRefreshDefaults.LoadingIndicator(
-                        state = pullToRefreshState,
-                        isRefreshing = isRefreshing,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = topBarTotalHeight)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .luminaHazeHeader(
-                            hazeState = hazeState,
-                            surfaceColor = scheme.background,
-                            overlappedFraction = overlappedFraction
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(topBarBodyHeight)
-                            .padding(start = 16.dp, end = 21.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.apps_title),
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        Box {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .clickable { showMoreMenu = true },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = stringResource(R.string.action_more),
-                                    tint = scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-
-                            DropdownMenu(
-                                expanded = showMoreMenu,
-                                onDismissRequest = { showMoreMenu = false },
-                                offset = DpOffset(x = 0.dp, y = 4.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                containerColor = scheme.surfaceContainerHigh,
-                                shadowElevation = 2.dp
-                            ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (hideSystemApps) {
-                                                stringResource(R.string.apps_show_system)
+                                    AppRowCard(
+                                        app = appItem,
+                                        isEnabled = isEnabled,
+                                        configChips = configChips,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            selectedPackageName = appItem.packageName
+                                        },
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = null,
+                                            placementSpec = spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessLow
+                                            ),
+                                            fadeOutSpec = null
+                                        ),
+                                        onToggleActive = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val updated = if (!isEnabled) {
+                                                currentCfg.copy(
+                                                    saklarUtama = true,
+                                                    disabled = false,
+                                                    custom = currentCfg.custom || !ConfigRepository.defaultGames.contains(appItem.packageName)
+                                                )
                                             } else {
-                                                stringResource(R.string.apps_hide_system)
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    },
-                                    onClick = {
-                                        hideSystemApps = !hideSystemApps
-                                        showMoreMenu = false
-                                    }
-                                )
+                                                currentCfg.copy(
+                                                    saklarUtama = false,
+                                                    disabled = true,
+                                                    custom = false
+                                                )
+                                            }
+                                            appConfigs[appItem.packageName] = updated
+                                            coroutineScope.launch {
+                                                ConfigRepository.saveAppConfig(updated)
+                                            }
+                                        },
+                                        onOpenAppInfo = {
+                                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.fromParts("package", appItem.packageName, null)
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
+                                        },
+                                        shape = rowShape
+                                    )
+                                }
                             }
                         }
+
+                        PullToRefreshDefaults.LoadingIndicator(
+                            state = pullToRefreshState,
+                            isRefreshing = isRefreshing,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = innerPadding.calculateTopPadding())
+                        )
                     }
                 }
             }
@@ -699,19 +817,27 @@ fun AppsScreen(
 @Composable
 private fun AppMicroChip(
     label: String,
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    onActiveRow: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
+    val containerColor = when {
+        onActiveRow && highlighted -> scheme.primary
+        onActiveRow -> scheme.onPrimaryContainer.copy(alpha = 0.12f)
+        highlighted -> scheme.primaryContainer
+        else -> scheme.surfaceContainerHighest
+    }
+    val contentColor = when {
+        onActiveRow && highlighted -> scheme.onPrimary
+        onActiveRow -> scheme.onPrimaryContainer
+        highlighted -> scheme.onPrimaryContainer
+        else -> scheme.onSurfaceVariant
+    }
+
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(
-                if (highlighted) {
-                    scheme.primaryContainer
-                } else {
-                    scheme.surfaceContainerHighest
-                }
-            )
+            .background(containerColor)
             .padding(horizontal = 7.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -723,7 +849,7 @@ private fun AppMicroChip(
                 fontWeight = FontWeight.SemiBold,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            color = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+            color = contentColor,
             maxLines = 1
         )
     }
@@ -798,10 +924,22 @@ fun AppRowCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressScaleModifier = pressScale(interactionSource, 0.985f)
     val rowBg by animateColorAsState(
-        targetValue = if (isEnabled) scheme.surfaceContainer else scheme.surfaceContainerLow,
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (isEnabled) scheme.primaryContainer else scheme.surfaceContainerLow,
+        animationSpec = tween(durationMillis = 200),
         label = "appRowBg"
     )
+    val titleColor = if (isEnabled) scheme.onPrimaryContainer else scheme.onSurface
+    val subtitleColor = if (isEnabled) {
+        scheme.onPrimaryContainer.copy(alpha = 0.78f)
+    } else {
+        scheme.onSurfaceVariant
+    }
+    val menuButtonBg = if (isEnabled) {
+        scheme.onPrimaryContainer.copy(alpha = 0.14f)
+    } else {
+        scheme.surfaceContainerHigh
+    }
+    val menuIconTint = if (isEnabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant
 
     Surface(
         modifier = modifier
@@ -821,7 +959,7 @@ fun AppRowCard(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 }
-                .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -846,7 +984,7 @@ fun AppRowCard(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = scheme.onSurface,
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -854,7 +992,7 @@ fun AppRowCard(
                 Text(
                     text = app.packageName,
                     style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
+                    color = subtitleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -866,10 +1004,17 @@ fun AppRowCard(
                     ) {
                         val visibleChips = configChips.take(3)
                         visibleChips.forEachIndexed { idx, chip ->
-                            AppMicroChip(label = chip, highlighted = idx == 0)
+                            AppMicroChip(
+                                label = chip,
+                                highlighted = idx == 0,
+                                onActiveRow = true
+                            )
                         }
                         if (configChips.size > 3) {
-                            AppMicroChip(label = "+${configChips.size - 3}")
+                            AppMicroChip(
+                                label = "+${configChips.size - 3}",
+                                onActiveRow = true
+                            )
                         }
                     }
                 }
@@ -878,26 +1023,27 @@ fun AppRowCard(
             AnimatedVisibility(visible = isEnabled) {
                 AospStatusPill(
                     text = appsLocalizedLabel("Aktif", "Active"),
-                    containerColor = scheme.primaryContainer,
-                    contentColor = scheme.onPrimaryContainer
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary
                 )
             }
 
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
             Box {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
+                        .background(menuButtonBg)
                         .clickable { showRowMenu = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = stringResource(R.string.action_more),
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        tint = menuIconTint,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 

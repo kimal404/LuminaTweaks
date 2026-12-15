@@ -747,14 +747,24 @@ object ConfigRepository {
     suspend fun detectInstalledGames(packageManager: PackageManager): List<DetectedGame> =
         withContext(Dispatchers.IO) {
             val whitelist = fileMutex.withLock { loadGameWhitelist() }
-            if (whitelist.isEmpty()) return@withContext emptyList()
 
             val installed = runCatching {
                 packageManager.getInstalledPackages(0)
             }.getOrElse { emptyList() }
 
             installed.asSequence()
-                .filter { whitelist.containsKey(it.packageName) }
+                .filter { info ->
+                    val appInfo = info.applicationInfo
+                    val isAndroidGame = if (appInfo == null) {
+                        false
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        appInfo.category == ApplicationInfo.CATEGORY_GAME
+                    } else {
+                        @Suppress("DEPRECATION")
+                        (appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+                    }
+                    whitelist.containsKey(info.packageName) || isAndroidGame
+                }
                 .map { info ->
                     val label = runCatching {
                         info.applicationInfo?.loadLabel(packageManager)?.toString()
