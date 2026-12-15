@@ -26,6 +26,7 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -190,6 +191,8 @@ fun LuminaTheme(
             surfaceAlpha = themeState.glassBlurAlpha
         )
     }
+    val bouncyOverscrollFactory = rememberLuminaBouncyOverscrollFactory()
+    val defaultOverscrollFactory = LocalOverscrollFactory.current
     val systemHaptic = LocalHapticFeedback.current
     val luminaHaptic = remember(context, systemHaptic, hapticSettings) {
         LuminaHapticFeedback(context, systemHaptic, hapticSettings)
@@ -224,6 +227,7 @@ fun LuminaTheme(
         shapes = dynamicShapes
     ) {
         CompositionLocalProvider(
+            LocalOverscrollFactory provides if (themeState.scrollAnimation) bouncyOverscrollFactory else defaultOverscrollFactory,
             LocalCornerRadius provides themeState.cornerRadius.dp,
             LocalFloatingNavBar provides themeState.floatingNavBar,
             LocalScrollAnimation provides themeState.scrollAnimation,

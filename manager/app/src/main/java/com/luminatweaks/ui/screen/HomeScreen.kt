@@ -10,7 +10,9 @@ package com.luminatweaks.ui.screen
 import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -19,6 +21,7 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
@@ -84,7 +87,6 @@ import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalSharedAxisNavigationTransitions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -171,6 +173,7 @@ import com.luminatweaks.util.RootUtil
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -473,19 +476,45 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     var overlayConfig by remember { mutableStateOf(FloatingFpsPrefs.load(context)) }
     val homeScope = rememberCoroutineScope()
 
+    val predictiveBackProgress = remember { Animatable(0f) }
+    var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+    LaunchedEffect(activeTweaksSubpage) {
+        if (activeTweaksSubpage != null) {
+            predictiveBackProgress.snapTo(0f)
+        }
+    }
+
+    val hasDepthOverlay = activeTweaksSubpage != null || currentSubscreen != null
     val depthProgress by animateFloatAsState(
-        targetValue = if (activeTweaksSubpage != null) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (activeTweaksSubpage != null) 340 else 250,
-            easing = if (activeTweaksSubpage != null) TabEmphasizedDecelerate else TabEmphasizedAccelerate
+        targetValue = if (hasDepthOverlay) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.90f,
+            stiffness = 420f
         ),
         label = "tweaksSubpageDepth"
     )
-    val containerDepthScale = 1f - 0.04f * depthProgress
-    val containerScrimAlpha = 0.28f * depthProgress
+    val backPeek = if (activeTweaksSubpage != null) predictiveBackProgress.value else 0f
+    val effectiveDepth = (depthProgress * (1f - backPeek * 0.65f)).coerceIn(0f, 1f)
+    val containerDepthScale = 1f - 0.045f * effectiveDepth
+    val containerScrimAlpha = 0.28f * effectiveDepth
 
-    BackHandler(enabled = activeTweaksSubpage != null) {
-        activeTweaksSubpage = null
+    PredictiveBackHandler(enabled = activeTweaksSubpage != null) { progress ->
+        try {
+            progress.collect { backEvent ->
+                predictiveBackEdge = backEvent.swipeEdge
+                predictiveBackProgress.snapTo(backEvent.progress)
+            }
+            activeTweaksSubpage = null
+        } catch (_: CancellationException) {
+            predictiveBackProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = 460f
+                )
+            )
+        }
     }
 
     val appHazeState = remember { HazeState() }
@@ -654,46 +683,18 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         .zIndex(2f),
                     transitionSpec = {
                         if (targetState != null) {
-                            val enter = slideInHorizontally(
-                                animationSpec = tween(
-                                    durationMillis = 360,
-                                    easing = TabEmphasizedDecelerate
-                                )
-                            ) { (it * 0.24f).toInt() } +
-                                fadeIn(
-                                    animationSpec = tween(
-                                        durationMillis = 220,
-                                        easing = TabEmphasizedDecelerate
-                                    )
-                                ) +
-                                scaleIn(
-                                    initialScale = 0.965f,
-                                    animationSpec = tween(
-                                        durationMillis = 360,
-                                        easing = TabEmphasizedDecelerate
-                                    )
-                                )
+                            val enterOffset = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 420f)
+                            val enterScale = spring<Float>(dampingRatio = 0.88f, stiffness = 420f)
+                            val enter = slideInHorizontally(animationSpec = enterOffset) { (it * 0.22f).toInt() } +
+                                fadeIn(animationSpec = tween(durationMillis = 175, easing = TabEmphasizedDecelerate)) +
+                                scaleIn(initialScale = 0.965f, animationSpec = enterScale)
                             (enter togetherWith ExitTransition.None).using(SizeTransform(clip = false))
                         } else {
-                            val exit = slideOutHorizontally(
-                                animationSpec = tween(
-                                    durationMillis = 250,
-                                    easing = TabEmphasizedAccelerate
-                                )
-                            ) { (it * 0.28f).toInt() } +
-                                fadeOut(
-                                    animationSpec = tween(
-                                        durationMillis = 180,
-                                        easing = TabEmphasizedAccelerate
-                                    )
-                                ) +
-                                scaleOut(
-                                    targetScale = 0.965f,
-                                    animationSpec = tween(
-                                        durationMillis = 250,
-                                        easing = TabEmphasizedAccelerate
-                                    )
-                                )
+                            val exitOffset = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 480f)
+                            val exitScale = spring<Float>(dampingRatio = 0.92f, stiffness = 480f)
+                            val exit = slideOutHorizontally(animationSpec = exitOffset) { (it * 0.26f).toInt() } +
+                                fadeOut(animationSpec = tween(durationMillis = 150, easing = TabEmphasizedAccelerate)) +
+                                scaleOut(targetScale = 0.965f, animationSpec = exitScale)
                             (EnterTransition.None togetherWith exit).using(SizeTransform(clip = false))
                         }
                     },
@@ -701,9 +702,21 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                     label = "tweaksSubpageParallaxTransition"
                 ) { currentSubpage ->
                     if (currentSubpage != null) {
+                        val dragProgress = predictiveBackProgress.value
+                        val edgeDir = if (predictiveBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer {
+                                    if (dragProgress > 0.001f) {
+                                        val s = 1f - 0.11f * dragProgress
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = edgeDir * size.width * 0.08f * dragProgress
+                                        shape = RoundedCornerShape((28f * dragProgress).dp)
+                                        clip = true
+                                    }
+                                }
                                 .background(MaterialTheme.colorScheme.background)
                         ) {
                             when (currentSubpage) {
@@ -758,9 +771,19 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                         .zIndex(3f),
                     transitionSpec = {
                         if (targetState != null) {
-                            HorizontalSharedAxisNavigationTransitions.forwardTransform()
+                            val enterOffset = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 420f)
+                            val enterScale = spring<Float>(dampingRatio = 0.88f, stiffness = 420f)
+                            val enter = slideInHorizontally(animationSpec = enterOffset) { (it * 0.22f).toInt() } +
+                                fadeIn(animationSpec = tween(durationMillis = 175, easing = TabEmphasizedDecelerate)) +
+                                scaleIn(initialScale = 0.965f, animationSpec = enterScale)
+                            (enter togetherWith ExitTransition.None).using(SizeTransform(clip = false))
                         } else {
-                            HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                            val exitOffset = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 480f)
+                            val exitScale = spring<Float>(dampingRatio = 0.92f, stiffness = 480f)
+                            val exit = slideOutHorizontally(animationSpec = exitOffset) { (it * 0.26f).toInt() } +
+                                fadeOut(animationSpec = tween(durationMillis = 150, easing = TabEmphasizedAccelerate)) +
+                                scaleOut(targetScale = 0.965f, animationSpec = exitScale)
+                            (EnterTransition.None togetherWith exit).using(SizeTransform(clip = false))
                         }
                     },
                     contentKey = { it ?: "no_subscreen" },
@@ -812,36 +835,30 @@ internal fun LuminaFadeThroughTabHost(
         targetState = selectedTab,
         modifier = modifier,
         transitionSpec = {
+            val enterSpringFloat = spring<Float>(dampingRatio = 0.88f, stiffness = 520f)
+            val enterSpringOffset = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 520f)
             val enter = fadeIn(
                 animationSpec = tween(
-                    durationMillis = 260,
-                    delayMillis = 70,
+                    durationMillis = 210,
+                    delayMillis = 35,
                     easing = TabEmphasizedDecelerate
                 )
             ) + scaleIn(
-                initialScale = 0.955f,
-                animationSpec = tween(
-                    durationMillis = 290,
-                    delayMillis = 70,
-                    easing = TabEmphasizedDecelerate
-                )
+                initialScale = 0.968f,
+                animationSpec = enterSpringFloat
             ) + slideInVertically(
-                animationSpec = tween(
-                    durationMillis = 290,
-                    delayMillis = 70,
-                    easing = TabEmphasizedDecelerate
-                )
-            ) { (it * 0.022f).toInt() }
+                animationSpec = enterSpringOffset
+            ) { (it * 0.018f).toInt() }
 
             val exit = fadeOut(
                 animationSpec = tween(
-                    durationMillis = 120,
+                    durationMillis = 95,
                     easing = TabEmphasizedAccelerate
                 )
             ) + scaleOut(
-                targetScale = 0.965f,
+                targetScale = 0.975f,
                 animationSpec = tween(
-                    durationMillis = 120,
+                    durationMillis = 105,
                     easing = TabEmphasizedAccelerate
                 )
             )
@@ -917,10 +934,6 @@ internal fun LuminaTabTransition(
     }
 }
 
-private val DrillEmphasizedDecelerate = CubicBezierEasing(0.2f, 0.85f, 0.7f, 1f)
-private val DrillEmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-private const val DRILL_TRANSITION_DURATION = 420
-
 @Composable
 internal fun <T> LuminaDrillTransition(
     targetState: T,
@@ -937,9 +950,29 @@ internal fun <T> LuminaDrillTransition(
         contentKey = contentKey,
         transitionSpec = {
             if (isForward(initialState, targetState)) {
-                HorizontalSharedAxisNavigationTransitions.forwardTransform()
+                val enterOffset = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 420f)
+                val enterScale = spring<Float>(dampingRatio = 0.88f, stiffness = 420f)
+                val enter = slideInHorizontally(animationSpec = enterOffset) { (it * 0.22f).toInt() } +
+                    scaleIn(initialScale = 0.965f, animationSpec = enterScale) +
+                    fadeIn(animationSpec = tween(durationMillis = 180, easing = TabEmphasizedDecelerate))
+                val exit = slideOutHorizontally(animationSpec = enterOffset) { -(it * 0.10f).toInt() } +
+                    scaleOut(targetScale = 0.955f, animationSpec = enterScale) +
+                    fadeOut(animationSpec = tween(durationMillis = 200, easing = TabEmphasizedAccelerate))
+                (enter togetherWith exit).apply {
+                    targetContentZIndex = 1f
+                }.using(SizeTransform(clip = false))
             } else {
-                HorizontalSharedAxisNavigationTransitions.backwardTransform()
+                val exitOffset = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 480f)
+                val exitScale = spring<Float>(dampingRatio = 0.92f, stiffness = 480f)
+                val enter = slideInHorizontally(animationSpec = exitOffset) { -(it * 0.10f).toInt() } +
+                    scaleIn(initialScale = 0.955f, animationSpec = exitScale) +
+                    fadeIn(animationSpec = tween(durationMillis = 200, easing = TabEmphasizedDecelerate))
+                val exit = slideOutHorizontally(animationSpec = exitOffset) { (it * 0.26f).toInt() } +
+                    scaleOut(targetScale = 0.965f, animationSpec = exitScale) +
+                    fadeOut(animationSpec = tween(durationMillis = 155, easing = TabEmphasizedAccelerate))
+                (enter togetherWith exit).apply {
+                    targetContentZIndex = -1f
+                }.using(SizeTransform(clip = false))
             }
         },
         label = "subscreenDrillTransition"

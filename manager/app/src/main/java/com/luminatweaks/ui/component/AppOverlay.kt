@@ -39,14 +39,14 @@ val LocalAppOverlayRegistry = compositionLocalOf<AppOverlayRegistry?> { null }
 fun luminaDialogBoundsTransform(expanding: Boolean): BoundsTransform = BoundsTransform { _, _ ->
     if (expanding) {
         spring(
-            dampingRatio = 0.84f,
-            stiffness = 260f,
+            dampingRatio = 0.78f,
+            stiffness = 420f,
             visibilityThreshold = Rect.VisibilityThreshold
         )
     } else {
         spring(
-            dampingRatio = 0.90f,
-            stiffness = 320f,
+            dampingRatio = 0.92f,
+            stiffness = 520f,
             visibilityThreshold = Rect.VisibilityThreshold
         )
     }

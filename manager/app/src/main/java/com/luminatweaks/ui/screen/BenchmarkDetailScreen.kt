@@ -6,8 +6,6 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -25,6 +23,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,15 +40,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CompareArrows
@@ -358,7 +354,6 @@ private fun SessionHeaderCard(
     val scheme = MaterialTheme.colorScheme
     val deviceModel = remember(context) { resolveDeviceDisplayName(context) }
     val socModel = remember { resolveSocDisplayName() }
-    val (netIcon, netLabel) = remember(context) { resolveNetworkStatus(context) }
     val deviceInfo = remember(deviceModel, socModel) {
         listOf(deviceModel, socModel).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
     }
@@ -415,38 +410,28 @@ private fun SessionHeaderCard(
                 color = scheme.outlineVariant.copy(alpha = 0.30f)
             )
 
-            LazyRow(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                item(key = "pill_profile") {
-                    SessionMetaPill(
-                        icon = Icons.Rounded.Bolt,
-                        text = shortProfileName(session.profile)
-                    )
-                }
-                item(key = "pill_date") {
-                    SessionMetaPill(
-                        icon = Icons.Outlined.CalendarToday,
-                        text = formatBenchDate(session.startMs)
-                    )
-                }
-                item(key = "pill_duration") {
-                    SessionMetaPill(
-                        icon = Icons.Outlined.Timer,
-                        text = formatBenchDuration(session.durationS)
-                    )
-                }
-                item(key = "pill_network") {
-                    SessionMetaPill(
-                        icon = netIcon,
-                        text = netLabel
-                    )
-                }
+                SessionMetaPill(
+                    icon = Icons.Rounded.Bolt,
+                    text = shortProfileName(session.profile),
+                    containerColor = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer,
+                    bold = true
+                )
+                SessionMetaPill(
+                    icon = Icons.Outlined.CalendarToday,
+                    text = formatBenchDate(session.startMs)
+                )
+                SessionMetaPill(
+                    icon = Icons.Outlined.Timer,
+                    text = formatBenchDuration(session.durationS)
+                )
             }
         }
     }
@@ -2315,17 +2300,3 @@ private fun resolveDeviceSummary(context: Context): String {
         .joinToString(" · ")
 }
 
-private fun resolveNetworkStatus(context: Context): Pair<ImageVector, String> {
-    return runCatching {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-        when {
-            caps == null -> Icons.Outlined.SignalCellularAlt to localizedLabel("Offline", "Offline")
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Icons.Outlined.Wifi to "Wi-Fi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
-                Icons.Outlined.SignalCellularAlt to localizedLabel("Seluler", "Cellular")
-            }
-            else -> Icons.Outlined.Wifi to localizedLabel("Online", "Online")
-        }
-    }.getOrDefault(Icons.Outlined.Wifi to localizedLabel("Online", "Online"))
-}

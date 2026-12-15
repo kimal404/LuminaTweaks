@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -257,16 +258,17 @@ fun <S> LuminaAnchoredSheet(
                 targetState = step,
                 transitionSpec = {
                     val forward = isForward(initialState, targetState)
+                    val slideSpec = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 460f)
                     if (forward) {
-                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 3 } +
-                            fadeIn(tween(200))) togetherWith
-                            (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 3 } +
-                                fadeOut(tween(150)))
+                        (slideInHorizontally(slideSpec) { it / 4 } +
+                            fadeIn(tween(175))) togetherWith
+                            (slideOutHorizontally(slideSpec) { -it / 4 } +
+                                fadeOut(tween(120)))
                     } else {
-                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 3 } +
-                            fadeIn(tween(200))) togetherWith
-                            (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 3 } +
-                                fadeOut(tween(150)))
+                        (slideInHorizontally(slideSpec) { -it / 4 } +
+                            fadeIn(tween(175))) togetherWith
+                            (slideOutHorizontally(slideSpec) { it / 4 } +
+                                fadeOut(tween(120)))
                     }
                 },
                 label = "anchoredSheetStep"
