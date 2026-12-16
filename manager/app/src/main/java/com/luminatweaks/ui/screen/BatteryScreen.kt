@@ -402,6 +402,13 @@ fun BatteryScreen(
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
+            val fcEnabledRaw = runSuCommand("cat $FAST_CHARGE_ENABLED_FILE 2>/dev/null").trim()
+            val resolvedFastCharge = fcEnabledRaw == "1"
+            BatteryUiCache.fastChargeEnabled = resolvedFastCharge
+            withContext(Dispatchers.Main) {
+                fastChargeEnabled = resolvedFastCharge
+            }
+
             val xiaomi = isXiaomiDevice()
             if (!xiaomi) {
                 runSuCommand("mkdir -p $LUMINA_CONFIG_DIR && echo 0 > $CHARGE_LIMIT_ENABLED_FILE")
@@ -438,18 +445,15 @@ fun BatteryScreen(
 
             val initOut = runSuCommand(
                 "echo \"LIM_EN=$(cat $CHARGE_LIMIT_ENABLED_FILE 2>/dev/null)\"; " +
-                    "echo \"LIM_TG=$(cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null)\"; " +
-                    "echo \"FC_EN=$(cat $FAST_CHARGE_ENABLED_FILE 2>/dev/null)\""
+                    "echo \"LIM_TG=$(cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null)\""
             )
 
             var enabledRaw = ""
             var targetRaw = ""
-            var fcEnabledRaw = ""
             initOut.lineSequence().forEach { line ->
                 when {
                     line.startsWith("LIM_EN=") -> enabledRaw = line.removePrefix("LIM_EN=").trim()
                     line.startsWith("LIM_TG=") -> targetRaw = line.removePrefix("LIM_TG=").trim()
-                    line.startsWith("FC_EN=") -> fcEnabledRaw = line.removePrefix("FC_EN=").trim()
                 }
             }
 
@@ -458,7 +462,6 @@ fun BatteryScreen(
             } else {
                 100
             }
-            val resolvedFastCharge = fcEnabledRaw == "1"
             val resolvedMode = inferModeForPath(resolvedNode)
 
             BatteryUiCache.supportState = ChargeSupportState.SUPPORTED
@@ -466,7 +469,6 @@ fun BatteryScreen(
             BatteryUiCache.switchMode = resolvedMode
             BatteryUiCache.targetPercent = resolvedTarget
             BatteryUiCache.lastSavedTarget = resolvedTarget
-            BatteryUiCache.fastChargeEnabled = resolvedFastCharge
 
             val existingCal = readCalibrationSnapshot()
 
@@ -475,7 +477,6 @@ fun BatteryScreen(
                 nodePath = resolvedNode
                 switchMode = resolvedMode
                 targetPercent = resolvedTarget.toFloat()
-                fastChargeEnabled = resolvedFastCharge
                 if (existingCal != null) {
                     calibrationSnapshot = existingCal
                 }
@@ -1047,7 +1048,6 @@ fun BatteryScreen(
             }
 
             item(key = "battery_fast_charging_card") {
-                val fcActiveNow = fastChargeEnabled && liveSnapshot.fastChargeState == "active"
                 val fcHeldNow = fastChargeEnabled && liveSnapshot.fastChargeState == "paused"
                 val fcIconBg by animateColorAsState(
                     targetValue = if (fastChargeEnabled) {
@@ -1071,32 +1071,18 @@ fun BatteryScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(
-                            if (isUnsupported) {
-                                Modifier.semantics(mergeDescendants = true) { disabled() }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .then(
-                            if (isSupported) {
-                                Modifier.clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val next = !fastChargeEnabled
-                                    fastChargeEnabled = next
-                                    BatteryUiCache.saveFastCharge(next)
-                                }
-                            } else {
-                                Modifier
-                            }
-                        ),
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = !fastChargeEnabled
+                            fastChargeEnabled = next
+                            BatteryUiCache.saveFastCharge(next)
+                        },
                     shape = RoundedCornerShape(LocalCornerRadius.current),
-                    color = controlCardBg
+                    color = scheme.surfaceContainerLow
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { alpha = controlContentAlpha }
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -1136,31 +1122,21 @@ fun BatteryScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
 
-                                if (fcActiveNow || fcHeldNow) {
+                                if (fcHeldNow) {
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(
-                                                if (fcActiveNow) {
-                                                    scheme.primary.copy(alpha = 0.16f)
-                                                } else {
-                                                    scheme.tertiary.copy(alpha = 0.16f)
-                                                }
-                                            )
+                                            .background(scheme.tertiary.copy(alpha = 0.16f))
                                             .padding(horizontal = 8.dp, vertical = 2.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = if (fcActiveNow) {
-                                                localizedLabel("Aktif", "Active")
-                                            } else {
-                                                localizedLabel("Ditahan", "Held")
-                                            },
+                                            text = localizedLabel("Ditahan", "Held"),
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontWeight = FontWeight.SemiBold,
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                                             ),
-                                            color = if (fcActiveNow) scheme.primary else scheme.tertiary,
+                                            color = scheme.tertiary,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1171,12 +1147,10 @@ fun BatteryScreen(
                             Switch(
                                 checked = fastChargeEnabled,
                                 onCheckedChange = { checked ->
-                                    if (!isSupported) return@Switch
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     fastChargeEnabled = checked
                                     BatteryUiCache.saveFastCharge(checked)
                                 },
-                                enabled = isSupported,
                                 thumbContent = {
                                     Icon(
                                         imageVector = if (fastChargeEnabled) {
