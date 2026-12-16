@@ -50,6 +50,7 @@ const UTILITY_FILES: [&str; 5] = [
     "aggressive_doze",
     "gms_limit",
     "charge_limit_enabled",
+    "fast_charge_enabled",
     "charge_limit_target",
     "charge_switch",
 ];

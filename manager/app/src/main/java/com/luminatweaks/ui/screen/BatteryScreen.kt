@@ -46,9 +46,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.BottomSheetDefaults
@@ -67,6 +70,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -98,7 +103,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.disabled
@@ -142,6 +149,8 @@ private const val CHARGE_LIMIT_ENABLED_FILE = "$LUMINA_CONFIG_DIR/charge_limit_e
 private const val CHARGE_LIMIT_TARGET_FILE = "$LUMINA_CONFIG_DIR/charge_limit_target"
 private const val CHARGE_SWITCH_FILE = "$LUMINA_CONFIG_DIR/charge_switch"
 private const val CHARGE_RUNTIME_STATE_FILE = "$LUMINA_CONFIG_DIR/charge_runtime_state"
+private const val FAST_CHARGE_ENABLED_FILE = "$LUMINA_CONFIG_DIR/fast_charge_enabled"
+private const val FAST_CHARGE_RUNTIME_FILE = "$LUMINA_CONFIG_DIR/fast_charge_runtime_state"
 private const val CHARGE_CALIBRATE_CMD_FILE = "$LUMINA_CONFIG_DIR/charge_calibrate_cmd"
 private const val CHARGE_CALIBRATE_STATUS_FILE = "$LUMINA_CONFIG_DIR/charge_calibrate.json"
 private const val DAEMON_DISABLED_FILE = "$LUMINA_CONFIG_DIR/daemon.disabled"
@@ -231,6 +240,7 @@ private data class BatteryLiveSnapshot(
     val voltageV: Float = 0f,
     val tempC: Float = 0f,
     val currentMa: Int = 0,
+    val fastChargeState: String = "off",
     val daemonState: DaemonRunState = DaemonRunState.CHECKING
 )
 
@@ -271,6 +281,7 @@ private object BatteryUiCache {
     @Volatile var switchMode: String? = null
     @Volatile var lastSavedTarget: Int? = null
     @Volatile var daemonState: DaemonRunState? = null
+    @Volatile var fastChargeEnabled: Boolean? = null
 
     private val writerDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val writerScope = CoroutineScope(SupervisorJob() + writerDispatcher)
@@ -296,6 +307,20 @@ private object BatteryUiCache {
             }
             runSuCommand(cmd)
             lastSavedTarget = snapped
+        }
+    }
+
+    fun saveFastCharge(enabled: Boolean) {
+        fastChargeEnabled = enabled
+        writerScope.launch {
+            val flag = if (enabled) "1" else "0"
+            val cmd = buildString {
+                append("mkdir -p ").append(LUMINA_CONFIG_DIR)
+                append(" && printf '%s\n' '").append(flag).append("' > ").append(FAST_CHARGE_ENABLED_FILE).append(".tmp")
+                append(" && mv -f ").append(FAST_CHARGE_ENABLED_FILE).append(".tmp ").append(FAST_CHARGE_ENABLED_FILE)
+                append(" && sync")
+            }
+            runSuCommand(cmd)
         }
     }
 }
@@ -347,8 +372,10 @@ fun BatteryScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
 
     var targetPercent by remember { mutableFloatStateOf((BatteryUiCache.targetPercent ?: 100).toFloat()) }
+    var fastChargeEnabled by remember { mutableStateOf(BatteryUiCache.fastChargeEnabled ?: false) }
     var supportState by remember { mutableStateOf(BatteryUiCache.supportState ?: ChargeSupportState.CHECKING) }
     var nodePath by remember { mutableStateOf(BatteryUiCache.nodePath) }
     var switchMode by remember { mutableStateOf(BatteryUiCache.switchMode ?: inferModeForPath(BatteryUiCache.nodePath)) }
@@ -411,15 +438,18 @@ fun BatteryScreen(
 
             val initOut = runSuCommand(
                 "echo \"LIM_EN=$(cat $CHARGE_LIMIT_ENABLED_FILE 2>/dev/null)\"; " +
-                    "echo \"LIM_TG=$(cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null)\""
+                    "echo \"LIM_TG=$(cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null)\"; " +
+                    "echo \"FC_EN=$(cat $FAST_CHARGE_ENABLED_FILE 2>/dev/null)\""
             )
 
             var enabledRaw = ""
             var targetRaw = ""
+            var fcEnabledRaw = ""
             initOut.lineSequence().forEach { line ->
                 when {
                     line.startsWith("LIM_EN=") -> enabledRaw = line.removePrefix("LIM_EN=").trim()
                     line.startsWith("LIM_TG=") -> targetRaw = line.removePrefix("LIM_TG=").trim()
+                    line.startsWith("FC_EN=") -> fcEnabledRaw = line.removePrefix("FC_EN=").trim()
                 }
             }
 
@@ -428,6 +458,7 @@ fun BatteryScreen(
             } else {
                 100
             }
+            val resolvedFastCharge = fcEnabledRaw == "1"
             val resolvedMode = inferModeForPath(resolvedNode)
 
             BatteryUiCache.supportState = ChargeSupportState.SUPPORTED
@@ -435,6 +466,7 @@ fun BatteryScreen(
             BatteryUiCache.switchMode = resolvedMode
             BatteryUiCache.targetPercent = resolvedTarget
             BatteryUiCache.lastSavedTarget = resolvedTarget
+            BatteryUiCache.fastChargeEnabled = resolvedFastCharge
 
             val existingCal = readCalibrationSnapshot()
 
@@ -443,6 +475,7 @@ fun BatteryScreen(
                 nodePath = resolvedNode
                 switchMode = resolvedMode
                 targetPercent = resolvedTarget.toFloat()
+                fastChargeEnabled = resolvedFastCharge
                 if (existingCal != null) {
                     calibrationSnapshot = existingCal
                 }
@@ -1013,6 +1046,165 @@ fun BatteryScreen(
                 }
             }
 
+            item(key = "battery_fast_charging_card") {
+                val fcActiveNow = fastChargeEnabled && liveSnapshot.fastChargeState == "active"
+                val fcHeldNow = fastChargeEnabled && liveSnapshot.fastChargeState == "paused"
+                val fcIconBg by animateColorAsState(
+                    targetValue = if (fastChargeEnabled) {
+                        scheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        scheme.surfaceContainerHighest
+                    },
+                    animationSpec = tween(220),
+                    label = "fcIconBg"
+                )
+                val fcIconTint by animateColorAsState(
+                    targetValue = if (fastChargeEnabled) {
+                        scheme.primary
+                    } else {
+                        scheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(220),
+                    label = "fcIconTint"
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isUnsupported) {
+                                Modifier.semantics(mergeDescendants = true) { disabled() }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            if (isSupported) {
+                                Modifier.clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val next = !fastChargeEnabled
+                                    fastChargeEnabled = next
+                                    BatteryUiCache.saveFastCharge(next)
+                                }
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    shape = RoundedCornerShape(LocalCornerRadius.current),
+                    color = controlCardBg
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = controlContentAlpha }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(fcIconBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Speed,
+                                    contentDescription = null,
+                                    tint = fcIconTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Fast Charging",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    ),
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                if (fcActiveNow || fcHeldNow) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (fcActiveNow) {
+                                                    scheme.primary.copy(alpha = 0.16f)
+                                                } else {
+                                                    scheme.tertiary.copy(alpha = 0.16f)
+                                                }
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (fcActiveNow) {
+                                                localizedLabel("Aktif", "Active")
+                                            } else {
+                                                localizedLabel("Ditahan", "Held")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
+                                            color = if (fcActiveNow) scheme.primary else scheme.tertiary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+
+                            Switch(
+                                checked = fastChargeEnabled,
+                                onCheckedChange = { checked ->
+                                    if (!isSupported) return@Switch
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    fastChargeEnabled = checked
+                                    BatteryUiCache.saveFastCharge(checked)
+                                },
+                                enabled = isSupported,
+                                thumbContent = {
+                                    Icon(
+                                        imageVector = if (fastChargeEnabled) {
+                                            Icons.Rounded.Check
+                                        } else {
+                                            Icons.Rounded.Close
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                                    )
+                                }
+                            )
+                        }
+
+                        Text(
+                            text = localizedLabel(
+                                "Memaksimalkan kecepatan pengisian sesuai kemampuan perangkat, bukan melebihi kapasitas bawaannya. Perangkat akan lebih panas saat mengisi daya.",
+                                "Maximizes charging speed up to your device's rated hardware capability, not beyond it. The device will run hotter while charging."
+                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                lineHeight = 18.sp
+                            ),
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             item(key = "battery_live_wattage_sparkline") {
                 LiveWattageSparklineCard(
                     snapshot = liveSnapshot,
@@ -1522,6 +1714,25 @@ private fun BatteryGuideSheetContent() {
                     localizedLabel(
                         "Pengisian berlanjut saat baterai turun 5% di bawah target (misalnya 90% ke 85%) agar tidak terus terputus dan tersambung.",
                         "Charging resumes after a 5% drop below target (e.g. 90% to 85%) to avoid repeated on/off cycling."
+                    )
+                )
+            )
+
+            BatteryGuideSection(
+                title = "Fast Charging",
+                subtitle = localizedLabel("Cara kerja", "How it works"),
+                items = listOf(
+                    localizedLabel(
+                        "Hanya aktif ketika charger terhubung dan status baterai sedang mengisi daya, sehingga thermal tetap normal saat perangkat tidak dicas.",
+                        "Only activates while a charger is connected and actively charging, keeping thermal management normal during regular use."
+                    ),
+                    localizedLabel(
+                        "Melepas batasan thermal pengisian (charge_control_limit, charger-cooler, dan service thermal aktif) agar arus masuk maksimal sesuai kemampuan charger.",
+                        "Lifts charging thermal throttling (charge_control_limit, charger-cooler, and active thermal services) to maximize power delivery."
+                    ),
+                    localizedLabel(
+                        "Otomatis berhenti dan memulihkan layanan thermal saat kabel dicabut, baterai penuh, batas pengisian tercapai, atau saat kalibrasi berjalan.",
+                        "Automatically stops and restores thermal services when unplugged, full, at the charge limit, or during calibration."
                     )
                 )
             )
@@ -2712,6 +2923,7 @@ private fun readBatterySnapshot(
 
     val probeCmd = buildString {
         append("echo \"RSTATE=$(cat ").append(CHARGE_RUNTIME_STATE_FILE).append(" 2>/dev/null)\"; ")
+        append("echo \"FSTATE=$(cat ").append(FAST_CHARGE_RUNTIME_FILE).append(" 2>/dev/null)\"; ")
         append("echo \"CSW=$(cat ").append(CHARGE_SWITCH_FILE).append(" 2>/dev/null)\"; ")
         if (suspendNodePath != null && inferModeForPath(suspendNodePath) == "cut") {
             append("echo \"SUSP=$(cat ").append(shellSingleQuote(suspendNodePath)).append(" 2>/dev/null)\"; ")
@@ -2730,6 +2942,7 @@ private fun readBatterySnapshot(
     var runtimeMode = inferModeForPath(suspendNodePath)
     var switchFilePath: String? = null
     var sysCurrentRaw = 0L
+    var fastChargeState = "off"
     var pidRaw = ""
     var disabledFlag = false
     var hasProbe = false
@@ -2745,6 +2958,13 @@ private fun readBatterySnapshot(
                     runtimeNodePath = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
                     runtimeMode = parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }
                         ?: inferModeForPath(runtimeNodePath ?: suspendNodePath)
+                }
+            }
+            line.startsWith("FSTATE=") -> {
+                hasProbe = true
+                val raw = line.removePrefix("FSTATE=").trim()
+                if (raw.isNotEmpty()) {
+                    fastChargeState = raw.substringBefore('|').trim().ifEmpty { "off" }
                 }
             }
             line.startsWith("CSW=") -> {
@@ -2804,6 +3024,7 @@ private fun readBatterySnapshot(
         voltageV = voltageV,
         tempC = tempC,
         currentMa = currentMa,
+        fastChargeState = fastChargeState,
         daemonState = daemonState
     )
 }

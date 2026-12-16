@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,24 @@ const RESTORE_STATE_FILE: &str = "/data/adb/.config/lumina/charge_restore_state"
 const RUNTIME_STATE_FILE: &str = "/data/adb/.config/lumina/charge_runtime_state";
 const CALIBRATE_CMD_FILE: &str = "/data/adb/.config/lumina/charge_calibrate_cmd";
 const CALIBRATE_STATUS_FILE: &str = "/data/adb/.config/lumina/charge_calibrate.json";
+const FAST_CHARGE_ENABLED_FILE: &str = "/data/adb/.config/lumina/fast_charge_enabled";
+const FAST_CHARGE_RUNTIME_FILE: &str = "/data/adb/.config/lumina/fast_charge_runtime_state";
+const FAST_CHARGE_RESTORE_FILE: &str = "/data/adb/.config/lumina/fast_charge_restore_services";
+
+const FAST_CHARGE_THERMAL_SERVICES: &[&str] = &[
+    "mi_thermald",
+    "vendor.thermal-hal",
+    "thermal-engine",
+    "vendor.thermal-engine",
+    "thermald",
+];
+const FAST_CHARGE_LIMIT_NODES: &[&str] = &[
+    "/sys/class/power_supply/battery/charge_control_limit",
+];
+const FAST_CHARGE_CURRENT_NODES: &[&str] = &[
+    "/sys/class/power_supply/battery/constant_charge_current",
+    "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max",
+];
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(3);
 const CALIBRATE_TICK: Duration = Duration::from_secs(1);
@@ -293,6 +312,82 @@ fn format_runtime_state(paused: bool, path: Option<&str>, mode: &str) -> String 
         path.unwrap_or(""),
         mode
     )
+}
+
+fn format_fast_charge_state(state: &str, stopped_services: usize) -> String {
+    format!("{}|{}\n", state, stopped_services)
+}
+
+fn is_charger_cooling_type(raw_type: &str) -> bool {
+    let t = raw_type.trim().to_ascii_lowercase();
+    t.contains("charger")
+        || t.contains("chg")
+        || t == "battery"
+        || t.contains("batt")
+        || t.contains("pump")
+}
+
+fn is_android_service_running(service: &str) -> bool {
+    let prop = format!("init.svc.{}", service);
+    Command::new("/system/bin/getprop")
+        .arg(&prop)
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|s| s.trim() == "running")
+        .unwrap_or(false)
+}
+
+fn control_android_service(action: &str, service: &str) -> bool {
+    let bin = format!("/system/bin/{}", action);
+    Command::new(bin)
+        .arg(service)
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false)
+}
+
+fn save_stopped_services(services: &[String]) {
+    if services.is_empty() {
+        let _ = fs::remove_file(FAST_CHARGE_RESTORE_FILE);
+    } else {
+        let content = format!("{}\n", services.join("\n"));
+        let _ = write_atomic_file(FAST_CHARGE_RESTORE_FILE, &content);
+    }
+}
+
+fn restore_latched_fast_charge_services() {
+    let Ok(raw) = fs::read_to_string(FAST_CHARGE_RESTORE_FILE) else {
+        return;
+    };
+    for svc in raw.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = control_android_service("start", svc);
+    }
+    let _ = fs::remove_file(FAST_CHARGE_RESTORE_FILE);
+}
+
+fn probe_fast_charge_baselines() -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    for &path in FAST_CHARGE_CURRENT_NODES {
+        if !Path::new(path).exists() {
+            continue;
+        }
+        let mut best = fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        if path.ends_with("/constant_charge_current") {
+            let max_path = format!("{}_max", path);
+            if let Some(m) = fs::read_to_string(&max_path)
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+            {
+                best = best.max(m);
+            }
+        }
+        out.push((path.to_string(), best));
+    }
+    out
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -691,6 +786,11 @@ pub struct BatteryController {
     active_switch: Option<ChargeSwitch>,
     failed_switches: BTreeSet<String>,
     calibration: Option<CalibrationSession>,
+    last_fc_enabled: bool,
+    fc_active: bool,
+    last_fc_runtime_state: String,
+    fc_stopped_services: Vec<String>,
+    fc_baseline_currents: Vec<(String, u64)>,
     last_check: Instant,
     last_cal_tick: Instant,
     last_flip: Instant,
@@ -700,6 +800,7 @@ impl BatteryController {
     pub fn new() -> Self {
         let now = Instant::now();
         let _ = clear_latched_switches(None);
+        restore_latched_fast_charge_services();
         let initial_sw = ChargeSwitch::parse_switch_file();
         let initial_state = format_runtime_state(
             false,
@@ -707,6 +808,8 @@ impl BatteryController {
             initial_sw.as_ref().map(|s| s.mode_tag()).unwrap_or("cut"),
         );
         let _ = write_atomic_file(RUNTIME_STATE_FILE, &initial_state);
+        let initial_fc_state = format_fast_charge_state("off", 0);
+        let _ = write_atomic_file(FAST_CHARGE_RUNTIME_FILE, &initial_fc_state);
         Self {
             paused: false,
             paused_at_capacity: 0,
@@ -722,6 +825,11 @@ impl BatteryController {
             active_switch: initial_sw,
             failed_switches: BTreeSet::new(),
             calibration: None,
+            last_fc_enabled: false,
+            fc_active: false,
+            last_fc_runtime_state: initial_fc_state,
+            fc_stopped_services: Vec::new(),
+            fc_baseline_currents: probe_fast_charge_baselines(),
             last_check: now - CHECK_INTERVAL,
             last_cal_tick: now - CALIBRATE_TICK,
             last_flip: now - TOGGLE_COOLDOWN,
@@ -744,7 +852,11 @@ impl BatteryController {
                 return Some(until.saturating_duration_since(Instant::now()));
             }
         }
-        if (self.last_enabled && self.exhausted_until.is_none()) || self.paused {
+        if (self.last_enabled && self.exhausted_until.is_none())
+            || self.paused
+            || self.last_fc_enabled
+            || self.fc_active
+        {
             Some(CHECK_INTERVAL.saturating_sub(self.last_check.elapsed()))
         } else {
             None
@@ -786,6 +898,7 @@ impl BatteryController {
         if self.calibration.is_some() {
             return;
         }
+        self.deactivate_fast_charge("calibration", "paused");
         if self.paused {
             let _ = clear_latched_switches(self.active_switch.as_ref());
             self.paused = false;
@@ -1388,6 +1501,146 @@ impl BatteryController {
         self.try_stop_with_fallback(capacity, target);
     }
 
+    fn sync_fast_charge_runtime_file(&mut self, state: &str) {
+        let payload = format_fast_charge_state(state, self.fc_stopped_services.len());
+        if payload != self.last_fc_runtime_state {
+            if write_atomic_file(FAST_CHARGE_RUNTIME_FILE, &payload) {
+                self.last_fc_runtime_state = payload;
+            }
+        }
+    }
+
+    fn refresh_fast_charge_baselines(&mut self) {
+        for (path, best) in &mut self.fc_baseline_currents {
+            if let Ok(raw) = fs::read_to_string(path.as_str()) {
+                if let Ok(val) = raw.trim().parse::<u64>() {
+                    if val > *best {
+                        *best = val;
+                    }
+                }
+            }
+        }
+    }
+
+    fn stop_running_thermal_services(&mut self) {
+        let mut changed = false;
+        for &svc in FAST_CHARGE_THERMAL_SERVICES {
+            if is_android_service_running(svc) {
+                if control_android_service("stop", svc) {
+                    if !self.fc_stopped_services.iter().any(|s| s == svc) {
+                        self.fc_stopped_services.push(svc.to_string());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            save_stopped_services(&self.fc_stopped_services);
+        }
+    }
+
+    fn apply_fast_charge_nodes(&self) {
+        for &path in FAST_CHARGE_LIMIT_NODES {
+            let _ = write_node_if_changed(path, "0");
+        }
+        if let Ok(entries) = fs::read_dir("/sys/class/thermal") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                if !name.to_string_lossy().starts_with("cooling_device") {
+                    continue;
+                }
+                let Ok(ctype) = fs::read_to_string(path.join("type")) else {
+                    continue;
+                };
+                if is_charger_cooling_type(&ctype) {
+                    let cur_state = path.join("cur_state");
+                    if let Some(p) = cur_state.to_str() {
+                        let _ = write_node_if_changed(p, "0");
+                    }
+                }
+            }
+        }
+        for (path, ceiling) in &self.fc_baseline_currents {
+            if *ceiling == 0 {
+                continue;
+            }
+            let current_val = fs::read_to_string(path.as_str())
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            if current_val < *ceiling {
+                let desired = ceiling.to_string();
+                let _ = write_node_if_changed(path.as_str(), &desired);
+            }
+        }
+    }
+
+    fn deactivate_fast_charge(&mut self, reason: &str, runtime_state: &str) {
+        let was_active = self.fc_active || !self.fc_stopped_services.is_empty();
+        for svc in self.fc_stopped_services.drain(..) {
+            let _ = control_android_service("start", &svc);
+        }
+        let _ = fs::remove_file(FAST_CHARGE_RESTORE_FILE);
+        self.fc_active = false;
+        self.sync_fast_charge_runtime_file(runtime_state);
+        if was_active {
+            log!("[BATTERY] Fast charge off ({})", reason);
+        }
+    }
+
+    fn tick_fast_charge(&mut self) {
+        let fc_enabled = fs::read_to_string(FAST_CHARGE_ENABLED_FILE)
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false);
+        self.last_fc_enabled = fc_enabled;
+
+        if !self.paused {
+            self.refresh_fast_charge_baselines();
+        }
+
+        if !fc_enabled {
+            if self.fc_active || !self.fc_stopped_services.is_empty() {
+                self.deactivate_fast_charge("disabled", "off");
+            } else {
+                self.sync_fast_charge_runtime_file("off");
+            }
+            return;
+        }
+
+        if self.paused || self.calibration.is_some() {
+            if self.fc_active || !self.fc_stopped_services.is_empty() {
+                self.deactivate_fast_charge("limit_paused", "paused");
+            } else {
+                self.sync_fast_charge_runtime_file("paused");
+            }
+            return;
+        }
+
+        let actively_charging = Self::is_cable_plugged() && Self::is_battery_charging();
+        if !actively_charging {
+            if self.fc_active || !self.fc_stopped_services.is_empty() {
+                self.deactivate_fast_charge("not_charging", "standby");
+            } else {
+                self.sync_fast_charge_runtime_file("standby");
+            }
+            return;
+        }
+
+        let was_active = self.fc_active;
+        self.stop_running_thermal_services();
+        self.apply_fast_charge_nodes();
+        self.fc_active = true;
+        self.sync_fast_charge_runtime_file("active");
+        if !was_active {
+            log!(
+                "[BATTERY] Fast charge active (stopped_services={}, cur={}mA)",
+                self.fc_stopped_services.len(),
+                read_current_ma_approx().unwrap_or(0)
+            );
+        }
+    }
+
     pub fn tick(&mut self) {
         self.poll_calibrate_command();
 
@@ -1404,16 +1657,24 @@ impl BatteryController {
             .exhausted_until
             .map(|until| Instant::now() >= until)
             .unwrap_or(false);
+        let needs_periodic = (self.last_enabled && self.exhausted_until.is_none())
+            || self.paused
+            || self.last_fc_enabled
+            || self.fc_active;
         if !self.dirty
             && !retry_due
-            && (!(self.last_enabled && self.exhausted_until.is_none()) && !self.paused
-                || self.last_check.elapsed() < CHECK_INTERVAL)
+            && (!needs_periodic || self.last_check.elapsed() < CHECK_INTERVAL)
         {
             return;
         }
         self.dirty = false;
         self.last_check = Instant::now();
 
+        self.tick_charge_limit();
+        self.tick_fast_charge();
+    }
+
+    fn tick_charge_limit(&mut self) {
         let current_switch_raw = fs::read_to_string(SWITCH_FILE).ok();
         if current_switch_raw != self.last_switch_raw {
             self.last_switch_raw = current_switch_raw;
@@ -1632,6 +1893,7 @@ impl BatteryController {
         if self.calibration.is_some() {
             self.cancel_calibration("daemon_shutdown");
         }
+        self.deactivate_fast_charge("daemon_shutdown", "off");
         if clear_latched_switches(self.active_switch.as_ref()) && self.paused {
             log!("[BATTERY] Daemon restore -> Resumed charging");
         }
@@ -1738,6 +2000,12 @@ impl BatteryController {
         false
     }
 
+    fn is_battery_charging() -> bool {
+        fs::read_to_string("/sys/class/power_supply/battery/status")
+            .map(|s| s.trim().eq_ignore_ascii_case("Charging"))
+            .unwrap_or(false)
+    }
+
     fn is_usb_physically_absent() -> bool {
         !Self::is_cable_plugged()
     }
@@ -1746,7 +2014,8 @@ impl BatteryController {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_runtime_state, infer_switch_values, is_dynamic_current_node, normalize_current_ma,
+        format_fast_charge_state, format_runtime_state, infer_switch_values,
+        is_charger_cooling_type, is_dynamic_current_node, normalize_current_ma,
         parse_restore_state_line, should_fail_trend_check, switch_mode_tag,
     };
 
@@ -1812,5 +2081,9 @@ mod tests {
             ),
             "1|/sys/class/power_supply/battery/constant_charge_current|bypass\n"
         );
+        assert_eq!(format_fast_charge_state("active", 2), "active|2\n");
+        assert!(is_charger_cooling_type("charger-cooler"));
+        assert!(is_charger_cooling_type("battery"));
+        assert!(!is_charger_cooling_type("cpu-cluster0"));
     }
 }
