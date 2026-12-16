@@ -46,7 +46,7 @@ const CONFIG_FILES: [&str; 7] = [
     "benchmark_auto",
 ];
 
-const UTILITY_FILES: [&str; 5] = [
+const UTILITY_FILES: [&str; 6] = [
     "aggressive_doze",
     "gms_limit",
     "charge_limit_enabled",
