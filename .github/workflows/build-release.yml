@@ -15,6 +15,15 @@ on:
         options:
           - full
           - daemon_only
+      tg_target:
+        description: 'Tujuan upload Telegram (channel / dm / skip)'
+        required: true
+        default: 'channel'
+        type: choice
+        options:
+          - channel
+          - dm
+          - skip
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -40,8 +49,22 @@ jobs:
           else
             BUILD_APK="true"
           fi
+
+          TG_TARGET="${{ github.event.inputs.tg_target }}"
+          if [ -z "$TG_TARGET" ]; then
+            COMMIT_MSG=$(git log -1 --pretty=%B)
+            if echo "$COMMIT_MSG" | grep -qi '\[skip-tg\]'; then
+              TG_TARGET="skip"
+            elif echo "$COMMIT_MSG" | grep -qi '\[dm\]'; then
+              TG_TARGET="dm"
+            else
+              TG_TARGET="channel"
+            fi
+          fi
+
           echo "build_apk=${BUILD_APK}" >> "$GITHUB_OUTPUT"
-          echo "Build mode: ${MODE:-full} -> build_apk=${BUILD_APK}"
+          echo "tg_target=${TG_TARGET}" >> "$GITHUB_OUTPUT"
+          echo "Build mode: ${MODE:-full} -> build_apk=${BUILD_APK}, tg_target=${TG_TARGET}"
 
       - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@v2
@@ -185,12 +208,22 @@ jobs:
           cd ..
           echo "ZIP_PATH=dist/${ZIP_NAME}" >> $GITHUB_ENV
 
-      - name: Send Build to Telegram Channel
-        if: success()
+      - name: Upload Build Artifact
+        if: success() && steps.detect.outputs.tg_target == 'skip'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumina-build-ci${{ github.run_number }}
+          path: ${{ env.ZIP_PATH }}
+          retention-days: 7
+
+      - name: Send Build to Telegram
+        if: success() && steps.detect.outputs.tg_target != 'skip'
         env:
           BUILD_APK: ${{ steps.detect.outputs.build_apk }}
+          TG_TARGET: ${{ steps.detect.outputs.tg_target }}
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CHANNEL_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DEV_CHAT_ID: ${{ secrets.TELEGRAM_DEV_CHAT_ID }}
           RUN_NUM: ${{ github.run_number }}
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
@@ -203,6 +236,15 @@ jobs:
             echo "[!] File ZIP flashable tidak ditemukan!"
             exit 1
           fi
+          if [ "$TG_TARGET" = "dm" ]; then
+            CHAT_ID="${DEV_CHAT_ID}"
+            if [ -z "$CHAT_ID" ]; then
+              echo "[!] Secret TELEGRAM_DEV_CHAT_ID kosong!"
+              exit 1
+            fi
+          else
+            CHAT_ID="${CHANNEL_CHAT_ID}"
+          fi
           WORKFLOW_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
           SAFE_MSG=$(echo "$COMMIT_RAW_MSG" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
           TITLE="LuminaTweaks"
@@ -211,6 +253,9 @@ jobs:
           fi
           if [ "$BUILD_APK" != "true" ]; then
             TITLE="${TITLE} [Daemon Only]"
+          fi
+          if [ "$TG_TARGET" = "dm" ]; then
+            TITLE="${TITLE} [Test DM]"
           fi
           CAPTION="<b>${TITLE}</b>
           #ci_${RUN_NUM}
