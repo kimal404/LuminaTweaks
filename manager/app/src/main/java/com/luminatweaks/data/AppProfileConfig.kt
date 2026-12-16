@@ -24,6 +24,7 @@ data class AppProfileConfig(
     val liteMode: String = "default",
     val refreshRate: String = "default",
     val dnd: String = "default",
+    val chargeHold: String = "default",
     val textureDriver: String = "native",
     val textureLod: Int = 0,
     val textureEnabled: Boolean = false,

@@ -212,6 +212,10 @@ private fun buildAppMicroChips(
         chips.add("DND")
     }
 
+    if (cfg.chargeHold.trim().equals("on", ignoreCase = true)) {
+        chips.add("Hold")
+    }
+
     val isAngle = cfg.textureDriver.equals("angle", ignoreCase = true) || cfg.textureEnabled
     if (isAngle) {
         val lod = if (cfg.textureLod > 0) cfg.textureLod else cfg.textureDetail

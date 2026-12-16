@@ -540,6 +540,7 @@ object ConfigRepository {
                         liteMode = resolvedLite,
                         refreshRate = obj.optString("refresh_rate", "default"),
                         dnd = obj.optString("dnd", "default"),
+                        chargeHold = obj.optString("charge_hold", "default"),
                         textureDriver = resolvedDriver,
                         textureLod = resolvedLod,
                         textureEnabled = resolvedTextureEnabled,
@@ -586,6 +587,7 @@ object ConfigRepository {
                 put("lite_mode", item.liteMode)
                 put("refresh_rate", item.refreshRate)
                 put("dnd", item.dnd)
+                put("charge_hold", item.chargeHold)
                 put("texture_driver", normalizedDriver)
                 put("texture_lod", normalizedLod)
                 put("texture_enabled", normalizedEnabled)
@@ -983,6 +985,7 @@ object ConfigRepository {
                             liteMode = resolvedLite,
                             refreshRate = obj.optString("refresh_rate", "default"),
                             dnd = obj.optString("dnd", "default"),
+                        chargeHold = obj.optString("charge_hold", "default"),
                             textureDriver = resolvedDriver,
                             textureLod = resolvedLod,
                             textureEnabled = resolvedDriver == "angle" || legacyEnabled,

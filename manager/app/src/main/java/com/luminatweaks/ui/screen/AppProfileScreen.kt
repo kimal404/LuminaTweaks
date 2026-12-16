@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -161,6 +162,7 @@ fun AppProfileScreen(
             var showLiteModeSheet by remember { mutableStateOf(false) }
             var showRefreshRateSheet by remember { mutableStateOf(false) }
             var showDndSheet by remember { mutableStateOf(false) }
+            var showChargeHoldSheet by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
                 rrModes = ConfigRepository.getRefreshRateModes()
@@ -458,15 +460,24 @@ fun AppProfileScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     ProfileActionRow(
                                         index = 0,
-                                        count = 2,
+                                        count = 3,
                                         icon = Icons.Rounded.NotificationsOff,
                                         title = stringResource(R.string.profile_dnd),
                                         subtitle = OptionItem.fromValue(profile.dnd).getLabel(),
                                         onClick = { showDndSheet = true }
                                     )
-                                    ProfileSwitchRow(
+                                    ProfileActionRow(
                                         index = 1,
-                                        count = 2,
+                                        count = 3,
+                                        icon = Icons.Rounded.Bolt,
+                                        title = "ChargeHold",
+                                        subtitle = OptionItem.fromValue(profile.chargeHold).getLabel(),
+                                        highlightSubtitle = profile.chargeHold != "default",
+                                        onClick = { showChargeHoldSheet = true }
+                                    )
+                                    ProfileSwitchRow(
+                                        index = 2,
+                                        count = 3,
                                         icon = LuminaBenchmarkIcon,
                                         title = localizedLabel("Rekam Benchmark", "Record Benchmark"),
                                         subtitle = localizedLabel(
@@ -526,6 +537,17 @@ fun AppProfileScreen(
                     onProfileChanged(profile.copy(dnd = value))
                 },
                 onDismiss = { showDndSheet = false }
+            )
+
+            ProfileOptionSheet(
+                show = showChargeHoldSheet,
+                title = localizedLabel("Mode ChargeHold", "ChargeHold Mode"),
+                options = triStateOptions.map { ProfileSheetOption(it.value, it.getLabel()) },
+                isSelected = { it == profile.chargeHold },
+                onSelect = { value ->
+                    onProfileChanged(profile.copy(chargeHold = value))
+                },
+                onDismiss = { showChargeHoldSheet = false }
             )
         }
     }
