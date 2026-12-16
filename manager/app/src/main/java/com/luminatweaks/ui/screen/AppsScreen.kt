@@ -23,7 +23,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,13 +43,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -62,7 +61,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -254,6 +255,7 @@ fun AppsScreen(
     var isSearchFocused by remember { mutableStateOf(false) }
     var activeFilter by remember { mutableStateOf(AppFilterTab.ALL) }
     var sortMode by remember { mutableStateOf(AppSortMode.ACTIVE_FIRST) }
+    var showTopMenu by remember { mutableStateOf(false) }
     var isGlobalLiteMode by remember {
         mutableStateOf(ConfigRepository.cachedTweaksState?.isGlobalLiteMode ?: false)
     }
@@ -430,6 +432,125 @@ fun AppsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
+                            actions = {
+                                Box(modifier = Modifier.padding(end = 12.dp)) {
+                                    IconButton(
+                                        onClick = { showTopMenu = true },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = stringResource(R.string.action_more),
+                                            tint = scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = showTopMenu,
+                                        onDismissRequest = { showTopMenu = false },
+                                        offset = DpOffset(x = (-8).dp, y = 4.dp),
+                                        shape = RoundedCornerShape(20.dp),
+                                        containerColor = scheme.surfaceContainerHigh,
+                                        shadowElevation = 2.dp
+                                    ) {
+                                        val filterOptions = listOf(
+                                            AppFilterTab.ALL to appsLocalizedLabel("Semua Aplikasi", "All Apps"),
+                                            AppFilterTab.GAMES to appsLocalizedLabel("Hanya Game", "Games Only"),
+                                            AppFilterTab.SYSTEM to appsLocalizedLabel("Aplikasi Sistem", "System Apps")
+                                        )
+                                        filterOptions.forEach { (tab, label) ->
+                                            val selected = activeFilter == tab
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (selected) scheme.primary else scheme.onSurface
+                                                    )
+                                                },
+                                                trailingIcon = if (selected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = scheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    activeFilter = tab
+                                                    showTopMenu = false
+                                                }
+                                            )
+                                        }
+
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                            color = scheme.outlineVariant.copy(alpha = 0.35f)
+                                        )
+
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (sortMode == AppSortMode.ACTIVE_FIRST) {
+                                                        appsLocalizedLabel("Urutkan: Nama (A–Z)", "Sort: Name (A–Z)")
+                                                    } else {
+                                                        appsLocalizedLabel("Urutkan: Aktif dulu", "Sort: Active first")
+                                                    },
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (sortMode == AppSortMode.ACTIVE_FIRST) {
+                                                        Icons.Rounded.SortByAlpha
+                                                    } else {
+                                                        Icons.Rounded.SwapVert
+                                                    },
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                sortMode = if (sortMode == AppSortMode.ACTIVE_FIRST) {
+                                                    AppSortMode.NAME_ASC
+                                                } else {
+                                                    AppSortMode.ACTIVE_FIRST
+                                                }
+                                                showTopMenu = false
+                                            }
+                                        )
+
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = appsLocalizedLabel("Muat ulang", "Refresh"),
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                showTopMenu = false
+                                                refreshApps()
+                                            }
+                                        )
+                                    }
+                                }
+                            },
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = Color.Transparent,
                                 scrolledContainerColor = Color.Transparent
@@ -486,7 +607,7 @@ fun AppsScreen(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(bottom = 8.dp)
+                                        .padding(bottom = 12.dp)
                                         .height(50.dp),
                                     shape = CircleShape,
                                     color = searchBg,
@@ -564,137 +685,6 @@ fun AppsScreen(
                                                     contentDescription = stringResource(R.string.action_clear),
                                                     tint = scheme.onSurfaceVariant,
                                                     modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            item(key = "filter_and_actions") {
-                                val tabs = listOf(
-                                    AppFilterTab.ALL to appsLocalizedLabel("Semua", "All"),
-                                    AppFilterTab.GAMES to "Game",
-                                    AppFilterTab.SYSTEM to appsLocalizedLabel("Sistem", "System")
-                                )
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        tabs.forEach { (tab, label) ->
-                                            val selected = activeFilter == tab
-                                            val bg by animateColorAsState(
-                                                targetValue = if (selected) scheme.primary else scheme.surfaceContainerHigh,
-                                                animationSpec = tween(180),
-                                                label = "filterPillBg"
-                                            )
-                                            val fg by animateColorAsState(
-                                                targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                                                animationSpec = tween(180),
-                                                label = "filterPillFg"
-                                            )
-
-                                            Surface(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    activeFilter = tab
-                                                },
-                                                shape = CircleShape,
-                                                color = bg
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelLarge.copy(
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                    ),
-                                                    color = fg,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Surface(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                sortMode = if (sortMode == AppSortMode.ACTIVE_FIRST) {
-                                                    AppSortMode.NAME_ASC
-                                                } else {
-                                                    AppSortMode.ACTIVE_FIRST
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(
-                                                topStart = 18.dp,
-                                                bottomStart = 18.dp,
-                                                topEnd = 6.dp,
-                                                bottomEnd = 6.dp
-                                            ),
-                                            color = if (sortMode == AppSortMode.NAME_ASC) {
-                                                scheme.secondaryContainer
-                                            } else {
-                                                scheme.surfaceContainerHigh
-                                            }
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.size(width = 42.dp, height = 36.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (sortMode == AppSortMode.NAME_ASC) {
-                                                        Icons.Rounded.SortByAlpha
-                                                    } else {
-                                                        Icons.Rounded.SwapVert
-                                                    },
-                                                    contentDescription = appsLocalizedLabel("Urutkan", "Sort"),
-                                                    tint = if (sortMode == AppSortMode.NAME_ASC) {
-                                                        scheme.onSecondaryContainer
-                                                    } else {
-                                                        scheme.onSurfaceVariant
-                                                    },
-                                                    modifier = Modifier.size(19.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                refreshApps()
-                                            },
-                                            shape = RoundedCornerShape(
-                                                topStart = 6.dp,
-                                                bottomStart = 6.dp,
-                                                topEnd = 18.dp,
-                                                bottomEnd = 18.dp
-                                            ),
-                                            color = scheme.surfaceContainerHigh
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.size(width = 42.dp, height = 36.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Refresh,
-                                                    contentDescription = appsLocalizedLabel("Muat ulang", "Refresh"),
-                                                    tint = scheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(19.dp)
                                                 )
                                             }
                                         }
@@ -817,28 +807,25 @@ fun AppsScreen(
 @Composable
 private fun AppMicroChip(
     label: String,
-    highlighted: Boolean = false,
-    onActiveRow: Boolean = false
+    highlighted: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
-    val containerColor = when {
-        onActiveRow && highlighted -> scheme.primary
-        onActiveRow -> scheme.onPrimaryContainer.copy(alpha = 0.12f)
-        highlighted -> scheme.primaryContainer
-        else -> scheme.surfaceContainerHighest
+    val containerColor = if (highlighted) {
+        scheme.primaryContainer
+    } else {
+        scheme.surfaceContainerHighest
     }
-    val contentColor = when {
-        onActiveRow && highlighted -> scheme.onPrimary
-        onActiveRow -> scheme.onPrimaryContainer
-        highlighted -> scheme.onPrimaryContainer
-        else -> scheme.onSurfaceVariant
+    val contentColor = if (highlighted) {
+        scheme.onPrimaryContainer
+    } else {
+        scheme.onSurfaceVariant
     }
 
     Box(
         modifier = Modifier
             .clip(CircleShape)
             .background(containerColor)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -923,30 +910,13 @@ fun AppRowCard(
     var showRowMenu by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val pressScaleModifier = pressScale(interactionSource, 0.985f)
-    val rowBg by animateColorAsState(
-        targetValue = if (isEnabled) scheme.primaryContainer else scheme.surfaceContainerLow,
-        animationSpec = tween(durationMillis = 200),
-        label = "appRowBg"
-    )
-    val titleColor = if (isEnabled) scheme.onPrimaryContainer else scheme.onSurface
-    val subtitleColor = if (isEnabled) {
-        scheme.onPrimaryContainer.copy(alpha = 0.78f)
-    } else {
-        scheme.onSurfaceVariant
-    }
-    val menuButtonBg = if (isEnabled) {
-        scheme.onPrimaryContainer.copy(alpha = 0.14f)
-    } else {
-        scheme.surfaceContainerHigh
-    }
-    val menuIconTint = if (isEnabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .then(pressScaleModifier),
         shape = shape,
-        color = rowBg,
+        color = scheme.surfaceContainerLow,
         shadowElevation = 0.dp
     ) {
         Row(
@@ -959,7 +929,7 @@ fun AppRowCard(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 }
-                .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -984,7 +954,7 @@ fun AppRowCard(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = titleColor,
+                    color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -992,29 +962,25 @@ fun AppRowCard(
                 Text(
                     text = app.packageName,
                     style = MaterialTheme.typography.bodySmall,
-                    color = subtitleColor,
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 AnimatedVisibility(visible = isEnabled && configChips.isNotEmpty()) {
                     Row(
                         modifier = Modifier.padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val visibleChips = configChips.take(3)
                         visibleChips.forEachIndexed { idx, chip ->
                             AppMicroChip(
                                 label = chip,
-                                highlighted = idx == 0,
-                                onActiveRow = true
+                                highlighted = idx == 0
                             )
                         }
                         if (configChips.size > 3) {
-                            AppMicroChip(
-                                label = "+${configChips.size - 3}",
-                                onActiveRow = true
-                            )
+                            AppMicroChip(label = "+${configChips.size - 3}")
                         }
                     }
                 }
@@ -1023,26 +989,22 @@ fun AppRowCard(
             AnimatedVisibility(visible = isEnabled) {
                 AospStatusPill(
                     text = appsLocalizedLabel("Aktif", "Active"),
-                    containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
 
             Box {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(menuButtonBg)
-                        .clickable { showRowMenu = true },
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = { showRowMenu = true },
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = stringResource(R.string.action_more),
-                        tint = menuIconTint,
+                        tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(19.dp)
                     )
                 }
