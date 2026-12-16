@@ -70,6 +70,30 @@ enum SwitchMode {
 
 const CHARGE_SWITCH_CANDIDATES: &[(&str, SwitchMode, &str, &str)] = &[
     (
+        "/sys/class/power_supply/battery/constant_charge_current",
+        SwitchMode::DynamicZero,
+        "Constant Charge Current",
+        "bypass",
+    ),
+    (
+        "/proc/mtk_battery_cmd/current_cmd",
+        SwitchMode::Static("0 1", "0 0"),
+        "MTK Current Cmd",
+        "bypass",
+    ),
+    (
+        "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max",
+        SwitchMode::DynamicZero,
+        "MTK Master FCC",
+        "bypass",
+    ),
+    (
+        "/sys/devices/platform/charger/bypass_charger",
+        SwitchMode::Static("1", "0"),
+        "Bypass Charger",
+        "bypass",
+    ),
+    (
         "/sys/class/power_supply/battery/input_suspend",
         SwitchMode::Static("1", "0"),
         "Input Suspend",
@@ -82,34 +106,10 @@ const CHARGE_SWITCH_CANDIDATES: &[(&str, SwitchMode, &str, &str)] = &[
         "cut",
     ),
     (
-        "/sys/class/power_supply/battery/constant_charge_current",
-        SwitchMode::DynamicZero,
-        "Constant Charge Current",
-        "bypass",
-    ),
-    (
-        "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max",
-        SwitchMode::DynamicZero,
-        "MTK Master FCC",
-        "bypass",
-    ),
-    (
-        "/proc/mtk_battery_cmd/current_cmd",
-        SwitchMode::Static("0 1", "0 0"),
-        "MTK Current Cmd",
-        "bypass",
-    ),
-    (
         "/proc/mtk_battery_cmd/en_power_path",
         SwitchMode::Static("0", "1"),
         "MTK Power Path",
         "cut",
-    ),
-    (
-        "/sys/devices/platform/charger/bypass_charger",
-        SwitchMode::Static("1", "0"),
-        "Bypass Charger",
-        "bypass",
     ),
     (
         "/sys/class/power_supply/battery/charging_enabled",

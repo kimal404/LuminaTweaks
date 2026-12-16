@@ -51,7 +51,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -185,6 +184,34 @@ private data class ChargeNodeInfo(
 
 private val CURATED_CHARGE_NODES = listOf(
     ChargeNodeInfo(
+        "/sys/class/power_supply/battery/constant_charge_current",
+        "0",
+        "auto",
+        "Constant Charge Current",
+        "bypass"
+    ),
+    ChargeNodeInfo(
+        "/proc/mtk_battery_cmd/current_cmd",
+        "0 1",
+        "0 0",
+        "MTK Current Cmd",
+        "bypass"
+    ),
+    ChargeNodeInfo(
+        "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max",
+        "0",
+        "auto",
+        "MTK Master FCC",
+        "bypass"
+    ),
+    ChargeNodeInfo(
+        "/sys/devices/platform/charger/bypass_charger",
+        "1",
+        "0",
+        "Bypass Charger",
+        "bypass"
+    ),
+    ChargeNodeInfo(
         "/sys/class/power_supply/battery/input_suspend",
         "1",
         "0",
@@ -199,39 +226,11 @@ private val CURATED_CHARGE_NODES = listOf(
         "cut"
     ),
     ChargeNodeInfo(
-        "/sys/class/power_supply/battery/constant_charge_current",
-        "0",
-        "auto",
-        "Constant Charge Current",
-        "bypass"
-    ),
-    ChargeNodeInfo(
-        "/sys/class/power_supply/mtk-master-charger/constant_charge_current_max",
-        "0",
-        "auto",
-        "MTK Master FCC",
-        "bypass"
-    ),
-    ChargeNodeInfo(
-        "/proc/mtk_battery_cmd/current_cmd",
-        "0 1",
-        "0 0",
-        "MTK Current Cmd",
-        "bypass"
-    ),
-    ChargeNodeInfo(
         "/proc/mtk_battery_cmd/en_power_path",
         "0",
         "1",
         "MTK Power Path",
         "cut"
-    ),
-    ChargeNodeInfo(
-        "/sys/devices/platform/charger/bypass_charger",
-        "1",
-        "0",
-        "Bypass Charger",
-        "bypass"
     ),
     ChargeNodeInfo(
         "/sys/class/power_supply/battery/charging_enabled",
@@ -591,11 +590,7 @@ fun BatteryScreen(
                 nodePath = activeNode
                 BatteryUiCache.nodePath = activeNode
             }
-            val effectiveMode = if (!latest.runtimeNodePath.isNullOrBlank()) {
-                latest.runtimeMode
-            } else {
-                inferModeForPath(activeNode ?: nodePath)
-            }
+            val effectiveMode = inferModeForPath(activeNode ?: nodePath)
             if (effectiveMode != switchMode) {
                 switchMode = effectiveMode
                 BatteryUiCache.switchMode = effectiveMode
@@ -1523,11 +1518,48 @@ private fun ChargeCompatibilityScreen(
         !isDaemonOffline &&
         availableNodes.isNotEmpty()
 
-    var expandedNodePath by remember { mutableStateOf<String?>(null) }
     var showResults by remember { mutableStateOf(false) }
+    var modeFilter by remember { mutableStateOf("all") }
+
+    val hasBypass = remember(availableNodes) { availableNodes.any { it.mode == "bypass" } }
+    val hasCut = remember(availableNodes) { availableNodes.any { it.mode != "bypass" } }
+    val showFilters = hasBypass && hasCut
+
+    val filteredNodes = remember(availableNodes, modeFilter) {
+        when (modeFilter) {
+            "bypass" -> availableNodes.filter { it.mode == "bypass" }
+            "cut" -> availableNodes.filter { it.mode != "bypass" }
+            else -> availableNodes
+        }
+    }
 
     val resultByNode = remember(calibration.results) {
         calibration.results.associateBy { it.node }
+    }
+
+    val statusLabel = when {
+        liveSnapshot.runtimePaused && liveSnapshot.runtimeMode == "bypass" -> "Bypass"
+        liveSnapshot.runtimePaused -> localizedLabel("Terputus", "Cut-off")
+        liveSnapshot.isCharging -> localizedLabel("Mengisi", "Charging")
+        liveSnapshot.isFull -> localizedLabel("Penuh", "Full")
+        liveSnapshot.isPlugged -> localizedLabel("Siaga", "Standby")
+        else -> localizedLabel("Mengosongkan", "Discharging")
+    }
+    val signedMaText = if (liveSnapshot.signedCurrentMa > 0) {
+        "+${liveSnapshot.signedCurrentMa} mA"
+    } else {
+        "${liveSnapshot.signedCurrentMa} mA"
+    }
+    val sensorSummary = buildString {
+        append(statusLabel)
+        if (liveSnapshot.voltageV > 0f) {
+            append(" • ")
+            append(String.format(Locale.US, "%.2f V", liveSnapshot.voltageV))
+        }
+        if (liveSnapshot.tempC > 0f) {
+            append(" • ")
+            append(String.format(Locale.US, "%.1f°C", liveSnapshot.tempC))
+        }
     }
 
     Scaffold(
@@ -1579,30 +1611,329 @@ private fun ChargeCompatibilityScreen(
                 start = 16.dp,
                 end = 16.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "calib_hero_card") {
-                NodeCalibrationHeroCard(
-                    liveSnapshot = liveSnapshot,
-                    calibration = calibration,
-                    activeNodePath = activeNodePath,
-                    activeMode = activeMode,
-                    canRunDiag = canRunDiag,
-                    isDaemonOffline = isDaemonOffline,
-                    showResults = showResults,
-                    onToggleResults = { showResults = !showResults },
-                    onStartScan = onStartScan,
-                    onCancelScan = onCancelScan
-                )
-            }
+            item(key = "calib_compact_card") {
+                val configured = !activeNodePath.isNullOrBlank()
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(LocalCornerRadius.current),
+                    color = scheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Text(
+                                        text = if (configured) {
+                                            friendlyNodeName(activeNodePath)
+                                        } else {
+                                            localizedLabel("Belum dipilih", "Not selected")
+                                        },
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (configured) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(scheme.primaryContainer)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = modeBadgeLabel(activeMode),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                ),
+                                                color = scheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = sensorSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
-            item(key = "calib_telemetry_bento") {
-                NodeTelemetryBentoRow(
-                    snapshot = liveSnapshot,
-                    baselineMa = calibration.baselineMa,
-                    isCalibrating = calibration.isRunning,
-                    currentHistory = currentHistory
-                )
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            OdometerNumber(
+                                value = signedMaText,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (liveSnapshot.isCharging || liveSnapshot.runtimePaused) {
+                                    scheme.primary
+                                } else {
+                                    scheme.onSurface
+                                }
+                            )
+                        }
+
+                        if (calibration.isRunning) {
+                            val phaseLabel = when (calibration.phase) {
+                                "sampling_baseline" -> localizedLabel("Mengukur arus dasar...", "Measuring baseline...")
+                                "fast_fail" -> localizedLabel("Memeriksa respons kernel...", "Checking kernel response...")
+                                "trend_check" -> localizedLabel("Memantau penurunan arus...", "Monitoring current drop...")
+                                "settling" -> localizedLabel("Menunggu arus turun...", "Waiting for current to settle...")
+                                "recovering" -> localizedLabel("Memulihkan arus...", "Recovering current...")
+                                else -> localizedLabel("Menguji node...", "Testing node...")
+                            }
+                            val currentName = if (!calibration.node.isNullOrBlank()) {
+                                friendlyNodeName(calibration.node, calibration.label)
+                            } else {
+                                localizedLabel("Persiapan", "Pre-check")
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = currentName,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val stepText = if (calibration.step > 0 && calibration.total > 0) {
+                                        "${calibration.step}/${calibration.total} • ${calibration.elapsedSec}s"
+                                    } else {
+                                        "${calibration.elapsedSec}s"
+                                    }
+                                    Text(
+                                        text = stepText,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = scheme.primary
+                                    )
+                                }
+
+                                if (calibration.state == "testing" && calibration.maxSec > 0) {
+                                    val frac = (calibration.elapsedSec.toFloat() / calibration.maxSec.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { frac },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = phaseLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val flowText = if (calibration.baselineMa > 0) {
+                                        "${calibration.baselineMa} → ${calibration.liveMa.coerceAtLeast(0)} mA"
+                                    } else {
+                                        "${calibration.liveMa.coerceAtLeast(0)} mA"
+                                    }
+                                    Text(
+                                        text = flowText,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = scheme.onSurface
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = onCancelScan,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                                shape = CircleShape
+                            ) {
+                                Text(localizedLabel("Hentikan", "Stop"))
+                            }
+                        } else {
+                            if (isDaemonOffline) {
+                                BatteryWarningBanner(
+                                    title = localizedLabel("Daemon luminad tidak aktif", "luminad daemon offline"),
+                                    description = localizedLabel(
+                                        "Aktifkan daemon terlebih dahulu sebelum menjalankan kalibrasi.",
+                                        "Start the daemon before running calibration."
+                                    )
+                                )
+                            } else if (calibration.state == "failed" && !calibration.error.isNullOrBlank()) {
+                                BatteryWarningBanner(
+                                    title = localizedLabel("Kalibrasi gagal", "Calibration failed"),
+                                    description = localizeCalibrationError(calibration.error)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = onStartScan,
+                                    enabled = canRunDiag,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp),
+                                    shape = CircleShape
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = localizedLabel("Kalibrasi Otomatis", "Auto Calibrate"),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1
+                                    )
+                                }
+
+                                if (calibration.results.isNotEmpty()) {
+                                    FilledTonalButton(
+                                        onClick = { showResults = !showResults },
+                                        modifier = Modifier.height(44.dp),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = localizedLabel("Riwayat (${calibration.results.size})", "Log (${calibration.results.size})"),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!canRunDiag && !isDaemonOffline) {
+                                val hintText = when {
+                                    !liveSnapshot.isPlugged -> localizedLabel(
+                                        "Colokkan charger (baterai < 95%) untuk menguji node",
+                                        "Plug in a charger (battery < 95%) to test nodes"
+                                    )
+                                    liveSnapshot.percent >= 95 -> localizedLabel(
+                                        "Baterai ${liveSnapshot.percent}% terlalu penuh, uji saat < 95%",
+                                        "Battery ${liveSnapshot.percent}% is too full, test below 95%"
+                                    )
+                                    else -> ""
+                                }
+                                if (hintText.isNotEmpty()) {
+                                    Text(
+                                        text = hintText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = showResults && calibration.results.isNotEmpty(),
+                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
+                                exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                            ) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = scheme.surfaceContainer
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        calibration.results.forEachIndexed { idx, item ->
+                                            val passed = item.outcome == "passed"
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = friendlyNodeName(item.node, item.label),
+                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = scheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${localizeCalibrationReason(item.reason)} • ${item.elapsedSec}s",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = scheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = if (passed) {
+                                                        localizedLabel("Lolos", "Passed")
+                                                    } else {
+                                                        localizedLabel("Gagal", "Failed")
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = if (passed) scheme.primary else scheme.error
+                                                )
+                                            }
+                                            if (idx < calibration.results.lastIndex) {
+                                                HorizontalDivider(
+                                                    thickness = 1.dp,
+                                                    color = scheme.outlineVariant.copy(alpha = 0.25f),
+                                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "compat_available_nodes") {
@@ -1610,32 +1941,68 @@ private fun ChargeCompatibilityScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp),
+                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = localizedLabel("Node Kernel", "Kernel Nodes"),
+                            text = localizedLabel("Pilih Node", "Select Node"),
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                             ),
-                            color = scheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = scheme.primary
                         )
                         Text(
-                            text = "${availableNodes.size}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
+                            text = localizedLabel("Ketuk untuk pakai", "Tap to use"),
+                            style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant
                         )
                     }
 
-                    if (availableNodes.isEmpty()) {
+                    if (showFilters) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "all" to localizedLabel("Semua", "All"),
+                                "bypass" to "Bypass",
+                                "cut" to "Cut"
+                            ).forEach { (key, label) ->
+                                val active = modeFilter == key
+                                val bg by animateColorAsState(
+                                    targetValue = if (active) scheme.primary else scheme.surfaceContainerHigh,
+                                    animationSpec = tween(160),
+                                    label = "filterBg"
+                                )
+                                val fg by animateColorAsState(
+                                    targetValue = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                                    animationSpec = tween(160),
+                                    label = "filterFg"
+                                )
+                                Surface(
+                                    onClick = { modeFilter = key },
+                                    shape = CircleShape,
+                                    color = bg
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        ),
+                                        color = fg,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredNodes.isEmpty()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(LocalCornerRadius.current),
@@ -1644,7 +2011,7 @@ private fun ChargeCompatibilityScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 24.dp, horizontal = 16.dp),
+                                    .padding(vertical = 22.dp, horizontal = 16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -1658,247 +2025,146 @@ private fun ChargeCompatibilityScreen(
                             }
                         }
                     } else {
+                        val canTestItem = canRunDiag && !calibration.isRunning
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            availableNodes.forEachIndexed { index, node ->
+                            filteredNodes.forEachIndexed { index, node ->
                                 val selected = node.path == activeNodePath
-                                val isExpanded = expandedNodePath == node.path
                                 val testResult = resultByNode[node.path]
-                                val chevronRotation by animateFloatAsState(
-                                    targetValue = if (isExpanded) 90f else 0f,
-                                    animationSpec = tween(180),
-                                    label = "nodeChevronRot"
-                                )
                                 val cardBg by animateColorAsState(
-                                    targetValue = when {
-                                        selected -> scheme.primaryContainer.copy(alpha = 0.48f)
-                                        isExpanded -> scheme.surfaceContainer
-                                        else -> scheme.surfaceContainerLow
+                                    targetValue = if (selected) {
+                                        scheme.primaryContainer.copy(alpha = 0.48f)
+                                    } else {
+                                        scheme.surfaceContainerLow
                                     },
-                                    animationSpec = tween(180),
-                                    label = "nodeCardBg"
+                                    animationSpec = tween(160),
+                                    label = "nodeRowBg"
                                 )
 
                                 Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = connectedContainerShape(index = index, count = availableNodes.size),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectNode(node) },
+                                    shape = connectedContainerShape(index = index, count = filteredNodes.size),
                                     color = cardBg
                                 ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        Row(
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    expandedNodePath = if (isExpanded) null else node.path
-                                                }
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(
-                                                        if (selected) {
-                                                            scheme.primary
-                                                        } else {
-                                                            scheme.primary.copy(alpha = 0.12f)
-                                                        }
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Memory,
-                                                    contentDescription = null,
-                                                    tint = if (selected) scheme.onPrimary else scheme.primary,
-                                                    modifier = Modifier.size(19.dp)
-                                                )
-                                            }
-
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = node.label,
-                                                        style = MaterialTheme.typography.titleSmall.copy(
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                        ),
-                                                        color = scheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .background(
-                                                                if (selected) {
-                                                                    scheme.onPrimaryContainer.copy(alpha = 0.14f)
-                                                                } else {
-                                                                    scheme.surfaceContainerHighest
-                                                                }
-                                                            )
-                                                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = modeBadgeLabel(node.mode),
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                            ),
-                                                            color = if (selected) {
-                                                                scheme.onPrimaryContainer
-                                                            } else {
-                                                                scheme.onSurfaceVariant
-                                                            }
-                                                        )
-                                                    }
-                                                    if (testResult != null) {
-                                                        val passed = testResult.outcome == "passed"
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(CircleShape)
-                                                                .background(
-                                                                    if (passed) {
-                                                                        scheme.primary.copy(alpha = 0.16f)
-                                                                    } else {
-                                                                        scheme.errorContainer
-                                                                    }
-                                                                )
-                                                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = if (passed) {
-                                                                    localizedLabel("Lolos", "Pass")
-                                                                } else {
-                                                                    localizedLabel("Gagal", "Fail")
-                                                                },
-                                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontSize = 10.sp,
-                                                                    fontWeight = FontWeight.SemiBold,
-                                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                                ),
-                                                                color = if (passed) scheme.primary else scheme.onErrorContainer
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                Text(
-                                                    text = compactNodePath(node.path),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (selected) {
-                                                        scheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(
+                                                    if (selected) {
+                                                        scheme.primary
                                                     } else {
-                                                        scheme.onSurfaceVariant
-                                                    },
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-
+                                                        scheme.surfaceContainerHighest
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.ChevronRight,
+                                                imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Memory,
                                                 contentDescription = null,
-                                                tint = if (selected) {
-                                                    scheme.onPrimaryContainer
-                                                } else {
-                                                    scheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier
-                                                    .size(20.dp)
-                                                    .graphicsLayer { rotationZ = chevronRotation }
+                                                tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
 
-                                        AnimatedVisibility(
-                                            visible = isExpanded,
-                                            enter = expandVertically(tween(200)) + fadeIn(tween(160)),
-                                            exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            val canTestThis = canRunDiag && !calibration.isRunning
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                HorizontalDivider(
-                                                    thickness = 1.dp,
-                                                    color = scheme.outlineVariant.copy(alpha = 0.24f)
-                                                )
-
                                                 Text(
-                                                    text = node.path,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = scheme.onSurfaceVariant
+                                                    text = node.label,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                    ),
+                                                    color = scheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
-
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    FilledTonalButton(
-                                                        onClick = {
-                                                            onSelectNode(node)
-                                                            expandedNodePath = null
-                                                        },
-                                                        enabled = !selected,
-                                                        shape = CircleShape,
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(40.dp),
-                                                        contentPadding = PaddingValues(horizontal = 12.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text(
-                                                            text = if (selected) {
-                                                                localizedLabel("Aktif", "Active")
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (selected) {
+                                                                scheme.onPrimaryContainer.copy(alpha = 0.14f)
                                                             } else {
-                                                                localizedLabel("Gunakan", "Use Node")
-                                                            },
-                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                            maxLines = 1
+                                                                scheme.surfaceContainerHighest
+                                                            }
                                                         )
-                                                    }
-
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            onTestNode(node)
-                                                            expandedNodePath = null
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = modeBadgeLabel(node.mode),
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                        ),
+                                                        color = if (selected) {
+                                                            scheme.onPrimaryContainer
+                                                        } else {
+                                                            scheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                }
+                                                if (testResult != null) {
+                                                    val passed = testResult.outcome == "passed"
+                                                    Text(
+                                                        text = if (passed) {
+                                                            localizedLabel("Lolos", "Pass")
+                                                        } else {
+                                                            localizedLabel("Gagal", "Fail")
                                                         },
-                                                        enabled = canTestThis,
-                                                        shape = CircleShape,
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(40.dp),
-                                                        contentPadding = PaddingValues(horizontal = 12.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.PlayArrow,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text(
-                                                            text = localizedLabel("Uji Node", "Test Node"),
-                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                            maxLines = 1
-                                                        )
-                                                    }
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                        ),
+                                                        color = if (passed) scheme.primary else scheme.error
+                                                    )
                                                 }
                                             }
+                                            Text(
+                                                text = compactNodePath(node.path),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (selected) {
+                                                    scheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                } else {
+                                                    scheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = { onTestNode(node) },
+                                            enabled = canTestItem,
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = localizedLabel("Uji Node", "Test Node"),
+                                                tint = if (canTestItem) {
+                                                    if (selected) scheme.onPrimaryContainer else scheme.primary
+                                                } else {
+                                                    scheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                                },
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -1908,641 +2174,6 @@ private fun ChargeCompatibilityScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun NodeCalibrationHeroCard(
-    liveSnapshot: BatteryLiveSnapshot,
-    calibration: CalibrationSnapshot,
-    activeNodePath: String?,
-    activeMode: String,
-    canRunDiag: Boolean,
-    isDaemonOffline: Boolean,
-    showResults: Boolean,
-    onToggleResults: () -> Unit,
-    onStartScan: () -> Unit,
-    onCancelScan: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val configured = !activeNodePath.isNullOrBlank()
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(LocalCornerRadius.current),
-        color = scheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (configured) {
-                                scheme.primaryContainer
-                            } else {
-                                scheme.surfaceContainerHighest
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (configured) Icons.Rounded.Verified else Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = if (configured) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (configured) {
-                                friendlyNodeName(activeNodePath)
-                            } else {
-                                localizedLabel("Belum dikalibrasi", "Not calibrated")
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (configured) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(scheme.primaryContainer)
-                                    .padding(horizontal = 9.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = modeBadgeLabel(activeMode),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                    ),
-                                    color = scheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = activeNodePath?.let { compactNodePath(it) } ?: localizedLabel(
-                            "Pindai otomatis untuk mencari jalur terbaik",
-                            "Run auto-scan to detect the best path"
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (calibration.isRunning) {
-                val phaseLabel = when (calibration.phase) {
-                    "sampling_baseline" -> localizedLabel("Mengukur arus dasar...", "Measuring baseline current...")
-                    "fast_fail" -> localizedLabel("Memeriksa respons kernel...", "Checking kernel response...")
-                    "trend_check" -> localizedLabel("Memantau penurunan arus...", "Monitoring current drop...")
-                    "settling" -> localizedLabel("Menunggu arus mencapai 0 mA...", "Waiting for current to settle...")
-                    "recovering" -> localizedLabel("Memulihkan arus...", "Recovering current...")
-                    else -> localizedLabel("Menguji node...", "Testing node...")
-                }
-                val currentName = if (!calibration.node.isNullOrBlank()) {
-                    friendlyNodeName(calibration.node, calibration.label)
-                } else {
-                    localizedLabel("Persiapan", "Pre-check")
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = currentName,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        val stepText = if (calibration.step > 0 && calibration.total > 0) {
-                            "${calibration.step}/${calibration.total} • ${calibration.elapsedSec}s"
-                        } else {
-                            "${calibration.elapsedSec}s"
-                        }
-                        Text(
-                            text = stepText,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = scheme.primary
-                        )
-                    }
-
-                    if (calibration.state == "testing" && calibration.maxSec > 0) {
-                        val frac = (calibration.elapsedSec.toFloat() / calibration.maxSec.toFloat()).coerceIn(0f, 1f)
-                        LinearProgressIndicator(
-                            progress = { frac },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = phaseLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        val flowText = if (calibration.baselineMa > 0) {
-                            "${calibration.baselineMa} → ${calibration.liveMa.coerceAtLeast(0)} mA"
-                        } else {
-                            "${calibration.liveMa.coerceAtLeast(0)} mA"
-                        }
-                        Text(
-                            text = flowText,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = scheme.onSurface
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onCancelScan,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp),
-                    shape = CircleShape
-                ) {
-                    Text(localizedLabel("Hentikan", "Stop"))
-                }
-            } else {
-                if (isDaemonOffline) {
-                    BatteryWarningBanner(
-                        title = localizedLabel("Daemon luminad tidak aktif", "luminad daemon offline"),
-                        description = localizedLabel(
-                            "Aktifkan daemon terlebih dahulu sebelum menjalankan kalibrasi.",
-                            "Start the daemon before running calibration."
-                        )
-                    )
-                } else if (calibration.state == "failed" && !calibration.error.isNullOrBlank()) {
-                    BatteryWarningBanner(
-                        title = localizedLabel("Kalibrasi gagal", "Calibration failed"),
-                        description = localizeCalibrationError(calibration.error)
-                    )
-                } else if (calibration.state == "done" && !calibration.winnerNode.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = scheme.primaryContainer.copy(alpha = 0.55f)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = localizedLabel(
-                                    "Terpilih: ${friendlyNodeName(calibration.winnerNode, calibration.winnerLabel)} (${modeBadgeLabel(calibration.winnerMode ?: inferModeForPath(calibration.winnerNode))})",
-                                    "Selected: ${friendlyNodeName(calibration.winnerNode, calibration.winnerLabel)} (${modeBadgeLabel(calibration.winnerMode ?: inferModeForPath(calibration.winnerNode))})"
-                                ),
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = scheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = onStartScan,
-                            enabled = canRunDiag,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp),
-                            shape = CircleShape
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = localizedLabel("Kalibrasi Otomatis", "Auto Calibrate"),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1
-                            )
-                        }
-
-                        if (calibration.results.isNotEmpty()) {
-                            FilledTonalButton(
-                                onClick = onToggleResults,
-                                modifier = Modifier.height(46.dp),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp)
-                            ) {
-                                Text(
-                                    text = localizedLabel("Riwayat (${calibration.results.size})", "Log (${calibration.results.size})"),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    if (!canRunDiag && !isDaemonOffline) {
-                        val hintText = when {
-                            !liveSnapshot.isPlugged -> localizedLabel(
-                                "Colokkan charger (baterai < 95%) untuk memulai kalibrasi",
-                                "Plug in a charger (battery < 95%) to start calibration"
-                            )
-                            liveSnapshot.percent >= 95 -> localizedLabel(
-                                "Baterai ${liveSnapshot.percent}% terlalu penuh, uji saat di bawah 95%",
-                                "Battery ${liveSnapshot.percent}% is too full, test below 95%"
-                            )
-                            else -> ""
-                        }
-                        if (hintText.isNotEmpty()) {
-                            Text(
-                                text = hintText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = showResults && calibration.results.isNotEmpty(),
-                    enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
-                ) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = scheme.surfaceContainer
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            calibration.results.forEachIndexed { idx, item ->
-                                val passed = item.outcome == "passed"
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = friendlyNodeName(item.node, item.label),
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = scheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${localizeCalibrationReason(item.reason)} • ${item.elapsedSec}s",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (passed) {
-                                            localizedLabel("Lolos", "Passed")
-                                        } else {
-                                            localizedLabel("Gagal", "Failed")
-                                        },
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (passed) scheme.primary else scheme.error
-                                    )
-                                }
-                                if (idx < calibration.results.lastIndex) {
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = scheme.outlineVariant.copy(alpha = 0.25f),
-                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NodeTelemetryBentoRow(
-    snapshot: BatteryLiveSnapshot,
-    baselineMa: Int,
-    isCalibrating: Boolean,
-    currentHistory: List<Float>
-) {
-    val scheme = MaterialTheme.colorScheme
-    val cardRadius = LocalCornerRadius.current
-    val waveColor by animateColorAsState(
-        targetValue = if (snapshot.isCharging || snapshot.runtimePaused) {
-            scheme.primary
-        } else {
-            scheme.primary.copy(alpha = 0.72f)
-        },
-        animationSpec = tween(220),
-        label = "bentoWaveColor"
-    )
-    val statusLabel = when {
-        snapshot.runtimePaused && snapshot.runtimeMode == "bypass" -> "Bypass"
-        snapshot.runtimePaused -> localizedLabel("Terputus", "Cut-off")
-        snapshot.isCharging -> localizedLabel("Mengisi", "Charging")
-        snapshot.isFull -> localizedLabel("Penuh", "Full")
-        snapshot.isPlugged -> localizedLabel("Siaga", "Standby")
-        else -> localizedLabel("Mengosongkan", "Discharging")
-    }
-    val signedText = if (snapshot.signedCurrentMa > 0) {
-        "+${snapshot.signedCurrentMa}"
-    } else {
-        "${snapshot.signedCurrentMa}"
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Surface(
-            modifier = Modifier
-                .weight(1.18f)
-                .height(132.dp),
-            shape = RoundedCornerShape(cardRadius),
-            color = scheme.surfaceContainerLow
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (snapshot.isCharging || snapshot.runtimePaused) {
-                                        scheme.primary
-                                    } else {
-                                        scheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                    }
-                                )
-                        )
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Medium,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        OdometerNumber(
-                            value = signedText,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (snapshot.isCharging || snapshot.runtimePaused) scheme.primary else scheme.onSurface
-                        )
-                        Text(
-                            text = "mA",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 3.dp)
-                        )
-                    }
-                }
-
-                val samples = currentHistory.toList()
-                val rawPeak = samples.maxOrNull() ?: 0f
-                val ceiling = if (isCalibrating && baselineMa > 0) {
-                    maxOf(rawPeak, baselineMa.toFloat(), 300f) * 1.12f
-                } else {
-                    (rawPeak * 1.3f).coerceAtLeast(250f)
-                }
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    val topPad = 4.dp.toPx()
-                    val bottomPad = 2.dp.toPx()
-                    val usableH = (h - topPad - bottomPad).coerceAtLeast(1f)
-
-                    if (samples.size >= 2) {
-                        val stepX = w / (samples.size - 1).toFloat()
-                        val points = samples.mapIndexed { idx, value ->
-                            val norm = (value / ceiling).coerceIn(0f, 1f)
-                            Offset(idx * stepX, topPad + usableH * (1f - norm))
-                        }
-
-                        val linePath = Path().apply {
-                            moveTo(points.first().x, points.first().y)
-                            for (i in 0 until points.lastIndex) {
-                                val p0 = points[i]
-                                val p1 = points[i + 1]
-                                val midX = (p0.x + p1.x) * 0.5f
-                                cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                            }
-                        }
-
-                        val fillPath = Path().apply {
-                            addPath(linePath)
-                            lineTo(points.last().x, h)
-                            lineTo(points.first().x, h)
-                            close()
-                        }
-
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    waveColor.copy(alpha = 0.24f),
-                                    waveColor.copy(alpha = 0.0f)
-                                ),
-                                startY = topPad,
-                                endY = h
-                            )
-                        )
-
-                        drawPath(
-                            path = linePath,
-                            color = waveColor,
-                            style = Stroke(
-                                width = 2.2.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
-                        )
-
-                        drawCircle(
-                            color = waveColor,
-                            radius = 3.dp.toPx(),
-                            center = points.last()
-                        )
-                    }
-                }
-            }
-        }
-
-        Surface(
-            modifier = Modifier
-                .weight(0.95f)
-                .height(132.dp),
-            shape = RoundedCornerShape(cardRadius),
-            color = scheme.surfaceContainerLow
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                BentoReadingRow(
-                    label = localizedLabel("Tegangan", "Voltage"),
-                    value = if (snapshot.voltageV > 0f) {
-                        String.format(Locale.US, "%.2f V", snapshot.voltageV)
-                    } else {
-                        "—"
-                    }
-                )
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.22f)
-                )
-                BentoReadingRow(
-                    label = localizedLabel("Suhu", "Temp"),
-                    value = if (snapshot.tempC > 0f) {
-                        String.format(Locale.US, "%.1f°C", snapshot.tempC)
-                    } else {
-                        "—"
-                    }
-                )
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.22f)
-                )
-                BentoReadingRow(
-                    label = "Baseline",
-                    value = if (baselineMa > 0) "$baselineMa mA" else "—"
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BentoReadingRow(
-    label: String,
-    value: String
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = scheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = scheme.onSurface,
-            maxLines = 1,
-            softWrap = false
-        )
     }
 }
 
