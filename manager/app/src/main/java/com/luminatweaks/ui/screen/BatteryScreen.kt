@@ -7,7 +7,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -56,11 +61,11 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -445,7 +450,7 @@ private fun inferModeForPath(path: String?): String {
 
 private fun friendlyNodeName(path: String?, fallbackLabel: String? = null): String {
     if (!fallbackLabel.isNullOrBlank()) return fallbackLabel
-    if (path.isNullOrBlank()) return "NEED_SETUP"
+    if (path.isNullOrBlank()) return "Unconfigured"
     val known = CURATED_CHARGE_NODES.firstOrNull { it.path == path }
     if (known != null) return known.label
     return path.substringAfterLast('/')
@@ -931,8 +936,8 @@ fun BatteryScreen(
 
                         val holdSubtitle = when {
                             !hasConfiguredNode && isSupported -> localizedLabel(
-                                "Atur node terlebih dahulu melalui Pemeriksaan Kompatibilitas",
-                                "Configure a node via Compatibility Check first"
+                                "Pilih atau kalibrasi node dulu lewat Kalibrasi Node",
+                                "Select or calibrate a node in Node Calibration first"
                             )
                             liveSnapshot.chargeHoldState == "active" && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
                                 "Terkunci di ${liveSnapshot.chargeHoldTarget}% saat sesi game berjalan",
@@ -954,20 +959,20 @@ fun BatteryScreen(
 
                         val compatSubtitle = when {
                             calibrationSnapshot.isRunning -> localizedLabel(
-                                "Menguji (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})...",
-                                "Testing (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})..."
+                                "Mengkalibrasi (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})...",
+                                "Calibrating (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})..."
                             )
                             supportState == ChargeSupportState.CHECKING -> localizedLabel(
-                                "Memeriksa node kontrol pengisian...",
-                                "Checking charge control nodes..."
+                                "Memindai jalur kontrol pengisian...",
+                                "Probing charge control paths..."
                             )
                             isUnsupported -> localizedLabel(
-                                "Tidak ada node kontrol pengisian di kernel",
-                                "No charge control node found in kernel"
+                                "Kernel tidak menyediakan node pengisian",
+                                "Kernel exposes no charge control node"
                             )
                             !hasConfiguredNode -> localizedLabel(
-                                "NEED_SETUP • Pindai atau pilih node target (${availableNodes.size} tersedia)",
-                                "NEED_SETUP • Scan or choose a target node (${availableNodes.size} available)"
+                                "Perlu kalibrasi • ${availableNodes.size} node terdeteksi",
+                                "Calibration needed • ${availableNodes.size} nodes detected"
                             )
                             else -> "${friendlyNodeName(nodePath)} • ${modeBadgeLabel(switchMode)}"
                         }
@@ -1134,7 +1139,7 @@ fun BatteryScreen(
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text(
-                                                text = localizedLabel("Pemeriksaan Kompatibilitas", "Compatibility Check"),
+                                                text = localizedLabel("Kalibrasi Node", "Node Calibration"),
                                                 style = MaterialTheme.typography.titleMedium.copy(
                                                     fontWeight = FontWeight.SemiBold,
                                                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1199,8 +1204,8 @@ fun BatteryScreen(
                                         }
                                         Text(
                                             text = localizedLabel(
-                                                "ChargeHold mengunci persentase baterai saat game dimulai (menjeda di target dan mengisi kembali jika turun 2%). Batas aman 20% memastikan pengisian tidak pernah dijeda saat baterai di bawah 20%. Override per-aplikasi tersedia di menu Aplikasi.",
-                                                "ChargeHold locks battery level when a game starts (pausing at target and resuming after a 2% drop). A 20% safety floor ensures charging is never paused below 20%. Per-app overrides are available in Apps."
+                                                "Menahan persentase baterai selama sesi game (jeda di level awal, isi ulang saat turun 2%) dengan batas aman 20%. Pengecualian tiap aplikasi dapat diatur di tab Aplikasi.",
+                                                "Holds battery percentage during gameplay (pauses at start level, resumes after a 2% drop) with a 20% safety floor. Per-app overrides are available in Apps."
                                             ),
                                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                                             color = scheme.onSurfaceVariant,
@@ -1481,6 +1486,15 @@ fun BatteryScreen(
     }
 }
 
+private fun compactNodePath(path: String): String {
+    val parts = path.trim('/').split('/').filter { it.isNotBlank() }
+    return if (parts.size >= 2) {
+        "${parts[parts.size - 2]}/${parts.last()}"
+    } else {
+        path
+    }
+}
+
 @Composable
 private fun ChargeCompatibilityScreen(
     liveSnapshot: BatteryLiveSnapshot,
@@ -1508,196 +1522,12 @@ private fun ChargeCompatibilityScreen(
         liveSnapshot.percent < 95 &&
         !isDaemonOffline &&
         availableNodes.isNotEmpty()
-    var inspectedNode by remember { mutableStateOf<ChargeNodeInfo?>(null) }
+
+    var expandedNodePath by remember { mutableStateOf<String?>(null) }
     var showResults by remember { mutableStateOf(false) }
 
-    inspectedNode?.let { node ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val isCurrentNode = node.path == activeNodePath
-        ModalBottomSheet(
-            onDismissRequest = { inspectedNode = null },
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = scheme.surfaceContainerLow,
-            dragHandle = { BottomSheetDefaults.DragHandle() }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = node.label,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(scheme.primaryContainer)
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = modeBadgeLabel(node.mode),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = scheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                    Text(
-                        text = node.path,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onSelectNode(node)
-                                inspectedNode = null
-                            },
-                        shape = connectedContainerShape(index = 0, count = 2),
-                        color = scheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(scheme.primary.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SwapHoriz,
-                                    contentDescription = null,
-                                    tint = scheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = if (isCurrentNode) {
-                                        localizedLabel("Node Aktif Saat Ini", "Currently Active Node")
-                                    } else {
-                                        localizedLabel("Gunakan Node Ini", "Switch Node")
-                                    },
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = scheme.onSurface
-                                )
-                                Text(
-                                    text = localizedLabel(
-                                        "Jadikan node ini sebagai target utama ChargeHold dan Batas Pengisian",
-                                        "Use this node as the target for ChargeHold and Charge Limit"
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    val canTestThis = canRunDiag && !calibration.isRunning
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (canTestThis) {
-                                    Modifier.clickable {
-                                        onTestNode(node)
-                                        inspectedNode = null
-                                    }
-                                } else {
-                                    Modifier.semantics(mergeDescendants = true) { disabled() }
-                                }
-                            ),
-                        shape = connectedContainerShape(index = 1, count = 2),
-                        color = scheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .alpha(if (canTestThis) 1f else 0.45f)
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(scheme.secondaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = scheme.onSecondaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = localizedLabel("Uji Node Ini", "Test This Node"),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = scheme.onSurface
-                                )
-                                Text(
-                                    text = when {
-                                        calibration.isRunning -> localizedLabel(
-                                            "Pengujian lain sedang berjalan",
-                                            "Another test is already running"
-                                        )
-                                        !liveSnapshot.isPlugged -> localizedLabel(
-                                            "Tidak terdeteksi sambungan pengisian daya, colokkan charger terlebih dahulu",
-                                            "No charger detected, plug in a charger before testing"
-                                        )
-                                        liveSnapshot.percent >= 95 -> localizedLabel(
-                                            "Baterai terlalu penuh (>= 95%) untuk pengujian arus",
-                                            "Battery level too high (>= 95%) for current testing"
-                                        )
-                                        isDaemonOffline -> localizedLabel(
-                                            "Daemon luminad tidak aktif",
-                                            "luminad daemon is not running"
-                                        )
-                                        else -> localizedLabel(
-                                            "Uji respons pemutusan arus khusus pada node ini",
-                                            "Test charging cut-off response on this node only"
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    val resultByNode = remember(calibration.results) {
+        calibration.results.associateBy { it.node }
     }
 
     Scaffold(
@@ -1723,7 +1553,7 @@ private fun ChargeCompatibilityScreen(
                     },
                     title = {
                         Text(
-                            text = localizedLabel("Pemeriksaan Kompatibilitas", "Compatibility Check"),
+                            text = localizedLabel("Kalibrasi Node", "Node Calibration"),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1751,415 +1581,59 @@ private fun ChargeCompatibilityScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "compat_current_status") {
-                val configured = !activeNodePath.isNullOrBlank()
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    BatterySectionHeader(title = localizedLabel("Status Saat Ini", "Current Status"))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(LocalCornerRadius.current),
-                        color = scheme.surfaceContainerLow
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (configured) {
-                                            scheme.primary.copy(alpha = 0.16f)
-                                        } else {
-                                            scheme.tertiary.copy(alpha = 0.16f)
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Bolt,
-                                    contentDescription = null,
-                                    tint = if (configured) scheme.primary else scheme.tertiary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = if (configured) friendlyNodeName(activeNodePath) else "NEED_SETUP",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                    ),
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = activeNodePath ?: localizedLabel(
-                                        "Node ChargeHold belum dipilih",
-                                        "No ChargeHold node configured yet"
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (configured) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(scheme.primaryContainer)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = modeBadgeLabel(activeMode),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = scheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+            item(key = "calib_hero_card") {
+                NodeCalibrationHeroCard(
+                    liveSnapshot = liveSnapshot,
+                    calibration = calibration,
+                    activeNodePath = activeNodePath,
+                    activeMode = activeMode,
+                    canRunDiag = canRunDiag,
+                    isDaemonOffline = isDaemonOffline,
+                    showResults = showResults,
+                    onToggleResults = { showResults = !showResults },
+                    onStartScan = onStartScan,
+                    onCancelScan = onCancelScan
+                )
             }
 
-            item(key = "compat_diagnostics") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    BatterySectionHeader(title = localizedLabel("Diagnostik", "Diagnostics"))
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(LocalCornerRadius.current),
-                        color = scheme.surfaceContainerLow
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(scheme.primary.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = null,
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Text(
-                                    text = localizedLabel("Pindai node yang tersedia", "Scan available nodes"),
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                    ),
-                                    color = scheme.onSurface
-                                )
-                            }
-
-                            if (calibration.isRunning) {
-                                val phaseLabel = when (calibration.phase) {
-                                    "sampling_baseline" -> localizedLabel("Mengukur arus dasar...", "Measuring baseline current...")
-                                    "fast_fail" -> localizedLabel("Memeriksa respons kernel...", "Checking kernel response...")
-                                    "trend_check" -> localizedLabel("Memantau penurunan arus...", "Monitoring current drop...")
-                                    "settling" -> localizedLabel("Menunggu arus mencapai 0 mA...", "Waiting for current to settle...")
-                                    "recovering" -> localizedLabel("Memulihkan arus...", "Recovering current...")
-                                    else -> localizedLabel("Menguji node...", "Testing node...")
-                                }
-                                val currentName = if (!calibration.node.isNullOrBlank()) {
-                                    friendlyNodeName(calibration.node, calibration.label)
-                                } else {
-                                    localizedLabel("Persiapan", "Pre-check")
-                                }
-
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = scheme.surfaceContainer
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = currentName,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = scheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            val stepText = if (calibration.step > 0 && calibration.total > 0) {
-                                                "${calibration.step}/${calibration.total} • ${calibration.elapsedSec}s"
-                                            } else {
-                                                "${calibration.elapsedSec}s"
-                                            }
-                                            Text(
-                                                text = stepText,
-                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                                color = scheme.primary
-                                            )
-                                        }
-
-                                        if (calibration.state == "testing" && calibration.maxSec > 0) {
-                                            val frac = (calibration.elapsedSec.toFloat() / calibration.maxSec.toFloat()).coerceIn(0f, 1f)
-                                            LinearProgressIndicator(
-                                                progress = { frac },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(6.dp)
-                                                    .clip(CircleShape)
-                                            )
-                                        } else {
-                                            LinearProgressIndicator(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(6.dp)
-                                                    .clip(CircleShape)
-                                            )
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = phaseLabel,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = scheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            val flowText = if (calibration.baselineMa > 0) {
-                                                "${calibration.baselineMa} → ${calibration.liveMa.coerceAtLeast(0)} mA"
-                                            } else {
-                                                "${calibration.liveMa.coerceAtLeast(0)} mA"
-                                            }
-                                            Text(
-                                                text = flowText,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontFeatureSettings = "tnum"
-                                                ),
-                                                color = scheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = onCancelScan,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp),
-                                    shape = CircleShape
-                                ) {
-                                    Text(localizedLabel("Batalkan", "Cancel"))
-                                }
-                            } else {
-                                val helperText = when {
-                                    !liveSnapshot.isPlugged -> localizedLabel(
-                                        "Tidak terdeteksi sambungan pengisian daya, harap colokkan pengisi daya sebelum menjalankan diagnostik.",
-                                        "No charger detected, please plug in a charger before running diagnostics."
-                                    )
-                                    liveSnapshot.percent >= 95 -> localizedLabel(
-                                        "Kapasitas baterai ${liveSnapshot.percent}% terlalu penuh (>= 95%). Uji saat baterai di bawah 95%.",
-                                        "Battery level (${liveSnapshot.percent}%) is too high (>= 95%). Run diagnostics below 95%."
-                                    )
-                                    isDaemonOffline -> localizedLabel(
-                                        "Daemon luminad tidak aktif. Jalankan daemon terlebih dahulu.",
-                                        "luminad daemon is offline. Start the daemon first."
-                                    )
-                                    else -> localizedLabel(
-                                        "Menguji semua node target pada kernel untuk menemukan jalur pemutus arus yang paling stabil.",
-                                        "Tests available kernel nodes to find the most reliable charge cut-off path."
-                                    )
-                                }
-
-                                Text(
-                                    text = helperText,
-                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                                    color = scheme.onSurfaceVariant
-                                )
-
-                                if (calibration.state == "failed" && !calibration.error.isNullOrBlank()) {
-                                    BatteryWarningBanner(
-                                        title = localizedLabel("Pengujian gagal", "Test failed"),
-                                        description = localizeCalibrationError(calibration.error)
-                                    )
-                                } else if (calibration.state == "done" && !calibration.winnerNode.isNullOrBlank()) {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = scheme.primaryContainer.copy(alpha = 0.55f)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = scheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = localizedLabel(
-                                                    "Lolos: ${friendlyNodeName(calibration.winnerNode, calibration.winnerLabel)} (${modeBadgeLabel(calibration.winnerMode ?: inferModeForPath(calibration.winnerNode))})",
-                                                    "Passed: ${friendlyNodeName(calibration.winnerNode, calibration.winnerLabel)} (${modeBadgeLabel(calibration.winnerMode ?: inferModeForPath(calibration.winnerNode))})"
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = scheme.onPrimaryContainer
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Button(
-                                    onClick = onStartScan,
-                                    enabled = canRunDiag,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp),
-                                    shape = CircleShape
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = localizedLabel("Mulai pemeriksaan kompatibilitas", "Start compatibility check"),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                }
-
-                                if (calibration.results.isNotEmpty()) {
-                                    Text(
-                                        text = if (showResults) {
-                                            localizedLabel("Sembunyikan detail uji", "Hide test details")
-                                        } else {
-                                            localizedLabel(
-                                                "Lihat detail uji (${calibration.results.size})",
-                                                "View test details (${calibration.results.size})"
-                                            )
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = scheme.primary,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { showResults = !showResults }
-                                            .padding(vertical = 2.dp, horizontal = 4.dp)
-                                    )
-
-                                    if (showResults) {
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = scheme.surfaceContainer
-                                        ) {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                calibration.results.forEachIndexed { idx, item ->
-                                                    val passed = item.outcome == "passed"
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Column(
-                                                            modifier = Modifier.weight(1f),
-                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = friendlyNodeName(item.node, item.label),
-                                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                                color = scheme.onSurface,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = "${localizeCalibrationReason(item.reason)} • ${item.elapsedSec}s",
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = scheme.onSurfaceVariant
-                                                            )
-                                                        }
-                                                        Spacer(modifier = Modifier.width(8.dp))
-                                                        Text(
-                                                            text = if (passed) {
-                                                                localizedLabel("Lolos", "Passed")
-                                                            } else {
-                                                                localizedLabel("Gagal", "Failed")
-                                                            },
-                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                            color = if (passed) scheme.primary else scheme.error
-                                                        )
-                                                    }
-                                                    if (idx < calibration.results.lastIndex) {
-                                                        HorizontalDivider(
-                                                            thickness = 1.dp,
-                                                            color = scheme.outlineVariant.copy(alpha = 0.25f),
-                                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "compat_live_telemetry") {
-                LiveCurrentTelemetryCard(
+            item(key = "calib_telemetry_bento") {
+                NodeTelemetryBentoRow(
                     snapshot = liveSnapshot,
                     baselineMa = calibration.baselineMa,
+                    isCalibrating = calibration.isRunning,
                     currentHistory = currentHistory
                 )
             }
 
             item(key = "compat_available_nodes") {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    BatterySectionHeader(
-                        title = localizedLabel(
-                            "Node target tersedia (${availableNodes.size})",
-                            "Available target nodes (${availableNodes.size})"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = localizedLabel("Node Kernel", "Kernel Nodes"),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    )
+                        Text(
+                            text = "${availableNodes.size}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
 
                     if (availableNodes.isEmpty()) {
                         Surface(
@@ -2175,8 +1649,8 @@ private fun ChargeCompatibilityScreen(
                             ) {
                                 Text(
                                     text = localizedLabel(
-                                        "Tidak ditemukan node kontrol pengisian di kernel ini",
-                                        "No charge control nodes found on this kernel"
+                                        "Tidak ada node kontrol pengisian yang tersedia",
+                                        "No charge control nodes available"
                                     ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = scheme.onSurfaceVariant
@@ -2187,86 +1661,244 @@ private fun ChargeCompatibilityScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             availableNodes.forEachIndexed { index, node ->
                                 val selected = node.path == activeNodePath
+                                val isExpanded = expandedNodePath == node.path
+                                val testResult = resultByNode[node.path]
+                                val chevronRotation by animateFloatAsState(
+                                    targetValue = if (isExpanded) 90f else 0f,
+                                    animationSpec = tween(180),
+                                    label = "nodeChevronRot"
+                                )
+                                val cardBg by animateColorAsState(
+                                    targetValue = when {
+                                        selected -> scheme.primaryContainer.copy(alpha = 0.48f)
+                                        isExpanded -> scheme.surfaceContainer
+                                        else -> scheme.surfaceContainerLow
+                                    },
+                                    animationSpec = tween(180),
+                                    label = "nodeCardBg"
+                                )
+
                                 Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { inspectedNode = node },
+                                    modifier = Modifier.fillMaxWidth(),
                                     shape = connectedContainerShape(index = index, count = availableNodes.size),
-                                    color = if (selected) {
-                                        scheme.primaryContainer.copy(alpha = 0.42f)
-                                    } else {
-                                        scheme.surfaceContainerLow
-                                    }
+                                    color = cardBg
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Box(
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
                                             modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(
-                                                    if (selected) {
-                                                        scheme.primary.copy(alpha = 0.18f)
-                                                    } else {
-                                                        scheme.surfaceContainerHighest
-                                                    }
-                                                ),
-                                            contentAlignment = Alignment.Center
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    expandedNodePath = if (isExpanded) null else node.path
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
-                                                contentDescription = null,
-                                                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = node.label,
-                                                    style = MaterialTheme.typography.titleSmall.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(
+                                                        if (selected) {
+                                                            scheme.primary
+                                                        } else {
+                                                            scheme.primary.copy(alpha = 0.12f)
+                                                        }
                                                     ),
-                                                    color = scheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Memory,
+                                                    contentDescription = null,
+                                                    tint = if (selected) scheme.onPrimary else scheme.primary,
+                                                    modifier = Modifier.size(19.dp)
                                                 )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(scheme.surfaceContainerHighest)
-                                                        .padding(horizontal = 7.dp, vertical = 1.dp)
+                                            }
+
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Text(
-                                                        text = modeBadgeLabel(node.mode),
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.SemiBold
+                                                        text = node.label,
+                                                        style = MaterialTheme.typography.titleSmall.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
                                                         ),
-                                                        color = scheme.onSurfaceVariant
+                                                        color = scheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
                                                     )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (selected) {
+                                                                    scheme.onPrimaryContainer.copy(alpha = 0.14f)
+                                                                } else {
+                                                                    scheme.surfaceContainerHighest
+                                                                }
+                                                            )
+                                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = modeBadgeLabel(node.mode),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                            ),
+                                                            color = if (selected) {
+                                                                scheme.onPrimaryContainer
+                                                            } else {
+                                                                scheme.onSurfaceVariant
+                                                            }
+                                                        )
+                                                    }
+                                                    if (testResult != null) {
+                                                        val passed = testResult.outcome == "passed"
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (passed) {
+                                                                        scheme.primary.copy(alpha = 0.16f)
+                                                                    } else {
+                                                                        scheme.errorContainer
+                                                                    }
+                                                                )
+                                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (passed) {
+                                                                    localizedLabel("Lolos", "Pass")
+                                                                } else {
+                                                                    localizedLabel("Gagal", "Fail")
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                                ),
+                                                                color = if (passed) scheme.primary else scheme.onErrorContainer
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Text(
+                                                    text = compactNodePath(node.path),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (selected) {
+                                                        scheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            Icon(
+                                                imageVector = Icons.Rounded.ChevronRight,
+                                                contentDescription = null,
+                                                tint = if (selected) {
+                                                    scheme.onPrimaryContainer
+                                                } else {
+                                                    scheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .graphicsLayer { rotationZ = chevronRotation }
+                                            )
+                                        }
+
+                                        AnimatedVisibility(
+                                            visible = isExpanded,
+                                            enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+                                            exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                                        ) {
+                                            val canTestThis = canRunDiag && !calibration.isRunning
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                HorizontalDivider(
+                                                    thickness = 1.dp,
+                                                    color = scheme.outlineVariant.copy(alpha = 0.24f)
+                                                )
+
+                                                Text(
+                                                    text = node.path,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = scheme.onSurfaceVariant
+                                                )
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            onSelectNode(node)
+                                                            expandedNodePath = null
+                                                        },
+                                                        enabled = !selected,
+                                                        shape = CircleShape,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(40.dp),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = if (selected) {
+                                                                localizedLabel("Aktif", "Active")
+                                                            } else {
+                                                                localizedLabel("Gunakan", "Use Node")
+                                                            },
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                            maxLines = 1
+                                                        )
+                                                    }
+
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            onTestNode(node)
+                                                            expandedNodePath = null
+                                                        },
+                                                        enabled = canTestThis,
+                                                        shape = CircleShape,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(40.dp),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.PlayArrow,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = localizedLabel("Uji Node", "Test Node"),
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                            maxLines = 1
+                                                        )
+                                                    }
                                                 }
                                             }
-                                            Text(
-                                                text = node.path,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = scheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
                                         }
                                     }
                                 }
@@ -2280,25 +1912,20 @@ private fun ChargeCompatibilityScreen(
 }
 
 @Composable
-private fun LiveCurrentTelemetryCard(
-    snapshot: BatteryLiveSnapshot,
-    baselineMa: Int,
-    currentHistory: List<Float>
+private fun NodeCalibrationHeroCard(
+    liveSnapshot: BatteryLiveSnapshot,
+    calibration: CalibrationSnapshot,
+    activeNodePath: String?,
+    activeMode: String,
+    canRunDiag: Boolean,
+    isDaemonOffline: Boolean,
+    showResults: Boolean,
+    onToggleResults: () -> Unit,
+    onStartScan: () -> Unit,
+    onCancelScan: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val accent = when {
-        snapshot.runtimePaused -> scheme.tertiary
-        snapshot.isCharging -> scheme.primary
-        else -> scheme.secondary
-    }
-    val statusLabel = when {
-        snapshot.runtimePaused && snapshot.runtimeMode == "bypass" -> "Bypass"
-        snapshot.runtimePaused -> localizedLabel("Terputus", "Cut-off")
-        snapshot.isCharging -> localizedLabel("Mengisi", "Charging")
-        snapshot.isFull -> localizedLabel("Penuh", "Full")
-        snapshot.isPlugged -> localizedLabel("Siaga", "Standby")
-        else -> localizedLabel("Mengosongkan", "Discharging")
-    }
+    val configured = !activeNodePath.isNullOrBlank()
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2308,111 +1935,486 @@ private fun LiveCurrentTelemetryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.16f)),
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (configured) {
+                                scheme.primaryContainer
+                            } else {
+                                scheme.surfaceContainerHighest
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Bolt,
+                        imageVector = if (configured) Icons.Rounded.Verified else Icons.Rounded.Tune,
                         contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(20.dp)
+                        tint = if (configured) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (configured) {
+                                friendlyNodeName(activeNodePath)
+                            } else {
+                                localizedLabel("Belum dikalibrasi", "Not calibrated")
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (configured) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(scheme.primaryContainer)
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = modeBadgeLabel(activeMode),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    ),
+                                    color = scheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = "Live Telemetry",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        text = activeNodePath?.let { compactNodePath(it) } ?: localizedLabel(
+                            "Pindai otomatis untuk mencari jalur terbaik",
+                            "Run auto-scan to detect the best path"
                         ),
-                        color = scheme.onSurface
-                    )
-                    Text(
-                        text = if (snapshot.isPlugged) {
-                            localizedLabel("Memantau arus dan tegangan secara langsung", "Monitoring live charging current and voltage")
-                        } else {
-                            localizedLabel("Colokkan pengisi daya untuk mulai memantau", "Connect a charger to start probing")
-                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TelemetryMetricPill(
-                    label = localizedLabel("Arus", "Current"),
-                    value = "${snapshot.signedCurrentMa} mA",
-                    modifier = Modifier.weight(1f)
-                )
-                TelemetryMetricPill(
-                    label = localizedLabel("Tegangan", "Voltage"),
-                    value = if (snapshot.voltageV > 0f) {
-                        String.format(Locale.US, "%.2f V", snapshot.voltageV)
+            if (calibration.isRunning) {
+                val phaseLabel = when (calibration.phase) {
+                    "sampling_baseline" -> localizedLabel("Mengukur arus dasar...", "Measuring baseline current...")
+                    "fast_fail" -> localizedLabel("Memeriksa respons kernel...", "Checking kernel response...")
+                    "trend_check" -> localizedLabel("Memantau penurunan arus...", "Monitoring current drop...")
+                    "settling" -> localizedLabel("Menunggu arus mencapai 0 mA...", "Waiting for current to settle...")
+                    "recovering" -> localizedLabel("Memulihkan arus...", "Recovering current...")
+                    else -> localizedLabel("Menguji node...", "Testing node...")
+                }
+                val currentName = if (!calibration.node.isNullOrBlank()) {
+                    friendlyNodeName(calibration.node, calibration.label)
+                } else {
+                    localizedLabel("Persiapan", "Pre-check")
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = currentName,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val stepText = if (calibration.step > 0 && calibration.total > 0) {
+                            "${calibration.step}/${calibration.total} • ${calibration.elapsedSec}s"
+                        } else {
+                            "${calibration.elapsedSec}s"
+                        }
+                        Text(
+                            text = stepText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = scheme.primary
+                        )
+                    }
+
+                    if (calibration.state == "testing" && calibration.maxSec > 0) {
+                        val frac = (calibration.elapsedSec.toFloat() / calibration.maxSec.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
                     } else {
-                        "N/A"
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                TelemetryMetricPill(
-                    label = "Baseline",
-                    value = if (baselineMa > 0) "$baselineMa mA" else "N/A",
-                    modifier = Modifier.weight(1f)
-                )
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = phaseLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val flowText = if (calibration.baselineMa > 0) {
+                            "${calibration.baselineMa} → ${calibration.liveMa.coerceAtLeast(0)} mA"
+                        } else {
+                            "${calibration.liveMa.coerceAtLeast(0)} mA"
+                        }
+                        Text(
+                            text = flowText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = scheme.onSurface
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onCancelScan,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = CircleShape
+                ) {
+                    Text(localizedLabel("Hentikan", "Stop"))
+                }
+            } else {
+                if (isDaemonOffline) {
+                    BatteryWarningBanner(
+                        title = localizedLabel("Daemon luminad tidak aktif", "luminad daemon offline"),
+                        description = localizedLabel(
+                            "Aktifkan daemon terlebih dahulu sebelum menjalankan kalibrasi.",
+                            "Start the daemon before running calibration."
+                        )
+                    )
+                } else if (calibration.state == "failed" && !calibration.error.isNullOrBlank()) {
+                    BatteryWarningBanner(
+                        title = localizedLabel("Kalibrasi gagal", "Calibration failed"),
+                        description = localizeCalibrationError(calibration.error)
+                    )
+                } else if (calibration.state == "done" && !calibration.winnerNode.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.primaryContainer.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = localizedLabel(
+                                    "Terpilih: ${friendlyNodeName(calibration.winnerNode, calibration.winnerLabel)} (${modeBadgeLabel(calibration.winnerMode ?: inferModeForPath(calibration.winnerNode))})",
+                                    "Selected: ${friendlyNodeName(calibration.winnerNode, calibration.winnerLabel)} (${modeBadgeLabel(calibration.winnerMode ?: inferModeForPath(calibration.winnerNode))})"
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = scheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onStartScan,
+                            enabled = canRunDiag,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = CircleShape
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = localizedLabel("Kalibrasi Otomatis", "Auto Calibrate"),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        }
+
+                        if (calibration.results.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = onToggleResults,
+                                modifier = Modifier.height(46.dp),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = localizedLabel("Riwayat (${calibration.results.size})", "Log (${calibration.results.size})"),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (!canRunDiag && !isDaemonOffline) {
+                        val hintText = when {
+                            !liveSnapshot.isPlugged -> localizedLabel(
+                                "Colokkan charger (baterai < 95%) untuk memulai kalibrasi",
+                                "Plug in a charger (battery < 95%) to start calibration"
+                            )
+                            liveSnapshot.percent >= 95 -> localizedLabel(
+                                "Baterai ${liveSnapshot.percent}% terlalu penuh, uji saat di bawah 95%",
+                                "Battery ${liveSnapshot.percent}% is too full, test below 95%"
+                            )
+                            else -> ""
+                        }
+                        if (hintText.isNotEmpty()) {
+                            Text(
+                                text = hintText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showResults && calibration.results.isNotEmpty(),
+                    enter = expandVertically(tween(200)) + fadeIn(tween(150)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.surfaceContainer
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            calibration.results.forEachIndexed { idx, item ->
+                                val passed = item.outcome == "passed"
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = friendlyNodeName(item.node, item.label),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = scheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${localizeCalibrationReason(item.reason)} • ${item.elapsedSec}s",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (passed) {
+                                            localizedLabel("Lolos", "Passed")
+                                        } else {
+                                            localizedLabel("Gagal", "Failed")
+                                        },
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (passed) scheme.primary else scheme.error
+                                    )
+                                }
+                                if (idx < calibration.results.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = scheme.outlineVariant.copy(alpha = 0.25f),
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
+        }
+    }
+}
 
-            val gridColor = scheme.outlineVariant.copy(alpha = 0.35f)
-            val samples = currentHistory.toList()
-            val peakSample = (samples.maxOrNull() ?: 0f).coerceAtLeast(1000f)
+@Composable
+private fun NodeTelemetryBentoRow(
+    snapshot: BatteryLiveSnapshot,
+    baselineMa: Int,
+    isCalibrating: Boolean,
+    currentHistory: List<Float>
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cardRadius = LocalCornerRadius.current
+    val waveColor by animateColorAsState(
+        targetValue = if (snapshot.isCharging || snapshot.runtimePaused) {
+            scheme.primary
+        } else {
+            scheme.primary.copy(alpha = 0.72f)
+        },
+        animationSpec = tween(220),
+        label = "bentoWaveColor"
+    )
+    val statusLabel = when {
+        snapshot.runtimePaused && snapshot.runtimeMode == "bypass" -> "Bypass"
+        snapshot.runtimePaused -> localizedLabel("Terputus", "Cut-off")
+        snapshot.isCharging -> localizedLabel("Mengisi", "Charging")
+        snapshot.isFull -> localizedLabel("Penuh", "Full")
+        snapshot.isPlugged -> localizedLabel("Siaga", "Standby")
+        else -> localizedLabel("Mengosongkan", "Discharging")
+    }
+    val signedText = if (snapshot.signedCurrentMa > 0) {
+        "+${snapshot.signedCurrentMa}"
+    } else {
+        "${snapshot.signedCurrentMa}"
+    }
 
-            Box(
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            modifier = Modifier
+                .weight(1.18f)
+                .height(132.dp),
+            shape = RoundedCornerShape(cardRadius),
+            color = scheme.surfaceContainerLow
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(84.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(scheme.surfaceContainer)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (snapshot.isCharging || snapshot.runtimePaused) {
+                                        scheme.primary
+                                    } else {
+                                        scheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    }
+                                )
+                        )
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        OdometerNumber(
+                            value = signedText,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (snapshot.isCharging || snapshot.runtimePaused) scheme.primary else scheme.onSurface
+                        )
+                        Text(
+                            text = "mA",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 3.dp)
+                        )
+                    }
+                }
+
+                val samples = currentHistory.toList()
+                val rawPeak = samples.maxOrNull() ?: 0f
+                val ceiling = if (isCalibrating && baselineMa > 0) {
+                    maxOf(rawPeak, baselineMa.toFloat(), 300f) * 1.12f
+                } else {
+                    (rawPeak * 1.3f).coerceAtLeast(250f)
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                ) {
                     val w = size.width
                     val h = size.height
                     val topPad = 4.dp.toPx()
-                    val bottomPad = 4.dp.toPx()
+                    val bottomPad = 2.dp.toPx()
                     val usableH = (h - topPad - bottomPad).coerceAtLeast(1f)
-
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
-                    for (row in 0..2) {
-                        val gy = topPad + (usableH * row / 2f)
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(0f, gy),
-                            end = Offset(w, gy),
-                            strokeWidth = 1.dp.toPx(),
-                            pathEffect = if (row == 2) null else dashEffect
-                        )
-                    }
 
                     if (samples.size >= 2) {
                         val stepX = w / (samples.size - 1).toFloat()
                         val points = samples.mapIndexed { idx, value ->
-                            val norm = (value / peakSample).coerceIn(0f, 1f)
-                            val px = idx * stepX
-                            val py = topPad + usableH * (1f - norm)
-                            Offset(px, py)
+                            val norm = (value / ceiling).coerceIn(0f, 1f)
+                            Offset(idx * stepX, topPad + usableH * (1f - norm))
                         }
 
                         val linePath = Path().apply {
@@ -2427,8 +2429,8 @@ private fun LiveCurrentTelemetryCard(
 
                         val fillPath = Path().apply {
                             addPath(linePath)
-                            lineTo(points.last().x, topPad + usableH)
-                            lineTo(points.first().x, topPad + usableH)
+                            lineTo(points.last().x, h)
+                            lineTo(points.first().x, h)
                             close()
                         }
 
@@ -2436,52 +2438,111 @@ private fun LiveCurrentTelemetryCard(
                             path = fillPath,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    accent.copy(alpha = 0.24f),
-                                    accent.copy(alpha = 0.0f)
+                                    waveColor.copy(alpha = 0.24f),
+                                    waveColor.copy(alpha = 0.0f)
                                 ),
                                 startY = topPad,
-                                endY = topPad + usableH
+                                endY = h
                             )
                         )
 
                         drawPath(
                             path = linePath,
-                            color = accent,
+                            color = waveColor,
                             style = Stroke(
-                                width = 2.4.dp.toPx(),
+                                width = 2.2.dp.toPx(),
                                 cap = StrokeCap.Round,
                                 join = StrokeJoin.Round
                             )
                         )
 
-                        val tip = points.last()
                         drawCircle(
-                            color = accent.copy(alpha = 0.24f),
-                            radius = 6.dp.toPx(),
-                            center = tip
-                        )
-                        drawCircle(
-                            color = accent,
+                            color = waveColor,
                             radius = 3.dp.toPx(),
-                            center = tip
+                            center = points.last()
                         )
                     }
                 }
             }
+        }
 
-            Box(
+        Surface(
+            modifier = Modifier
+                .weight(0.95f)
+                .height(132.dp),
+            shape = RoundedCornerShape(cardRadius),
+            color = scheme.surfaceContainerLow
+        ) {
+            Column(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = accent
+                BentoReadingRow(
+                    label = localizedLabel("Tegangan", "Voltage"),
+                    value = if (snapshot.voltageV > 0f) {
+                        String.format(Locale.US, "%.2f V", snapshot.voltageV)
+                    } else {
+                        "—"
+                    }
+                )
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.22f)
+                )
+                BentoReadingRow(
+                    label = localizedLabel("Suhu", "Temp"),
+                    value = if (snapshot.tempC > 0f) {
+                        String.format(Locale.US, "%.1f°C", snapshot.tempC)
+                    } else {
+                        "—"
+                    }
+                )
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.22f)
+                )
+                BentoReadingRow(
+                    label = "Baseline",
+                    value = if (baselineMa > 0) "$baselineMa mA" else "—"
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BentoReadingRow(
+    label: String,
+    value: String
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurface,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -2604,7 +2665,7 @@ private fun BatteryGuideSheetContent() {
             )
 
             BatteryGuideSection(
-                title = localizedLabel("Pemeriksaan Kompatibilitas", "Compatibility Check"),
+                title = localizedLabel("Kalibrasi Node", "Node Calibration"),
                 subtitle = localizedLabel("Rekomendasi", "Recommendation"),
                 items = listOf(
                     localizedLabel(
