@@ -8,14 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       build_mode:
-        description: 'Mode build (auto / daemon_only / full)'
+        description: 'Mode build (full / daemon_only)'
         required: true
-        default: 'auto'
+        default: 'full'
         type: choice
         options:
-          - auto
-          - daemon_only
           - full
+          - daemon_only
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -36,32 +35,13 @@ jobs:
         id: detect
         run: |
           MODE="${{ github.event.inputs.build_mode }}"
-          if [ -z "$MODE" ]; then
-            MODE="auto"
-          fi
-
-          BUILD_APK="true"
           if [ "$MODE" = "daemon_only" ]; then
             BUILD_APK="false"
-          elif [ "$MODE" = "full" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            BUILD_APK="true"
           else
-            BEFORE="${{ github.event.before }}"
-            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-              CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
-            else
-              CHANGED=$(git diff-tree --no-commit-id --name-only -r HEAD)
-            fi
-
-            if echo "$CHANGED" | grep -q '^manager/'; then
-              BUILD_APK="true"
-            else
-              BUILD_APK="false"
-            fi
+            BUILD_APK="true"
           fi
-
           echo "build_apk=${BUILD_APK}" >> "$GITHUB_OUTPUT"
-          echo "Build mode: ${MODE} -> build_apk=${BUILD_APK}"
+          echo "Build mode: ${MODE:-full} -> build_apk=${BUILD_APK}"
 
       - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@v2
@@ -152,7 +132,6 @@ jobs:
         run: |
           mkdir -p dist
           SHORT_SHA=$(git rev-parse --short HEAD)
-
           MOD_VER=$(grep "^version=" module/module.prop 2>/dev/null | head -n 1 | cut -d'=' -f2 | tr -d '[:space:]')
           if [ -z "$MOD_VER" ]; then
             echo "::error::module/module.prop is missing a version"
@@ -162,35 +141,28 @@ jobs:
             v*|V*) ;;
             *) MOD_VER="v${MOD_VER}" ;;
           esac
-
           if [ "${{ github.ref_name }}" = "Astaroth" ]; then
             MOD_VER="${MOD_VER}-Astaroth"
           fi
-
           if [ "$BUILD_APK" = "true" ]; then
             ZIP_NAME="LuminaTweaks-${MOD_VER}-ci${{ github.run_number }}-${SHORT_SHA}.zip"
           else
             ZIP_NAME="LuminaTweaks-daemon-${MOD_VER}-ci${{ github.run_number }}-${SHORT_SHA}.zip"
           fi
           ZIP_TARGET="${GITHUB_WORKSPACE}/dist/${ZIP_NAME}"
-
           mkdir -p build_module
           if [ -d "module" ]; then
             cp -r module/* build_module/
           fi
-
           if [ "${{ github.ref_name }}" = "Astaroth" ]; then
             sed -i 's/^name=.*/& (Astaroth)/' build_module/module.prop
             sed -i "s/^version=.*/version=${MOD_VER}/" build_module/module.prop
           fi
-
           mkdir -p build_module/docs
           cp LICENSE build_module/docs/LICENSE
           cp NOTICE.md build_module/docs/NOTICE.md
-
           rm -rf build_module/system build_module/webroot build_module/common build_module/manager.apk
           find build_module -maxdepth 1 -name '*.bak' -delete
-
           mkdir -p build_module/bin
           cp daemon/target/aarch64-linux-android/release/luminad build_module/bin/luminad
           chmod 755 build_module/bin/luminad
@@ -198,7 +170,6 @@ jobs:
           chmod 755 build_module/bin/lumina-binder
           chmod 755 build_module/bin/soc.sh 2>/dev/null || true
           chmod 644 build_module/bin/binder_resolver.apk 2>/dev/null || true
-
           if [ "$BUILD_APK" = "true" ]; then
             APK_FILE=$(ls dist/*-signed.apk 2>/dev/null | head -n 1)
             if [ -z "$APK_FILE" ]; then
@@ -209,11 +180,9 @@ jobs:
           else
             echo "Mode daemon_only: melewati pengemasan manager.apk"
           fi
-
           cd build_module
           zip -r6 "$ZIP_TARGET" ./*
           cd ..
-
           echo "ZIP_PATH=dist/${ZIP_NAME}" >> $GITHUB_ENV
 
       - name: Send Build to Telegram Channel
@@ -234,10 +203,8 @@ jobs:
             echo "[!] File ZIP flashable tidak ditemukan!"
             exit 1
           fi
-
           WORKFLOW_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
           SAFE_MSG=$(echo "$COMMIT_RAW_MSG" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-
           TITLE="LuminaTweaks"
           if [ "${{ github.ref_name }}" = "Astaroth" ]; then
             TITLE="LuminaTweaks (Astaroth)"
@@ -245,22 +212,17 @@ jobs:
           if [ "$BUILD_APK" != "true" ]; then
             TITLE="${TITLE} [Daemon Only]"
           fi
-
           CAPTION="<b>${TITLE}</b>
           #ci_${RUN_NUM}
-
           <pre>${SAFE_MSG}</pre>
-
           <a href=\"${COMMIT_URL}\">Commit</a>
           <a href=\"${WORKFLOW_URL}\">Workflow run</a>"
-
           THUMB_ARG=""
           if [ -f "thumb.jpg" ]; then
             THUMB_ARG="-F thumbnail=@thumb.jpg"
           elif [ -f "thumb.png" ]; then
             THUMB_ARG="-F thumbnail=@thumb.png"
           fi
-
           curl -sS --fail --retry 5 --retry-delay 5 --retry-all-errors -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
             --form-string chat_id="${CHAT_ID}" \
             -F document=@"${TARGET_FILE}" \
