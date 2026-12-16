@@ -106,10 +106,13 @@ impl UtilityController {
         soonest
     }
 
-    pub fn tick(&mut self, screen_awake: bool) {
-        self.battery_ctrl.tick();
-
+    pub fn tick(&mut self, screen_awake: bool, active_game_pkg: Option<&str>) {
         let screen_changed = self.was_screen_on != screen_awake;
+        if screen_changed {
+            self.battery_ctrl.mark_dirty();
+        }
+        self.battery_ctrl.tick(active_game_pkg, screen_awake);
+
         self.was_screen_on = screen_awake;
 
         if screen_awake {

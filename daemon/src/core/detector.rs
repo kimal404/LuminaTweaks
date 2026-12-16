@@ -63,6 +63,7 @@ pub struct AppConfig {
     pub profile: String,
     pub lite_mode: String,
     pub dnd: String,
+    pub charge_hold: String,
     pub refresh_rate: String,
     pub texture_enabled: bool,
     pub texture_detail: i32,
@@ -938,6 +939,23 @@ fn extract_app_config(item: &Value) -> AppConfig {
         _ => "default".to_string(),
     };
 
+    let charge_hold = match item.get("charge_hold").or_else(|| item.get("chargeHold")) {
+        Some(Value::Bool(b)) => {
+            if *b {
+                "on".to_string()
+            } else {
+                "off".to_string()
+            }
+        }
+        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => "on".to_string(),
+            "off" | "false" | "0" => "off".to_string(),
+            "default" | "auto" => "default".to_string(),
+            _ => "default".to_string(),
+        },
+        _ => "default".to_string(),
+    };
+
     let refresh_rate = match item.get("refresh_rate").or_else(|| item.get("refreshRate")) {
         Some(Value::Number(n)) => n.to_string(),
         Some(Value::String(s)) => s.clone(),
@@ -982,6 +1000,7 @@ fn extract_app_config(item: &Value) -> AppConfig {
         profile,
         lite_mode,
         dnd,
+        charge_hold,
         refresh_rate,
         texture_enabled,
         texture_detail,
@@ -1026,6 +1045,7 @@ pub fn get_app_config(pkg: &str) -> Option<AppConfig> {
             profile: "default".to_string(),
             lite_mode: meta.lite_mode,
             dnd: meta.dnd,
+            charge_hold: "default".to_string(),
             refresh_rate: "default".to_string(),
             texture_enabled: false,
             texture_detail: 0,
@@ -1042,6 +1062,7 @@ pub fn get_app_config(pkg: &str) -> Option<AppConfig> {
             profile: "default".to_string(),
             lite_mode: "default".to_string(),
             dnd: "default".to_string(),
+            charge_hold: "default".to_string(),
             refresh_rate: "default".to_string(),
             texture_enabled: false,
             texture_detail: 0,

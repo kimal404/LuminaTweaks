@@ -809,6 +809,7 @@ fn main() {
 
     let mut config_watcher = watcher::ConfigWatcher::new();
     let mut last_pkg_for_texture: Option<String> = None;
+    let mut last_battery_target: Option<String> = None;
     let mut fallback_blocked_until = Instant::now();
     let mut last_screen_state: Option<bool> = None;
     let mut fps_monitor = fps::FpsMonitor::new();
@@ -896,7 +897,6 @@ fn main() {
             }
             last_screen_state = Some(screen_awake);
         }
-        utility_ctrl.tick(screen_awake);
         runtime.low_power = binder_client
             .power_save_state()
             .unwrap_or_else(is_low_power_active);
@@ -1319,6 +1319,12 @@ fn main() {
             last_pkg_for_texture = None;
             None
         };
+
+        if current_target != last_battery_target {
+            last_battery_target = current_target.clone();
+            utility_ctrl.mark_dirty();
+        }
+        utility_ctrl.tick(screen_awake, current_target.as_deref());
 
         let preview_active = screen_awake && shared_state.fps_preview_active();
         let fps_package = if preview_active {

@@ -46,13 +46,15 @@ const CONFIG_FILES: [&str; 7] = [
     "benchmark_auto",
 ];
 
-const UTILITY_FILES: [&str; 6] = [
+const UTILITY_FILES: [&str; 8] = [
     "aggressive_doze",
     "gms_limit",
     "charge_limit_enabled",
     "fast_charge_enabled",
+    "charge_hold_enabled",
     "charge_limit_target",
     "charge_switch",
+    "charge_calibrate_cmd",
 ];
 
 const EVENT_HEADER_SIZE: usize = 16;
