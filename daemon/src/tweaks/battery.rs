@@ -160,6 +160,18 @@ const CHARGE_SWITCH_CANDIDATES: &[(&str, SwitchMode, &str, &str)] = &[
         "cut",
     ),
     (
+        "/sys/devices/platform/charger/tran_aichg_disable_charger",
+        SwitchMode::Static("1", "0"),
+        "Transsion AI Charge Disable",
+        "cut",
+    ),
+    (
+        "/sys/class/power_supply/battery/disable",
+        SwitchMode::Static("1", "0"),
+        "Battery Disable",
+        "cut",
+    ),
+    (
         "/sys/class/power_supply/battery/store_mode",
         SwitchMode::Static("1", "0"),
         "Store Mode",
@@ -240,10 +252,84 @@ fn switch_default_label(path: &str) -> &'static str {
     }
 }
 
+fn format_dynamic_fcc_label(supply_name: &str) -> String {
+    let cleaned = supply_name
+        .split(':')
+        .find(|part| part.contains('@'))
+        .map(|part| part.split('@').next().unwrap_or(part))
+        .unwrap_or(supply_name);
+    if cleaned.is_empty() {
+        "Charger FCC".to_string()
+    } else {
+        format!("{} FCC", cleaned.to_ascii_uppercase())
+    }
+}
+
+fn discover_power_supply_fcc_nodes() -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir("/sys/class/power_supply") else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == "battery" {
+            continue;
+        }
+        let fcc_path = entry.path().join("constant_charge_current");
+        if !fcc_path.exists() {
+            continue;
+        }
+        let writable = fs::metadata(&fcc_path)
+            .map(|m| m.permissions().mode() & 0o200 != 0)
+            .unwrap_or(false);
+        if !writable {
+            continue;
+        }
+        let Some(path_str) = fcc_path.to_str() else {
+            continue;
+        };
+        if CHARGE_SWITCH_CANDIDATES
+            .iter()
+            .any(|&(p, _, _, _)| p == path_str)
+        {
+            continue;
+        }
+        found.push((path_str.to_string(), format_dynamic_fcc_label(&name)));
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
 fn export_available_nodes() {
     let mut nodes = Vec::new();
+    let dynamic_fcc = discover_power_supply_fcc_nodes();
     for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
-        if !Path::new(path).exists() {
+        if mode_tag != "bypass" || !Path::new(path).exists() {
+            continue;
+        }
+        let (stop_val, resume_val) = match mode {
+            SwitchMode::Static(s, r) => (s.to_string(), r.to_string()),
+            SwitchMode::DynamicZero => ("0".to_string(), "auto".to_string()),
+        };
+        nodes.push(AvailableNodeInfo {
+            path: path.to_string(),
+            label: label.to_string(),
+            mode: mode_tag.to_string(),
+            stop_val,
+            resume_val,
+        });
+    }
+    for (path, label) in &dynamic_fcc {
+        nodes.push(AvailableNodeInfo {
+            path: path.clone(),
+            label: label.clone(),
+            mode: "bypass".to_string(),
+            stop_val: "0".to_string(),
+            resume_val: "auto".to_string(),
+        });
+    }
+    for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
+        if mode_tag == "bypass" || !Path::new(path).exists() {
             continue;
         }
         let (stop_val, resume_val) = match mode {
@@ -304,6 +390,15 @@ fn resolve_dynamic_resume(path: &str) -> Option<String> {
             let trimmed = raw.trim();
             if trimmed.parse::<u64>().map(|v| v > 0).unwrap_or(false) {
                 return Some(trimmed.to_string());
+            }
+        }
+        if let Some(parent) = Path::new(path).parent() {
+            let sibling_max = parent.join("current_max");
+            if let Ok(raw) = fs::read_to_string(&sibling_max) {
+                let trimmed = raw.trim();
+                if trimmed.parse::<u64>().map(|v| v > 0).unwrap_or(false) {
+                    return Some(trimmed.to_string());
+                }
             }
         }
     }
@@ -513,11 +608,18 @@ impl ChargeSwitch {
                 };
             }
         }
-        let label = switch_default_label(target_path);
         let mode_tag = switch_mode_tag(target_path);
         if is_dynamic_current_node(target_path) {
-            Self::new_dynamic(target_path, label, mode_tag)
+            let dyn_label = Path::new(target_path)
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .filter(|&n| n != "battery")
+                .map(format_dynamic_fcc_label)
+                .unwrap_or_else(|| switch_default_label(target_path).to_string());
+            Self::new_dynamic(target_path, &dyn_label, mode_tag)
         } else {
+            let label = switch_default_label(target_path);
             let (stop_val, resume_val) = infer_switch_values(target_path);
             Some(Self::new_static(target_path, stop_val, resume_val, label, mode_tag))
         }
@@ -584,7 +686,33 @@ impl ChargeSwitch {
             }
         }
         for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
-            if failed.contains(path) || !Path::new(path).exists() {
+            if mode_tag != "bypass" || failed.contains(path) || !Path::new(path).exists() {
+                continue;
+            }
+            if out.iter().any(|sw| sw.path == path) {
+                continue;
+            }
+            match mode {
+                SwitchMode::Static(stop_val, resume_val) => {
+                    out.push(Self::new_static(path, stop_val, resume_val, label, mode_tag));
+                }
+                SwitchMode::DynamicZero => {
+                    if let Some(sw) = Self::new_dynamic(path, label, mode_tag) {
+                        out.push(sw);
+                    }
+                }
+            }
+        }
+        for (path, label) in discover_power_supply_fcc_nodes() {
+            if failed.contains(&path) || out.iter().any(|sw| sw.path == path) {
+                continue;
+            }
+            if let Some(sw) = Self::new_dynamic(&path, &label, "bypass") {
+                out.push(sw);
+            }
+        }
+        for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
+            if mode_tag == "bypass" || failed.contains(path) || !Path::new(path).exists() {
                 continue;
             }
             if out.iter().any(|sw| sw.path == path) {
@@ -607,7 +735,33 @@ impl ChargeSwitch {
     fn calibration_candidates() -> Vec<Self> {
         let mut out: Vec<Self> = Vec::new();
         for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
-            if !Path::new(path).exists() {
+            if mode_tag != "bypass" || !Path::new(path).exists() {
+                continue;
+            }
+            if out.iter().any(|sw| sw.path == path) {
+                continue;
+            }
+            match mode {
+                SwitchMode::Static(stop_val, resume_val) => {
+                    out.push(Self::new_static(path, stop_val, resume_val, label, mode_tag));
+                }
+                SwitchMode::DynamicZero => {
+                    if let Some(sw) = Self::new_dynamic(path, label, mode_tag) {
+                        out.push(sw);
+                    }
+                }
+            }
+        }
+        for (path, label) in discover_power_supply_fcc_nodes() {
+            if out.iter().any(|sw| sw.path == path) {
+                continue;
+            }
+            if let Some(sw) = Self::new_dynamic(&path, &label, "bypass") {
+                out.push(sw);
+            }
+        }
+        for &(path, mode, label, mode_tag) in CHARGE_SWITCH_CANDIDATES {
+            if mode_tag == "bypass" || !Path::new(path).exists() {
                 continue;
             }
             if out.iter().any(|sw| sw.path == path) {

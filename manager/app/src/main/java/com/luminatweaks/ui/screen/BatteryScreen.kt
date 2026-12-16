@@ -289,6 +289,20 @@ private val CURATED_CHARGE_NODES = listOf(
         "cut"
     ),
     ChargeNodeInfo(
+        "/sys/devices/platform/charger/tran_aichg_disable_charger",
+        "1",
+        "0",
+        "Transsion AI Charge Disable",
+        "cut"
+    ),
+    ChargeNodeInfo(
+        "/sys/class/power_supply/battery/disable",
+        "1",
+        "0",
+        "Battery Disable",
+        "cut"
+    ),
+    ChargeNodeInfo(
         "/sys/class/power_supply/battery/store_mode",
         "1",
         "0",
