@@ -32,7 +32,6 @@ pub const PUBLIC_STATUS_PATH: &str = "/data/local/tmp/lumina.fps";
 
 const APP_FPS_PATH: &str = "/data/data/com.luminatweaks/files/lumina.fps";
 const APP_PACKAGE_DIR: &str = "/data/data/com.luminatweaks";
-const FAST_INTERVAL: Duration = Duration::from_millis(200);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const SLOW_INTERVAL: Duration = Duration::from_millis(1000);
 const IDLE_INTERVAL: Duration = Duration::from_secs(20);
@@ -44,6 +43,8 @@ const STALE_NS: u64 = 1_000_000_000;
 const TIMESTATS_ARM_WARMUP: Duration = Duration::from_millis(450);
 const TASK_FPS_WARMUP: Duration = Duration::from_millis(2500);
 const TASK_FPS_STALE: Duration = Duration::from_millis(2500);
+const TASK_FPS_RECHECK: Duration = Duration::from_secs(6);
+const FPSGO_TID_REFRESH: Duration = Duration::from_secs(3);
 const IDLE_MARKER: f32 = -1.0;
 const FPSGO_STATUS_PATHS: &[&str] = &[
     "/sys/kernel/debug/fpsgo/fstb/fpsgo_status",
@@ -77,18 +78,17 @@ fn monotonic_ns() -> u64 {
 }
 
 fn write_status_file(path: &str, frame: &str) {
-    let Some(parent) = Path::new(path).parent() else {
-        return;
-    };
-    if fs::create_dir_all(parent).is_err() {
-        return;
-    }
-
     let temp = format!("{}.tmp", path);
-    if fs::write(&temp, frame).is_ok() {
-        let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(0o644));
-        let _ = fs::rename(&temp, path);
+    if fs::write(&temp, frame).is_err() {
+        let Some(parent) = Path::new(path).parent() else {
+            return;
+        };
+        if fs::create_dir_all(parent).is_err() || fs::write(&temp, frame).is_err() {
+            return;
+        }
     }
+    let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(0o644));
+    let _ = fs::rename(&temp, path);
 }
 
 enum GpuSource {
@@ -828,56 +828,6 @@ impl LatencyTracker {
     }
 }
 
-fn query_gfxinfo(package: &str) -> Option<(f32, f32)> {
-    let text = run_command(&["dumpsys", "gfxinfo", package, "framestats"])?;
-    let mut in_data = false;
-    let mut timestamps: Vec<u64> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line == "---PROFILEDATA---" {
-            in_data = !in_data;
-            continue;
-        }
-        if !in_data || line.is_empty() || line.starts_with("Flags") {
-            continue;
-        }
-        let values: Vec<&str> = line.split(',').collect();
-        if values.len() < 13 {
-            continue;
-        }
-
-        let present = values
-            .get(18)
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|v| *v > 0)
-            .or_else(|| values.get(12).and_then(|v| v.trim().parse::<u64>().ok()));
-        if let Some(present) = present {
-            timestamps.push(present);
-        }
-    }
-    if timestamps.len() < 2 {
-        return None;
-    }
-    timestamps.sort_unstable();
-    let newest = *timestamps.last()?;
-    let now = monotonic_ns();
-    if now > 0 && now.saturating_sub(newest) > STALE_NS {
-        return None;
-    }
-    let cutoff = newest.saturating_sub(WINDOW_NS);
-    let window: Vec<u64> = timestamps.into_iter().filter(|ts| *ts >= cutoff).collect();
-    if window.len() < 2 {
-        return None;
-    }
-    let span = window[window.len() - 1].saturating_sub(window[0]);
-    if span == 0 {
-        return None;
-    }
-    let fps = ((window.len() - 1) as f64 * 1_000_000_000.0 / span as f64) as f32;
-    let frametime = span as f32 / (window.len() - 1) as f32 / 1_000_000.0;
-    Some((fps, frametime))
-}
-
 fn collect_tids(pid: i32) -> HashSet<i32> {
     let mut tids = HashSet::new();
     tids.insert(pid);
@@ -891,35 +841,90 @@ fn collect_tids(pid: i32) -> HashSet<i32> {
     tids
 }
 
-fn query_fpsgo(pid: i32) -> Option<(f32, f32)> {
-    if pid <= 0 {
-        return None;
+struct FpsgoTracker {
+    cached_pid: i32,
+    tids: HashSet<i32>,
+    last_tid_scan: Option<Instant>,
+    cached_path: Option<&'static str>,
+}
+
+impl FpsgoTracker {
+    fn new() -> Self {
+        Self {
+            cached_pid: 0,
+            tids: HashSet::new(),
+            last_tid_scan: None,
+            cached_path: None,
+        }
     }
-    for path in FPSGO_STATUS_PATHS {
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        let tids = collect_tids(pid);
+
+    fn reset(&mut self) {
+        self.cached_pid = 0;
+        self.tids.clear();
+        self.last_tid_scan = None;
+    }
+
+    fn refresh_tids(&mut self, pid: i32) {
+        let expired = self
+            .last_tid_scan
+            .map(|at| at.elapsed() >= FPSGO_TID_REFRESH)
+            .unwrap_or(true);
+        if self.cached_pid != pid || expired {
+            self.cached_pid = pid;
+            self.tids = collect_tids(pid);
+            self.last_tid_scan = Some(Instant::now());
+        }
+    }
+
+    fn read_status(&mut self) -> Option<String> {
+        if let Some(path) = self.cached_path {
+            if let Ok(text) = fs::read_to_string(path) {
+                return Some(text);
+            }
+            self.cached_path = None;
+        }
+        for &path in FPSGO_STATUS_PATHS {
+            if let Ok(text) = fs::read_to_string(path) {
+                self.cached_path = Some(path);
+                return Some(text);
+            }
+        }
+        None
+    }
+
+    fn query(&mut self, pid: i32) -> Option<(f32, f32)> {
+        if pid <= 0 {
+            return None;
+        }
+        let text = self.read_status()?;
+        self.refresh_tids(pid);
+
+        let mut best_fps: f32 = 0.0;
         for line in text.lines() {
             let fields: Vec<&str> = line.split_whitespace().collect();
             if fields.len() < 6 {
                 continue;
             }
-            let Some(row_tid) = fields[0].parse::<i32>().ok() else {
+            let Ok(row_tid) = fields[0].parse::<i32>() else {
                 continue;
             };
-            if !tids.contains(&row_tid) {
+            if !self.tids.contains(&row_tid) {
                 continue;
             }
             let Ok(fps) = fields[5].parse::<f32>() else {
                 continue;
             };
-            if fps.is_finite() && fps > 0.0 && fps <= 360.0 {
-                return Some((fps, 1000.0 / fps));
+            if fps.is_finite() && fps > best_fps && fps <= 360.0 {
+                best_fps = fps;
             }
         }
+
+        if best_fps > 0.0 {
+            Some((best_fps, 1000.0 / best_fps))
+        } else {
+            None
+        }
     }
-    None
 }
 
 fn parse_leading_i32(text: &str) -> Option<i32> {
@@ -998,7 +1003,9 @@ enum TaskFpsSample {
 struct TaskFpsTracker {
     session: Option<crate::binder::TaskFpsSession>,
     package: Option<String>,
+    task_id: Option<i32>,
     attached_at: Option<Instant>,
+    stale_since: Option<Instant>,
     seen_report: bool,
 }
 
@@ -1007,7 +1014,9 @@ impl TaskFpsTracker {
         Self {
             session: None,
             package: None,
+            task_id: None,
             attached_at: None,
+            stale_since: None,
             seen_report: false,
         }
     }
@@ -1015,8 +1024,28 @@ impl TaskFpsTracker {
     fn reset(&mut self) {
         self.session = None;
         self.package = None;
+        self.task_id = None;
         self.attached_at = None;
+        self.stale_since = None;
         self.seen_report = false;
+    }
+
+    fn attach_task(&mut self, package: &str, task_id: i32) -> bool {
+        match crate::binder::TaskFpsSession::attach(task_id) {
+            Ok(session) => {
+                self.session = Some(session);
+                self.package = Some(package.to_string());
+                self.task_id = Some(task_id);
+                self.attached_at = Some(Instant::now());
+                self.stale_since = None;
+                self.seen_report = false;
+                true
+            }
+            Err(_) => {
+                self.reset();
+                false
+            }
+        }
     }
 
     fn sample(&mut self, package: &str) -> TaskFpsSample {
@@ -1027,14 +1056,8 @@ impl TaskFpsTracker {
             let Some(task_id) = find_task_id(package) else {
                 return TaskFpsSample::Failed;
             };
-            match crate::binder::TaskFpsSession::attach(task_id) {
-                Ok(session) => {
-                    self.session = Some(session);
-                    self.package = Some(package.to_string());
-                    self.attached_at = Some(Instant::now());
-                    self.seen_report = false;
-                }
-                Err(_) => return TaskFpsSample::Failed,
+            if !self.attach_task(package, task_id) {
+                return TaskFpsSample::Failed;
             }
         }
 
@@ -1042,6 +1065,7 @@ impl TaskFpsTracker {
             return TaskFpsSample::Failed;
         };
         if let Some(fps) = session.latest(TASK_FPS_STALE) {
+            self.stale_since = None;
             if fps > 0.0 {
                 self.seen_report = true;
                 return TaskFpsSample::Reading(fps, 1000.0 / fps);
@@ -1051,11 +1075,31 @@ impl TaskFpsTracker {
             }
         }
 
-        if !self.seen_report
-            && self
-                .attached_at
-                .map(|at| at.elapsed() < TASK_FPS_WARMUP)
-                .unwrap_or(false)
+        if self.seen_report {
+            let since = *self.stale_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= TASK_FPS_RECHECK {
+                self.stale_since = Some(Instant::now());
+                match find_task_id(package) {
+                    Some(next_id) if Some(next_id) != self.task_id => {
+                        if self.attach_task(package, next_id) {
+                            return TaskFpsSample::Warming;
+                        }
+                        return TaskFpsSample::Failed;
+                    }
+                    None => {
+                        self.reset();
+                        return TaskFpsSample::Failed;
+                    }
+                    _ => {}
+                }
+            }
+            return TaskFpsSample::Reading(0.0, 0.0);
+        }
+
+        if self
+            .attached_at
+            .map(|at| at.elapsed() < TASK_FPS_WARMUP)
+            .unwrap_or(false)
         {
             return TaskFpsSample::Warming;
         }
@@ -1067,10 +1111,9 @@ impl TaskFpsTracker {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
-    TimeStats,
     TaskFps,
+    TimeStats,
     Latency,
-    GfxInfo,
     Vendor,
     Unavailable,
 }
@@ -1078,10 +1121,9 @@ enum Source {
 impl Source {
     fn as_str(self) -> &'static str {
         match self {
-            Source::TimeStats => "timestats",
             Source::TaskFps => "taskfps",
+            Source::TimeStats => "timestats",
             Source::Latency => "latency",
-            Source::GfxInfo => "gfxinfo",
             Source::Vendor => "fpsgo",
             Source::Unavailable => "unavailable",
         }
@@ -1089,10 +1131,9 @@ impl Source {
 
     fn next(self) -> Self {
         match self {
-            Source::TimeStats => Source::TaskFps,
-            Source::TaskFps => Source::Latency,
-            Source::Latency => Source::GfxInfo,
-            Source::GfxInfo => Source::Vendor,
+            Source::TaskFps => Source::TimeStats,
+            Source::TimeStats => Source::Latency,
+            Source::Latency => Source::Vendor,
             Source::Vendor | Source::Unavailable => Source::Unavailable,
         }
     }
@@ -1188,14 +1229,15 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut profile = "Balanced".to_string();
     let mut target_hz = 0u32;
 
-    let mut source = Source::TimeStats;
+    let mut source = Source::TaskFps;
     let mut active_source: Option<&'static str> = None;
     let mut missing = 0u32;
     let mut unavailable_at: Option<Instant> = None;
 
-    let mut timestats = TimeStatsTracker::new();
     let mut taskfps = TaskFpsTracker::new();
+    let mut timestats = TimeStatsTracker::new();
     let mut latency = LatencyTracker::new();
+    let mut fpsgo = FpsgoTracker::new();
     let mut bench = BenchmarkRecorder::new();
     let mut slow = false;
 
@@ -1209,9 +1251,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
         }
 
         let wait = if package.is_some() {
-            if source == Source::Vendor {
-                FAST_INTERVAL
-            } else if slow {
+            if source == Source::Unavailable || slow {
                 SLOW_INTERVAL
             } else {
                 SAMPLE_INTERVAL
@@ -1229,14 +1269,19 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 target_hz: next_hz,
             }) => {
                 let changed = next != package || next_game != game_active || next_pid != pid;
-                if next != package {
-                    timestats.reset_tracking();
+                let pid_restarted = next_pid > 0 && pid > 0 && next_pid != pid;
+                if next != package || pid_restarted {
+                    timestats.disable();
                     taskfps.reset();
                     latency.reset();
+                    fpsgo.reset();
                     missing = 0;
-                    source = Source::TimeStats;
+                    source = Source::TaskFps;
                     active_source = None;
                     unavailable_at = None;
+                    slow = false;
+                } else if next_pid != pid {
+                    fpsgo.reset();
                 }
                 package = next;
                 game_active = next_game;
@@ -1249,7 +1294,9 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         timestats.disable();
                         taskfps.reset();
                         latency.reset();
+                        fpsgo.reset();
                         active_source = None;
+                        slow = false;
                         write_idle(false, None);
                         continue;
                     }
@@ -1297,32 +1344,32 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 .map(|at| at.elapsed() >= RETRY_SOURCE_AFTER)
                 .unwrap_or(true)
             {
-                source = Source::TimeStats;
+                source = Source::TaskFps;
                 unavailable_at = None;
+                slow = false;
                 timestats.reset_tracking();
                 taskfps.reset();
                 latency.reset();
+                fpsgo.reset();
             } else {
-                write_idle(game_active, package.as_deref());
                 continue;
             }
         }
 
         let now = monotonic_ns();
         let reading = match source {
-            Source::TimeStats => match timestats.sample(target, now) {
-                TimeStatsSample::Reading(fps, ft) => Some((fps, ft)),
-                TimeStatsSample::Warming => continue,
-                TimeStatsSample::Failed => None,
-            },
             Source::TaskFps => match taskfps.sample(target) {
                 TaskFpsSample::Reading(fps, ft) => Some((fps, ft)),
                 TaskFpsSample::Warming => continue,
                 TaskFpsSample::Failed => None,
             },
+            Source::TimeStats => match timestats.sample(target, now) {
+                TimeStatsSample::Reading(fps, ft) => Some((fps, ft)),
+                TimeStatsSample::Warming => continue,
+                TimeStatsSample::Failed => None,
+            },
             Source::Latency => latency.query(target),
-            Source::GfxInfo => query_gfxinfo(target),
-            Source::Vendor => query_fpsgo(pid),
+            Source::Vendor => fpsgo.query(pid),
             Source::Unavailable => None,
         };
 
@@ -1355,6 +1402,9 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     }
                     if source == Source::Latency {
                         latency.reset();
+                    }
+                    if source == Source::Vendor {
+                        fpsgo.reset();
                     }
                     source = next;
                     slow = false;

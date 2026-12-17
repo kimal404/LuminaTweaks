@@ -2,7 +2,7 @@ name: Build & Sign Release
 
 on:
   push:
-    branches: [ main, Astaroth ]
+    branches: [ main, dev, Astaroth ]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -55,7 +55,7 @@ jobs:
             COMMIT_MSG=$(git log -1 --pretty=%B)
             if echo "$COMMIT_MSG" | grep -qi '\[skip-tg\]'; then
               TG_TARGET="skip"
-            elif echo "$COMMIT_MSG" | grep -qi '\[dm\]'; then
+            elif [ "${{ github.ref_name }}" = "dev" ] || echo "$COMMIT_MSG" | grep -qi '\[dm\]'; then
               TG_TARGET="dm"
             else
               TG_TARGET="channel"
