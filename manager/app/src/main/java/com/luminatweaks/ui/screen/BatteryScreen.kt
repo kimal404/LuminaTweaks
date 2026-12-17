@@ -7,16 +7,19 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -54,27 +57,19 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -174,7 +169,7 @@ private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
 private const val TELEMETRY_HISTORY_CAPACITY = 28
 
-private data class ChargeNodeInfo(
+internal data class ChargeNodeInfo(
     val path: String,
     val stopVal: String,
     val resumeVal: String,
@@ -317,14 +312,14 @@ private enum class ChargeSupportState {
     MISSING_NODE
 }
 
-private enum class DaemonRunState {
+internal enum class DaemonRunState {
     CHECKING,
     RUNNING,
     DISABLED,
     STOPPED
 }
 
-private data class BatteryLiveSnapshot(
+internal data class BatteryLiveSnapshot(
     val percent: Int = 0,
     val isPlugged: Boolean = false,
     val isCharging: Boolean = false,
@@ -345,7 +340,7 @@ private data class BatteryLiveSnapshot(
     val daemonState: DaemonRunState = DaemonRunState.CHECKING
 )
 
-private data class CalibrationResultItem(
+internal data class CalibrationResultItem(
     val node: String,
     val label: String,
     val mode: String,
@@ -354,7 +349,7 @@ private data class CalibrationResultItem(
     val elapsedSec: Int
 )
 
-private data class CalibrationSnapshot(
+internal data class CalibrationSnapshot(
     val state: String = "idle",
     val phase: String = "idle",
     val step: Int = 0,
@@ -461,7 +456,7 @@ private fun inferModeForPath(path: String?): String {
     }
 }
 
-private fun friendlyNodeName(path: String?, fallbackLabel: String? = null): String {
+internal fun friendlyNodeName(path: String?, fallbackLabel: String? = null): String {
     if (!fallbackLabel.isNullOrBlank()) return fallbackLabel
     if (path.isNullOrBlank()) return "Unconfigured"
     val known = CURATED_CHARGE_NODES.firstOrNull { it.path == path }
@@ -476,7 +471,7 @@ private fun friendlyNodeName(path: String?, fallbackLabel: String? = null): Stri
         }
 }
 
-private fun modeBadgeLabel(mode: String): String {
+internal fun modeBadgeLabel(mode: String): String {
     return if (mode == "bypass") "Bypass" else "Cut"
 }
 
@@ -515,11 +510,6 @@ fun BatteryScreen(
         )
     }
     val wattHistory = remember {
-        mutableStateListOf<Float>().apply {
-            repeat(TELEMETRY_HISTORY_CAPACITY) { add(0f) }
-        }
-    }
-    val currentHistory = remember {
         mutableStateListOf<Float>().apply {
             repeat(TELEMETRY_HISTORY_CAPACITY) { add(0f) }
         }
@@ -624,12 +614,6 @@ fun BatteryScreen(
             }
             wattHistory.add(watts)
 
-            val maSample = abs(latest.signedCurrentMa).toFloat()
-            if (currentHistory.size >= TELEMETRY_HISTORY_CAPACITY) {
-                currentHistory.removeAt(0)
-            }
-            currentHistory.add(maSample)
-
             delay(1000L)
         }
     }
@@ -664,9 +648,8 @@ fun BatteryScreen(
         isForward = { _, target -> target }
     ) { inCompatScreen ->
         if (inCompatScreen) {
-            ChargeCompatibilityScreen(
+            BatteryCalibrationScreen(
                 liveSnapshot = liveSnapshot,
-                currentHistory = currentHistory,
                 calibration = calibrationSnapshot,
                 availableNodes = availableNodes,
                 activeNodePath = nodePath,
@@ -924,8 +907,12 @@ fun BatteryScreen(
 
                     item(key = "charge_hold_section") {
                         val canToggleHold = isSupported && hasConfiguredNode
+                        val holdEngaged = chargeHoldEnabled && canToggleHold
+                        val holdActiveLive = liveSnapshot.chargeHoldState == "active" && canToggleHold
+                        val holdFloorLive = liveSnapshot.chargeHoldState == "floor" && canToggleHold
+
                         val holdIconBg by animateColorAsState(
-                            targetValue = if (chargeHoldEnabled && canToggleHold) {
+                            targetValue = if (holdEngaged) {
                                 scheme.primary.copy(alpha = 0.16f)
                             } else {
                                 scheme.surfaceContainerHighest
@@ -934,7 +921,7 @@ fun BatteryScreen(
                             label = "holdIconBg"
                         )
                         val holdIconTint by animateColorAsState(
-                            targetValue = if (chargeHoldEnabled && canToggleHold) {
+                            targetValue = if (holdEngaged) {
                                 scheme.primary
                             } else {
                                 scheme.onSurfaceVariant
@@ -943,26 +930,53 @@ fun BatteryScreen(
                             label = "holdIconTint"
                         )
 
-                        val holdSubtitle = when {
+                        val holdBadgeText = when {
+                            !hasConfiguredNode && isSupported -> localizedLabel("Perlu Node", "Setup")
+                            holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
+                                "Terkunci ${liveSnapshot.chargeHoldTarget}%",
+                                "Locked ${liveSnapshot.chargeHoldTarget}%"
+                            )
+                            holdFloorLive -> localizedLabel("Batas 20%", "20% Floor")
+                            holdEngaged -> localizedLabel("Siaga", "Standby")
+                            else -> null
+                        }
+                        val holdBadgeBg by animateColorAsState(
+                            targetValue = when {
+                                !hasConfiguredNode && isSupported -> scheme.tertiary.copy(alpha = 0.16f)
+                                holdFloorLive -> scheme.tertiary.copy(alpha = 0.16f)
+                                holdActiveLive -> scheme.primaryContainer
+                                else -> scheme.primary.copy(alpha = 0.14f)
+                            },
+                            animationSpec = tween(220),
+                            label = "holdBadgeBg"
+                        )
+                        val holdBadgeFg by animateColorAsState(
+                            targetValue = when {
+                                !hasConfiguredNode && isSupported -> scheme.tertiary
+                                holdFloorLive -> scheme.tertiary
+                                holdActiveLive -> scheme.onPrimaryContainer
+                                else -> scheme.primary
+                            },
+                            animationSpec = tween(220),
+                            label = "holdBadgeFg"
+                        )
+
+                        val holdDescription = when {
                             !hasConfiguredNode && isSupported -> localizedLabel(
-                                "Pilih atau kalibrasi node dulu lewat Kalibrasi Node",
-                                "Select or calibrate a node in Node Calibration first"
+                                "Kalibrasi node terlebih dahulu di bawah untuk mengaktifkan penahan daya saat bermain game.",
+                                "Calibrate a node below first to enable holding battery level during gameplay."
                             )
-                            liveSnapshot.chargeHoldState == "active" && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
-                                "Terkunci di ${liveSnapshot.chargeHoldTarget}% saat sesi game berjalan",
-                                "Locked at ${liveSnapshot.chargeHoldTarget}% during active game session"
+                            holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
+                                "Menahan baterai di ${liveSnapshot.chargeHoldTarget}% selama game berjalan. Otomatis isi ulang jika turun 2% atau di bawah 20%.",
+                                "Holding battery at ${liveSnapshot.chargeHoldTarget}% during gameplay. Resumes after a 2% drop or below 20%."
                             )
-                            liveSnapshot.chargeHoldState == "floor" -> localizedLabel(
-                                "Baterai di bawah 20% • Mengisi hingga batas aman",
-                                "Battery below 20% • Charging until safety floor"
-                            )
-                            chargeHoldEnabled -> localizedLabel(
-                                "Siaga • Mengunci persentase baterai otomatis saat bermain game",
-                                "Standby • Automatically locks battery level during gameplay"
+                            holdFloorLive -> localizedLabel(
+                                "Baterai masih di bawah batas aman 20%. Pengisian dilanjutkan terlebih dahulu sebelum ditahan.",
+                                "Battery is below the 20% safety floor. Charging continues until it reaches 20%."
                             )
                             else -> localizedLabel(
-                                "Tahan persentase baterai saat bermain game untuk mengurangi panas",
-                                "Hold battery percentage while gaming to reduce heat"
+                                "Menahan persentase baterai selama sesi game untuk mengurangi panas (isi ulang saat turun 2%, batas aman 20%). Pengecualian tiap aplikasi diatur di tab Aplikasi.",
+                                "Holds battery percentage during gameplay to reduce heat (resumes on a 2% drop, 20% safety floor). Per-app overrides are in Apps."
                             )
                         }
 
@@ -980,10 +994,10 @@ fun BatteryScreen(
                                 "Kernel exposes no charge control node"
                             )
                             !hasConfiguredNode -> localizedLabel(
-                                "Perlu kalibrasi • ${availableNodes.size} node terdeteksi",
-                                "Calibration needed • ${availableNodes.size} nodes detected"
+                                "${availableNodes.size} node terdeteksi • Ketuk untuk atur",
+                                "${availableNodes.size} nodes detected • Tap to configure"
                             )
-                            else -> "${friendlyNodeName(nodePath)} • ${modeBadgeLabel(switchMode)}"
+                            else -> friendlyNodeName(nodePath)
                         }
 
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1008,78 +1022,104 @@ fun BatteryScreen(
                                                 Modifier.semantics(mergeDescendants = true) { disabled() }
                                             }
                                         ),
-                                    shape = connectedContainerShape(index = 0, count = 3),
+                                    shape = connectedContainerShape(index = 0, count = 2),
                                     color = controlCardBg
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .alpha(if (canToggleHold) 1f else 0.52f)
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            .alpha(if (canToggleHold) 1f else 0.56f)
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(holdIconBg),
-                                            contentAlignment = Alignment.Center
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Shield,
-                                                contentDescription = null,
-                                                tint = holdIconTint,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = "ChargeHold",
-                                                style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                ),
-                                                color = scheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = holdSubtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (liveSnapshot.chargeHoldState == "active") {
-                                                    scheme.primary
-                                                } else {
-                                                    scheme.onSurfaceVariant
-                                                },
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        Switch(
-                                            checked = chargeHoldEnabled && canToggleHold,
-                                            onCheckedChange = { checked ->
-                                                if (!canToggleHold) return@Switch
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                chargeHoldEnabled = checked
-                                                BatteryUiCache.saveChargeHold(checked)
-                                            },
-                                            enabled = canToggleHold,
-                                            thumbContent = {
-                                                Icon(
-                                                    imageVector = if (chargeHoldEnabled && canToggleHold) {
-                                                        Icons.Rounded.Check
-                                                    } else {
-                                                        Icons.Rounded.Close
-                                                    },
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(holdIconBg),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                ChargeHoldBatteryIcon(
+                                                    tint = holdIconTint,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "ChargeHold",
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                    ),
+                                                    color = scheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+
+                                                if (holdBadgeText != null) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(holdBadgeBg)
+                                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = holdBadgeText,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                            ),
+                                                            color = holdBadgeFg,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Switch(
+                                                checked = holdEngaged,
+                                                onCheckedChange = { checked ->
+                                                    if (!canToggleHold) return@Switch
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    chargeHoldEnabled = checked
+                                                    BatteryUiCache.saveChargeHold(checked)
+                                                },
+                                                enabled = canToggleHold,
+                                                thumbContent = {
+                                                    Icon(
+                                                        imageVector = if (holdEngaged) {
+                                                            Icons.Rounded.Check
+                                                        } else {
+                                                            Icons.Rounded.Close
+                                                        },
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                                                    )
+                                                }
+                                            )
+                                        }
+
+                                        Text(
+                                            text = holdDescription,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                lineHeight = 18.sp
+                                            ),
+                                            color = if (holdActiveLive) {
+                                                scheme.primary
+                                            } else {
+                                                scheme.onSurfaceVariant
                                             }
                                         )
                                     }
@@ -1098,7 +1138,7 @@ fun BatteryScreen(
                                                 Modifier
                                             }
                                         ),
-                                    shape = connectedContainerShape(index = 1, count = 3),
+                                    shape = connectedContainerShape(index = 1, count = 2),
                                     color = controlCardBg
                                 ) {
                                     Row(
@@ -1160,11 +1200,11 @@ fun BatteryScreen(
                                             Text(
                                                 text = compatSubtitle,
                                                 style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontWeight = if (isSupported) FontWeight.SemiBold else FontWeight.Normal,
+                                                    fontWeight = if (isSupported) FontWeight.Medium else FontWeight.Normal,
                                                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                                                 ),
                                                 color = if (hasConfiguredNode) {
-                                                    scheme.primary
+                                                    scheme.onSurfaceVariant
                                                 } else if (isSupported) {
                                                     scheme.tertiary
                                                 } else {
@@ -1174,6 +1214,45 @@ fun BatteryScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        if (hasConfiguredNode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(scheme.primaryContainer)
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = modeBadgeLabel(switchMode),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                    ),
+                                                    color = scheme.onPrimaryContainer,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        } else if (isSupported) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(scheme.tertiaryContainer)
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = localizedLabel("Atur", "Setup"),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                    ),
+                                                    color = scheme.onTertiaryContainer,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
                                         if (isSupported) {
                                             Icon(
                                                 imageVector = Icons.Rounded.ChevronRight,
@@ -1182,44 +1261,6 @@ fun BatteryScreen(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                    }
-                                }
-
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = connectedContainerShape(index = 2, count = 3),
-                                    color = scheme.surfaceContainerLow
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(scheme.surfaceContainerHighest),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Info,
-                                                contentDescription = null,
-                                                tint = scheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = localizedLabel(
-                                                "Menahan persentase baterai selama sesi game (jeda di level awal, isi ulang saat turun 2%) dengan batas aman 20%. Pengecualian tiap aplikasi dapat diatur di tab Aplikasi.",
-                                                "Holds battery percentage during gameplay (pauses at start level, resumes after a 2% drop) with a 20% safety floor. Per-app overrides are available in Apps."
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                                            color = scheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
                                     }
                                 }
                             }
@@ -1495,743 +1536,6 @@ fun BatteryScreen(
     }
 }
 
-private fun compactNodePath(path: String): String {
-    val parts = path.trim('/').split('/').filter { it.isNotBlank() }
-    return if (parts.size >= 2) {
-        "${parts[parts.size - 2]}/${parts.last()}"
-    } else {
-        path
-    }
-}
-
-@Composable
-private fun ChargeCompatibilityScreen(
-    liveSnapshot: BatteryLiveSnapshot,
-    currentHistory: List<Float>,
-    calibration: CalibrationSnapshot,
-    availableNodes: List<ChargeNodeInfo>,
-    activeNodePath: String?,
-    activeMode: String,
-    isDaemonOffline: Boolean,
-    onStartScan: () -> Unit,
-    onCancelScan: () -> Unit,
-    onSelectNode: (ChargeNodeInfo) -> Unit,
-    onTestNode: (ChargeNodeInfo) -> Unit,
-    onBack: () -> Unit
-) {
-    BackHandler(onBack = onBack)
-
-    val scheme = MaterialTheme.colorScheme
-    val isFloating = LocalFloatingNavBar.current
-    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val hazeState = remember { HazeState() }
-    val canRunDiag = liveSnapshot.isPlugged &&
-        liveSnapshot.percent < 95 &&
-        !isDaemonOffline &&
-        availableNodes.isNotEmpty()
-
-    var showResults by remember { mutableStateOf(false) }
-    var modeFilter by remember { mutableStateOf("all") }
-
-    val hasBypass = remember(availableNodes) { availableNodes.any { it.mode == "bypass" } }
-    val hasCut = remember(availableNodes) { availableNodes.any { it.mode != "bypass" } }
-    val showFilters = hasBypass && hasCut
-
-    val filteredNodes = remember(availableNodes, modeFilter) {
-        when (modeFilter) {
-            "bypass" -> availableNodes.filter { it.mode == "bypass" }
-            "cut" -> availableNodes.filter { it.mode != "bypass" }
-            else -> availableNodes
-        }
-    }
-
-    val resultByNode = remember(calibration.results) {
-        calibration.results.associateBy { it.node }
-    }
-
-    val statusLabel = when {
-        liveSnapshot.runtimePaused && liveSnapshot.runtimeMode == "bypass" -> "Bypass"
-        liveSnapshot.runtimePaused -> localizedLabel("Terputus", "Cut-off")
-        liveSnapshot.isCharging -> localizedLabel("Mengisi", "Charging")
-        liveSnapshot.isFull -> localizedLabel("Penuh", "Full")
-        liveSnapshot.isPlugged -> localizedLabel("Siaga", "Standby")
-        else -> localizedLabel("Mengosongkan", "Discharging")
-    }
-    val signedMaText = if (liveSnapshot.signedCurrentMa > 0) {
-        "+${liveSnapshot.signedCurrentMa} mA"
-    } else {
-        "${liveSnapshot.signedCurrentMa} mA"
-    }
-    val sensorSummary = buildString {
-        append(statusLabel)
-        if (liveSnapshot.voltageV > 0f) {
-            append(" • ")
-            append(String.format(Locale.US, "%.2f V", liveSnapshot.voltageV))
-        }
-        if (liveSnapshot.tempC > 0f) {
-            append(" • ")
-            append(String.format(Locale.US, "%.1f°C", liveSnapshot.tempC))
-        }
-    }
-
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        contentWindowInsets = WindowInsets(0.dp),
-        containerColor = scheme.background,
-        topBar = {
-            Box(
-                modifier = Modifier.luminaHazeHeader(
-                    hazeState = hazeState,
-                    surfaceColor = scheme.background,
-                    overlappedFraction = scrollBehavior.state.overlappedFraction
-                )
-            ) {
-                LargeFlexibleTopAppBar(
-                    navigationIcon = {
-                        LuminaBackButton(
-                            onBack = onBack,
-                            contentDescription = stringResource(R.string.setup_back)
-                        )
-                    },
-                    title = {
-                        Text(
-                            text = localizedLabel("Kalibrasi Node", "Node Calibration"),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent
-                    ),
-                    scrollBehavior = scrollBehavior,
-                    windowInsets = TopAppBarDefaults.windowInsets
-                )
-            }
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = hazeState),
-            contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 4.dp,
-                bottom = bottomPadding,
-                start = 16.dp,
-                end = 16.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item(key = "calib_compact_card") {
-                val configured = !activeNodePath.isNullOrBlank()
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(LocalCornerRadius.current),
-                    color = scheme.surfaceContainerLow
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Text(
-                                        text = if (configured) {
-                                            friendlyNodeName(activeNodePath)
-                                        } else {
-                                            localizedLabel("Belum dipilih", "Not selected")
-                                        },
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                        ),
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (configured) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(scheme.primaryContainer)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = modeBadgeLabel(activeMode),
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                ),
-                                                color = scheme.onPrimaryContainer
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = sensorSummary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            OdometerNumber(
-                                value = signedMaText,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (liveSnapshot.isCharging || liveSnapshot.runtimePaused) {
-                                    scheme.primary
-                                } else {
-                                    scheme.onSurface
-                                }
-                            )
-                        }
-
-                        if (calibration.isRunning) {
-                            val phaseLabel = when (calibration.phase) {
-                                "sampling_baseline" -> localizedLabel("Mengukur arus dasar...", "Measuring baseline...")
-                                "fast_fail" -> localizedLabel("Memeriksa respons kernel...", "Checking kernel response...")
-                                "trend_check" -> localizedLabel("Memantau penurunan arus...", "Monitoring current drop...")
-                                "settling" -> localizedLabel("Menunggu arus turun...", "Waiting for current to settle...")
-                                "recovering" -> localizedLabel("Memulihkan arus...", "Recovering current...")
-                                else -> localizedLabel("Menguji node...", "Testing node...")
-                            }
-                            val currentName = if (!calibration.node.isNullOrBlank()) {
-                                friendlyNodeName(calibration.node, calibration.label)
-                            } else {
-                                localizedLabel("Persiapan", "Pre-check")
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = currentName,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    val stepText = if (calibration.step > 0 && calibration.total > 0) {
-                                        "${calibration.step}/${calibration.total} • ${calibration.elapsedSec}s"
-                                    } else {
-                                        "${calibration.elapsedSec}s"
-                                    }
-                                    Text(
-                                        text = stepText,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = scheme.primary
-                                    )
-                                }
-
-                                if (calibration.state == "testing" && calibration.maxSec > 0) {
-                                    val frac = (calibration.elapsedSec.toFloat() / calibration.maxSec.toFloat()).coerceIn(0f, 1f)
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                    )
-                                } else {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = phaseLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    val flowText = if (calibration.baselineMa > 0) {
-                                        "${calibration.baselineMa} → ${calibration.liveMa.coerceAtLeast(0)} mA"
-                                    } else {
-                                        "${calibration.liveMa.coerceAtLeast(0)} mA"
-                                    }
-                                    Text(
-                                        text = flowText,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = scheme.onSurface
-                                    )
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = onCancelScan,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp),
-                                shape = CircleShape
-                            ) {
-                                Text(localizedLabel("Hentikan", "Stop"))
-                            }
-                        } else {
-                            if (isDaemonOffline) {
-                                BatteryWarningBanner(
-                                    title = localizedLabel("Daemon luminad tidak aktif", "luminad daemon offline"),
-                                    description = localizedLabel(
-                                        "Aktifkan daemon terlebih dahulu sebelum menjalankan kalibrasi.",
-                                        "Start the daemon before running calibration."
-                                    )
-                                )
-                            } else if (calibration.state == "failed" && !calibration.error.isNullOrBlank()) {
-                                BatteryWarningBanner(
-                                    title = localizedLabel("Kalibrasi gagal", "Calibration failed"),
-                                    description = localizeCalibrationError(calibration.error)
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = onStartScan,
-                                    enabled = canRunDiag,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp),
-                                    shape = CircleShape
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = localizedLabel("Kalibrasi Otomatis", "Auto Calibrate"),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1
-                                    )
-                                }
-
-                                if (calibration.results.isNotEmpty()) {
-                                    FilledTonalButton(
-                                        onClick = { showResults = !showResults },
-                                        modifier = Modifier.height(44.dp),
-                                        shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 14.dp)
-                                    ) {
-                                        Text(
-                                            text = localizedLabel("Riwayat (${calibration.results.size})", "Log (${calibration.results.size})"),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (!canRunDiag && !isDaemonOffline) {
-                                val hintText = when {
-                                    !liveSnapshot.isPlugged -> localizedLabel(
-                                        "Colokkan charger (baterai < 95%) untuk menguji node",
-                                        "Plug in a charger (battery < 95%) to test nodes"
-                                    )
-                                    liveSnapshot.percent >= 95 -> localizedLabel(
-                                        "Baterai ${liveSnapshot.percent}% terlalu penuh, uji saat < 95%",
-                                        "Battery ${liveSnapshot.percent}% is too full, test below 95%"
-                                    )
-                                    else -> ""
-                                }
-                                if (hintText.isNotEmpty()) {
-                                    Text(
-                                        text = hintText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            AnimatedVisibility(
-                                visible = showResults && calibration.results.isNotEmpty(),
-                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
-                                exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
-                            ) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = scheme.surfaceContainer
-                                ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        calibration.results.forEachIndexed { idx, item ->
-                                            val passed = item.outcome == "passed"
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                ) {
-                                                    Text(
-                                                        text = friendlyNodeName(item.node, item.label),
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = scheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = "${localizeCalibrationReason(item.reason)} • ${item.elapsedSec}s",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = scheme.onSurfaceVariant
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = if (passed) {
-                                                        localizedLabel("Lolos", "Passed")
-                                                    } else {
-                                                        localizedLabel("Gagal", "Failed")
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = if (passed) scheme.primary else scheme.error
-                                                )
-                                            }
-                                            if (idx < calibration.results.lastIndex) {
-                                                HorizontalDivider(
-                                                    thickness = 1.dp,
-                                                    color = scheme.outlineVariant.copy(alpha = 0.25f),
-                                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "compat_available_nodes") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = localizedLabel("Pilih Node", "Select Node"),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.primary
-                        )
-                        Text(
-                            text = localizedLabel("Ketuk untuk pakai", "Tap to use"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (showFilters) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                "all" to localizedLabel("Semua", "All"),
-                                "bypass" to "Bypass",
-                                "cut" to "Cut"
-                            ).forEach { (key, label) ->
-                                val active = modeFilter == key
-                                val bg by animateColorAsState(
-                                    targetValue = if (active) scheme.primary else scheme.surfaceContainerHigh,
-                                    animationSpec = tween(160),
-                                    label = "filterBg"
-                                )
-                                val fg by animateColorAsState(
-                                    targetValue = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
-                                    animationSpec = tween(160),
-                                    label = "filterFg"
-                                )
-                                Surface(
-                                    onClick = { modeFilter = key },
-                                    shape = CircleShape,
-                                    color = bg
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                        ),
-                                        color = fg,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (filteredNodes.isEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(LocalCornerRadius.current),
-                            color = scheme.surfaceContainerLow
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 22.dp, horizontal = 16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = localizedLabel(
-                                        "Tidak ada node kontrol pengisian yang tersedia",
-                                        "No charge control nodes available"
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    } else {
-                        val canTestItem = canRunDiag && !calibration.isRunning
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            filteredNodes.forEachIndexed { index, node ->
-                                val selected = node.path == activeNodePath
-                                val testResult = resultByNode[node.path]
-                                val cardBg by animateColorAsState(
-                                    targetValue = if (selected) {
-                                        scheme.primaryContainer.copy(alpha = 0.48f)
-                                    } else {
-                                        scheme.surfaceContainerLow
-                                    },
-                                    animationSpec = tween(160),
-                                    label = "nodeRowBg"
-                                )
-
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectNode(node) },
-                                    shape = connectedContainerShape(index = index, count = filteredNodes.size),
-                                    color = cardBg
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(RoundedCornerShape(11.dp))
-                                                .background(
-                                                    if (selected) {
-                                                        scheme.primary
-                                                    } else {
-                                                        scheme.surfaceContainerHighest
-                                                    }
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Memory,
-                                                contentDescription = null,
-                                                tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = node.label,
-                                                    style = MaterialTheme.typography.titleSmall.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                    ),
-                                                    color = scheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (selected) {
-                                                                scheme.onPrimaryContainer.copy(alpha = 0.14f)
-                                                            } else {
-                                                                scheme.surfaceContainerHighest
-                                                            }
-                                                        )
-                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                                ) {
-                                                    Text(
-                                                        text = modeBadgeLabel(node.mode),
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                        ),
-                                                        color = if (selected) {
-                                                            scheme.onPrimaryContainer
-                                                        } else {
-                                                            scheme.onSurfaceVariant
-                                                        }
-                                                    )
-                                                }
-                                                if (testResult != null) {
-                                                    val passed = testResult.outcome == "passed"
-                                                    Text(
-                                                        text = if (passed) {
-                                                            localizedLabel("Lolos", "Pass")
-                                                        } else {
-                                                            localizedLabel("Gagal", "Fail")
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                        ),
-                                                        color = if (passed) scheme.primary else scheme.error
-                                                    )
-                                                }
-                                            }
-                                            Text(
-                                                text = compactNodePath(node.path),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (selected) {
-                                                    scheme.onPrimaryContainer.copy(alpha = 0.78f)
-                                                } else {
-                                                    scheme.onSurfaceVariant
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        IconButton(
-                                            onClick = { onTestNode(node) },
-                                            enabled = canTestItem,
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PlayArrow,
-                                                contentDescription = localizedLabel("Uji Node", "Test Node"),
-                                                tint = if (canTestItem) {
-                                                    if (selected) scheme.onPrimaryContainer else scheme.primary
-                                                } else {
-                                                    scheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                                },
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun localizeCalibrationReason(reason: String): String {
-    return when (reason) {
-        "current_stopped" -> localizedLabel("Arus berhenti", "Current stopped")
-        "write_rejected" -> localizedLabel("Ditolak kernel", "Rejected by kernel")
-        "kernel_reverted" -> localizedLabel("Direset ulang kernel", "Reverted by kernel")
-        "no_current_drop" -> localizedLabel("Arus tidak turun", "Current did not drop")
-        "timeout_leak" -> localizedLabel("Arus masih bocor (15s)", "Current still flowing (15s)")
-        else -> reason
-    }
-}
-
-private fun localizeCalibrationError(error: String): String {
-    return when (error) {
-        "UNPLUGGED" -> localizedLabel(
-            "Colokkan charger terlebih dahulu sebelum memulai pengujian.",
-            "Plug in a charger before starting diagnostics."
-        )
-        "UNPLUGGED_MID_TEST" -> localizedLabel(
-            "Kabel charger terlepas di tengah pengujian.",
-            "Charger cable was unplugged during diagnostics."
-        )
-        "SOC_TOO_HIGH" -> localizedLabel(
-            "Kapasitas baterai terlalu penuh (>= 95%). Uji saat baterai di bawah 95%.",
-            "Battery level is too high (>= 95%). Run diagnostics below 95%."
-        )
-        "NOT_CHARGING" -> localizedLabel(
-            "Status baterai tidak sedang mengisi daya.",
-            "Battery is not actively charging."
-        )
-        "LOW_BASELINE_CURRENT" -> localizedLabel(
-            "Arus masuk awal terlalu kecil (< 300 mA) untuk diukur secara akurat.",
-            "Initial charging current is too low (< 300 mA) for reliable measurement."
-        )
-        "NO_CANDIDATES", "NO_EFFECTIVE_SWITCH" -> localizedLabel(
-            "Tidak ditemukan node pemutus arus yang efektif pada kernel dan charger saat ini.",
-            "No effective charge cut-off node was found for this kernel and charger."
-        )
-        else -> error
-    }
-}
-
 @Composable
 private fun BatteryGuideSheetContent() {
     val scheme = MaterialTheme.colorScheme
@@ -2320,6 +1624,17 @@ private fun BatteryGuideSheetContent() {
                 )
             )
         }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Text(
+            text = localizedLabel(
+                "Catatan: Beberapa komponen di layar ini tidak disolder permanen.",
+                "Note: Some components on this screen aren't permanently soldered."
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.55f)
+        )
     }
 }
 
@@ -2379,7 +1694,7 @@ private fun BatteryGuideSection(
 }
 
 @Composable
-private fun BatteryWarningBanner(
+internal fun BatteryWarningBanner(
     title: String,
     description: String
 ) {
@@ -2680,6 +1995,59 @@ private fun LiveWattageSparklineCard(
 }
 
 @Composable
+private fun ChargeHoldBatteryIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.8.dp.toPx()
+
+        val capW = w * 0.30f
+        val capH = h * 0.11f
+        val capLeft = (w - capW) * 0.5f
+        val capTop = h * 0.06f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(capLeft, capTop),
+            size = Size(capW, capH),
+            cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx())
+        )
+
+        val bodyW = w * 0.58f
+        val bodyH = h * 0.72f
+        val bodyLeft = (w - bodyW) * 0.5f
+        val bodyTop = capTop + capH + h * 0.04f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyW, bodyH),
+            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+            style = Stroke(width = strokePx)
+        )
+
+        val barW = 1.7.dp.toPx()
+        val barH = bodyH * 0.42f
+        val barGap = 1.8.dp.toPx()
+        val barTop = bodyTop + (bodyH - barH) * 0.5f
+        val cx = w * 0.5f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(cx - barGap * 0.5f - barW, barTop),
+            size = Size(barW, barH),
+            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(cx + barGap * 0.5f, barTop),
+            size = Size(barW, barH),
+            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+        )
+    }
+}
+
+@Composable
 private fun TelemetryMetricPill(
     label: String,
     value: String,
@@ -2722,8 +2090,45 @@ private fun ReactiveChargeVisual(
     isPausedAtLimit: Boolean
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val isFlowing = snapshot.isCharging && !isPausedAtLimit
     val isConnected = snapshot.isPlugged || isPausedAtLimit
+
+    var isDraggingPlug by remember { mutableStateOf(false) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val releaseOffsetX = remember { Animatable(0f) }
+    val releaseOffsetY = remember { Animatable(0f) }
+    val snapRipple = remember { Animatable(0f) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val connectedState by rememberUpdatedState(isConnected)
+
+    LaunchedEffect(Unit) {
+        delay(650L)
+        if (!isDraggingPlug) {
+            val nudge = if (connectedState) 5f else -4.5f
+            releaseOffsetY.animateTo(
+                targetValue = nudge,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            )
+            releaseOffsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.45f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val activePullX = if (isDraggingPlug) dragOffsetX else releaseOffsetX.value
+    val activePullY = if (isDraggingPlug) dragOffsetY else releaseOffsetY.value
+    val easterDetached = isConnected && activePullY >= 12f
+    val easterFakePlugged = !isConnected && activePullY <= -8f
+    val visualFlowing = (isFlowing && !easterDetached) || easterFakePlugged
+    val visualConnected = (isConnected && !easterDetached) || easterFakePlugged
+    val visualPaused = isPausedAtLimit && !easterDetached
 
     val plugEngage by animateFloatAsState(
         targetValue = if (isConnected) 1f else 0f,
@@ -2735,7 +2140,7 @@ private fun ReactiveChargeVisual(
     )
 
     val switchOpen by animateFloatAsState(
-        targetValue = if (isPausedAtLimit) 1f else 0f,
+        targetValue = if (visualPaused) 1f else 0f,
         animationSpec = spring(
             dampingRatio = 0.72f,
             stiffness = Spring.StiffnessMediumLow
@@ -2754,38 +2159,38 @@ private fun ReactiveChargeVisual(
 
     val sourceAccent by animateColorAsState(
         targetValue = when {
-            isPausedAtLimit -> scheme.tertiary
-            isFlowing -> scheme.primary
-            isConnected -> scheme.secondary
+            visualPaused -> scheme.tertiary
+            visualFlowing -> scheme.primary
+            visualConnected -> scheme.secondary
             else -> scheme.outlineVariant
         },
-        animationSpec = tween(260),
+        animationSpec = tween(220),
         label = "sourceAccent"
     )
 
     val loadCableColor by animateColorAsState(
         targetValue = when {
-            isPausedAtLimit -> scheme.outlineVariant.copy(alpha = 0.52f)
-            isFlowing -> scheme.primary
-            isConnected -> scheme.secondary
+            visualPaused -> scheme.outlineVariant.copy(alpha = 0.52f)
+            visualFlowing -> scheme.primary
+            visualConnected -> scheme.secondary
             else -> scheme.outlineVariant.copy(alpha = 0.65f)
         },
-        animationSpec = tween(260),
+        animationSpec = tween(220),
         label = "loadCableColor"
     )
 
     val phoneFrameColor by animateColorAsState(
         targetValue = when {
-            isPausedAtLimit -> scheme.tertiary
-            isFlowing -> scheme.primary
-            isConnected -> scheme.secondary
+            visualPaused -> scheme.tertiary
+            visualFlowing -> scheme.primary
+            visualConnected -> scheme.secondary
             else -> scheme.onSurfaceVariant.copy(alpha = 0.72f)
         },
-        animationSpec = tween(260),
+        animationSpec = tween(220),
         label = "phoneFrameColor"
     )
 
-    val chargeFlowPhase = if (isFlowing) {
+    val chargeFlowPhase = if (visualFlowing) {
         val infiniteTransition = rememberInfiniteTransition(label = "cableEnergyTransition")
         val phase by infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -2801,7 +2206,7 @@ private fun ReactiveChargeVisual(
         0f
     }
 
-    val cutoffBreath = if (isPausedAtLimit) {
+    val cutoffBreath = if (visualPaused) {
         val infiniteTransition = rememberInfiniteTransition(label = "cutoffSwitchBreath")
         val breath by infiniteTransition.animateFloat(
             initialValue = 0.16f,
@@ -2819,12 +2224,117 @@ private fun ReactiveChargeVisual(
 
     val bgColor = scheme.background
     val outlineSubtle = scheme.outlineVariant
+    val rippleAccent = scheme.primary
 
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(232.dp)
             .padding(vertical = 4.dp)
+            .onSizeChanged { canvasSize = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val w = canvasSize.width.toFloat()
+                    val h = canvasSize.height.toFloat()
+                    if (w <= 0f || h <= 0f) return@awaitEachGesture
+
+                    val virtualW = 340f
+                    val virtualH = 226f
+                    val u = minOf(w / virtualW, h / virtualH)
+                    val ox = (w - virtualW * u) * 0.5f
+                    val oy = (h - virtualH * u) * 0.5f
+
+                    val baseDetach = if (connectedState) 0f else 12f
+                    val curPullX = if (isDraggingPlug) dragOffsetX else releaseOffsetX.value
+                    val curPullY = if (isDraggingPlug) dragOffsetY else releaseOffsetY.value
+                    val plugCenterXPx = ox + (60f + curPullX) * u
+                    val plugCenterYPx = oy + (152f + baseDetach + curPullY + 12f) * u
+                    val hitHalf = 34f * u
+
+                    if (abs(down.position.x - plugCenterXPx) > hitHalf ||
+                        abs(down.position.y - plugCenterYPx) > hitHalf
+                    ) {
+                        return@awaitEachGesture
+                    }
+
+                    down.consume()
+                    dragOffsetX = curPullX
+                    dragOffsetY = curPullY
+                    isDraggingPlug = true
+                    scope.launch {
+                        releaseOffsetX.stop()
+                        releaseOffsetY.stop()
+                    }
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                    var crossedThreshold = false
+                    val minPull = if (connectedState) 0f else -12f
+                    val maxPull = if (connectedState) 28f else 18f
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        val delta = change.positionChange()
+                        if (delta != Offset.Zero) {
+                            change.consume()
+                            dragOffsetY = (dragOffsetY + (delta.y / u) * 0.85f).coerceIn(minPull, maxPull)
+                            dragOffsetX = (dragOffsetX + (delta.x / u) * 0.45f).coerceIn(-14f, 14f)
+
+                            val nowCrossed = if (connectedState) dragOffsetY >= 12f else dragOffsetY <= -8f
+                            if (nowCrossed && !crossedThreshold) {
+                                crossedThreshold = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            } else if (!nowCrossed && crossedThreshold) {
+                                crossedThreshold = false
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    }
+
+                    val endX = dragOffsetX
+                    val endY = dragOffsetY
+                    val hadSignificantPull = abs(endY) > 3.5f || abs(endX) > 3.5f
+                    if (hadSignificantPull) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    scope.launch {
+                        releaseOffsetX.snapTo(endX)
+                        releaseOffsetY.snapTo(endY)
+                        isDraggingPlug = false
+                        launch {
+                            releaseOffsetX.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.46f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        launch {
+                            releaseOffsetY.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.42f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        if (hadSignificantPull) {
+                            snapRipple.snapTo(0.01f)
+                            snapRipple.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                            )
+                            snapRipple.snapTo(0f)
+                        }
+                    }
+                }
+            }
     ) {
         val virtualW = 340f
         val virtualH = 226f
@@ -2844,17 +2354,19 @@ private fun ReactiveChargeVisual(
         val phoneCx = phoneLeft + phoneW * 0.5f
         val phoneBottom = phoneTop + phoneH
 
-        val detachGap = (1f - plugEngage) * 12f
+        val detachGap = ((1f - plugEngage) * 12f + activePullY).coerceIn(0f, 34f)
+        val plugCx = phoneCx + activePullX
         val plugTop = phoneBottom + detachGap
         val plugW = 20f
         val plugH = 18f
-        val plugLeft = phoneCx - plugW * 0.5f
+        val plugLeft = plugCx - plugW * 0.5f
 
         val collarW = 12f
         val collarH = 6f
-        val collarLeft = phoneCx - collarW * 0.5f
+        val collarLeft = plugCx - collarW * 0.5f
         val collarTop = plugTop + plugH
         val cablePlugY = collarTop + collarH
+        val cableBottomY = (212f + activePullY.coerceAtLeast(0f) * 0.22f).coerceAtMost(219f)
 
         val switchLeft = 136f
         val switchTop = 40f
@@ -2882,18 +2394,18 @@ private fun ReactiveChargeVisual(
         val loadPoints = listOf(
             pt(switchLeft, switchCy),
             pt(120f, switchCy),
-            pt(120f, 212f),
-            pt(phoneCx, 212f),
-            pt(phoneCx, cablePlugY)
+            pt(120f, cableBottomY),
+            pt(plugCx, cableBottomY),
+            pt(plugCx, cablePlugY)
         )
         val fullFlowPoints = listOf(
             pt(bootLeft, chargerCy),
             pt(222f, chargerCy),
             pt(222f, switchCy),
             pt(120f, switchCy),
-            pt(120f, 212f),
-            pt(phoneCx, 212f),
-            pt(phoneCx, cablePlugY)
+            pt(120f, cableBottomY),
+            pt(plugCx, cableBottomY),
+            pt(plugCx, cablePlugY)
         )
 
         val cornerRadiusPx = vs(10f)
@@ -2903,27 +2415,27 @@ private fun ReactiveChargeVisual(
 
         drawPath(
             path = sourceCablePath,
-            color = if (isFlowing) {
+            color = if (visualFlowing) {
                 sourceAccent.copy(alpha = 0.28f)
-            } else if (isPausedAtLimit) {
+            } else if (visualPaused) {
                 sourceAccent.copy(alpha = 0.58f)
             } else {
-                sourceAccent.copy(alpha = if (isConnected) 0.72f else 0.52f)
+                sourceAccent.copy(alpha = if (visualConnected) 0.72f else 0.52f)
             },
             style = Stroke(width = cableStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
         drawPath(
             path = loadCablePath,
-            color = if (isFlowing) {
+            color = if (visualFlowing) {
                 loadCableColor.copy(alpha = 0.28f)
             } else {
-                loadCableColor.copy(alpha = if (isConnected && !isPausedAtLimit) 0.72f else 0.45f)
+                loadCableColor.copy(alpha = if (visualConnected && !visualPaused) 0.72f else 0.45f)
             },
             style = Stroke(width = cableStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
-        if (isFlowing) {
+        if (visualFlowing) {
             val fullFlowPath = buildRoundedPolyline(fullFlowPoints, cornerRadiusPx)
             val pathMeasure = PathMeasure()
             pathMeasure.setPath(fullFlowPath, false)
@@ -2967,9 +2479,19 @@ private fun ReactiveChargeVisual(
             )
         }
 
+        if (snapRipple.value > 0f) {
+            val rp = snapRipple.value
+            drawCircle(
+                color = rippleAccent.copy(alpha = (1f - rp) * 0.55f),
+                radius = vs(6f + rp * 20f),
+                center = pt(phoneCx, phoneBottom),
+                style = Stroke(width = vs(2.2f))
+            )
+        }
+
         val prongW = vs(20f)
         val prongH = vs(5.8f)
-        val prongColor = if (isConnected) sourceAccent.copy(alpha = 0.88f) else outlineSubtle.copy(alpha = 0.65f)
+        val prongColor = if (visualConnected) sourceAccent.copy(alpha = 0.88f) else outlineSubtle.copy(alpha = 0.65f)
         drawRoundRect(
             color = prongColor,
             topLeft = pt(chargerRight - 1f, chargerTop + 9.5f),
@@ -3004,7 +2526,7 @@ private fun ReactiveChargeVisual(
             cornerRadius = CornerRadius(vs(12f), vs(12f))
         )
         drawRoundRect(
-            color = sourceAccent.copy(alpha = if (isFlowing) 0.11f else 0.05f),
+            color = sourceAccent.copy(alpha = if (visualFlowing) 0.11f else 0.05f),
             topLeft = pt(chargerLeft, chargerTop),
             size = Size(vs(chargerW), vs(chargerH)),
             cornerRadius = CornerRadius(vs(12f), vs(12f))
@@ -3028,7 +2550,7 @@ private fun ReactiveChargeVisual(
             )
         }
 
-        if (isFlowing) {
+        if (visualFlowing) {
             drawCircle(
                 color = sourceAccent.copy(alpha = 0.28f),
                 radius = vs(7.5f),
@@ -3036,12 +2558,12 @@ private fun ReactiveChargeVisual(
             )
         }
         drawCircle(
-            color = if (isFlowing || isPausedAtLimit) sourceAccent else outlineSubtle.copy(alpha = 0.65f),
+            color = if (visualFlowing || visualPaused) sourceAccent else outlineSubtle.copy(alpha = 0.65f),
             radius = vs(3.4f),
             center = pt(chargerRight - 13f, chargerCy)
         )
 
-        val switchOutlineColor = if (isPausedAtLimit || isFlowing || isConnected) sourceAccent else outlineSubtle
+        val switchOutlineColor = if (visualPaused || visualFlowing || visualConnected) sourceAccent else outlineSubtle
         drawRoundRect(
             color = bgColor,
             topLeft = pt(switchLeft, switchTop),
@@ -3049,7 +2571,7 @@ private fun ReactiveChargeVisual(
             cornerRadius = CornerRadius(vs(13f), vs(13f))
         )
         drawRoundRect(
-            color = switchOutlineColor.copy(alpha = if (isPausedAtLimit) 0.12f else 0.06f),
+            color = switchOutlineColor.copy(alpha = if (visualPaused) 0.12f else 0.06f),
             topLeft = pt(switchLeft, switchTop),
             size = Size(vs(switchW), vs(switchH)),
             cornerRadius = CornerRadius(vs(13f), vs(13f))
@@ -3100,7 +2622,7 @@ private fun ReactiveChargeVisual(
         }
 
         drawLine(
-            color = if (isPausedAtLimit) sourceAccent else if (isFlowing) sourceAccent else switchOutlineColor,
+            color = if (visualPaused) sourceAccent else if (visualFlowing) sourceAccent else switchOutlineColor,
             start = pt(rightTermX, switchCy),
             end = pt(leverTipX, leverTipY),
             strokeWidth = vs(3.2f),
@@ -3125,7 +2647,7 @@ private fun ReactiveChargeVisual(
             center = pt(leftTermX, switchCy)
         )
         drawCircle(
-            color = if (isPausedAtLimit) loadCableColor else sourceAccent,
+            color = if (visualPaused) loadCableColor else sourceAccent,
             radius = vs(4.2f),
             center = pt(leftTermX, switchCy),
             style = Stroke(width = vs(2.2f))
@@ -3135,7 +2657,7 @@ private fun ReactiveChargeVisual(
         val tongueH = 6.5f
         drawRoundRect(
             color = loadCableColor.copy(alpha = 0.85f),
-            topLeft = pt(phoneCx - tongueW * 0.5f, plugTop - tongueH + 1.5f),
+            topLeft = pt(plugCx - tongueW * 0.5f, plugTop - tongueH + 1.5f),
             size = Size(vs(tongueW), vs(tongueH)),
             cornerRadius = CornerRadius(vs(2f), vs(2f))
         )
@@ -3227,12 +2749,12 @@ private fun ReactiveChargeVisual(
             val fillH = screenH * animatedCellRatio
             val fillTop = screenTop + (screenH - fillH)
             drawRect(
-                color = phoneFrameColor.copy(alpha = if (isFlowing) 0.25f else 0.16f),
+                color = phoneFrameColor.copy(alpha = if (visualFlowing) 0.25f else 0.16f),
                 topLeft = pt(screenLeft, fillTop),
                 size = Size(vs(screenW), vs(fillH))
             )
             drawLine(
-                color = phoneFrameColor.copy(alpha = if (isFlowing) 0.55f else 0.32f),
+                color = phoneFrameColor.copy(alpha = if (visualFlowing) 0.55f else 0.32f),
                 start = pt(screenLeft, fillTop),
                 end = pt(screenLeft + screenW, fillTop),
                 strokeWidth = vs(1.8f)
@@ -3240,7 +2762,7 @@ private fun ReactiveChargeVisual(
         }
 
         val iconCy = screenTop + screenH * 0.5f
-        if (isPausedAtLimit) {
+        if (visualPaused) {
             val barW = 4.5f
             val barH = 20f
             val barGap = 4.5f
@@ -3268,13 +2790,13 @@ private fun ReactiveChargeVisual(
             }
             drawPath(
                 path = boltPath,
-                color = if (isFlowing) phoneFrameColor else phoneFrameColor.copy(alpha = 0.52f)
+                color = if (visualFlowing) phoneFrameColor else phoneFrameColor.copy(alpha = 0.52f)
             )
         }
 
         val portSlotHalf = 9.5f
         drawLine(
-            color = if (isConnected && !isPausedAtLimit) loadCableColor else if (isPausedAtLimit) phoneFrameColor else outlineSubtle,
+            color = if (visualConnected && !visualPaused) loadCableColor else if (visualPaused) phoneFrameColor else outlineSubtle,
             start = pt(phoneCx - portSlotHalf, phoneBottom),
             end = pt(phoneCx + portSlotHalf, phoneBottom),
             strokeWidth = vs(3.4f),
