@@ -100,8 +100,11 @@ object HardwareDiagnosticRepository {
         val rawVolt = map["b_volt"]?.toFloatOrNull()
         val status = map["b_status"] ?: "Idle"
 
-        if (full != null && full > 100000) full /= 1000
-        if (design != null && design > 100000) design /= 1000
+        full = normalizeMah(full)
+        design = normalizeMah(design)
+        if (design != null && design in 100L..999L && full != null && full >= 1000L) {
+            design *= 10L
+        }
 
         val healthPct = if (full != null && design != null && design > 0) {
             ((full.toDouble() / design.toDouble()) * 100).toInt().coerceIn(0, 100)
@@ -162,6 +165,16 @@ object HardwareDiagnosticRepository {
             logs = newLogs,
             isScanning = false
         )
+    }
+
+    private fun normalizeMah(raw: Long?): Long? {
+        if (raw == null || raw <= 0L) return null
+        return when {
+            raw >= 1_000_000L -> raw / 1000L
+            raw >= 100_000L -> raw / 100L
+            raw >= 20_000L -> raw / 10L
+            else -> raw
+        }
     }
 
     private fun parseJedecWear(hex: String?): Pair<String, Int> {

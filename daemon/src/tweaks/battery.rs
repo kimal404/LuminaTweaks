@@ -217,7 +217,6 @@ fn write_node_if_changed(path: &str, desired: &str) -> bool {
             return true;
         }
     }
-    let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o644));
     let payload = format!("{}\n", desired);
     fs::write(p, payload).is_ok()
 }
@@ -373,36 +372,37 @@ fn clear_restore_state() {
 }
 
 fn resolve_dynamic_resume(path: &str) -> Option<String> {
-    if let Ok(raw) = fs::read_to_string(path) {
-        let trimmed = raw.trim();
-        if trimmed.parse::<u64>().map(|v| v > 0).unwrap_or(false) {
-            return Some(trimmed.to_string());
+    let mut best: Option<u64> = None;
+    let mut consider = |raw: &str| {
+        if let Ok(v) = raw.trim().parse::<u64>() {
+            if v > 0 {
+                best = Some(best.map_or(v, |cur| cur.max(v)));
+            }
         }
-    }
-    if let Some((saved_path, saved_val)) = load_restore_state() {
-        if saved_path == path && saved_val.parse::<u64>().map(|v| v > 0).unwrap_or(false) {
-            return Some(saved_val);
-        }
-    }
+    };
+
     if path.ends_with("/constant_charge_current") {
         let max_path = format!("{}_max", path);
         if let Ok(raw) = fs::read_to_string(&max_path) {
-            let trimmed = raw.trim();
-            if trimmed.parse::<u64>().map(|v| v > 0).unwrap_or(false) {
-                return Some(trimmed.to_string());
-            }
+            consider(&raw);
         }
         if let Some(parent) = Path::new(path).parent() {
             let sibling_max = parent.join("current_max");
             if let Ok(raw) = fs::read_to_string(&sibling_max) {
-                let trimmed = raw.trim();
-                if trimmed.parse::<u64>().map(|v| v > 0).unwrap_or(false) {
-                    return Some(trimmed.to_string());
-                }
+                consider(&raw);
             }
         }
     }
-    None
+    if let Some((saved_path, saved_val)) = load_restore_state() {
+        if saved_path == path {
+            consider(&saved_val);
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(path) {
+        consider(&raw);
+    }
+
+    best.map(|v| v.to_string())
 }
 
 fn infer_switch_values(path: &str) -> (&'static str, &'static str) {
