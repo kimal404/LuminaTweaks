@@ -2,16 +2,11 @@
 
 package com.luminatweaks.gamedeck
 
-import android.graphics.Bitmap
 import android.content.pm.ApplicationInfo
-import androidx.compose.animation.AnimatedContent
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -20,14 +15,16 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,17 +32,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -55,21 +53,18 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,61 +72,55 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.BrightnessMedium
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ScreenLockRotation
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.ripple
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -141,84 +130,78 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.model.AppItem
 import com.luminatweaks.ui.screen.FloatingFpsConfig
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.PI
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.runtime.key
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInParent
 
 internal const val DECK_RAIL_WIDTH_DP = 78f
 internal const val DECK_RAIL_GAP_DP = 10f
-internal const val DECK_CARD_WIDTH_DP = 354f
-internal const val DECK_TOTAL_WIDTH_DP = DECK_RAIL_WIDTH_DP + DECK_RAIL_GAP_DP + DECK_CARD_WIDTH_DP
+internal const val DECK_CARD_WIDTH_DP = 368f
+internal const val DECK_TOTAL_WIDTH_DP = DECK_CARD_WIDTH_DP
 internal const val MAX_DECK_QUICK_APPS = 8
 private val DECK_SLIDER_THUMB_RADIUS = 22.dp
 private val DECK_TAP_SLOP = 12.dp
+private val LocalDeckOpacity = staticCompositionLocalOf { 0.94f }
 
 private data class DeckProfileOption(
     val shortLabel: String,
@@ -237,6 +220,56 @@ private fun deckOverrideSelected(current: String, option: DeckProfileOption): Bo
     val trimmed = current.trim()
     return trimmed.equals(option.fullLabel, ignoreCase = true) ||
         trimmed.equals(option.shortLabel, ignoreCase = true)
+}
+
+@Composable
+private fun softCardBg(): Color {
+    val alpha = (LocalDeckOpacity.current * 0.94f).coerceIn(0.46f, 0.98f)
+    return MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = alpha)
+}
+
+private fun softConnectedShape(
+    index: Int,
+    count: Int,
+    outer: Dp = 22.dp,
+    inner: Dp = 6.dp
+): Shape = when {
+    count <= 1 -> RoundedCornerShape(outer)
+    index <= 0 -> RoundedCornerShape(
+        topStart = outer,
+        topEnd = outer,
+        bottomStart = inner,
+        bottomEnd = inner
+    )
+    index >= count - 1 -> RoundedCornerShape(
+        topStart = inner,
+        topEnd = inner,
+        bottomStart = outer,
+        bottomEnd = outer
+    )
+    else -> RoundedCornerShape(inner)
+}
+
+private fun softHorizontalShape(
+    index: Int,
+    count: Int,
+    outer: Dp = 18.dp,
+    inner: Dp = 6.dp
+): Shape = when {
+    count <= 1 -> RoundedCornerShape(outer)
+    index <= 0 -> RoundedCornerShape(
+        topStart = outer,
+        bottomStart = outer,
+        topEnd = inner,
+        bottomEnd = inner
+    )
+    index >= count - 1 -> RoundedCornerShape(
+        topStart = inner,
+        bottomStart = inner,
+        topEnd = outer,
+        bottomEnd = outer
+    )
+    else -> RoundedCornerShape(inner)
 }
 
 @Composable
@@ -285,7 +318,7 @@ fun GameDeckRoot(
             openProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.85f,
+                    dampingRatio = 0.84f,
                     stiffness = 400f
                 )
             )
@@ -295,7 +328,7 @@ fun GameDeckRoot(
                     targetValue = 0f,
                     animationSpec = spring(
                         dampingRatio = 0.88f,
-                        stiffness = 460f
+                        stiffness = 470f
                     )
                 )
             }
@@ -310,12 +343,12 @@ fun GameDeckRoot(
         )
     } else {
         val density = LocalDensity.current
-        val slideOffset = with(density) { 24.dp.toPx() }
+        val slideOffset = with(density) { 26.dp.toPx() }
         val screenHeightPx = LocalContext.current.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
-        val panelHeightPx = (screenHeightPx * 0.86f)
-            .coerceIn(with(density) { 316.dp.toPx() }, with(density) { 348.dp.toPx() })
+        val panelHeightPx = (screenHeightPx * 0.88f)
+            .coerceIn(with(density) { 316.dp.toPx() }, with(density) { 356.dp.toPx() })
             .coerceAtLeast(1f)
-        val pivotY = (0.5f + (handleYOffsetPx.toFloat() / panelHeightPx)).coerceIn(0.08f, 0.92f)
+        val pivotY = (0.5f + (handleYOffsetPx.toFloat() / panelHeightPx)).coerceIn(0.10f, 0.90f)
         var lastBanner by remember { mutableStateOf("") }
         var lastBannerIcon by remember { mutableStateOf("check_circle") }
         LaunchedEffect(current.statusBannerKey) {
@@ -325,20 +358,13 @@ fun GameDeckRoot(
             }
         }
         val bannerText = current.statusBanner ?: lastBanner
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val p = openProgress.value.coerceIn(0f, 1f)
-                    alpha = (p * 1.25f).coerceIn(0f, 1f)
-                    scaleX = 0.90f + 0.10f * p
-                    scaleY = 0.92f + 0.08f * p
-                    translationX = if (isLeft) -(1f - p) * slideOffset else (1f - p) * slideOffset
-                    transformOrigin = TransformOrigin(if (isLeft) 0f else 1f, pivotY)
-                }
-        ) {
+
+        Box(modifier = Modifier.fillMaxSize()) {
             GameDeckWorkspace(
                 state = current,
+                openProgress = openProgress.value.coerceIn(0f, 1f),
+                slideOffsetPx = slideOffset,
+                pivotY = pivotY,
                 onCollapse = onCollapse,
                 onProfileSelected = onProfileSelected,
                 onSetAutoMode = onSetAutoMode,
@@ -459,6 +485,9 @@ private fun EdgeDeckHandle(
 @Composable
 private fun GameDeckWorkspace(
     state: GameDeckUiState,
+    openProgress: Float,
+    slideOffsetPx: Float,
+    pivotY: Float,
     onCollapse: () -> Unit,
     onProfileSelected: (String?) -> Unit,
     onSetAutoMode: (Boolean) -> Unit,
@@ -487,16 +516,18 @@ private fun GameDeckWorkspace(
     onFloatingHudChange: (FloatingFpsConfig) -> Unit,
     onOpenManager: () -> Unit
 ) {
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    LaunchedEffect(Unit) { pagerState.scrollToPage(0) }
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
-    var showAppPicker by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+
     var isWidgetEditorMounted by remember { mutableStateOf(false) }
     var isWidgetEditorClosing by remember { mutableStateOf(false) }
     val widgetEditorProgress = remember { Animatable(0f) }
 
-    LaunchedEffect(showAppPicker) {
-        onAppPickerVisibilityChanged(showAppPicker)
+    LaunchedEffect(pagerState.currentPage) {
+        onAppPickerVisibilityChanged(pagerState.currentPage == 2)
     }
 
     val openWidgetEditor: () -> Unit = {
@@ -535,31 +566,11 @@ private fun GameDeckWorkspace(
     }
 
     val isLeft = state.side == GameDeckSide.LEFT
-    val density = LocalDensity.current
-    val closeThreshold = with(density) { 24.dp.toPx() }
-    val dm = LocalContext.current.resources.displayMetrics
-    val screenWidthDp = with(density) { dm.widthPixels.toDp() }
-    val screenHeightDp = with(density) { dm.heightPixels.toDp() }
-    val maxWorkspaceWidth = (screenWidthDp - 24.dp).coerceAtLeast(320.dp)
-    val panelHeightDp = (screenHeightDp * 0.86f)
-        .coerceIn(316.dp, 348.dp)
-        .coerceAtMost((screenHeightDp - 20.dp).coerceAtLeast(280.dp))
-    val cardWidth: Dp = (maxWorkspaceWidth - DECK_RAIL_WIDTH_DP.dp - DECK_RAIL_GAP_DP.dp)
-        .coerceIn(260.dp, DECK_CARD_WIDTH_DP.dp)
+    val closeThreshold = with(density) { 26.dp.toPx() }
+    val editorP = widgetEditorProgress.value.coerceIn(0f, 1f)
+    val safeAlpha = state.opacity.coerceIn(0.45f, 1f)
 
-    val handleTabSelect: (Int) -> Unit = { tab ->
-        if (showAppPicker || isWidgetEditorMounted) {
-            showAppPicker = false
-            closeWidgetEditor()
-            coroutineScope.launch { pagerState.scrollToPage(tab) }
-        } else if (pagerState.currentPage == tab) {
-            onCollapse()
-        } else {
-            coroutineScope.launch { pagerState.animateScrollToPage(tab) }
-        }
-    }
-
-    val railSwipeModifier = Modifier.pointerInput(isLeft, closeThreshold) {
+    val headerSwipeDismiss = Modifier.pointerInput(isLeft, closeThreshold) {
         var dx = 0f
         var dy = 0f
         detectDragGestures(
@@ -569,7 +580,7 @@ private fun GameDeckWorkspace(
             },
             onDragEnd = {
                 val outward = if (isLeft) -dx else dx
-                if (abs(dx) > abs(dy) && outward > closeThreshold) {
+                if (abs(dx) > abs(dy) * 1.15f && outward > closeThreshold) {
                     onCollapse()
                 }
             },
@@ -584,9 +595,19 @@ private fun GameDeckWorkspace(
         }
     }
 
-    val editorP = widgetEditorProgress.value.coerceIn(0f, 1f)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+        val panelWidth = if (isLandscape) {
+            (maxWidth * 0.48f).coerceIn(330.dp, 376.dp)
+        } else {
+            (maxWidth - 28.dp).coerceIn(304.dp, 368.dp)
+        }
+        val panelHeight = if (isLandscape) {
+            (maxHeight - 20.dp).coerceIn(308.dp, 362.dp)
+        } else {
+            (maxHeight * 0.68f).coerceIn(380.dp, 540.dp)
+        }
 
-    Box(modifier = Modifier.fillMaxSize()) {
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
@@ -599,108 +620,130 @@ private fun GameDeckWorkspace(
                 }
         )
 
-        Row(
-            modifier = Modifier
-                .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
-                .padding(
-                    start = if (isLeft) 12.dp else 0.dp,
-                    end = if (isLeft) 0.dp else 12.dp
-                )
-                .width(maxWorkspaceWidth)
-                .height(panelHeightDp)
-                .graphicsLayer {
-                    val s = 1f - 0.05f * editorP
-                    scaleX = s
-                    scaleY = s
-                    alpha = (1f - 2.4f * editorP).coerceIn(0f, 1f)
-                },
-            horizontalArrangement = Arrangement.spacedBy(DECK_RAIL_GAP_DP.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isLeft) {
-                DockRail(
-                    modifier = railSwipeModifier,
-                    selectedTab = if (showAppPicker) -1 else pagerState.targetPage,
-                    isAddActive = showAppPicker,
-                    opacity = state.opacity,
-                    quickApps = state.quickApps,
-                    onSelectTab = handleTabSelect,
-                    onQuickAppClick = onQuickAppClick,
-                    onAddAppClick = {
-                        closeWidgetEditor()
-                        showAppPicker = !showAppPicker
+        val outerShape = RoundedCornerShape(30.dp)
+        val headerGlowColor = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.24f)
+            .copy(alpha = safeAlpha)
+        val shellBaseColor = scheme.surfaceContainerLow.copy(alpha = safeAlpha)
+        val deepCanvasColor = scheme.surfaceContainerLowest.copy(
+            alpha = (safeAlpha * 0.96f).coerceIn(0.42f, 0.98f)
+        )
+
+        CompositionLocalProvider(LocalDeckOpacity provides safeAlpha) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                        .width(panelWidth)
+                        .height(panelHeight)
+                        .graphicsLayer {
+                            val s = (0.91f + 0.09f * openProgress) * (1f - 0.05f * editorP)
+                            scaleX = s
+                            scaleY = s
+                            alpha = ((openProgress * 1.25f).coerceIn(0f, 1f) * (1f - 2.3f * editorP).coerceIn(0f, 1f))
+                            translationX = if (isLeft) {
+                                -(1f - openProgress) * slideOffsetPx
+                            } else {
+                                (1f - openProgress) * slideOffsetPx
+                            }
+                            transformOrigin = TransformOrigin(if (isLeft) 0f else 1f, pivotY)
+                        }
+                        .shadow(16.dp, outerShape)
+                        .clip(outerShape)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to headerGlowColor,
+                                0.30f to shellBaseColor,
+                                1.0f to shellBaseColor
+                            )
+                        )
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(headerSwipeDismiss)
+                                .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SoftDeckHeaderRow(
+                                state = state,
+                                onOpenWidgetEditor = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    openWidgetEditor()
+                                }
+                            )
+
+                            SoftPillTabBar(
+                                selectedIndex = pagerState.targetPage,
+                                quickAppsCount = state.quickApps.size,
+                                onSelect = { index ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(index)
+                                    }
+                                }
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(start = 6.dp, end = 6.dp, bottom = 6.dp)
+                                .clip(RoundedCornerShape(25.dp))
+                                .background(deepCanvasColor)
+                        ) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                key = { it }
+                            ) { page ->
+                                when (page) {
+                                    0 -> SoftDashboardTab(
+                                        state = state,
+                                        onProfileSelected = onProfileSelected,
+                                        onSetAutoMode = onSetAutoMode,
+                                        onRefreshRateSelected = onRefreshRateSelected,
+                                        onBrightnessChanged = onBrightnessChanged,
+                                        onVolumeChanged = onVolumeChanged,
+                                        onToggleMute = onToggleMute,
+                                        onMusicPlayPause = onMusicPlayPause,
+                                        onMusicNext = onMusicNext,
+                                        onMusicPrevious = onMusicPrevious,
+                                        onMusicSeek = onMusicSeek,
+                                        onOpenMusicApp = onOpenMusicApp,
+                                        onQuickAppClick = onQuickAppClick,
+                                        onOpenAppsTab = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            coroutineScope.launch { pagerState.animateScrollToPage(2) }
+                                        }
+                                    )
+                                    1 -> SoftToolsTab(
+                                        state = state,
+                                        onToggleKeepScreenOn = onToggleKeepScreenOn,
+                                        onToggleDnd = onToggleDnd,
+                                        onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
+                                        onToggleRotationLock = onToggleRotationLock,
+                                        onClearRam = onClearRam,
+                                        onTakeScreenshot = onTakeScreenshot,
+                                        onFloatingHudChange = onFloatingHudChange,
+                                        onOpenManager = onOpenManager
+                                    )
+                                    else -> SoftAppsTab(
+                                        quickApps = state.quickApps,
+                                        onQuickAppClick = onQuickAppClick,
+                                        onToggleQuickApp = onToggleQuickApp
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
-                DeckCard(
-                    state = state,
-                    cardWidth = cardWidth,
-                    pagerState = pagerState,
-                    showAppPicker = showAppPicker,
-                    onOpenWidgetEditor = openWidgetEditor,
-                    onCloseAppPicker = { showAppPicker = false },
-                    onToggleQuickApp = onToggleQuickApp,
-                    onProfileSelected = onProfileSelected,
-                    onSetAutoMode = onSetAutoMode,
-                    onRefreshRateSelected = onRefreshRateSelected,
-                    onBrightnessChanged = onBrightnessChanged,
-                    onVolumeChanged = onVolumeChanged,
-                    onToggleMute = onToggleMute,
-                    onMusicPlayPause = onMusicPlayPause,
-                    onMusicNext = onMusicNext,
-                    onMusicPrevious = onMusicPrevious,
-                    onMusicSeek = onMusicSeek,
-                    onOpenMusicApp = onOpenMusicApp,
-                    onToggleKeepScreenOn = onToggleKeepScreenOn,
-                    onToggleDnd = onToggleDnd,
-                    onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
-                    onToggleRotationLock = onToggleRotationLock,
-                    onClearRam = onClearRam,
-                    onTakeScreenshot = onTakeScreenshot,
-                    onFloatingHudChange = onFloatingHudChange,
-                    onOpenManager = onOpenManager
-                )
-            } else {
-                DeckCard(
-                    state = state,
-                    cardWidth = cardWidth,
-                    pagerState = pagerState,
-                    showAppPicker = showAppPicker,
-                    onOpenWidgetEditor = openWidgetEditor,
-                    onCloseAppPicker = { showAppPicker = false },
-                    onToggleQuickApp = onToggleQuickApp,
-                    onProfileSelected = onProfileSelected,
-                    onSetAutoMode = onSetAutoMode,
-                    onRefreshRateSelected = onRefreshRateSelected,
-                    onBrightnessChanged = onBrightnessChanged,
-                    onVolumeChanged = onVolumeChanged,
-                    onToggleMute = onToggleMute,
-                    onMusicPlayPause = onMusicPlayPause,
-                    onMusicNext = onMusicNext,
-                    onMusicPrevious = onMusicPrevious,
-                    onMusicSeek = onMusicSeek,
-                    onOpenMusicApp = onOpenMusicApp,
-                    onToggleKeepScreenOn = onToggleKeepScreenOn,
-                    onToggleDnd = onToggleDnd,
-                    onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
-                    onToggleRotationLock = onToggleRotationLock,
-                    onClearRam = onClearRam,
-                    onTakeScreenshot = onTakeScreenshot,
-                    onFloatingHudChange = onFloatingHudChange,
-                    onOpenManager = onOpenManager
-                )
-                DockRail(
-                    modifier = railSwipeModifier,
-                    selectedTab = if (showAppPicker) -1 else pagerState.targetPage,
-                    isAddActive = showAppPicker,
-                    opacity = state.opacity,
-                    quickApps = state.quickApps,
-                    onSelectTab = handleTabSelect,
-                    onQuickAppClick = onQuickAppClick,
-                    onAddAppClick = {
-                        closeWidgetEditor()
-                        showAppPicker = !showAppPicker
-                    }
-                )
+                }
             }
         }
 
@@ -718,230 +761,182 @@ private fun GameDeckWorkspace(
 }
 
 @Composable
-private fun DockRail(
-    selectedTab: Int,
-    isAddActive: Boolean,
-    opacity: Float,
-    quickApps: List<GameDeckQuickApp>,
-    onSelectTab: (Int) -> Unit,
-    onQuickAppClick: (String) -> Unit,
-    onAddAppClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun SoftDeckHeaderRow(
+    state: GameDeckUiState,
+    onOpenWidgetEditor: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val deckOpacity = opacity.coerceIn(0.45f, 1f)
+    val fps = state.fps.coerceAtLeast(0)
+    val targetHz = state.targetHz.coerceAtLeast(1)
+    val fpsRatio = fps.toFloat() / targetHz.toFloat()
+    val rawFpsColor = when {
+        fps <= 0 -> scheme.onSurfaceVariant
+        fpsRatio >= 0.90f -> scheme.primary
+        fpsRatio >= 0.65f -> scheme.tertiary
+        else -> scheme.error
+    }
+    val fpsColor by animateColorAsState(
+        targetValue = rawFpsColor,
+        animationSpec = tween(220),
+        label = "softHeaderFpsColor"
+    )
 
-    Surface(
-        modifier = modifier
-            .width(DECK_RAIL_WIDTH_DP.dp)
-            .fillMaxHeight()
-            .shadow(14.dp, CircleShape),
-        shape = CircleShape,
-        color = scheme.surfaceContainerLow
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                DockRailNavItem(
-                    icon = Icons.Rounded.GridView,
-                    label = "Dashboard",
-                    selected = selectedTab == 0,
-                    onClick = { onSelectTab(0) }
-                )
-                DockRailNavItem(
-                    icon = Icons.Rounded.Build,
-                    label = "Tools",
-                    selected = selectedTab == 1,
-                    onClick = { onSelectTab(1) }
+            Text(
+                text = if (fps > 0) "$fps" else "--",
+                style = TextStyle(
+                    fontSize = 23.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.6).sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = fpsColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "FPS",
+                style = TextStyle(
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 2.dp),
+                maxLines = 1,
+                softWrap = false
+            )
+            if (fps > 0 && state.frametimeMs > 0f) {
+                Text(
+                    text = String.format(Locale.US, "· %.1fms", state.frametimeMs),
+                    style = TextStyle(
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(bottom = 2.dp),
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            MetricChip(
+                icon = Icons.Rounded.Thermostat,
+                label = state.tempLabel
+            )
+            BatteryCapsulePill(
+                percent = state.batteryPercent,
+                isCharging = state.isCharging,
+                isBatterySaver = state.isBatterySaver,
+                isEcoProfile = state.profile.trim().equals("Eco", ignoreCase = true)
+            )
+            Surface(
+                onClick = onOpenWidgetEditor,
+                modifier = Modifier.size(32.dp),
+                shape = CircleShape,
+                color = scheme.primary,
+                contentColor = scheme.onPrimary
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Atur Widget",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftPillTabBar(
+    selectedIndex: Int,
+    quickAppsCount: Int,
+    onSelect: (Int) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tabs = listOf(
+        "DASHBOARD",
+        "TOOLS",
+        if (quickAppsCount > 0) "APPS · $quickAppsCount" else "APPS"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEachIndexed { idx, title ->
+            val selected = selectedIndex == idx
+            val bg by animateColorAsState(
+                targetValue = if (selected) {
+                    scheme.primary
+                } else {
+                    scheme.surfaceContainerLowest.copy(alpha = 0.82f)
+                },
+                animationSpec = tween(200),
+                label = "softPillTabBg_$idx"
+            )
+            val fg by animateColorAsState(
+                targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                animationSpec = tween(200),
+                label = "softPillTabFg_$idx"
+            )
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+            val scale by animateFloatAsState(
+                targetValue = if (pressed) 0.94f else 1f,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+                label = "softPillTabScale_$idx"
+            )
 
             Box(
                 modifier = Modifier
-                    .padding(vertical = 8.dp)
-                    .width(24.dp)
-                    .height(2.dp)
+                    .weight(if (idx == 0) 1.18f else 0.91f)
+                    .height(34.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
                     .clip(CircleShape)
-                    .background(scheme.outlineVariant.copy(alpha = 0.35f))
-            )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .background(bg)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = { onSelect(idx) }
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                quickApps.forEach { app ->
-                    DockRailAppIcon(
-                        app = app,
-                        onClick = { onQuickAppClick(app.packageName) }
-                    )
-                }
-
-                if (quickApps.size < MAX_DECK_QUICK_APPS || isAddActive) {
-                    DockRailAddButton(
-                        active = isAddActive,
-                        onClick = onAddAppClick
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DockRailAddButton(
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        targetValue = if (active) scheme.primary else scheme.surfaceContainerHigh,
-        animationSpec = tween(durationMillis = 180),
-        label = "railAddBg"
-    )
-    val tint by animateColorAsState(
-        targetValue = if (active) scheme.onPrimary else scheme.primary,
-        animationSpec = tween(durationMillis = 180),
-        label = "railAddTint"
-    )
-
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.size(48.dp),
-        shape = MaterialShapes.Cookie4Sided.toShape(),
-        color = bg
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = "Tambah aplikasi",
-                tint = tint,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun DockRailNavItem(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-    val pillBg by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
-        animationSpec = motion.defaultEffectsSpec(),
-        label = "railPillBg"
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = motion.defaultEffectsSpec(),
-        label = "railIconTint"
-    )
-    val labelTint by animateColorAsState(
-        targetValue = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-        animationSpec = motion.defaultEffectsSpec(),
-        label = "railLabelTint"
-    )
-    val corner by animateDpAsState(
-        targetValue = if (selected) 20.dp else 12.dp,
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "railPillCorner"
-    )
-    val indicatorWidth by animateDpAsState(
-        targetValue = if (selected) 52.dp else 46.dp,
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "railPillWidth"
-    )
-    val indicatorHeight by animateDpAsState(
-        targetValue = if (selected) 34.dp else 30.dp,
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "railPillHeight"
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .width(indicatorWidth)
-                .height(indicatorHeight)
-                .clip(RoundedCornerShape(corner))
-                .background(pillBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(if (selected) 20.dp else 18.dp)
-            )
-        }
-        Text(
-            text = label,
-            fontSize = 9.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = labelTint,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-@Composable
-private fun DockRailAppIcon(
-    app: GameDeckQuickApp,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val icon = rememberAppIcon(app.packageName)
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.size(48.dp),
-        shape = MaterialShapes.Cookie4Sided.toShape(),
-        color = scheme.surfaceContainerHigh
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            if (icon != null) {
-                Image(
-                    bitmap = icon,
-                    contentDescription = app.label,
-                    modifier = Modifier
-                        .size(31.dp)
-                        .clip(CircleShape)
-                )
-            } else {
                 Text(
-                    text = app.label.take(1).uppercase(Locale.ROOT),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface
+                    text = title,
+                    style = TextStyle(
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        letterSpacing = 0.4.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = fg,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -949,14 +944,8 @@ private fun DockRailAppIcon(
 }
 
 @Composable
-private fun DeckCard(
+private fun SoftDashboardTab(
     state: GameDeckUiState,
-    cardWidth: Dp,
-    pagerState: PagerState,
-    showAppPicker: Boolean,
-    onOpenWidgetEditor: () -> Unit,
-    onCloseAppPicker: () -> Unit,
-    onToggleQuickApp: (String) -> Unit,
     onProfileSelected: (String?) -> Unit,
     onSetAutoMode: (Boolean) -> Unit,
     onRefreshRateSelected: (Int?) -> Unit,
@@ -968,6 +957,1000 @@ private fun DeckCard(
     onMusicPrevious: () -> Unit,
     onMusicSeek: (Long) -> Unit,
     onOpenMusicApp: () -> Unit,
+    onQuickAppClick: (String) -> Unit,
+    onOpenAppsTab: () -> Unit
+) {
+    val orderedKeys = state.widgetOrder.ifEmpty { DEFAULT_DASHBOARD_WIDGET_ORDER }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        orderedKeys.forEach { widgetKey ->
+            when (widgetKey) {
+                "telemetry" -> if (state.showTelemetryWidget) {
+                    SoftTelemetryPairCard(state = state)
+                }
+                "profile" -> if (state.showProfileWidget) {
+                    SoftProfileCard(
+                        state = state,
+                        onProfileSelected = onProfileSelected,
+                        onToggleAutoMode = { onSetAutoMode(!state.profileAutoMode) }
+                    )
+                }
+                "music" -> if (state.showMusicWidget) {
+                    SoftPixelMusicCard(
+                        title = state.musicTitle,
+                        artist = state.musicArtist,
+                        packageName = state.musicPackage,
+                        albumArt = state.musicArt,
+                        isPlaying = state.isMusicPlaying,
+                        positionMs = state.musicPositionMs,
+                        durationMs = state.musicDurationMs,
+                        onPrevious = onMusicPrevious,
+                        onPlayPause = onMusicPlayPause,
+                        onNext = onMusicNext,
+                        onSeek = onMusicSeek,
+                        onOpenApp = onOpenMusicApp
+                    )
+                }
+                "refresh_rate" -> if (state.showRefreshRateWidget) {
+                    SoftRefreshRateRow(
+                        modes = state.rrModes,
+                        selectedHz = state.selectedRrHz,
+                        liveHz = state.targetHz,
+                        gameScoped = state.gamePackage != null,
+                        perApp = state.rrPerApp,
+                        onSelect = onRefreshRateSelected
+                    )
+                }
+                "sliders" -> if (state.showSlidersWidget) {
+                    SoftConnectedSlidersCard(
+                        brightnessPercent = state.brightnessPercent,
+                        volumePercent = state.volumePercent,
+                        volumeMuted = state.volumeMuted,
+                        onBrightnessChanged = onBrightnessChanged,
+                        onVolumeChanged = onVolumeChanged,
+                        onToggleMute = onToggleMute
+                    )
+                }
+            }
+        }
+
+        if (state.quickApps.isNotEmpty()) {
+            SoftPinnedAppsStrip(
+                quickApps = state.quickApps,
+                onQuickAppClick = onQuickAppClick,
+                onEditClick = onOpenAppsTab
+            )
+        }
+    }
+}
+
+@Composable
+private fun SoftTelemetryPairCard(state: GameDeckUiState) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        ExpressiveRadialGauge(
+            percent = state.cpuPercent,
+            label = "CPU",
+            activeColor = scheme.primary,
+            badgeContainerColor = scheme.primaryContainer,
+            badgeContentColor = scheme.onPrimaryContainer,
+            shape = softHorizontalShape(index = 0, count = 2, outer = 22.dp, inner = 7.dp),
+            modifier = Modifier
+                .weight(1f)
+                .height(106.dp)
+        )
+        ExpressiveRadialGauge(
+            percent = state.gpuPercent,
+            label = "GPU",
+            activeColor = scheme.tertiary,
+            badgeContainerColor = scheme.tertiaryContainer,
+            badgeContentColor = scheme.onTertiaryContainer,
+            shape = softHorizontalShape(index = 1, count = 2, outer = 22.dp, inner = 7.dp),
+            modifier = Modifier
+                .weight(1f)
+                .height(106.dp)
+        )
+    }
+}
+
+@Composable
+private fun SoftProfileCard(
+    state: GameDeckUiState,
+    onProfileSelected: (String?) -> Unit,
+    onToggleAutoMode: () -> Unit,
+    interactive: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    val autoMode = state.profileAutoMode
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Surface(
+            shape = softConnectedShape(index = 0, count = 2, outer = 22.dp, inner = 7.dp),
+            color = softCardBg(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 13.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = "Profil Performa",
+                        style = TextStyle(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = state.profile,
+                        style = TextStyle(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                SoftModePillButton(
+                    autoMode = autoMode,
+                    onToggle = onToggleAutoMode,
+                    interactive = interactive
+                )
+            }
+        }
+
+        Surface(
+            shape = softConnectedShape(index = 1, count = 2, outer = 22.dp, inner = 7.dp),
+            color = softCardBg(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                deckProfileOptions.forEachIndexed { idx, option ->
+                    val manualSelected = !autoMode && deckOverrideSelected(state.profileOverride, option)
+                    val autoActive = autoMode && state.profile.trim().equals(option.fullLabel, ignoreCase = true)
+                    val highlighted = manualSelected || autoActive
+                    val pillBg by animateColorAsState(
+                        targetValue = when {
+                            manualSelected -> scheme.primary
+                            autoActive -> scheme.secondaryContainer
+                            else -> scheme.surfaceContainer
+                        },
+                        animationSpec = tween(190),
+                        label = "softProfBg_$idx"
+                    )
+                    val pillFg by animateColorAsState(
+                        targetValue = when {
+                            manualSelected -> scheme.onPrimary
+                            autoActive -> scheme.onSecondaryContainer
+                            autoMode -> scheme.onSurfaceVariant.copy(alpha = 0.65f)
+                            else -> scheme.onSurface
+                        },
+                        animationSpec = tween(190),
+                        label = "softProfFg_$idx"
+                    )
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val pressed by interactionSource.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (pressed) 0.94f else 1f,
+                        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+                        label = "softProfScale_$idx"
+                    )
+                    val shape = if (highlighted) {
+                        CircleShape
+                    } else {
+                        softHorizontalShape(index = idx, count = deckProfileOptions.size, outer = 16.dp, inner = 8.dp)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .graphicsLayer {
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            }
+                            .clip(shape)
+                            .background(pillBg)
+                            .then(
+                                if (interactive) {
+                                    Modifier.clickable(
+                                        interactionSource = interactionSource,
+                                        indication = ripple()
+                                    ) {
+                                        if (!autoMode) {
+                                            onProfileSelected(option.command)
+                                        } else {
+                                            onProfileSelected(null)
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = option.shortLabel,
+                            style = TextStyle(
+                                fontSize = 10.sp,
+                                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.SemiBold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = pillFg,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftModePillButton(
+    autoMode: Boolean,
+    onToggle: () -> Unit,
+    interactive: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    val pillBg by animateColorAsState(
+        targetValue = if (autoMode) scheme.tertiary else scheme.primary,
+        animationSpec = tween(200),
+        label = "softModePillBg"
+    )
+    val pillFg by animateColorAsState(
+        targetValue = if (autoMode) scheme.onTertiary else scheme.onPrimary,
+        animationSpec = tween(200),
+        label = "softModePillFg"
+    )
+    val inner: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = if (autoMode) "Auto" else "Manual",
+                style = TextStyle(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+    if (interactive) {
+        Surface(
+            onClick = onToggle,
+            shape = CircleShape,
+            color = pillBg,
+            contentColor = pillFg,
+            content = inner
+        )
+    } else {
+        Surface(
+            shape = CircleShape,
+            color = pillBg,
+            contentColor = pillFg,
+            content = inner
+        )
+    }
+}
+
+@Composable
+private fun SoftPixelMusicCard(
+    title: String,
+    artist: String,
+    packageName: String?,
+    albumArt: Bitmap?,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onOpenApp: () -> Unit,
+    interactive: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    val appIcon = rememberAppIcon(packageName)
+    val artBitmap = remember(albumArt) {
+        albumArt?.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
+    val hasTrack = title.isNotBlank()
+    val displayTitle = title.ifBlank { "Tidak ada musik diputar" }
+    val displaySubtitle = when {
+        artist.isNotBlank() -> artist
+        hasTrack -> "Media aktif"
+        else -> "Putar musik di aplikasi pemutar"
+    }
+
+    var livePosMs by remember(positionMs, durationMs) { mutableLongStateOf(positionMs) }
+    LaunchedEffect(isPlaying, positionMs, durationMs) {
+        livePosMs = positionMs
+        if (isPlaying && durationMs > 0L) {
+            while (true) {
+                delay(500L)
+                livePosMs = (livePosMs + 500L).coerceAtMost(durationMs)
+            }
+        }
+    }
+
+    val progressFraction = if (durationMs > 0L) {
+        (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val cardBg by animateColorAsState(
+        targetValue = if (hasTrack) scheme.primary else softCardBg(),
+        animationSpec = tween(260),
+        label = "softMusicCardBg"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (hasTrack) scheme.onPrimary else scheme.onSurface,
+        animationSpec = tween(260),
+        label = "softMusicTitleColor"
+    )
+    val subColor by animateColorAsState(
+        targetValue = if (hasTrack) scheme.onPrimary.copy(alpha = 0.78f) else scheme.onSurfaceVariant,
+        animationSpec = tween(260),
+        label = "softMusicSubColor"
+    )
+    val skipBtnBg = if (hasTrack) scheme.onPrimary.copy(alpha = 0.18f) else scheme.surfaceContainerHigh
+    val skipBtnFg = if (hasTrack) scheme.onPrimary else scheme.onSurface
+    val playBtnBg = if (hasTrack) scheme.surfaceContainerLowest else scheme.secondaryContainer
+    val playBtnFg = if (hasTrack) scheme.primary else scheme.onSecondaryContainer
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = cardBg,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (hasTrack) scheme.onPrimary.copy(alpha = 0.14f) else scheme.surfaceContainerHigh)
+                        .clickable(enabled = interactive && !packageName.isNullOrBlank()) { onOpenApp() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Crossfade(
+                        targetState = artBitmap,
+                        animationSpec = tween(220),
+                        label = "softMusicArt"
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (appIcon != null) {
+                            Image(
+                                bitmap = appIcon,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = titleColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = interactive && !packageName.isNullOrBlank()) { onOpenApp() },
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = displayTitle,
+                        style = TextStyle(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = displaySubtitle,
+                        style = TextStyle(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = subColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SoftCircularIconBtn(
+                        icon = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Sebelumnya",
+                        bg = skipBtnBg,
+                        fg = skipBtnFg,
+                        size = 30.dp,
+                        iconSize = 17.dp,
+                        enabled = interactive,
+                        onClick = onPrevious
+                    )
+                    SoftCircularIconBtn(
+                        icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Jeda" else "Putar",
+                        bg = playBtnBg,
+                        fg = playBtnFg,
+                        size = 34.dp,
+                        iconSize = 19.dp,
+                        enabled = interactive,
+                        onClick = onPlayPause
+                    )
+                    SoftCircularIconBtn(
+                        icon = Icons.Rounded.SkipNext,
+                        contentDescription = "Berikutnya",
+                        bg = skipBtnBg,
+                        fg = skipBtnFg,
+                        size = 30.dp,
+                        iconSize = 17.dp,
+                        enabled = interactive,
+                        onClick = onNext
+                    )
+                }
+            }
+
+            if (durationMs > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = formatTrackDuration(livePosMs),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = subColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    ExpressiveWavySeekbar(
+                        progress = progressFraction,
+                        isPlaying = isPlaying,
+                        enabled = interactive,
+                        activeColor = if (hasTrack) scheme.onPrimary else scheme.primary,
+                        inactiveColor = if (hasTrack) scheme.onPrimary.copy(alpha = 0.28f) else scheme.surfaceContainerHighest,
+                        onSeekFraction = { frac ->
+                            val target = (frac * durationMs).toLong()
+                            livePosMs = target
+                            onSeek(target)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = formatTrackDuration(durationMs),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = subColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftCircularIconBtn(
+    icon: ImageVector,
+    contentDescription: String?,
+    bg: Color,
+    fg: Color,
+    size: Dp,
+    iconSize: Dp,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    if (enabled) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(size),
+            shape = CircleShape,
+            color = bg,
+            contentColor = fg
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+    } else {
+        Surface(
+            modifier = Modifier.size(size),
+            shape = CircleShape,
+            color = bg,
+            contentColor = fg
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftRefreshRateRow(
+    modes: List<Int>,
+    selectedHz: Int?,
+    liveHz: Int,
+    gameScoped: Boolean = false,
+    perApp: Boolean = false,
+    onSelect: (Int?) -> Unit,
+    interactive: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    var menuExpanded by remember { mutableStateOf(false) }
+    val sortedModes = remember(modes) { modes.distinct().sorted() }
+    val displayLiveHz = if (liveHz > 0) liveHz else (selectedHz ?: 60)
+    val pillLabel = when {
+        selectedHz != null && perApp -> "Game · $selectedHz Hz"
+        selectedHz != null -> "$selectedHz Hz"
+        gameScoped -> "Global · $displayLiveHz Hz"
+        else -> "Auto · $displayLiveHz Hz"
+    }
+    val pillBg = if (selectedHz != null) scheme.primary else scheme.secondaryContainer
+    val pillFg = if (selectedHz != null) scheme.onPrimary else scheme.onSecondaryContainer
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = softCardBg(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SoftCircleIconBadge(
+                icon = Icons.Rounded.Refresh,
+                containerColor = scheme.secondaryContainer,
+                iconTint = scheme.onSecondaryContainer
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = "Refresh Rate",
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "Layar aktif $displayLiveHz Hz",
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Box {
+                val pillInner: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = pillLabel,
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                if (interactive) {
+                    Surface(
+                        onClick = { menuExpanded = true },
+                        shape = CircleShape,
+                        color = pillBg,
+                        contentColor = pillFg,
+                        content = pillInner
+                    )
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (gameScoped) {
+                                        "Ikut Global ($displayLiveHz Hz)"
+                                    } else {
+                                        "Auto ($displayLiveHz Hz)"
+                                    },
+                                    fontWeight = if (selectedHz == null) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onSelect(null)
+                            }
+                        )
+                        sortedModes.forEach { hz ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "$hz Hz",
+                                        fontWeight = if (selectedHz == hz) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onSelect(hz)
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = pillBg,
+                        contentColor = pillFg,
+                        content = pillInner
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftConnectedSlidersCard(
+    brightnessPercent: Int,
+    volumePercent: Int,
+    volumeMuted: Boolean,
+    onBrightnessChanged: (Int, Boolean) -> Unit,
+    onVolumeChanged: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    interactive: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    var brightnessDragging by remember { mutableStateOf(false) }
+    var brightnessLocal by remember { mutableIntStateOf(brightnessPercent.coerceIn(5, 100)) }
+    LaunchedEffect(brightnessPercent) {
+        if (!brightnessDragging) {
+            brightnessLocal = brightnessPercent.coerceIn(5, 100)
+        }
+    }
+    var volumeDragging by remember { mutableStateOf(false) }
+    var volumeLocal by remember {
+        mutableIntStateOf(if (volumeMuted) 0 else volumePercent.coerceIn(0, 100))
+    }
+    LaunchedEffect(volumePercent, volumeMuted) {
+        if (!volumeDragging) {
+            volumeLocal = if (volumeMuted) 0 else volumePercent.coerceIn(0, 100)
+        }
+    }
+
+    val brightnessFraction = (brightnessLocal / 100f).coerceIn(0.05f, 1f)
+    val volumeFraction = (volumeLocal / 100f).coerceIn(0f, 1f)
+    val brightnessIcon = when {
+        brightnessFraction < 0.33f -> Icons.Rounded.BrightnessLow
+        brightnessFraction < 0.66f -> Icons.Rounded.BrightnessMedium
+        else -> Icons.Rounded.BrightnessHigh
+    }
+    val volumeIcon = when {
+        volumeMuted || volumeFraction <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeMute
+        volumeFraction < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
+        else -> Icons.AutoMirrored.Rounded.VolumeUp
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Surface(
+            shape = softConnectedShape(index = 0, count = 2, outer = 22.dp, inner = 7.dp),
+            color = softCardBg(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SoftCircleIconBadge(
+                        icon = brightnessIcon,
+                        containerColor = scheme.tertiaryContainer,
+                        iconTint = scheme.onTertiaryContainer,
+                        size = 32.dp,
+                        iconSize = 17.dp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Kecerahan",
+                        style = TextStyle(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "$brightnessLocal%",
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.tertiary
+                    )
+                }
+                DeckExpressiveSlider(
+                    value = brightnessLocal,
+                    min = 5,
+                    max = 100,
+                    accentColor = scheme.tertiary,
+                    enabled = interactive,
+                    onValueChange = { pct, commit ->
+                        brightnessDragging = !commit
+                        brightnessLocal = pct
+                        onBrightnessChanged(pct, commit)
+                    }
+                )
+            }
+        }
+
+        Surface(
+            shape = softConnectedShape(index = 1, count = 2, outer = 22.dp, inner = 7.dp),
+            color = softCardBg(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = if (interactive) {
+                            Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleMute)
+                        } else {
+                            Modifier
+                        }
+                    ) {
+                        SoftCircleIconBadge(
+                            icon = volumeIcon,
+                            containerColor = if (volumeMuted || volumeLocal == 0) {
+                                scheme.errorContainer
+                            } else {
+                                scheme.primaryContainer
+                            },
+                            iconTint = if (volumeMuted || volumeLocal == 0) {
+                                scheme.onErrorContainer
+                            } else {
+                                scheme.onPrimaryContainer
+                            },
+                            size = 32.dp,
+                            iconSize = 17.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Suara",
+                        style = TextStyle(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "$volumeLocal%",
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = if (volumeMuted || volumeLocal == 0) scheme.error else scheme.primary
+                    )
+                }
+                DeckExpressiveSlider(
+                    value = volumeLocal,
+                    min = 0,
+                    max = 100,
+                    accentColor = scheme.primary,
+                    enabled = interactive,
+                    onValueChange = { pct, commit ->
+                        volumeDragging = !commit
+                        volumeLocal = pct
+                        onVolumeChanged(pct)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftPinnedAppsStrip(
+    quickApps: List<GameDeckQuickApp>,
+    onQuickAppClick: (String) -> Unit,
+    onEditClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = softCardBg(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            quickApps.forEach { app ->
+                val icon = rememberAppIcon(app.packageName)
+                Surface(
+                    onClick = { onQuickAppClick(app.packageName) },
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    color = scheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (icon != null) {
+                            Image(
+                                bitmap = icon,
+                                contentDescription = app.label,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Text(
+                                text = app.label.take(1).uppercase(Locale.ROOT),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+            Surface(
+                onClick = onEditClick,
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = scheme.primaryContainer,
+                contentColor = scheme.onPrimaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Kelola pintasan",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftToolsTab(
+    state: GameDeckUiState,
     onToggleKeepScreenOn: () -> Unit,
     onToggleDnd: () -> Unit,
     onToggleAutoBrightnessLock: () -> Unit,
@@ -978,83 +1961,314 @@ private fun DeckCard(
     onOpenManager: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val deckOpacity = state.opacity.coerceIn(0.45f, 1f)
-    val shape = RoundedCornerShape(28.dp)
+    val haptic = LocalHapticFeedback.current
 
-    Surface(
+    Column(
         modifier = Modifier
-            .width(cardWidth)
-            .fillMaxHeight()
-            .shadow(14.dp, shape),
-        shape = shape,
-        color = scheme.surfaceContainerLow
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val modalMode = if (showAppPicker) 1 else 0
-        AnimatedContent(
-            targetState = modalMode,
-            transitionSpec = {
-                (fadeIn(tween(220)) + scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
-                )) togetherWith (fadeOut(tween(150)) + scaleOut(targetScale = 0.97f))
-            },
-            label = "deckCardModalMode"
-        ) { mode ->
-            when (mode) {
-                1 -> QuickAppPickerDeckContent(
-                    selectedPackages = state.quickApps.map { it.packageName }.toSet(),
-                    onTogglePackage = onToggleQuickApp,
-                    onBack = onCloseAppPicker
-                )
-                else -> HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    key = { it }
-                ) { page ->
-                    if (page == 0) {
-                        DashboardDeckContent(
-                            state = state,
-                            onProfileSelected = onProfileSelected,
-                            onSetAutoMode = onSetAutoMode,
-                            onRefreshRateSelected = onRefreshRateSelected,
-                            onBrightnessChanged = onBrightnessChanged,
-                            onVolumeChanged = onVolumeChanged,
-                            onToggleMute = onToggleMute,
-                            onMusicPlayPause = onMusicPlayPause,
-                            onMusicNext = onMusicNext,
-                            onMusicPrevious = onMusicPrevious,
-                            onMusicSeek = onMusicSeek,
-                            onOpenMusicApp = onOpenMusicApp,
-                            onToggleKeepScreenOn = onToggleKeepScreenOn,
-                            onOpenWidgetEditor = onOpenWidgetEditor
-                        )
-                    } else {
-                        ToolsDeckContent(
-                            state = state,
-                            onToggleKeepScreenOn = onToggleKeepScreenOn,
-                            onToggleDnd = onToggleDnd,
-                            onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
-                            onToggleRotationLock = onToggleRotationLock,
-                            onClearRam = onClearRam,
-                            onTakeScreenshot = onTakeScreenshot,
-                            onFloatingHudChange = onFloatingHudChange,
-                            onOpenManager = onOpenManager
-                        )
-                    }
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            SoftSectionTitle("Overlay & Layar")
+            FloatingHudDeckCard(
+                config = state.floatingHud,
+                shape = softConnectedShape(index = 0, count = 4, outer = 22.dp, inner = 6.dp),
+                onChange = onFloatingHudChange
+            )
+            SoftToolSwitchRow(
+                icon = Icons.Rounded.Visibility,
+                badgeBg = scheme.tertiaryContainer,
+                badgeFg = scheme.onTertiaryContainer,
+                title = "Layar Tetap Nyala",
+                subtitle = if (state.keepScreenOn) "Aktif selama sesi" else "Ikut pengaturan sistem",
+                checked = state.keepScreenOn,
+                shape = softConnectedShape(index = 1, count = 4, outer = 22.dp, inner = 6.dp),
+                onToggle = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleKeepScreenOn()
                 }
-            }
+            )
+            SoftToolSwitchRow(
+                icon = Icons.Rounded.BrightnessAuto,
+                badgeBg = scheme.secondaryContainer,
+                badgeFg = scheme.onSecondaryContainer,
+                title = "Kunci Kecerahan",
+                subtitle = if (state.autoBrightnessLocked) "Kecerahan otomatis dimatikan" else "Kecerahan otomatis aktif",
+                checked = state.autoBrightnessLocked,
+                shape = softConnectedShape(index = 2, count = 4, outer = 22.dp, inner = 6.dp),
+                onToggle = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleAutoBrightnessLock()
+                }
+            )
+            SoftToolSwitchRow(
+                icon = Icons.Rounded.ScreenLockRotation,
+                badgeBg = scheme.primaryContainer,
+                badgeFg = scheme.onPrimaryContainer,
+                title = "Kunci Rotasi",
+                subtitle = if (state.rotationLocked) "Orientasi layar terkunci" else "Rotasi layar bebas",
+                checked = state.rotationLocked,
+                shape = softConnectedShape(index = 3, count = 4, outer = 22.dp, inner = 6.dp),
+                onToggle = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleRotationLock()
+                }
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            SoftSectionTitle("Fokus & Utilitas")
+            SoftToolSwitchRow(
+                icon = Icons.Rounded.NotificationsOff,
+                badgeBg = scheme.errorContainer,
+                badgeFg = scheme.onErrorContainer,
+                title = "Jangan Ganggu",
+                subtitle = if (state.dndEnabled) "Notifikasi dibisukan" else "Semua notifikasi masuk",
+                checked = state.dndEnabled,
+                shape = softConnectedShape(index = 0, count = 4, outer = 22.dp, inner = 6.dp),
+                onToggle = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleDnd()
+                }
+            )
+            SoftToolActionRow(
+                icon = Icons.Rounded.CleaningServices,
+                badgeBg = scheme.tertiaryContainer,
+                badgeFg = scheme.onTertiaryContainer,
+                title = "Bersihkan RAM",
+                subtitle = state.ramStatusLabel,
+                shape = softConnectedShape(index = 1, count = 4, outer = 22.dp, inner = 6.dp),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClearRam()
+                }
+            )
+            SoftToolActionRow(
+                icon = Icons.Rounded.Screenshot,
+                badgeBg = scheme.secondaryContainer,
+                badgeFg = scheme.onSecondaryContainer,
+                title = "Screenshot",
+                subtitle = "Tangkap layar instan",
+                shape = softConnectedShape(index = 2, count = 4, outer = 22.dp, inner = 6.dp),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTakeScreenshot()
+                }
+            )
+            SoftToolActionRow(
+                icon = Icons.Rounded.Apps,
+                badgeBg = scheme.primaryContainer,
+                badgeFg = scheme.onPrimaryContainer,
+                title = "Lumina Manager",
+                subtitle = "Buka aplikasi utama",
+                shape = softConnectedShape(index = 3, count = 4, outer = 22.dp, inner = 6.dp),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenManager()
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun QuickAppPickerDeckContent(
-    selectedPackages: Set<String>,
-    onTogglePackage: (String) -> Unit,
-    onBack: () -> Unit
+private fun SoftSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = TextStyle(
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp, bottom = 3.dp),
+        maxLines = 1,
+        softWrap = false
+    )
+}
+
+@Composable
+private fun SoftCircleIconBadge(
+    icon: ImageVector,
+    containerColor: Color,
+    iconTint: Color,
+    size: Dp = 36.dp,
+    iconSize: Dp = 18.dp
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+private fun SoftToolSwitchRow(
+    icon: ImageVector,
+    badgeBg: Color,
+    badgeFg: Color,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    shape: Shape,
+    onToggle: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onToggle,
+        shape = shape,
+        color = softCardBg(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
+        ) {
+            SoftCircleIconBadge(
+                icon = icon,
+                containerColor = badgeBg,
+                iconTint = badgeFg
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = TextStyle(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = { onToggle() },
+                thumbContent = {
+                    Icon(
+                        imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = scheme.onPrimary,
+                    checkedTrackColor = scheme.primary,
+                    checkedIconColor = scheme.primary,
+                    uncheckedThumbColor = scheme.onSurfaceVariant,
+                    uncheckedTrackColor = scheme.surfaceContainerHighest,
+                    uncheckedIconColor = scheme.surface,
+                    uncheckedBorderColor = Color.Transparent
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun SoftToolActionRow(
+    icon: ImageVector,
+    badgeBg: Color,
+    badgeFg: Color,
+    title: String,
+    subtitle: String,
+    shape: Shape,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = softCardBg(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
+        ) {
+            SoftCircleIconBadge(
+                icon = icon,
+                containerColor = badgeBg,
+                iconTint = badgeFg
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = TextStyle(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SoftAppsTab(
+    quickApps: List<GameDeckQuickApp>,
+    onQuickAppClick: (String) -> Unit,
+    onToggleQuickApp: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    val selectedPackages = remember(quickApps) { quickApps.map { it.packageName }.toSet() }
     var apps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
@@ -1100,32 +2314,63 @@ private fun QuickAppPickerDeckContent(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (quickApps.isNotEmpty()) {
             Surface(
-                onClick = onBack,
-                modifier = Modifier.size(36.dp),
-                shape = CircleShape,
-                color = scheme.surfaceContainer
+                shape = RoundedCornerShape(20.dp),
+                color = scheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
-                        tint = scheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    quickApps.forEach { app ->
+                        val icon = rememberAppIcon(app.packageName)
+                        Surface(
+                            onClick = { onQuickAppClick(app.packageName) },
+                            modifier = Modifier.size(38.dp),
+                            shape = CircleShape,
+                            color = scheme.surfaceContainerLowest.copy(alpha = 0.72f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (icon != null) {
+                                    Image(
+                                        bitmap = icon,
+                                        contentDescription = app.label,
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    Text(
+                                        text = app.label.take(1).uppercase(Locale.ROOT),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = scheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
             Surface(
                 modifier = Modifier
                     .weight(1f)
                     .height(36.dp),
                 shape = CircleShape,
-                color = scheme.surfaceContainer
+                color = softCardBg()
             ) {
                 Row(
                     modifier = Modifier
@@ -1146,7 +2391,7 @@ private fun QuickAppPickerDeckContent(
                     ) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Cari aplikasi...",
+                                text = "Cari & sematkan aplikasi...",
                                 fontSize = 11.5.sp,
                                 color = scheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1174,18 +2419,17 @@ private fun QuickAppPickerDeckContent(
                             contentDescription = "Hapus",
                             tint = scheme.onSurfaceVariant,
                             modifier = Modifier
-                                .size(16.dp)
+                                .size(15.dp)
                                 .clip(CircleShape)
                                 .clickable { searchQuery = "" }
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
             Surface(
                 shape = CircleShape,
-                color = scheme.secondaryContainer,
-                contentColor = scheme.onSecondaryContainer
+                color = scheme.tertiary,
+                contentColor = scheme.onTertiary
             ) {
                 Text(
                     text = "${selectedPackages.size}/$MAX_DECK_QUICK_APPS",
@@ -1198,19 +2442,17 @@ private fun QuickAppPickerDeckContent(
             }
         }
 
-        Surface(
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = scheme.surfaceContainer
+                .fillMaxWidth()
         ) {
             if (loading) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularWavyProgressIndicator(modifier = Modifier.size(34.dp))
+                    CircularWavyProgressIndicator(modifier = Modifier.size(32.dp))
                 }
             } else if (filteredApps.isEmpty()) {
                 Box(
@@ -1219,7 +2461,7 @@ private fun QuickAppPickerDeckContent(
                 ) {
                     Text(
                         text = if (searchQuery.isNotBlank()) "Aplikasi tidak ditemukan" else "Tidak ada aplikasi pengguna",
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = scheme.onSurfaceVariant
                     )
                 }
@@ -1227,9 +2469,8 @@ private fun QuickAppPickerDeckContent(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     items(filteredApps, key = { it.packageName }) { app ->
                         val checked = app.packageName in selectedPackages
@@ -1238,7 +2479,7 @@ private fun QuickAppPickerDeckContent(
                             app = app,
                             checked = checked,
                             enabled = enabled,
-                            onClick = { onTogglePackage(app.packageName) }
+                            onClick = { onToggleQuickApp(app.packageName) }
                         )
                     }
                 }
@@ -1258,23 +2499,23 @@ private fun QuickAppGridTile(
     val icon = rememberAppIcon(app.packageName)
 
     val cornerRadius by animateDpAsState(
-        targetValue = if (checked) 22.dp else 15.dp,
+        targetValue = if (checked) 22.dp else 16.dp,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
         label = "appGridTileCorner"
     )
     val tileBg by animateColorAsState(
-        targetValue = if (checked) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (checked) scheme.primaryContainer else softCardBg(),
+        animationSpec = tween(180),
         label = "appGridTileBg"
     )
     val tileText by animateColorAsState(
         targetValue = if (checked) scheme.onPrimaryContainer else scheme.onSurface,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(180),
         label = "appGridTileText"
     )
     val badgeBg by animateColorAsState(
-        targetValue = if (checked) scheme.primary else scheme.surfaceContainerHighest.copy(alpha = 0.75f),
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (checked) scheme.primary else scheme.surfaceContainerHigh,
+        animationSpec = tween(180),
         label = "appGridBadgeBg"
     )
 
@@ -1285,26 +2526,26 @@ private fun QuickAppGridTile(
         contentColor = tileText,
         modifier = Modifier
             .fillMaxWidth()
-            .height(82.dp)
+            .height(78.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .size(34.dp)
+                        .clip(CircleShape)
                         .background(
                             if (checked) {
                                 scheme.surfaceContainerLowest.copy(alpha = 0.35f)
                             } else {
-                                scheme.surfaceContainerHighest
+                                scheme.surfaceContainerHigh
                             }
                         ),
                     contentAlignment = Alignment.Center
@@ -1314,13 +2555,13 @@ private fun QuickAppGridTile(
                             bitmap = icon,
                             contentDescription = app.name,
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .size(25.dp)
+                                .clip(CircleShape)
                         )
                     } else {
                         Text(
                             text = app.name.take(1).uppercase(Locale.ROOT),
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = tileText
                         )
@@ -1329,7 +2570,7 @@ private fun QuickAppGridTile(
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = app.name,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
                     color = tileText,
                     textAlign = TextAlign.Center,
@@ -1343,7 +2584,7 @@ private fun QuickAppGridTile(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .size(17.dp)
+                    .size(16.dp)
                     .clip(CircleShape)
                     .background(badgeBg),
                 contentAlignment = Alignment.Center
@@ -1353,7 +2594,357 @@ private fun QuickAppGridTile(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
                         tint = scheme.onPrimary,
-                        modifier = Modifier.size(11.dp)
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingHudDeckCard(
+    config: FloatingFpsConfig,
+    shape: Shape,
+    onChange: (FloatingFpsConfig) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    var expanded by remember { mutableStateOf(false) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "floatingHudArrow"
+    )
+    val canDisableMetric = config.activeModuleCount > 1
+
+    Surface(
+        shape = shape,
+        color = softCardBg(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                SoftCircleIconBadge(
+                    icon = Icons.Rounded.Speed,
+                    containerColor = scheme.primaryContainer,
+                    iconTint = scheme.onPrimaryContainer
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Floating HUD",
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (config.enabled) "Overlay aktif" else "Nonaktif",
+                        style = TextStyle(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = if (config.enabled) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            expanded = !expanded
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Tutup pengaturan" else "Buka pengaturan",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(17.dp)
+                            .rotate(arrowRotation)
+                    )
+                }
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = { enabled ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onChange(config.copy(enabled = enabled))
+                    },
+                    thumbContent = {
+                        Icon(
+                            imageVector = if (config.enabled) Icons.Rounded.Check else Icons.Rounded.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = scheme.onPrimary,
+                        checkedTrackColor = scheme.primary,
+                        checkedIconColor = scheme.primary,
+                        uncheckedThumbColor = scheme.onSurfaceVariant,
+                        uncheckedTrackColor = scheme.surfaceContainerHighest,
+                        uncheckedIconColor = scheme.surface,
+                        uncheckedBorderColor = Color.Transparent
+                    )
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                ) + fadeIn(tween(160)),
+                exit = shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(tween(120))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    HudSectionLabel(text = "Metrik Tampil")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HudConfigChip(label = "FPS", selected = config.showFps) {
+                            if (config.showFps && !canDisableMetric) return@HudConfigChip
+                            onChange(config.copy(showFps = !config.showFps))
+                        }
+                        HudConfigChip(label = "Frametime", selected = config.showFrametime) {
+                            if (config.showFrametime && !canDisableMetric) return@HudConfigChip
+                            onChange(config.copy(showFrametime = !config.showFrametime))
+                        }
+                        HudConfigChip(label = "CPU", selected = config.showCpuCluster) {
+                            if (config.showCpuCluster && !canDisableMetric) return@HudConfigChip
+                            onChange(config.copy(showCpuCluster = !config.showCpuCluster))
+                        }
+                        HudConfigChip(label = "Suhu", selected = config.showTemp) {
+                            if (config.showTemp && !canDisableMetric) return@HudConfigChip
+                            onChange(config.copy(showTemp = !config.showTemp))
+                        }
+                        HudConfigChip(label = "RAM", selected = config.showRam) {
+                            if (config.showRam && !canDisableMetric) return@HudConfigChip
+                            onChange(config.copy(showRam = !config.showRam))
+                        }
+                        HudConfigChip(label = "Profil", selected = config.showProfile) {
+                            if (config.showProfile && !canDisableMetric) return@HudConfigChip
+                            onChange(config.copy(showProfile = !config.showProfile))
+                        }
+                    }
+
+                    HudSectionLabel(text = "Ukuran Teks")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HudConfigChip(label = "Kecil", selected = config.scale <= 0.9f) {
+                            onChange(config.copy(scale = 0.85f))
+                        }
+                        HudConfigChip(label = "Normal", selected = config.scale > 0.9f && config.scale < 1.1f) {
+                            onChange(config.copy(scale = 1f))
+                        }
+                        HudConfigChip(label = "Besar", selected = config.scale >= 1.1f) {
+                            onChange(config.copy(scale = 1.2f))
+                        }
+                    }
+
+                    HudSectionLabel(text = "Opasitas Latar")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HudConfigChip(label = "55%", selected = config.bgAlpha < 0.65f) {
+                            onChange(config.copy(bgAlpha = 0.55f))
+                        }
+                        HudConfigChip(label = "75%", selected = config.bgAlpha >= 0.65f && config.bgAlpha < 0.85f) {
+                            onChange(config.copy(bgAlpha = 0.75f))
+                        }
+                        HudConfigChip(label = "90%", selected = config.bgAlpha >= 0.85f) {
+                            onChange(config.copy(bgAlpha = 0.9f))
+                        }
+                    }
+
+                    HudSectionLabel(text = "Interval")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HudConfigChip(label = "150 ms", selected = config.intervalMs == 150) {
+                            onChange(config.copy(intervalMs = 150))
+                        }
+                        HudConfigChip(label = "250 ms", selected = config.intervalMs == 250) {
+                            onChange(config.copy(intervalMs = 250))
+                        }
+                        HudConfigChip(label = "500 ms", selected = config.intervalMs == 500) {
+                            onChange(config.copy(intervalMs = 500))
+                        }
+                        HudConfigChip(label = "1 s", selected = config.intervalMs == 1000) {
+                            onChange(config.copy(intervalMs = 1000))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpressiveRadialGauge(
+    percent: Int,
+    label: String,
+    activeColor: Color,
+    badgeContainerColor: Color,
+    badgeContentColor: Color,
+    shape: Shape = RoundedCornerShape(22.dp),
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val safePercent = percent.coerceIn(0, 100)
+    val animatedPercent by animateFloatAsState(
+        targetValue = safePercent.toFloat(),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 340f),
+        label = "gaugeSweepPercent"
+    )
+
+    Surface(
+        shape = shape,
+        color = softCardBg(),
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val inactiveStrokeColor = scheme.surfaceContainerHigh
+            val stopDotColor = scheme.onSurfaceVariant.copy(alpha = 0.6f)
+
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val scaleX = size.width / 140f
+                val scaleY = size.height / 132f
+                val s = min(scaleX, scaleY)
+
+                val cx = size.width / 2f
+                val cy = size.height * 0.54f
+                val radius = 52f * s
+                val strokeW = 12f * s
+
+                val totalSweepLen = 217.82f
+                val gapLength = 14f
+                val clamped = animatedPercent.coerceIn(4f, 96f)
+                val activeLen = max(4f, (clamped / 100f) * totalSweepLen - gapLength / 2f)
+                val inactiveLen = max(4f, ((100f - clamped) / 100f) * totalSweepLen - gapLength / 2f)
+                val inactiveStartLen = activeLen + gapLength
+
+                val activeSweepDeg = (activeLen / totalSweepLen) * 240f
+                val inactiveSweepDeg = (inactiveLen / totalSweepLen) * 240f
+                val inactiveStartDeg = 150f + (inactiveStartLen / totalSweepLen) * 240f
+                val pillAngle = -120f + (clamped / 100f) * 240f
+
+                val arcTopLeft = Offset(cx - radius, cy - radius)
+                val arcSize = Size(radius * 2f, radius * 2f)
+
+                drawArc(
+                    color = inactiveStrokeColor,
+                    startAngle = inactiveStartDeg,
+                    sweepAngle = inactiveSweepDeg,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+
+                drawArc(
+                    color = activeColor,
+                    startAngle = 150f,
+                    sweepAngle = activeSweepDeg,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+
+                rotate(degrees = 120f, pivot = Offset(cx, cy)) {
+                    drawCircle(
+                        color = stopDotColor,
+                        radius = 2.2f * s,
+                        center = Offset(cx, cy - radius)
+                    )
+                }
+
+                rotate(degrees = pillAngle, pivot = Offset(cx, cy)) {
+                    val pillW = 5f * s
+                    val pillH = 14f * s
+                    drawRoundRect(
+                        color = activeColor,
+                        topLeft = Offset(cx - pillW / 2f, cy - radius - pillH / 2f),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(2.5f * s, 2.5f * s)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(top = 13.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = "$safePercent",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "%",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = activeColor,
+                        modifier = Modifier.padding(start = 1.dp, bottom = 2.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = badgeContainerColor
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeContentColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.5.dp),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1496,7 +3087,7 @@ private fun FullScreenWidgetEditorOverlay(
             "profile" -> WidgetEditorItem(key, "Profil Performa", Icons.Rounded.Tune, state.showProfileWidget)
             "music" -> WidgetEditorItem(key, "Pemutar Musik", Icons.Rounded.MusicNote, state.showMusicWidget)
             "refresh_rate" -> WidgetEditorItem(key, "Refresh Rate", Icons.Rounded.Refresh, state.showRefreshRateWidget)
-            "sliders" -> WidgetEditorItem(key, "Brightness & Suara", Icons.Rounded.BrightnessMedium, state.showSlidersWidget)
+            "sliders" -> WidgetEditorItem(key, "Kecerahan & Suara", Icons.Rounded.BrightnessMedium, state.showSlidersWidget)
             else -> null
         }
     }
@@ -1655,20 +3246,13 @@ private fun FullScreenWidgetEditorOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(scheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = scheme.onPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
+                    SoftCircleIconBadge(
+                        icon = Icons.Rounded.Tune,
+                        containerColor = scheme.primary,
+                        iconTint = scheme.onPrimary,
+                        size = 42.dp,
+                        iconSize = 21.dp
+                    )
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1695,12 +3279,12 @@ private fun FullScreenWidgetEditorOverlay(
                             onResetWidgets()
                         },
                         enabled = !isDefaultConfig,
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isDefaultConfig) scheme.surfaceContainerHighest else scheme.secondaryContainer,
+                        shape = CircleShape,
+                        color = if (isDefaultConfig) scheme.surfaceContainerHighest else scheme.tertiary,
                         contentColor = if (isDefaultConfig) {
                             scheme.onSurfaceVariant.copy(alpha = 0.45f)
                         } else {
-                            scheme.onSecondaryContainer
+                            scheme.onTertiary
                         }
                     ) {
                         Row(
@@ -1728,7 +3312,7 @@ private fun FullScreenWidgetEditorOverlay(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDone()
                         },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CircleShape,
                         color = scheme.primary,
                         contentColor = scheme.onPrimary
                     ) {
@@ -1765,7 +3349,7 @@ private fun FullScreenWidgetEditorOverlay(
                         .weight(0.56f)
                         .fillMaxHeight(),
                     shape = RoundedCornerShape(28.dp),
-                    color = scheme.surfaceContainer
+                    color = scheme.surfaceContainerLowest
                 ) {
                     if (activeItems.isEmpty()) {
                         Box(
@@ -1890,7 +3474,7 @@ private fun FullScreenWidgetEditorOverlay(
                                             Box(
                                                 modifier = Modifier
                                                     .size(34.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clip(CircleShape)
                                                     .background(
                                                         if (isElevated) {
                                                             scheme.primary
@@ -1944,7 +3528,7 @@ private fun FullScreenWidgetEditorOverlay(
                                                 },
                                                 enabled = activeItems.size > 1,
                                                 modifier = Modifier.size(32.dp),
-                                                shape = RoundedCornerShape(11.dp),
+                                                shape = CircleShape,
                                                 color = if (activeItems.size > 1) {
                                                     scheme.errorContainer
                                                 } else {
@@ -1970,10 +3554,12 @@ private fun FullScreenWidgetEditorOverlay(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(18.dp))
-                                                .background(scheme.surfaceContainerLow)
+                                                .background(scheme.surfaceContainerLowest)
                                                 .padding(8.dp)
                                         ) {
-                                            LiveDashboardWidgetPreview(widgetKey = item.key, state = state)
+                                            CompositionLocalProvider(LocalDeckOpacity provides 1f) {
+                                                LiveDashboardWidgetPreview(widgetKey = item.key, state = state)
+                                            }
                                         }
                                     }
                                 }
@@ -1987,7 +3573,7 @@ private fun FullScreenWidgetEditorOverlay(
                         .weight(0.44f)
                         .fillMaxHeight(),
                     shape = RoundedCornerShape(28.dp),
-                    color = scheme.surfaceContainer
+                    color = scheme.surfaceContainerLowest
                 ) {
                     Column(
                         modifier = Modifier
@@ -2009,14 +3595,14 @@ private fun FullScreenWidgetEditorOverlay(
                                 modifier = Modifier.weight(1f)
                             )
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = scheme.primaryContainer
+                                shape = CircleShape,
+                                color = scheme.primary
                             ) {
                                 Text(
                                     text = "${activeItems.size}/${allItems.size} Aktif",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = scheme.onPrimaryContainer,
+                                    color = scheme.onPrimary,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -2036,20 +3622,13 @@ private fun FullScreenWidgetEditorOverlay(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.padding(horizontal = 14.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(50.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(scheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = scheme.onPrimaryContainer,
-                                            modifier = Modifier.size(25.dp)
-                                        )
-                                    }
+                                    SoftCircleIconBadge(
+                                        icon = Icons.Rounded.Check,
+                                        containerColor = scheme.primaryContainer,
+                                        iconTint = scheme.onPrimaryContainer,
+                                        size = 50.dp,
+                                        iconSize = 25.dp
+                                    )
                                     Text(
                                         text = "Semua widget aktif",
                                         fontSize = 14.sp,
@@ -2106,20 +3685,13 @@ private fun FullScreenWidgetEditorOverlay(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(scheme.primaryContainer),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = item.icon,
-                                                        contentDescription = null,
-                                                        tint = scheme.onPrimaryContainer,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
+                                                SoftCircleIconBadge(
+                                                    icon = item.icon,
+                                                    containerColor = scheme.primaryContainer,
+                                                    iconTint = scheme.onPrimaryContainer,
+                                                    size = 34.dp,
+                                                    iconSize = 18.dp
+                                                )
                                                 Text(
                                                     text = item.title,
                                                     fontSize = 13.5.sp,
@@ -2132,7 +3704,7 @@ private fun FullScreenWidgetEditorOverlay(
                                                 Box(
                                                     modifier = Modifier
                                                         .size(32.dp)
-                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .clip(CircleShape)
                                                         .background(scheme.primary),
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -2148,10 +3720,12 @@ private fun FullScreenWidgetEditorOverlay(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(18.dp))
-                                                    .background(scheme.surfaceContainerLow)
+                                                    .background(scheme.surfaceContainerLowest)
                                                     .padding(8.dp)
                                             ) {
-                                                LiveDashboardWidgetPreview(widgetKey = item.key, state = state)
+                                                CompositionLocalProvider(LocalDeckOpacity provides 1f) {
+                                                    LiveDashboardWidgetPreview(widgetKey = item.key, state = state)
+                                                }
                                             }
                                         }
                                     }
@@ -2171,14 +3745,14 @@ private fun LiveDashboardWidgetPreview(
     state: GameDeckUiState
 ) {
     when (widgetKey) {
-        "telemetry" -> TelemetryWidgetCard(state = state)
-        "profile" -> ProfileSelectorCard(
+        "telemetry" -> SoftTelemetryPairCard(state = state)
+        "profile" -> SoftProfileCard(
             state = state,
             onProfileSelected = {},
             onToggleAutoMode = {},
             interactive = false
         )
-        "music" -> MusicPlayerWidgetCard(
+        "music" -> SoftPixelMusicCard(
             title = state.musicTitle,
             artist = state.musicArtist,
             packageName = state.musicPackage,
@@ -2193,7 +3767,7 @@ private fun LiveDashboardWidgetPreview(
             onOpenApp = {},
             interactive = false
         )
-        "refresh_rate" -> RefreshRateCard(
+        "refresh_rate" -> SoftRefreshRateRow(
             modes = state.rrModes,
             selectedHz = state.selectedRrHz,
             liveHz = state.targetHz,
@@ -2202,7 +3776,7 @@ private fun LiveDashboardWidgetPreview(
             onSelect = {},
             interactive = false
         )
-        "sliders" -> BrightnessVolumeCard(
+        "sliders" -> SoftConnectedSlidersCard(
             brightnessPercent = state.brightnessPercent,
             volumePercent = state.volumePercent,
             volumeMuted = state.volumeMuted,
@@ -2283,8 +3857,8 @@ private fun ExpressiveWavySeekbar(
     ) {
         val w = size.width
         val centerY = size.height / 2f
-        val thumbRadius = 4.8.dp.toPx()
-        val strokeW = 2.8.dp.toPx()
+        val thumbRadius = 4.6.dp.toPx()
+        val strokeW = 2.6.dp.toPx()
         val usableStart = thumbRadius
         val usableEnd = (w - thumbRadius).coerceAtLeast(usableStart + 1f)
         val usableSpan = usableEnd - usableStart
@@ -2303,7 +3877,7 @@ private fun ExpressiveWavySeekbar(
 
         val activeEnd = (thumbX - thumbRadius - 1.5.dp.toPx()).coerceAtLeast(usableStart)
         if (activeEnd > usableStart) {
-            val maxAmp = 2.3.dp.toPx() * waveAmplitude
+            val maxAmp = 2.2.dp.toPx() * waveAmplitude
             val wavelengthPx = 15.dp.toPx()
             val path = Path()
             var x = usableStart
@@ -2339,1094 +3913,6 @@ private fun ExpressiveWavySeekbar(
             radius = thumbRadius,
             center = Offset(thumbX, centerY)
         )
-    }
-}
-
-@Composable
-private fun MusicPlayerWidgetCard(
-    title: String,
-    artist: String,
-    packageName: String?,
-    albumArt: Bitmap?,
-    isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    onPrevious: () -> Unit,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onOpenApp: () -> Unit,
-    interactive: Boolean = true
-) {
-    val scheme = MaterialTheme.colorScheme
-    val appIcon = rememberAppIcon(packageName)
-    val artBitmap = remember(albumArt) {
-        albumArt?.takeIf { !it.isRecycled }?.asImageBitmap()
-    }
-    val displayTitle = title.ifBlank { "Tidak ada musik diputar" }
-    val displaySubtitle = when {
-        artist.isNotBlank() -> artist
-        title.isNotBlank() -> "Media aktif"
-        else -> "Putar musik di aplikasi pemutar"
-    }
-
-    var livePosMs by remember(positionMs, durationMs) { mutableLongStateOf(positionMs) }
-    var isSeeking by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isPlaying, positionMs, durationMs) {
-        livePosMs = positionMs
-        if (isPlaying && durationMs > 0L) {
-            while (true) {
-                delay(500L)
-                if (!isSeeking) {
-                    livePosMs = (livePosMs + 500L).coerceAtMost(durationMs)
-                }
-            }
-        }
-    }
-
-    val progressFraction = if (durationMs > 0L) {
-        (livePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-
-    val playBtnBg by animateColorAsState(
-        targetValue = if (isPlaying) scheme.primary else scheme.secondaryContainer,
-        animationSpec = tween(durationMillis = 180),
-        label = "musicPlayBtnBg"
-    )
-    val playBtnTint by animateColorAsState(
-        targetValue = if (isPlaying) scheme.onPrimary else scheme.onSecondaryContainer,
-        animationSpec = tween(durationMillis = 180),
-        label = "musicPlayBtnTint"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = scheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(scheme.surfaceContainerHigh)
-                        .clickable(enabled = interactive && !packageName.isNullOrBlank()) { onOpenApp() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Crossfade(
-                        targetState = artBitmap,
-                        animationSpec = tween(durationMillis = 240),
-                        label = "compactAlbumArtFade"
-                    ) { bmp ->
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else if (appIcon != null) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    bitmap = appIcon,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = if (isPlaying) scheme.primary else scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (artBitmap != null && appIcon != null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(2.dp)
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerLowest.copy(alpha = 0.9f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                bitmap = appIcon,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(enabled = interactive && !packageName.isNullOrBlank()) { onOpenApp() },
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = displayTitle,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = displaySubtitle,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isPlaying) scheme.primary else scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (interactive) {
-                        Surface(
-                            onClick = onPrevious,
-                            modifier = Modifier.size(30.dp),
-                            shape = CircleShape,
-                            color = scheme.surfaceContainerHigh,
-                            contentColor = scheme.onSurface
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
-                                    contentDescription = "Sebelumnya",
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onPlayPause,
-                            modifier = Modifier.size(36.dp),
-                            shape = RoundedCornerShape(13.dp),
-                            color = playBtnBg,
-                            contentColor = playBtnTint
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Jeda" else "Putar",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onNext,
-                            modifier = Modifier.size(30.dp),
-                            shape = CircleShape,
-                            color = scheme.surfaceContainerHigh,
-                            contentColor = scheme.onSurface
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = "Berikutnya",
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            modifier = Modifier.size(30.dp),
-                            shape = CircleShape,
-                            color = scheme.surfaceContainerHigh,
-                            contentColor = scheme.onSurface
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            modifier = Modifier.size(36.dp),
-                            shape = RoundedCornerShape(13.dp),
-                            color = playBtnBg,
-                            contentColor = playBtnTint
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            modifier = Modifier.size(30.dp),
-                            shape = CircleShape,
-                            color = scheme.surfaceContainerHigh,
-                            contentColor = scheme.onSurface
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (durationMs > 0L) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = formatTrackDuration(livePosMs),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    ExpressiveWavySeekbar(
-                        progress = progressFraction,
-                        isPlaying = isPlaying,
-                        enabled = interactive && durationMs > 0L,
-                        activeColor = scheme.primary,
-                        inactiveColor = scheme.surfaceContainerHighest,
-                        onSeekFraction = { frac ->
-                            val target = (frac * durationMs).toLong()
-                            livePosMs = target
-                            onSeek(target)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = formatTrackDuration(durationMs),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TelemetryWidgetCard(state: GameDeckUiState) {
-    val scheme = MaterialTheme.colorScheme
-    val fps = state.fps.coerceAtLeast(0)
-    val targetHz = state.targetHz.coerceAtLeast(1)
-    val fpsRatio = fps.toFloat() / targetHz.toFloat()
-    val rawFpsColor = when {
-        fps <= 0 -> scheme.onSurfaceVariant
-        fpsRatio >= 0.90f -> scheme.primary
-        fpsRatio >= 0.65f -> scheme.tertiary
-        else -> scheme.error
-    }
-    val fpsColor by animateColorAsState(
-        targetValue = rawFpsColor,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "deckFpsColor"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = scheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Speed,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(19.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (fps > 0) fps.toString() else "--",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Black,
-                    color = fpsColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "FPS",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                    maxLines = 1,
-                    softWrap = false
-                )
-                if (fps > 0 && state.frametimeMs > 0f) {
-                    Text(
-                        text = String.format(Locale.US, " · %.1f ms", state.frametimeMs),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                MetricChip(
-                    icon = Icons.Rounded.Thermostat,
-                    label = state.tempLabel
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                BatteryCapsulePill(
-                    percent = state.batteryPercent,
-                    isCharging = state.isCharging,
-                    isBatterySaver = state.isBatterySaver,
-                    isEcoProfile = state.profile.trim().equals("Eco", ignoreCase = true)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ExpressiveRadialGauge(
-                    percent = state.cpuPercent,
-                    label = "CPU",
-                    activeColor = scheme.primary,
-                    badgeContainerColor = scheme.primaryContainer,
-                    badgeContentColor = scheme.onPrimaryContainer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(114.dp)
-                )
-                ExpressiveRadialGauge(
-                    percent = state.gpuPercent,
-                    label = "GPU",
-                    activeColor = scheme.tertiary,
-                    badgeContainerColor = scheme.tertiaryContainer,
-                    badgeContentColor = scheme.onTertiaryContainer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(114.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DashboardDeckContent(
-    state: GameDeckUiState,
-    onProfileSelected: (String?) -> Unit,
-    onSetAutoMode: (Boolean) -> Unit,
-    onRefreshRateSelected: (Int?) -> Unit,
-    onBrightnessChanged: (Int, Boolean) -> Unit,
-    onVolumeChanged: (Int) -> Unit,
-    onToggleMute: () -> Unit,
-    onMusicPlayPause: () -> Unit,
-    onMusicNext: () -> Unit,
-    onMusicPrevious: () -> Unit,
-    onMusicSeek: (Long) -> Unit,
-    onOpenMusicApp: () -> Unit,
-    onToggleKeepScreenOn: () -> Unit,
-    onOpenWidgetEditor: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        val orderedKeys = state.widgetOrder.ifEmpty { DEFAULT_DASHBOARD_WIDGET_ORDER }
-        orderedKeys.forEach { widgetKey ->
-            when (widgetKey) {
-                "telemetry" -> {
-                    if (state.showTelemetryWidget) {
-                        TelemetryWidgetCard(state = state)
-                    }
-                }
-                "profile" -> {
-                if (state.showProfileWidget) {
-                    ProfileSelectorCard(
-                        state = state,
-                        onProfileSelected = onProfileSelected,
-                        onToggleAutoMode = { onSetAutoMode(!state.profileAutoMode) }
-                    )
-                }
-                }
-                "music" -> {
-                if (state.showMusicWidget) {
-                    MusicPlayerWidgetCard(
-                        title = state.musicTitle,
-                        artist = state.musicArtist,
-                        packageName = state.musicPackage,
-                        albumArt = state.musicArt,
-                        isPlaying = state.isMusicPlaying,
-                        positionMs = state.musicPositionMs,
-                        durationMs = state.musicDurationMs,
-                        onPrevious = onMusicPrevious,
-                        onPlayPause = onMusicPlayPause,
-                        onNext = onMusicNext,
-                        onSeek = onMusicSeek,
-                        onOpenApp = onOpenMusicApp
-                    )
-                }
-                }
-                "refresh_rate" -> {
-                    if (state.showRefreshRateWidget) {
-                        RefreshRateCard(
-                            modes = state.rrModes,
-                            selectedHz = state.selectedRrHz,
-                            liveHz = state.targetHz,
-                            gameScoped = state.gamePackage != null,
-                            perApp = state.rrPerApp,
-                            onSelect = onRefreshRateSelected
-                        )
-                    }
-                }
-                "sliders" -> {
-                if (state.showSlidersWidget) {
-                    BrightnessVolumeCard(
-                        brightnessPercent = state.brightnessPercent,
-                        volumePercent = state.volumePercent,
-                        volumeMuted = state.volumeMuted,
-                        onBrightnessChanged = onBrightnessChanged,
-                        onVolumeChanged = onVolumeChanged,
-                        onToggleMute = onToggleMute
-                    )
-                }
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Surface(
-                onClick = onOpenWidgetEditor,
-                shape = CircleShape,
-                color = scheme.surfaceContainer,
-                contentColor = scheme.onSurfaceVariant
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Atur Widget Dashboard",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExpressiveRadialGauge(
-    percent: Int,
-    label: String,
-    activeColor: Color,
-    badgeContainerColor: Color,
-    badgeContentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val safePercent = percent.coerceIn(0, 100)
-    val animatedPercent by animateFloatAsState(
-        targetValue = safePercent.toFloat(),
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 340f),
-        label = "gaugeSweepPercent"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = scheme.surfaceContainerHigh,
-        modifier = modifier
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val inactiveStrokeColor = scheme.surfaceContainerHighest
-            val stopDotColor = scheme.onSurfaceVariant.copy(alpha = 0.7f)
-
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val scaleX = size.width / 140f
-                val scaleY = size.height / 132f
-                val s = min(scaleX, scaleY)
-
-                val cx = size.width / 2f
-                val cy = size.height * 0.54f
-                val radius = 52f * s
-                val strokeW = 12f * s
-
-                val totalSweepLen = 217.82f
-                val gapLength = 14f
-                val clamped = animatedPercent.coerceIn(4f, 96f)
-                val activeLen = max(4f, (clamped / 100f) * totalSweepLen - gapLength / 2f)
-                val inactiveLen = max(4f, ((100f - clamped) / 100f) * totalSweepLen - gapLength / 2f)
-                val inactiveStartLen = activeLen + gapLength
-
-                val activeSweepDeg = (activeLen / totalSweepLen) * 240f
-                val inactiveSweepDeg = (inactiveLen / totalSweepLen) * 240f
-                val inactiveStartDeg = 150f + (inactiveStartLen / totalSweepLen) * 240f
-                val pillAngle = -120f + (clamped / 100f) * 240f
-
-                val arcTopLeft = Offset(cx - radius, cy - radius)
-                val arcSize = Size(radius * 2f, radius * 2f)
-
-                drawArc(
-                    color = inactiveStrokeColor,
-                    startAngle = inactiveStartDeg,
-                    sweepAngle = inactiveSweepDeg,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-
-                drawArc(
-                    color = activeColor,
-                    startAngle = 150f,
-                    sweepAngle = activeSweepDeg,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                )
-
-                rotate(degrees = 120f, pivot = Offset(cx, cy)) {
-                    drawCircle(
-                        color = stopDotColor,
-                        radius = 2.2f * s,
-                        center = Offset(cx, cy - radius)
-                    )
-                }
-
-                rotate(degrees = pillAngle, pivot = Offset(cx, cy)) {
-                    val pillW = 5f * s
-                    val pillH = 14f * s
-                    drawRoundRect(
-                        color = activeColor,
-                        topLeft = Offset(cx - pillW / 2f, cy - radius - pillH / 2f),
-                        size = Size(pillW, pillH),
-                        cornerRadius = CornerRadius(2.5f * s, 2.5f * s)
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.padding(top = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = "$safePercent",
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = "%",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = activeColor,
-                        modifier = Modifier.padding(start = 1.5.dp, bottom = 2.5.dp),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.5.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = badgeContainerColor
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeContentColor,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SingleAutoManualButton(
-    autoMode: Boolean,
-    onToggle: () -> Unit,
-    interactive: Boolean = true
-) {
-    val scheme = MaterialTheme.colorScheme
-    val pillBg by animateColorAsState(
-        targetValue = if (autoMode) scheme.primary else scheme.tertiaryContainer,
-        animationSpec = tween(durationMillis = 200),
-        label = "singleModePillBg"
-    )
-    val pillText by animateColorAsState(
-        targetValue = if (autoMode) scheme.onPrimary else scheme.onTertiaryContainer,
-        animationSpec = tween(durationMillis = 200),
-        label = "singleModePillText"
-    )
-    val pillContent: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Tune,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = if (autoMode) "Auto" else "Manual",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    }
-
-    if (interactive) {
-        Surface(
-            onClick = onToggle,
-            shape = CircleShape,
-            color = pillBg,
-            contentColor = pillText,
-            content = pillContent
-        )
-    } else {
-        Surface(
-            shape = CircleShape,
-            color = pillBg,
-            contentColor = pillText,
-            content = pillContent
-        )
-    }
-}
-
-@Composable
-private fun ExpressiveToggleTile(
-    active: Boolean,
-    dimmed: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    interactive: Boolean = true,
-    content: @Composable () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    val cornerRadius by animateDpAsState(
-        targetValue = if (active) 22.dp else 15.dp,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
-        label = "toggleTileCorner"
-    )
-    val containerColor by animateColorAsState(
-        targetValue = when {
-            active && !dimmed -> scheme.primaryContainer
-            active && dimmed -> scheme.secondaryContainer.copy(alpha = 0.85f)
-            else -> scheme.surfaceContainerHigh
-        },
-        animationSpec = tween(durationMillis = 200),
-        label = "toggleTileContainer"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            active && !dimmed -> scheme.onPrimaryContainer
-            active && dimmed -> scheme.onSecondaryContainer
-            dimmed -> scheme.onSurfaceVariant.copy(alpha = 0.65f)
-            else -> scheme.onSurface
-        },
-        animationSpec = tween(durationMillis = 200),
-        label = "toggleTileContent"
-    )
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
-        label = "toggleTilePressScale"
-    )
-
-    val shape = RoundedCornerShape(cornerRadius)
-
-    Surface(
-        shape = shape,
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(shape)
-            .then(
-                if (interactive) {
-                    Modifier.clickable(
-                        interactionSource = interactionSource,
-                        indication = ripple(),
-                        onClick = onClick
-                    )
-                } else {
-                    Modifier
-                }
-            )
-    ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun ProfileSelectorCard(
-    state: GameDeckUiState,
-    onProfileSelected: (String?) -> Unit,
-    onToggleAutoMode: () -> Unit,
-    interactive: Boolean = true
-) {
-    val scheme = MaterialTheme.colorScheme
-    val autoMode = state.profileAutoMode
-
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = scheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Profile",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = state.profile,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.primary,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                SingleAutoManualButton(
-                    autoMode = autoMode,
-                    onToggle = onToggleAutoMode,
-                    interactive = interactive
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                deckProfileOptions.forEach { option ->
-                    val manualSelected = !autoMode && deckOverrideSelected(state.profileOverride, option)
-                    val autoActive = autoMode && state.profile.trim().equals(option.fullLabel, ignoreCase = true)
-                    val isHighlighted = manualSelected || autoActive
-
-                    ExpressiveToggleTile(
-                        active = isHighlighted,
-                        dimmed = autoMode,
-                        onClick = {
-                            if (!autoMode) {
-                                onProfileSelected(option.command)
-                            } else {
-                                onProfileSelected(null)
-                            }
-                        },
-                        interactive = interactive,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = option.shortLabel,
-                                fontSize = 10.sp,
-                                fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun IosRecentAppsIcon(
-    tint: Color,
-    containerColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.size(18.dp)) {
-        val w = size.width
-        val h = size.height
-        val strokePx = 1.45.dp.toPx()
-
-        fun drawCard(leftF: Float, topF: Float, rightF: Float, bottomF: Float, alpha: Float) {
-            val tl = Offset(w * leftF, h * topF)
-            val sz = Size(w * (rightF - leftF), h * (bottomF - topF))
-            val cr = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
-            drawRoundRect(color = containerColor, topLeft = tl, size = sz, cornerRadius = cr)
-            drawRoundRect(color = tint.copy(alpha = alpha * 0.24f), topLeft = tl, size = sz, cornerRadius = cr)
-            drawRoundRect(
-                color = tint.copy(alpha = alpha),
-                topLeft = tl,
-                size = sz,
-                cornerRadius = cr,
-                style = Stroke(width = strokePx)
-            )
-        }
-
-        drawCard(0.06f, 0.22f, 0.44f, 0.78f, 0.50f)
-        drawCard(0.28f, 0.15f, 0.68f, 0.85f, 0.75f)
-        drawCard(0.50f, 0.08f, 0.94f, 0.92f, 1.00f)
-    }
-}
-
-@Composable
-private fun RefreshRateCard(
-    modes: List<Int>,
-    selectedHz: Int?,
-    liveHz: Int,
-    gameScoped: Boolean = false,
-    perApp: Boolean = false,
-    onSelect: (Int?) -> Unit,
-    interactive: Boolean = true
-) {
-    val scheme = MaterialTheme.colorScheme
-    var menuExpanded by remember { mutableStateOf(false) }
-    val sortedModes = remember(modes) { modes.distinct().sorted() }
-    val displayLiveHz = if (liveHz > 0) liveHz else (selectedHz ?: 60)
-    val pillLabel = when {
-        selectedHz != null && perApp -> "Game · $selectedHz Hz"
-        selectedHz != null -> "$selectedHz Hz"
-        gameScoped -> "Global · $displayLiveHz Hz"
-        else -> "Auto · $displayLiveHz Hz"
-    }
-    val pillContainer = if (selectedHz != null) {
-        scheme.primaryContainer
-    } else {
-        scheme.secondaryContainer
-    }
-    val pillContentColor = if (selectedHz != null) {
-        scheme.onPrimaryContainer
-    } else {
-        scheme.onSecondaryContainer
-    }
-    val pillInner: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = pillLabel,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = scheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IosRecentAppsIcon(
-                tint = scheme.primary,
-                containerColor = scheme.surfaceContainer
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Refresh Rate",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Box {
-                if (interactive) {
-                    Surface(
-                        onClick = { menuExpanded = true },
-                        shape = CircleShape,
-                        color = pillContainer,
-                        contentColor = pillContentColor,
-                        content = pillInner
-                    )
-
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (gameScoped) {
-                                        "Ikut Global ($displayLiveHz Hz)"
-                                    } else {
-                                        "Auto ($displayLiveHz Hz)"
-                                    },
-                                    fontWeight = if (selectedHz == null) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onSelect(null)
-                            }
-                        )
-                        sortedModes.forEach { hz ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "$hz Hz",
-                                        fontWeight = if (selectedHz == hz) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onSelect(hz)
-                                }
-                            )
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = CircleShape,
-                        color = pillContainer,
-                        contentColor = pillContentColor,
-                        content = pillInner
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -3501,185 +3987,9 @@ private fun DeckExpressiveSlider(
                 thumbColor = accentColor,
                 activeTrackColor = accentColor,
                 activeTickColor = accentColor,
-                inactiveTrackColor = accentColor.copy(alpha = 0.24f)
+                inactiveTrackColor = accentColor.copy(alpha = 0.22f)
             )
         )
-    }
-}
-
-@Composable
-private fun BrightnessVolumeCard(
-    brightnessPercent: Int,
-    volumePercent: Int,
-    volumeMuted: Boolean,
-    onBrightnessChanged: (Int, Boolean) -> Unit,
-    onVolumeChanged: (Int) -> Unit,
-    onToggleMute: () -> Unit,
-    interactive: Boolean = true
-) {
-    val scheme = MaterialTheme.colorScheme
-    var brightnessDragging by remember { mutableStateOf(false) }
-    var brightnessLocal by remember { mutableIntStateOf(brightnessPercent.coerceIn(5, 100)) }
-    LaunchedEffect(brightnessPercent) {
-        if (!brightnessDragging) {
-            brightnessLocal = brightnessPercent.coerceIn(5, 100)
-        }
-    }
-    var volumeDragging by remember { mutableStateOf(false) }
-    var volumeLocal by remember {
-        mutableIntStateOf(if (volumeMuted) 0 else volumePercent.coerceIn(0, 100))
-    }
-    LaunchedEffect(volumePercent, volumeMuted) {
-        if (!volumeDragging) {
-            volumeLocal = if (volumeMuted) 0 else volumePercent.coerceIn(0, 100)
-        }
-    }
-
-    val brightnessFraction = (brightnessLocal / 100f).coerceIn(0.05f, 1f)
-    val volumeFraction = (volumeLocal / 100f).coerceIn(0f, 1f)
-    val brightnessIcon = when {
-        brightnessFraction < 0.33f -> Icons.Rounded.BrightnessLow
-        brightnessFraction < 0.66f -> Icons.Rounded.BrightnessMedium
-        else -> Icons.Rounded.BrightnessHigh
-    }
-    val volumeIcon = when {
-        volumeMuted || volumeFraction <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeMute
-        volumeFraction < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
-        else -> Icons.AutoMirrored.Rounded.VolumeUp
-    }
-
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = scheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = brightnessIcon,
-                            contentDescription = "Brightness",
-                            tint = scheme.tertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Brightness",
-                            style = TextStyle(
-                                fontSize = 13.5.sp,
-                                lineHeight = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "$brightnessLocal%",
-                        style = TextStyle(
-                            fontSize = 13.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = scheme.tertiary,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                DeckExpressiveSlider(
-                    value = brightnessLocal,
-                    min = 5,
-                    max = 100,
-                    accentColor = scheme.tertiary,
-                    enabled = interactive,
-                    onValueChange = { pct, commit ->
-                        brightnessDragging = !commit
-                        brightnessLocal = pct
-                        onBrightnessChanged(pct, commit)
-                    }
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = if (interactive) {
-                            Modifier.clickable(onClick = onToggleMute)
-                        } else {
-                            Modifier
-                        }
-                    ) {
-                        Icon(
-                            imageVector = volumeIcon,
-                            contentDescription = "Suara",
-                            tint = if (volumeMuted || volumeLocal == 0) scheme.error else scheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Suara",
-                            style = TextStyle(
-                                fontSize = 13.5.sp,
-                                lineHeight = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "$volumeLocal%",
-                        style = TextStyle(
-                            fontSize = 13.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = if (volumeMuted || volumeLocal == 0) scheme.error else scheme.primary,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                DeckExpressiveSlider(
-                    value = volumeLocal,
-                    min = 0,
-                    max = 100,
-                    accentColor = scheme.primary,
-                    enabled = interactive,
-                    onValueChange = { pct, commit ->
-                        volumeDragging = !commit
-                        volumeLocal = pct
-                        onVolumeChanged(pct)
-                    }
-                )
-            }
-        }
     }
 }
 
@@ -3707,476 +4017,6 @@ private fun MetricChip(
             maxLines = 1,
             softWrap = false
         )
-    }
-}
-
-@Composable
-private fun CompactToolBentoTile(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    ExpressiveToggleTile(
-        active = active,
-        dimmed = false,
-        onClick = onClick,
-        modifier = modifier.height(76.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 11.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (active) {
-                                scheme.primary.copy(alpha = 0.22f)
-                            } else {
-                                scheme.surfaceContainerHighest
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (active) scheme.primary else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                if (active) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(scheme.primary)
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = TextStyle(
-                        fontSize = 11.5.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = TextStyle(
-                        fontSize = 9.5.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = if (active) {
-                        scheme.onPrimaryContainer.copy(alpha = 0.85f)
-                    } else {
-                        scheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolsDeckContent(
-    state: GameDeckUiState,
-    onToggleKeepScreenOn: () -> Unit,
-    onToggleDnd: () -> Unit,
-    onToggleAutoBrightnessLock: () -> Unit,
-    onToggleRotationLock: () -> Unit,
-    onClearRam: () -> Unit,
-    onTakeScreenshot: () -> Unit,
-    onFloatingHudChange: (FloatingFpsConfig) -> Unit,
-    onOpenManager: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        ToolCategoryCard(
-            title = "Overlay & Layar",
-            icon = Icons.Rounded.Visibility
-        ) {
-            FloatingHudDeckCard(
-                config = state.floatingHud,
-                onChange = onFloatingHudChange
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CompactToolBentoTile(
-                    icon = Icons.Rounded.Visibility,
-                    title = "Layar Nyala",
-                    subtitle = if (state.keepScreenOn) "Aktif" else "Nonaktif",
-                    active = state.keepScreenOn,
-                    onClick = onToggleKeepScreenOn,
-                    modifier = Modifier.weight(1f)
-                )
-                CompactToolBentoTile(
-                    icon = Icons.Rounded.BrightnessAuto,
-                    title = "Kunci Cahaya",
-                    subtitle = if (state.autoBrightnessLocked) "Terkunci" else "Otomatis",
-                    active = state.autoBrightnessLocked,
-                    onClick = onToggleAutoBrightnessLock,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            CompactToolBentoTile(
-                icon = Icons.Rounded.ScreenLockRotation,
-                title = "Kunci Rotasi",
-                subtitle = if (state.rotationLocked) "Terkunci" else "Bebas",
-                active = state.rotationLocked,
-                onClick = onToggleRotationLock,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        ToolCategoryCard(
-            title = "Fokus & Utilitas",
-            icon = Icons.Rounded.Bolt
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CompactToolBentoTile(
-                    icon = Icons.Rounded.NotificationsOff,
-                    title = "Jangan Ganggu",
-                    subtitle = if (state.dndEnabled) "Aktif" else "Nonaktif",
-                    active = state.dndEnabled,
-                    onClick = onToggleDnd,
-                    modifier = Modifier.weight(1f)
-                )
-                CompactToolBentoTile(
-                    icon = Icons.Rounded.CleaningServices,
-                    title = "Bersihkan RAM",
-                    subtitle = state.ramStatusLabel,
-                    active = false,
-                    onClick = onClearRam,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            CompactToolBentoTile(
-                icon = Icons.Rounded.Screenshot,
-                title = "Screenshot",
-                subtitle = "Tangkap layar",
-                active = false,
-                onClick = onTakeScreenshot,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        ToolCategoryCard(
-            title = "Navigasi",
-            icon = Icons.Rounded.Apps
-        ) {
-            WideToolButton(
-                icon = Icons.Rounded.Apps,
-                title = "Lumina Manager",
-                subtitle = "Buka aplikasi utama",
-                onClick = onOpenManager
-            )
-        }
-    }
-}
-
-@Composable
-private fun ToolCategoryCard(
-    title: String,
-    icon: ImageVector,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = scheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier.padding(horizontal = 2.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = title,
-                    style = TextStyle(
-                        fontSize = 12.sp,
-                        lineHeight = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            content()
-        }
-    }
-}
-
-@Composable
-private fun FloatingHudDeckCard(
-    config: FloatingFpsConfig,
-    onChange: (FloatingFpsConfig) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    var expanded by remember { mutableStateOf(false) }
-    val arrowRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
-        label = "floatingHudArrow"
-    )
-    val canDisableMetric = config.activeModuleCount > 1
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = scheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(scheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Visibility,
-                        contentDescription = null,
-                        tint = scheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Floating HUD",
-                        style = TextStyle(
-                            fontSize = 12.5.sp,
-                            lineHeight = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (config.enabled) "Aktif" else "Nonaktif",
-                        style = TextStyle(
-                            fontSize = 10.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = if (config.enabled) scheme.primary else scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            expanded = !expanded
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = if (expanded) "Tutup pengaturan" else "Buka pengaturan",
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .rotate(arrowRotation)
-                    )
-                }
-                Switch(
-                    checked = config.enabled,
-                    onCheckedChange = { enabled ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onChange(config.copy(enabled = enabled))
-                    },
-                    thumbContent = {
-                        Icon(
-                            imageVector = if (config.enabled) {
-                                Icons.Rounded.Check
-                            } else {
-                                Icons.Rounded.Close
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = scheme.onPrimary,
-                        checkedTrackColor = scheme.primary,
-                        checkedIconColor = scheme.primary,
-                        uncheckedThumbColor = scheme.onSurfaceVariant,
-                        uncheckedTrackColor = scheme.surfaceContainerHighest,
-                        uncheckedIconColor = scheme.surface,
-                        uncheckedBorderColor = scheme.outline.copy(alpha = 0.5f)
-                    )
-                )
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                ) + fadeIn(tween(160)),
-                exit = shrinkVertically(
-                    animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
-                ) + fadeOut(tween(120))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HudSectionLabel(text = "Metrik Tampil")
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HudConfigChip(label = "FPS", selected = config.showFps) {
-                            if (config.showFps && !canDisableMetric) return@HudConfigChip
-                            onChange(config.copy(showFps = !config.showFps))
-                        }
-                        HudConfigChip(label = "Frametime", selected = config.showFrametime) {
-                            if (config.showFrametime && !canDisableMetric) return@HudConfigChip
-                            onChange(config.copy(showFrametime = !config.showFrametime))
-                        }
-                        HudConfigChip(label = "CPU", selected = config.showCpuCluster) {
-                            if (config.showCpuCluster && !canDisableMetric) return@HudConfigChip
-                            onChange(config.copy(showCpuCluster = !config.showCpuCluster))
-                        }
-                        HudConfigChip(label = "Suhu", selected = config.showTemp) {
-                            if (config.showTemp && !canDisableMetric) return@HudConfigChip
-                            onChange(config.copy(showTemp = !config.showTemp))
-                        }
-                        HudConfigChip(label = "RAM", selected = config.showRam) {
-                            if (config.showRam && !canDisableMetric) return@HudConfigChip
-                            onChange(config.copy(showRam = !config.showRam))
-                        }
-                        HudConfigChip(label = "Profil", selected = config.showProfile) {
-                            if (config.showProfile && !canDisableMetric) return@HudConfigChip
-                            onChange(config.copy(showProfile = !config.showProfile))
-                        }
-                    }
-
-                    HudSectionLabel(text = "Ukuran Teks")
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HudConfigChip(label = "Kecil", selected = config.scale <= 0.9f) {
-                            onChange(config.copy(scale = 0.85f))
-                        }
-                        HudConfigChip(label = "Normal", selected = config.scale > 0.9f && config.scale < 1.1f) {
-                            onChange(config.copy(scale = 1f))
-                        }
-                        HudConfigChip(label = "Besar", selected = config.scale >= 1.1f) {
-                            onChange(config.copy(scale = 1.2f))
-                        }
-                    }
-
-                    HudSectionLabel(text = "Opasitas Latar")
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HudConfigChip(label = "55%", selected = config.bgAlpha < 0.65f) {
-                            onChange(config.copy(bgAlpha = 0.55f))
-                        }
-                        HudConfigChip(label = "75%", selected = config.bgAlpha >= 0.65f && config.bgAlpha < 0.85f) {
-                            onChange(config.copy(bgAlpha = 0.75f))
-                        }
-                        HudConfigChip(label = "90%", selected = config.bgAlpha >= 0.85f) {
-                            onChange(config.copy(bgAlpha = 0.9f))
-                        }
-                    }
-
-                    HudSectionLabel(text = "Interval")
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HudConfigChip(label = "150 ms", selected = config.intervalMs == 150) {
-                            onChange(config.copy(intervalMs = 150))
-                        }
-                        HudConfigChip(label = "250 ms", selected = config.intervalMs == 250) {
-                            onChange(config.copy(intervalMs = 250))
-                        }
-                        HudConfigChip(label = "500 ms", selected = config.intervalMs == 500) {
-                            onChange(config.copy(intervalMs = 500))
-                        }
-                        HudConfigChip(label = "1 s", selected = config.intervalMs == 1000) {
-                            onChange(config.copy(intervalMs = 1000))
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -4226,86 +4066,6 @@ private fun HudConfigChip(
             )
         }
     )
-}
-
-@Composable
-private fun WideToolButton(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        shape = RoundedCornerShape(18.dp),
-        color = scheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(scheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = scheme.onPrimaryContainer,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = TextStyle(
-                        fontSize = 11.5.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = TextStyle(
-                        fontSize = 9.5.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
 }
 
 @Composable
