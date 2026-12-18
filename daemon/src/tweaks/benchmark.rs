@@ -502,7 +502,7 @@ impl ActiveSession {
     }
 
     fn push_tick(&mut self, fps: f32, ft_ms: f32, backend: &str, feed_histogram: bool) {
-        if self.backend == "unknown" || backend == "ebpf" {
+        if self.backend == "unknown" {
             self.backend = backend.to_string();
         }
 
@@ -917,12 +917,6 @@ impl BenchmarkRecorder {
     pub fn push_raw_frame(&mut self, ft_ms: f32) {
         if let Some(session) = self.active.as_mut() {
             session.push_raw_frame(ft_ms);
-        }
-    }
-
-    pub fn push_ebpf_tick(&mut self, fps: f32, ft_ms: f32) {
-        if let Some(session) = self.active.as_mut() {
-            session.push_tick(fps, ft_ms, "ebpf", false);
         }
     }
 

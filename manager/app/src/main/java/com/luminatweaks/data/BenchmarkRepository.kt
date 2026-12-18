@@ -132,7 +132,7 @@ object BenchmarkRepository {
             packageName = obj.optString("package", ""),
             mode = obj.optString("mode", "manual"),
             profile = obj.optString("profile", "Balanced"),
-            backend = obj.optString("backend", "ebpf"),
+            backend = obj.optString("backend", "unknown"),
             targetHz = resolvedTargetHz,
             startMs = obj.optLong("start_ms", 0L),
             endMs = obj.optLong("end_ms", 0L),
