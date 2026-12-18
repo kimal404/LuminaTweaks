@@ -60,6 +60,13 @@ struct ParsedEvent {
     ts_ns: u64,
 }
 
+#[derive(Clone)]
+struct TraceCaps {
+    root: PathBuf,
+    proc_field: &'static str,
+    has_reply: bool,
+}
+
 struct TraceInstance {
     dir: PathBuf,
     sf_pid: i32,
@@ -69,7 +76,8 @@ struct TraceInstance {
 }
 
 impl TraceInstance {
-    fn open(root: &Path, sf_pid: i32) -> Option<Self> {
+    fn open(caps: &TraceCaps, sf_pid: i32) -> Option<Self> {
+        let root = &caps.root;
         let dir = root.join("instances").join(INSTANCE_NAME);
         if dir.exists() {
             let _ = fs::write(dir.join("tracing_on"), "0");
@@ -98,17 +106,23 @@ impl TraceInstance {
             .truncate(true)
             .open(inst.dir.join("trace"));
 
-        let filters = [
-            format!(
-                "to_proc == {} && reply == 0 && code == {} && (flags & 1)\n",
-                sf_pid, FRAME_CODE
-            ),
-            format!(
-                "to_proc == {} && reply == 0 && code == {}\n",
-                sf_pid, FRAME_CODE
-            ),
-            format!("to_proc == {} && code == {}\n", sf_pid, FRAME_CODE),
-        ];
+        let pf = caps.proc_field;
+        let mut filters = Vec::with_capacity(4);
+        if caps.has_reply {
+            filters.push(format!(
+                "{} == {} && reply == 0 && code == {} && (flags & 1)\n",
+                pf, sf_pid, FRAME_CODE
+            ));
+            filters.push(format!(
+                "{} == {} && reply == 0 && code == {}\n",
+                pf, sf_pid, FRAME_CODE
+            ));
+        }
+        filters.push(format!(
+            "{} == {} && code == {} && (flags & 1)\n",
+            pf, sf_pid, FRAME_CODE
+        ));
+        filters.push(format!("{} == {} && code == {}\n", pf, sf_pid, FRAME_CODE));
 
         let filter_path = event_dir.join("filter");
         let filter_ok = filters.iter().any(|expr| fs::write(&filter_path, expr).is_ok());
@@ -418,7 +432,7 @@ impl TraceFsSession {
 }
 
 pub struct TraceFsTracker {
-    root: Option<PathBuf>,
+    caps: Option<TraceCaps>,
     probed: bool,
     session: Option<TraceFsSession>,
 }
@@ -426,7 +440,7 @@ pub struct TraceFsTracker {
 impl TraceFsTracker {
     pub fn new() -> Self {
         Self {
-            root: None,
+            caps: None,
             probed: false,
             session: None,
         }
@@ -436,12 +450,12 @@ impl TraceFsTracker {
         self.session = None;
     }
 
-    fn ensure_root(&mut self) -> Option<PathBuf> {
+    fn ensure_caps(&mut self) -> Option<TraceCaps> {
         if !self.probed {
             self.probed = true;
-            self.root = detect_tracefs_root();
+            self.caps = detect_tracefs_caps();
         }
-        self.root.clone()
+        self.caps.clone()
     }
 
     pub fn sample(&mut self, package: &str, pid: i32) -> TraceFsSample<'_> {
@@ -452,13 +466,13 @@ impl TraceFsTracker {
 
         if needs_init {
             self.session = None;
-            let Some(root) = self.ensure_root() else {
+            let Some(caps) = self.ensure_caps() else {
                 return TraceFsSample::Failed;
             };
             let Some(sf_pid) = find_surfaceflinger_pid() else {
                 return TraceFsSample::Failed;
             };
-            let Some(instance) = TraceInstance::open(&root, sf_pid) else {
+            let Some(instance) = TraceInstance::open(&caps, sf_pid) else {
                 return TraceFsSample::Failed;
             };
             self.session = Some(TraceFsSession {
@@ -499,7 +513,7 @@ impl TraceFsTracker {
     }
 }
 
-fn detect_tracefs_root() -> Option<PathBuf> {
+fn detect_tracefs_caps() -> Option<TraceCaps> {
     for candidate in ["/sys/kernel/tracing", "/sys/kernel/debug/tracing"] {
         let root = Path::new(candidate);
         if !root.join("instances").is_dir() {
@@ -509,13 +523,21 @@ fn detect_tracefs_root() -> Option<PathBuf> {
         let Ok(fmt) = fs::read_to_string(&fmt_path) else {
             continue;
         };
-        if fmt.contains(" to_proc;")
-            && fmt.contains(" reply;")
-            && fmt.contains(" code;")
-            && fmt.contains(" flags;")
-        {
-            return Some(root.to_path_buf());
+        if !fmt.contains(" code;") || !fmt.contains(" flags;") {
+            continue;
         }
+        let proc_field = if fmt.contains(" to_proc;") {
+            "to_proc"
+        } else if fmt.contains(" dest_proc;") {
+            "dest_proc"
+        } else {
+            continue;
+        };
+        return Some(TraceCaps {
+            root: root.to_path_buf(),
+            proc_field,
+            has_reply: fmt.contains(" reply;"),
+        });
     }
     None
 }
@@ -613,7 +635,7 @@ fn parse_binder_line(line: &str, sf_pid: i32) -> Option<ParsedEvent> {
             "code" => code = parse_u64_num(v),
             "flags" => flags = parse_u64_num(v),
             "reply" => reply = parse_u64_num(v),
-            "dest_proc" => dest_proc = parse_u64_num(v),
+            "dest_proc" | "to_proc" => dest_proc = parse_u64_num(v),
             _ => {}
         }
     }
