@@ -26,4 +26,5 @@ pub mod soc;
 pub mod state;
 pub mod texture;
 pub mod thermal;
+pub mod tracefs_fps;
 pub mod utility;

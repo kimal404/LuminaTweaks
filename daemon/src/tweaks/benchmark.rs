@@ -920,6 +920,12 @@ impl BenchmarkRecorder {
         }
     }
 
+    pub fn push_trace_tick(&mut self, fps: f32, ft_ms: f32, backend: &str) {
+        if let Some(session) = self.active.as_mut() {
+            session.push_tick(fps, ft_ms, backend, false);
+        }
+    }
+
     pub fn push_fallback_tick(&mut self, fps: f32, ft_ms: f32, backend: &str) {
         if let Some(session) = self.active.as_mut() {
             session.push_tick(fps, ft_ms, backend, true);

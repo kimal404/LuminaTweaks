@@ -1111,6 +1111,7 @@ impl TaskFpsTracker {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
+    TraceFs,
     TaskFps,
     TimeStats,
     Latency,
@@ -1121,6 +1122,7 @@ enum Source {
 impl Source {
     fn as_str(self) -> &'static str {
         match self {
+            Source::TraceFs => "tracefs",
             Source::TaskFps => "taskfps",
             Source::TimeStats => "timestats",
             Source::Latency => "latency",
@@ -1131,6 +1133,7 @@ impl Source {
 
     fn next(self) -> Self {
         match self {
+            Source::TraceFs => Source::TaskFps,
             Source::TaskFps => Source::TimeStats,
             Source::TimeStats => Source::Latency,
             Source::Latency => Source::Vendor,
@@ -1229,11 +1232,12 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut profile = "Balanced".to_string();
     let mut target_hz = 0u32;
 
-    let mut source = Source::TaskFps;
+    let mut source = Source::TraceFs;
     let mut active_source: Option<&'static str> = None;
     let mut missing = 0u32;
     let mut unavailable_at: Option<Instant> = None;
 
+    let mut tracefs = crate::tweaks::tracefs_fps::TraceFsTracker::new();
     let mut taskfps = TaskFpsTracker::new();
     let mut timestats = TimeStatsTracker::new();
     let mut latency = LatencyTracker::new();
@@ -1244,6 +1248,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     loop {
         if stopped.lock().map(|s| *s).unwrap_or(true) {
             bench.shutdown();
+            tracefs.reset();
             timestats.disable();
             taskfps.reset();
             write_idle(false, None);
@@ -1271,12 +1276,13 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 let changed = next != package || next_game != game_active || next_pid != pid;
                 let pid_restarted = next_pid > 0 && pid > 0 && next_pid != pid;
                 if next != package || pid_restarted {
+                    tracefs.reset();
                     timestats.disable();
                     taskfps.reset();
                     latency.reset();
                     fpsgo.reset();
                     missing = 0;
-                    source = Source::TaskFps;
+                    source = Source::TraceFs;
                     active_source = None;
                     unavailable_at = None;
                     slow = false;
@@ -1291,6 +1297,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 bench.sync_target(package.as_deref(), game_active, &profile, target_hz);
                 if changed {
                     if package.is_none() {
+                        tracefs.reset();
                         timestats.disable();
                         taskfps.reset();
                         latency.reset();
@@ -1327,6 +1334,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
             }
             Ok(Request::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 bench.shutdown();
+                tracefs.reset();
                 timestats.disable();
                 taskfps.reset();
                 write_idle(false, None);
@@ -1344,9 +1352,10 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 .map(|at| at.elapsed() >= RETRY_SOURCE_AFTER)
                 .unwrap_or(true)
             {
-                source = Source::TaskFps;
+                source = Source::TraceFs;
                 unavailable_at = None;
                 slow = false;
+                tracefs.reset();
                 timestats.reset_tracking();
                 taskfps.reset();
                 latency.reset();
@@ -1358,23 +1367,39 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
 
         let now = monotonic_ns();
         let reading = match source {
+            Source::TraceFs => match tracefs.sample(target, pid) {
+                crate::tweaks::tracefs_fps::TraceFsSample::Reading {
+                    fps,
+                    frametime_ms,
+                    raw_frametimes,
+                } => {
+                    if fps >= 1.0 {
+                        for &ft in raw_frametimes {
+                            bench.push_raw_frame(ft);
+                        }
+                    }
+                    Some((fps, frametime_ms, true))
+                }
+                crate::tweaks::tracefs_fps::TraceFsSample::Warming => continue,
+                crate::tweaks::tracefs_fps::TraceFsSample::Failed => None,
+            },
             Source::TaskFps => match taskfps.sample(target) {
-                TaskFpsSample::Reading(fps, ft) => Some((fps, ft)),
+                TaskFpsSample::Reading(fps, ft) => Some((fps, ft, false)),
                 TaskFpsSample::Warming => continue,
                 TaskFpsSample::Failed => None,
             },
             Source::TimeStats => match timestats.sample(target, now) {
-                TimeStatsSample::Reading(fps, ft) => Some((fps, ft)),
+                TimeStatsSample::Reading(fps, ft) => Some((fps, ft, false)),
                 TimeStatsSample::Warming => continue,
                 TimeStatsSample::Failed => None,
             },
-            Source::Latency => latency.query(target),
-            Source::Vendor => fpsgo.query(pid),
+            Source::Latency => latency.query(target).map(|(fps, ft)| (fps, ft, false)),
+            Source::Vendor => fpsgo.query(pid).map(|(fps, ft)| (fps, ft, false)),
             Source::Unavailable => None,
         };
 
         match reading {
-            Some((fps, frametime)) => {
+            Some((fps, frametime, raw_fed)) => {
                 missing = 0;
                 slow = fps < 1.0;
                 let src_name = source.as_str();
@@ -1383,7 +1408,11 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     log!("[FPS] active: {} ({})", src_name, target);
                 }
                 if fps >= 1.0 {
-                    bench.push_fallback_tick(fps, frametime, src_name);
+                    if raw_fed {
+                        bench.push_trace_tick(fps, frametime, src_name);
+                    } else {
+                        bench.push_fallback_tick(fps, frametime, src_name);
+                    }
                 } else {
                     bench.heartbeat();
                 }
@@ -1394,6 +1423,9 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                 if missing >= MAX_CONSECUTIVE_MISSES {
                     missing = 0;
                     let next = source.next();
+                    if source == Source::TraceFs {
+                        tracefs.reset();
+                    }
                     if source == Source::TimeStats {
                         timestats.disable();
                     }
