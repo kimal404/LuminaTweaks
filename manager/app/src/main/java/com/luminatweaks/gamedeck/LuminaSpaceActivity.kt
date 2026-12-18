@@ -39,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.lifecycleScope
 import com.luminatweaks.R
-import com.luminatweaks.data.LuminaBridge
 import com.luminatweaks.ui.theme.HapticSettings
 import com.luminatweaks.ui.theme.LocalHapticConfig
 import com.luminatweaks.ui.theme.LuminaHapticFeedback
@@ -58,7 +57,6 @@ class LuminaSpaceActivity : ComponentActivity() {
 
         syncLuminaSpaceDynamicShortcut(this)
         lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { LuminaBridge.start(applicationContext) }
             if (runCatching { GameDeckPrefs.load(this@LuminaSpaceActivity).enabled }.getOrDefault(false)) {
                 runCatching { GameDeckService.sync(this@LuminaSpaceActivity) }
             }

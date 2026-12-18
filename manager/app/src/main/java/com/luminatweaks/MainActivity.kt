@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
-import com.luminatweaks.data.LuminaBridge
 import com.luminatweaks.gamedeck.GameDeckPrefs
 import com.luminatweaks.gamedeck.GameDeckService
 import com.luminatweaks.gamedeck.syncLuminaSpaceDynamicShortcut
@@ -65,7 +64,6 @@ class MainActivity : ComponentActivity() {
     private fun ensureRootServicesStarted() {
         if (rootServicesStarted) return
         rootServicesStarted = true
-        LuminaBridge.start(applicationContext)
         if (GameDeckPrefs.load(this).enabled) {
             GameDeckService.sync(this)
         }

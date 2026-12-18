@@ -93,6 +93,6 @@ fn main() {
         luminad_core::log!("[SYSTEM] Binder observer thread failed to start");
     }
 
-    luminad_core::binder::manager_bridge::start();
+    luminad_core::binder::export_angle_status();
     binder_ipc::serve(shared);
 }

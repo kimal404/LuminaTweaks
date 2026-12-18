@@ -871,10 +871,10 @@ object ConfigRepository {
         notifyDaemonReload()
     }
 
-    suspend fun getAngleStatus(context: Context): AngleStatus = withContext(Dispatchers.IO) {
+    suspend fun getAngleStatus(@Suppress("UNUSED_PARAMETER") context: Context): AngleStatus = withContext(Dispatchers.IO) {
         cachedAngleStatus?.let { return@withContext it }
 
-        val raw = runCatching { LuminaBridge.readAngleStatus(context) }.getOrNull()
+        val raw = runCatching { runSuCmd("cat $CONFIG_DIR/angle_status.json 2>/dev/null", 3) }.getOrNull()
         if (raw.isNullOrBlank()) {
             return@withContext AngleStatus(known = false)
         }

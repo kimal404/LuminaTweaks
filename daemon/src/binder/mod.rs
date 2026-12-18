@@ -32,7 +32,28 @@
 pub mod client;
 mod ffi;
 pub mod ipc;
-pub mod manager_bridge;
+pub fn export_angle_status() {
+    let support = crate::core::angle::detect_angle_support();
+    let json = serde_json::json!({
+        "libraries": support.libraries,
+        "declared": support.declared,
+        "package": support.package,
+        "settingsKeys": support.settings_keys,
+        "usable": support.usable(),
+        "detail": support.describe(),
+    });
+    let dir = std::path::Path::new("/data/adb/.config/lumina");
+    let _ = std::fs::create_dir_all(dir);
+    let tmp = dir.join("angle_status.json.tmp");
+    let dst = dir.join("angle_status.json");
+    if std::fs::write(&tmp, format!("{}\n", json)).is_ok() {
+        if std::fs::rename(&tmp, &dst).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    let _ = std::fs::remove_file("/dev/socket/lumina_bridge.sock");
+    let _ = std::fs::remove_file("/data/adb/.config/lumina/lumina_bridge.sock");
+}
 pub mod producer;
 pub mod protocol;
 mod resolver;
