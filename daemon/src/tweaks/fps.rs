@@ -27,7 +27,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::core::ipc::BenchRequest;
 use crate::tweaks::benchmark::BenchmarkRecorder;
 
-const STATUS_PATH: &str = "/data/adb/.config/lumina/fps.txt";
 pub const PUBLIC_STATUS_PATH: &str = "/data/local/tmp/lumina.fps";
 
 const APP_FPS_PATH: &str = "/data/data/com.luminatweaks/files/lumina.fps";
@@ -353,12 +352,13 @@ fn write_status(fps: f32, frametime_ms: f32, game_active: bool, package: Option<
         cpu,
         gpu,
     );
-    write_status_file(STATUS_PATH, &frame);
-    write_status_file(PUBLIC_STATUS_PATH, &frame);
-    if Path::new(APP_PACKAGE_DIR).exists() {
-        write_status_file(APP_FPS_PATH, &frame);
+    if !publish_property(&frame) {
+        if Path::new(APP_PACKAGE_DIR).exists() {
+            write_status_file(APP_FPS_PATH, &frame);
+        } else {
+            write_status_file(PUBLIC_STATUS_PATH, &frame);
+        }
     }
-    publish_property(&frame);
     if load_updated {
         publish_load(cpu, gpu);
     }
@@ -373,8 +373,8 @@ fn write_idle(game_active: bool, package: Option<&str>) {
     write_status(IDLE_MARKER, 0.0, game_active, package);
 }
 
-fn publish_property(frame: &str) {
-    let _ = crate::core::sysprop::set("sys.lumina.fps", frame);
+fn publish_property(frame: &str) -> bool {
+    crate::core::sysprop::set("sys.lumina.fps", frame)
 }
 
 fn epoch_ms() -> u128 {
