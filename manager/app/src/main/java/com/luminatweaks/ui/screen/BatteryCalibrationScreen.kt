@@ -296,8 +296,8 @@ internal fun BatteryCalibrationScreen(
                                 Text(
                                     text = if (configured) {
                                         localizedLabel(
-                                            "Siap untuk ChargeHold & Batas Pengisian",
-                                            "Ready for ChargeHold & Charge Limit"
+                                            "Node utama aktif • ChargeHold & Batas Pengisian",
+                                            "Active primary node • ChargeHold & Charge Limit"
                                         )
                                     } else {
                                         localizedLabel(
@@ -541,8 +541,8 @@ internal fun BatteryCalibrationScreen(
                                     )
                                     Text(
                                         text = localizedLabel(
-                                            "${availableNodes.size} node tersedia • Opsi lanjutan",
-                                            "${availableNodes.size} nodes available • Advanced"
+                                            "${availableNodes.size} node tersedia • Pilih 1 node utama",
+                                            "${availableNodes.size} nodes available • Pick 1 primary node"
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = scheme.onSurfaceVariant
@@ -596,8 +596,15 @@ internal fun BatteryCalibrationScreen(
                                                 alpha = filtersReveal
                                                 translationY = (1f - filtersReveal) * -10.dp.toPx()
                                             },
+                                        verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        Text(
+                                            text = localizedLabel("Filter", "Filter"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = scheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(start = 4.dp, end = 2.dp)
+                                        )
                                         listOf(
                                             "all" to localizedLabel("Semua", "All"),
                                             "bypass" to "Bypass",

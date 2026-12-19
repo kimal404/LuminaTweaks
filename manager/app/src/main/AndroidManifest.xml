@@ -115,6 +115,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <provider
+            android:name=".gamedeck.GameDeckFreeformProvider"
+            android:authorities="${applicationId}.freeform.bridge"
+            android:exported="true" />
+
         <service
             android:name=".gamedeck.LuminaMediaListenerService"
             android:exported="true"

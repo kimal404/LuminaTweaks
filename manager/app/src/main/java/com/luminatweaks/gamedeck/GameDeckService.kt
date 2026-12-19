@@ -35,6 +35,7 @@ import java.util.Date
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.view.Choreographer
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -116,11 +117,11 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 "/sys/devices/platform/*mali*/utilisation " +
                 "/sys/devices/platform/*mali*/utilization; " +
                 "do if [ -r \"\$p\" ]; then echo \"L:\$p\"; head -n 1 \"\$p\" 2>/dev/null; fi; done"
-        private const val REOPEN_COOLDOWN_MS = 320L
+        private const val REOPEN_COOLDOWN_MS = 160L
         private const val EXPANDED_HEIGHT_FRACTION = 0.86f
         private const val EXPANDED_MAX_HEIGHT_DP = 348f
-        private const val COLLAPSED_WIDTH_DP = 24f
-        private const val COLLAPSED_HEIGHT_DP = 72f
+        private const val COLLAPSED_WIDTH_DP = 28f
+        private const val COLLAPSED_HEIGHT_DP = 96f
         private const val EDGE_MARGIN_DP = 12f
 
         const val ACTION_SYNC = "com.luminatweaks.action.GAME_DECK_SYNC"
@@ -177,13 +178,18 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private val uiState = mutableStateOf(GameDeckUiState())
     private val isWindowExpandedState = mutableStateOf(false)
     private val isHandlePressedState = mutableStateOf(false)
+    private val isHandleVisibleState = mutableStateOf(true)
     private val edgeYOffsetState = mutableStateOf(0)
     private val sysfs = SysfsTelemetry()
 
     private lateinit var windowManager: WindowManager
     private var hostView: FrameLayout? = null
-    private var composeView: ComposeView? = null
+    private var handleComposeView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var panelHostView: FrameLayout? = null
+    private var composeView: ComposeView? = null
+    private var panelLayoutParams: WindowManager.LayoutParams? = null
+    private var pendingExpandFrameCallback: Choreographer.FrameCallback? = null
     private var telemetryJob: Job? = null
     private var transitionJob: Job? = null
     private var recomposer: Recomposer? = null
@@ -208,6 +214,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var lastMetricsMs = 0L
     private var windowKey = ""
     private var freeformUnlocked = false
+    private var freeformManager: GameDeckFreeformManager? = null
 
     private var pendingOverrideLabel: String? = null
     private var pendingOverrideUntilMs = 0L
@@ -245,6 +252,15 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         uiState.value = uiState.value.copy(
             profileAutoMode = profileAutoMode,
             profileOverride = currentOverride
+        )
+        freeformManager = GameDeckFreeformManager(
+            context = this,
+            windowManager = windowManager,
+            lifecycleOwner = this,
+            viewModelStoreOwner = this,
+            savedStateRegistryOwner = this,
+            scope = serviceScope,
+            onFallback = ::launchFreeformFallback
         )
         startForegroundCompat()
         serviceScope.launch(Dispatchers.IO) { unlockSysfsOnce() }
@@ -308,11 +324,13 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         super.onConfigurationChanged(newConfig)
         cachedRrModes = null
         updateWindowLayout()
+        freeformManager?.onConfigurationChanged()
     }
 
     override fun onDestroy() {
         telemetryJob?.cancel()
         transitionJob?.cancel()
+        freeformManager?.releaseAll()
         detachOverlay()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
@@ -839,13 +857,24 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         return runCatching { keyguard.isKeyguardLocked }.getOrDefault(false)
     }
 
+    private fun cancelPendingExpandFrame() {
+        val cb = pendingExpandFrameCallback ?: return
+        pendingExpandFrameCallback = null
+        Choreographer.getInstance().removeFrameCallback(cb)
+    }
+
     private fun attachOverlay() {
         if (isAttached) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) return
         uiState.value = uiState.value.copy(
             side = activeConfig.side,
-            opacity = activeConfig.opacity
+            opacity = activeConfig.opacity,
+            expanded = false
         )
+        isWindowExpandedState.value = false
+        isHandlePressedState.value = false
+        isHandleVisibleState.value = true
+
         recomposerJob?.cancel()
         runCatching { recomposer?.cancel() }
         val uiContext = AndroidUiDispatcher.CurrentThread
@@ -855,7 +884,112 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             activeRecomposer.runRecomposeAndApplyChanges()
         }
 
-        val view = ComposeView(this).apply {
+        val handleView = ComposeView(this).apply {
+            compositionContext = activeRecomposer
+            setViewTreeLifecycleOwner(this@GameDeckService)
+            setViewTreeViewModelStoreOwner(this@GameDeckService)
+            setViewTreeSavedStateRegistryOwner(this@GameDeckService)
+            setContent {
+                LuminaTheme {
+                    GameDeckEdgeHandle(
+                        isLeft = uiState.value.side == GameDeckSide.LEFT,
+                        isPressed = isHandlePressedState.value,
+                        visible = isHandleVisibleState.value
+                    )
+                }
+            }
+        }
+
+        val handleContainer = object : FrameLayout(this) {
+            private var downRawX = 0f
+            private var downRawY = 0f
+            private var startEdgeY = 0
+            private var gestureMode = 0
+
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (isWindowExpandedState.value || isCollapsing) {
+                    if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                        isHandlePressedState.value = false
+                        gestureMode = 0
+                    }
+                    return true
+                }
+
+                val density = resources.displayMetrics.density
+                val touchSlopPx = 8f * density
+                val swipeThresholdPx = 12f * density
+
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        startEdgeY = edgeYOffsetPx
+                        gestureMode = 0
+                        isHandlePressedState.value = true
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - downRawX
+                        val dy = ev.rawY - downRawY
+                        val inwardDx = if (activeConfig.side == GameDeckSide.LEFT) dx else -dx
+
+                        if (gestureMode == 0) {
+                            if (inwardDx >= swipeThresholdPx && inwardDx >= abs(dy) * 0.55f) {
+                                gestureMode = 1
+                                isHandlePressedState.value = false
+                                setExpanded(true)
+                                return true
+                            } else if (abs(dy) >= touchSlopPx && abs(dy) > abs(dx) * 1.15f) {
+                                gestureMode = 2
+                            }
+                        }
+
+                        if (gestureMode == 2) {
+                            val maxOffset = collapsedMaxOffsetPx()
+                            val nextY = (startEdgeY + dy.roundToInt()).coerceIn(-maxOffset, maxOffset)
+                            if (nextY != edgeYOffsetPx) {
+                                edgeYOffsetPx = nextY
+                                edgeYOffsetState.value = nextY
+                                activeConfig = activeConfig.copy(edgeYOffsetPx = nextY)
+                                this@GameDeckService.layoutParams?.let { lp ->
+                                    lp.y = nextY
+                                    runCatching { windowManager.updateViewLayout(this, lp) }
+                                }
+                            }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isHandlePressedState.value = false
+                        if (gestureMode == 2) {
+                            commitEdgeHandlePosition()
+                        } else if (gestureMode == 0 && ev.actionMasked == MotionEvent.ACTION_UP) {
+                            if (abs(ev.rawX - downRawX) < touchSlopPx &&
+                                abs(ev.rawY - downRawY) < touchSlopPx
+                            ) {
+                                setExpanded(true)
+                            }
+                        }
+                        gestureMode = 0
+                        return true
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
+            setViewTreeLifecycleOwner(this@GameDeckService)
+            setViewTreeViewModelStoreOwner(this@GameDeckService)
+            setViewTreeSavedStateRegistryOwner(this@GameDeckService)
+            addView(
+                handleView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        val panelView = ComposeView(this).apply {
             compositionContext = activeRecomposer
             setViewTreeLifecycleOwner(this@GameDeckService)
             setViewTreeViewModelStoreOwner(this@GameDeckService)
@@ -900,13 +1034,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             }
         }
 
-        val container = object : FrameLayout(this) {
-            private var downRawX = 0f
-            private var downRawY = 0f
-            private var startEdgeY = 0
-            private var gestureMode = 0 // 0 = undecided, 1 = expand, 2 = vertical drag
-            private var absorbGestureUntilUp = false
-
+        val panelContainer = object : FrameLayout(this) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
                     if (isExpanded && !isCollapsing) {
@@ -914,89 +1042,18 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     }
                     return true
                 }
-
                 if (isCollapsing) {
-                    if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                        absorbGestureUntilUp = false
-                        gestureMode = 0
-                    }
                     return true
-                }
-
-                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                    absorbGestureUntilUp = !isWindowExpandedState.value
-                }
-
-                if (absorbGestureUntilUp || !isWindowExpandedState.value) {
-                    val density = resources.displayMetrics.density
-                    val touchSlopPx = 8f * density
-                    val swipeThresholdPx = 12f * density
-
-                    when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            downRawX = ev.rawX
-                            downRawY = ev.rawY
-                            startEdgeY = edgeYOffsetPx
-                            gestureMode = 0
-                            isHandlePressedState.value = true
-                            return true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            val dx = ev.rawX - downRawX
-                            val dy = ev.rawY - downRawY
-                            val inwardDx = if (activeConfig.side == GameDeckSide.LEFT) dx else -dx
-
-                            if (gestureMode == 0) {
-                                if (inwardDx >= swipeThresholdPx && inwardDx >= abs(dy) * 0.55f) {
-                                    gestureMode = 1
-                                    isHandlePressedState.value = false
-                                    setExpanded(true)
-                                    return true
-                                } else if (abs(dy) >= touchSlopPx && abs(dy) > abs(dx) * 1.15f) {
-                                    gestureMode = 2
-                                }
-                            }
-
-                            if (gestureMode == 2) {
-                                val maxOffset = collapsedMaxOffsetPx()
-                                val nextY = (startEdgeY + dy.roundToInt()).coerceIn(-maxOffset, maxOffset)
-                                if (nextY != edgeYOffsetPx) {
-                                    edgeYOffsetPx = nextY
-                                    edgeYOffsetState.value = nextY
-                                    activeConfig = activeConfig.copy(edgeYOffsetPx = nextY)
-                                    this@GameDeckService.layoutParams?.let { lp ->
-                                        lp.y = nextY
-                                        runCatching { windowManager.updateViewLayout(this, lp) }
-                                    }
-                                }
-                            }
-                            return true
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            isHandlePressedState.value = false
-                            if (gestureMode == 2) {
-                                commitEdgeHandlePosition()
-                            } else if (gestureMode == 0 && ev.actionMasked == MotionEvent.ACTION_UP) {
-                                if (abs(ev.rawX - downRawX) < touchSlopPx &&
-                                    abs(ev.rawY - downRawY) < touchSlopPx
-                                ) {
-                                    setExpanded(true)
-                                }
-                            }
-                            gestureMode = 0
-                            absorbGestureUntilUp = false
-                            return true
-                        }
-                    }
                 }
                 return super.dispatchTouchEvent(ev)
             }
         }.apply {
+            visibility = View.GONE
             setViewTreeLifecycleOwner(this@GameDeckService)
             setViewTreeViewModelStoreOwner(this@GameDeckService)
             setViewTreeSavedStateRegistryOwner(this@GameDeckService)
             addView(
-                view,
+                panelView,
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -1004,33 +1061,45 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             )
         }
 
-        val params = createLayoutParams()
-        configureLayoutParams(params, container, expandedWindow = false)
+        val handleParams = createLayoutParams()
+        configureHandleLayoutParams(handleParams, touchable = true)
+        val panelParams = createLayoutParams()
+        configurePanelLayoutParams(panelParams, expandedWindow = false)
+
         runCatching {
-            windowManager.addView(container, params)
-            hostView = container
-            composeView = view
-            layoutParams = params
+            windowManager.addView(handleContainer, handleParams)
+            windowManager.addView(panelContainer, panelParams)
+            hostView = handleContainer
+            handleComposeView = handleView
+            layoutParams = handleParams
+            panelHostView = panelContainer
+            composeView = panelView
+            panelLayoutParams = panelParams
             isAttached = true
             isCollapsing = false
             windowKey = "${activeConfig.side.key}|false"
-            container.post { updateGestureExclusion() }
+            handleContainer.post { updateGestureExclusion() }
+        }.onFailure {
+            runCatching { windowManager.removeViewImmediate(panelContainer) }
+            runCatching { windowManager.removeViewImmediate(handleContainer) }
         }
     }
 
     private fun detachOverlay() {
         if (!isAttached) return
+        cancelPendingExpandFrame()
         transitionJob?.cancel()
         recomposerJob?.cancel()
         runCatching { recomposer?.cancel() }
         recomposer = null
-        val host = hostView
-        if (host != null) {
-            runCatching { windowManager.removeViewImmediate(host) }
-        }
+        panelHostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        hostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView = null
-        composeView = null
+        handleComposeView = null
         layoutParams = null
+        panelHostView = null
+        composeView = null
+        panelLayoutParams = null
         isAttached = false
         isExpanded = false
         isCollapsing = false
@@ -1038,25 +1107,31 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         isWidgetEditorOpen = false
         isWindowExpandedState.value = false
         isHandlePressedState.value = false
+        isHandleVisibleState.value = true
         uiState.value = uiState.value.copy(expanded = false)
     }
 
     private fun setExpanded(expand: Boolean) {
         if (isExpanded == expand) return
         if (expand && (isCollapsing || System.currentTimeMillis() < reopenBlockedUntilMs)) return
+        cancelPendingExpandFrame()
         transitionJob?.cancel()
         isExpanded = expand
         if (expand) {
             isCollapsing = false
+            isHandleVisibleState.value = false
             isWindowExpandedState.value = true
+            panelHostView?.visibility = View.VISIBLE
             updateWindowLayout()
             lastMetricsMs = 0L
-            transitionJob = serviceScope.launch {
-                delay(16L)
-                if (isExpanded) {
+            val cb = Choreographer.FrameCallback {
+                pendingExpandFrameCallback = null
+                if (isExpanded && isAttached) {
                     uiState.value = uiState.value.copy(expanded = true)
                 }
             }
+            pendingExpandFrameCallback = cb
+            Choreographer.getInstance().postFrameCallback(cb)
         } else {
             isAppPickerOpen = false
             isWidgetEditorOpen = false
@@ -1080,18 +1155,32 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         if (isWindowExpandedState.value) {
             isWindowExpandedState.value = false
             uiState.value = uiState.value.copy(expanded = false)
+            panelHostView?.visibility = View.GONE
+            isHandleVisibleState.value = true
+            updateWindowLayout()
+        } else if (!isHandleVisibleState.value) {
+            isHandleVisibleState.value = true
             updateWindowLayout()
         }
     }
 
     private fun updateWindowLayout() {
         if (!isAttached) return
-        val host = hostView ?: return
-        val params = layoutParams ?: return
-        configureLayoutParams(params, host, isWindowExpandedState.value)
-        windowKey = "${activeConfig.side.key}|${isWindowExpandedState.value}"
-        runCatching { windowManager.updateViewLayout(host, params) }
-        host.post { updateGestureExclusion() }
+        val expanded = isWindowExpandedState.value
+        val handleHost = hostView
+        val handleParams = layoutParams
+        if (handleHost != null && handleParams != null) {
+            configureHandleLayoutParams(handleParams, touchable = !expanded)
+            runCatching { windowManager.updateViewLayout(handleHost, handleParams) }
+            handleHost.post { updateGestureExclusion() }
+        }
+        val panelHost = panelHostView
+        val panelParams = panelLayoutParams
+        if (panelHost != null && panelParams != null) {
+            configurePanelLayoutParams(panelParams, expandedWindow = expanded)
+            runCatching { windowManager.updateViewLayout(panelHost, panelParams) }
+        }
+        windowKey = "${activeConfig.side.key}|$expanded"
     }
 
     private fun collapsedMaxOffsetPx(): Int {
@@ -1104,50 +1193,57 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             .coerceAtLeast(0)
     }
 
-    private fun configureLayoutParams(
+    private fun configureHandleLayoutParams(
         params: WindowManager.LayoutParams,
-        host: FrameLayout,
+        touchable: Boolean
+    ) {
+        val density = resources.displayMetrics.density
+        val isLeft = activeConfig.side == GameDeckSide.LEFT
+        val maxOffset = collapsedMaxOffsetPx()
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        if (!touchable) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        if (keepScreenOnEnabled) {
+            flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        }
+        params.flags = flags
+        params.gravity = Gravity.CENTER_VERTICAL or (if (isLeft) Gravity.LEFT else Gravity.RIGHT)
+        params.x = 0
+        params.y = edgeYOffsetPx.coerceIn(-maxOffset, maxOffset)
+        params.width = (COLLAPSED_WIDTH_DP * density).roundToInt()
+        params.height = (COLLAPSED_HEIGHT_DP * density).roundToInt()
+        params.windowAnimations = 0
+    }
+
+    private fun configurePanelLayoutParams(
+        params: WindowManager.LayoutParams,
         expandedWindow: Boolean
     ) {
-        val displayMetrics = resources.displayMetrics
-        val density = displayMetrics.density
-        val isLeft = activeConfig.side == GameDeckSide.LEFT
-        val margin = (EDGE_MARGIN_DP * density).roundToInt()
-        val halfScreen = displayMetrics.heightPixels / 2f
-        val panelHeightPx = (displayMetrics.heightPixels * EXPANDED_HEIGHT_FRACTION)
-            .coerceIn(316f * density, EXPANDED_MAX_HEIGHT_DP * density)
-            .coerceAtMost((displayMetrics.heightPixels - 20f * density).coerceAtLeast(280f * density))
-        val panelWidthPx = (DECK_TOTAL_WIDTH_DP * density)
-            .coerceAtMost((displayMetrics.widthPixels - 24f * density).coerceAtLeast(320f * density))
-        val maxOffset = collapsedMaxOffsetPx()
         val baseFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        val focusFlags = if (expandedWindow && isAppPickerOpen) {
+        var flags = if (expandedWindow && isAppPickerOpen) {
             baseFlags
         } else {
             baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
-        params.flags = if (keepScreenOnEnabled) {
-            focusFlags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        } else {
-            focusFlags
+        if (!expandedWindow) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
+        if (keepScreenOnEnabled) {
+            flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        }
+        params.flags = flags
         params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-        if (expandedWindow) {
-            params.gravity = Gravity.FILL
-            params.x = 0
-            params.y = 0
-            params.width = WindowManager.LayoutParams.MATCH_PARENT
-            params.height = WindowManager.LayoutParams.MATCH_PARENT
-        } else {
-            params.gravity = Gravity.CENTER_VERTICAL or (if (isLeft) Gravity.LEFT else Gravity.RIGHT)
-            params.x = 0
-            params.y = edgeYOffsetPx.coerceIn(-maxOffset, maxOffset)
-            params.width = (COLLAPSED_WIDTH_DP * density).roundToInt()
-            params.height = (COLLAPSED_HEIGHT_DP * density).roundToInt()
-        }
-        host.requestLayout()
+        params.gravity = Gravity.FILL
+        params.x = 0
+        params.y = 0
+        params.width = WindowManager.LayoutParams.MATCH_PARENT
+        params.height = WindowManager.LayoutParams.MATCH_PARENT
+        params.windowAnimations = 0
     }
 
     private fun commitEdgeHandlePosition() {
@@ -1173,6 +1269,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT
+            windowAnimations = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -1472,24 +1569,45 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private fun launchFreeformApp(packageName: String) {
+        setExpanded(false)
+        val mgr = freeformManager
+        if (mgr != null) {
+            mgr.openApp(packageName)
+        } else {
+            launchFreeformFallback(packageName)
+        }
+    }
+
+    private fun launchFreeformFallback(packageName: String) {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return
         launchIntent.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
         )
-        setExpanded(false)
+        val component = launchIntent.component?.flattenToShortString()
 
         serviceScope.launch {
-            if (!freeformUnlocked) {
-                freeformUnlocked = true
-                withContext(Dispatchers.IO) {
+            val rootLaunched = withContext(Dispatchers.IO) {
+                if (!freeformUnlocked) {
+                    freeformUnlocked = true
                     runCatching {
                         RootUtil.runAsRoot(
                             "settings put global enable_freeform_support 1 2>/dev/null; " +
-                                "settings put global force_resizable_activities 1 2>/dev/null"
+                                "settings put global force_resizable_activities 1 2>/dev/null; " +
+                                "settings put global enable_non_resizable_multi_window 1 2>/dev/null"
                         )
                     }
+                    delay(120L)
                 }
+                if (component.isNullOrBlank()) return@withContext false
+                val safeComp = component.replace("'", "'\\''")
+                val (ok, output) = RootUtil.runAsRootWithOutput(
+                    "am start --user current --windowingMode 5 -f 0x18000000 -n '$safeComp' 2>&1"
+                )
+                ok && !output.contains("Error:", ignoreCase = true) && !output.contains("Exception", ignoreCase = true)
             }
+
+            if (rootLaunched) return@launch
+
             val dm = resources.displayMetrics
             val boxW = (320f * dm.density).roundToInt().coerceAtMost((dm.widthPixels * 0.65f).roundToInt())
             val boxH = (520f * dm.density).roundToInt().coerceAtMost((dm.heightPixels * 0.85f).roundToInt())
@@ -1796,7 +1914,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private fun takeQuickScreenshot() {
         serviceScope.launch {
             val view = composeView
+            val handleView = handleComposeView
             view?.visibility = View.INVISIBLE
+            handleView?.visibility = View.INVISIBLE
             delay(140L)
             val savedPath = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1813,6 +1933,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 }.getOrNull()
             }
             view?.visibility = View.VISIBLE
+            handleView?.visibility = View.VISIBLE
             if (savedPath != null) {
                 MediaScannerConnection.scanFile(this@GameDeckService, arrayOf(savedPath), arrayOf("image/png"), null)
                 showStatusBanner(

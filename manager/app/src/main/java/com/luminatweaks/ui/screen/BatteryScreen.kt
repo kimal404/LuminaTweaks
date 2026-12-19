@@ -933,10 +933,10 @@ fun BatteryScreen(
                         val holdBadgeText = when {
                             !hasConfiguredNode && isSupported -> localizedLabel("Perlu Node", "Setup")
                             holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
-                                "Terkunci ${liveSnapshot.chargeHoldTarget}%",
-                                "Locked ${liveSnapshot.chargeHoldTarget}%"
+                                "Ditahan ${liveSnapshot.chargeHoldTarget}%",
+                                "Held ${liveSnapshot.chargeHoldTarget}%"
                             )
-                            holdFloorLive -> localizedLabel("Batas 20%", "20% Floor")
+                            holdFloorLive -> localizedLabel("Min 20%", "Min 20%")
                             holdEngaged -> localizedLabel("Siaga", "Standby")
                             else -> null
                         }
@@ -963,20 +963,20 @@ fun BatteryScreen(
 
                         val holdDescription = when {
                             !hasConfiguredNode && isSupported -> localizedLabel(
-                                "Kalibrasi node terlebih dahulu di bawah untuk mengaktifkan penahan daya saat bermain game.",
-                                "Calibrate a node below first to enable holding battery level during gameplay."
+                                "Atur jalur kontrol daya melalui Kalibrasi Node terlebih dahulu.",
+                                "Configure a power control path in Node Calibration first."
                             )
                             holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
-                                "Menahan baterai di ${liveSnapshot.chargeHoldTarget}% selama game berjalan. Otomatis isi ulang jika turun 2% atau di bawah 20%.",
-                                "Holding battery at ${liveSnapshot.chargeHoldTarget}% during gameplay. Resumes after a 2% drop or below 20%."
+                                "Pengisian daya dijeda pada ${liveSnapshot.chargeHoldTarget}% selama sesi aktif. Pengisian berlanjut otomatis apabila kapasitas turun 2% atau aplikasi ditutup.",
+                                "Charging is paused at ${liveSnapshot.chargeHoldTarget}% for this session. Resumes automatically on a 2% drop or when exiting the app."
                             )
                             holdFloorLive -> localizedLabel(
-                                "Baterai masih di bawah batas aman 20%. Pengisian dilanjutkan terlebih dahulu sebelum ditahan.",
-                                "Battery is below the 20% safety floor. Charging continues until it reaches 20%."
+                                "Kapasitas baterai berada di bawah batas minimal 20%. Pengisian dilanjutkan hingga melewati batas tersebut.",
+                                "Battery level is below the 20% minimum. Charging continues until clearing this threshold."
                             )
                             else -> localizedLabel(
-                                "Menahan persentase baterai selama sesi game untuk mengurangi panas (isi ulang saat turun 2%, batas aman 20%). Pengecualian tiap aplikasi diatur di tab Aplikasi.",
-                                "Holds battery percentage during gameplay to reduce heat (resumes on a 2% drop, 20% safety floor). Per-app overrides are in Apps."
+                                "Menjeda pengisian daya pada tingkat baterai saat ini ketika aplikasi atau gim berjalan dengan pengisi daya terpasang. Pengecualian per aplikasi dapat diatur di tab Aplikasi.",
+                                "Pauses charging at the current battery level while an active app or game runs on charger. Per-app overrides can be set in Apps."
                             )
                         }
 
@@ -1001,151 +1001,176 @@ fun BatteryScreen(
                         }
 
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            BatterySectionHeader(title = "ChargeHold")
-
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (isSupported) {
+                                            Modifier.clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                showCompatibilityScreen = true
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                shape = RoundedCornerShape(LocalCornerRadius.current),
+                                color = controlCardBg
                             ) {
-                                Surface(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .then(
-                                            if (canToggleHold) {
-                                                Modifier.clickable {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    val next = !chargeHoldEnabled
-                                                    chargeHoldEnabled = next
-                                                    BatteryUiCache.saveChargeHold(next)
-                                                }
-                                            } else {
-                                                Modifier.semantics(mergeDescendants = true) { disabled() }
-                                            }
-                                        ),
-                                    shape = connectedContainerShape(index = 0, count = 2),
-                                    color = controlCardBg
+                                        .graphicsLayer { alpha = controlContentAlpha }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Column(
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .alpha(if (canToggleHold) 1f else 0.56f)
-                                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(holdIconBg),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                ChargeHoldBatteryIcon(
-                                                    tint = holdIconTint,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-
-                                            Row(
-                                                modifier = Modifier.weight(1f),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = "ChargeHold",
-                                                    style = MaterialTheme.typography.titleMedium.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                    ),
-                                                    color = scheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-
-                                                if (holdBadgeText != null) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .background(holdBadgeBg)
-                                                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text(
-                                                            text = holdBadgeText,
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                            ),
-                                                            color = holdBadgeFg,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (hasConfiguredNode) {
+                                                    scheme.primary.copy(alpha = 0.14f)
+                                                } else if (isSupported) {
+                                                    scheme.tertiary.copy(alpha = 0.16f)
+                                                } else {
+                                                    scheme.onSurface.copy(alpha = 0.08f)
                                                 }
-                                            }
-
-                                            Switch(
-                                                checked = holdEngaged,
-                                                onCheckedChange = { checked ->
-                                                    if (!canToggleHold) return@Switch
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    chargeHoldEnabled = checked
-                                                    BatteryUiCache.saveChargeHold(checked)
-                                                },
-                                                enabled = canToggleHold,
-                                                thumbContent = {
-                                                    Icon(
-                                                        imageVector = if (holdEngaged) {
-                                                            Icons.Rounded.Check
-                                                        } else {
-                                                            Icons.Rounded.Close
-                                                        },
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                                                    )
-                                                }
-                                            )
-                                        }
-
-                                        Text(
-                                            text = holdDescription,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                lineHeight = 18.sp
                                             ),
-                                            color = if (holdActiveLive) {
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (hasConfiguredNode) {
+                                                Icons.Rounded.Verified
+                                            } else if (isSupported) {
+                                                Icons.Rounded.Tune
+                                            } else {
+                                                Icons.Rounded.ErrorOutline
+                                            },
+                                            contentDescription = null,
+                                            tint = if (hasConfiguredNode) {
                                                 scheme.primary
+                                            } else if (isSupported) {
+                                                scheme.tertiary
                                             } else {
                                                 scheme.onSurfaceVariant
-                                            }
+                                            },
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = localizedLabel("Kalibrasi Node", "Node Calibration"),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
+                                            color = scheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = compatSubtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = if (isSupported) FontWeight.Medium else FontWeight.Normal,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
+                                            color = if (hasConfiguredNode) {
+                                                scheme.onSurfaceVariant
+                                            } else if (isSupported) {
+                                                scheme.tertiary
+                                            } else {
+                                                scheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (hasConfiguredNode) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(scheme.primaryContainer)
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = modeBadgeLabel(switchMode),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                ),
+                                                color = scheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    } else if (isSupported) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(scheme.tertiaryContainer)
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = localizedLabel("Atur", "Setup"),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                ),
+                                                color = scheme.onTertiaryContainer,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    if (isSupported) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
+                            }
 
-                                Surface(
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            BatterySectionHeader(title = "ChargeHold")
+
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (canToggleHold) {
+                                            Modifier.clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val next = !chargeHoldEnabled
+                                                chargeHoldEnabled = next
+                                                BatteryUiCache.saveChargeHold(next)
+                                            }
+                                        } else {
+                                            Modifier.semantics(mergeDescendants = true) { disabled() }
+                                        }
+                                    ),
+                                shape = RoundedCornerShape(LocalCornerRadius.current),
+                                color = controlCardBg
+                            ) {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .then(
-                                            if (isSupported) {
-                                                Modifier.clickable {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    showCompatibilityScreen = true
-                                                }
-                                            } else {
-                                                Modifier
-                                            }
-                                        ),
-                                    shape = connectedContainerShape(index = 1, count = 2),
-                                    color = controlCardBg
+                                        .alpha(if (canToggleHold) 1f else 0.56f)
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .graphicsLayer { alpha = controlContentAlpha }
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
@@ -1153,42 +1178,22 @@ fun BatteryScreen(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(
-                                                    if (hasConfiguredNode) {
-                                                        scheme.primary.copy(alpha = 0.14f)
-                                                    } else if (isSupported) {
-                                                        scheme.tertiary.copy(alpha = 0.16f)
-                                                    } else {
-                                                        scheme.onSurface.copy(alpha = 0.08f)
-                                                    }
-                                                ),
+                                                .background(holdIconBg),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = if (hasConfiguredNode) {
-                                                    Icons.Rounded.Verified
-                                                } else if (isSupported) {
-                                                    Icons.Rounded.Tune
-                                                } else {
-                                                    Icons.Rounded.ErrorOutline
-                                                },
-                                                contentDescription = null,
-                                                tint = if (hasConfiguredNode) {
-                                                    scheme.primary
-                                                } else if (isSupported) {
-                                                    scheme.tertiary
-                                                } else {
-                                                    scheme.onSurfaceVariant
-                                                },
+                                            ChargeHoldBatteryIcon(
+                                                tint = holdIconTint,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                        Column(
+
+                                        Row(
                                             modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = localizedLabel("Kalibrasi Node", "Node Calibration"),
+                                                text = "ChargeHold",
                                                 style = MaterialTheme.typography.titleMedium.copy(
                                                     fontWeight = FontWeight.SemiBold,
                                                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1197,71 +1202,63 @@ fun BatteryScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Text(
-                                                text = compatSubtitle,
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontWeight = if (isSupported) FontWeight.Medium else FontWeight.Normal,
-                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                ),
-                                                color = if (hasConfiguredNode) {
-                                                    scheme.onSurfaceVariant
-                                                } else if (isSupported) {
-                                                    scheme.tertiary
-                                                } else {
-                                                    scheme.onSurfaceVariant
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (hasConfiguredNode) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(scheme.primaryContainer)
-                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = modeBadgeLabel(switchMode),
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                    ),
-                                                    color = scheme.onPrimaryContainer,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                        } else if (isSupported) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(scheme.tertiaryContainer)
-                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = localizedLabel("Atur", "Setup"),
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                    ),
-                                                    color = scheme.onTertiaryContainer,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
+
+                                            if (holdBadgeText != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(holdBadgeBg)
+                                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = holdBadgeText,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                        ),
+                                                        color = holdBadgeFg,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
                                             }
                                         }
-                                        if (isSupported) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ChevronRight,
-                                                contentDescription = null,
-                                                tint = scheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
+
+                                        Switch(
+                                            checked = holdEngaged,
+                                            onCheckedChange = { checked ->
+                                                if (!canToggleHold) return@Switch
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                chargeHoldEnabled = checked
+                                                BatteryUiCache.saveChargeHold(checked)
+                                            },
+                                            enabled = canToggleHold,
+                                            thumbContent = {
+                                                Icon(
+                                                    imageVector = if (holdEngaged) {
+                                                        Icons.Rounded.Check
+                                                    } else {
+                                                        Icons.Rounded.Close
+                                                    },
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                                )
+                                            }
+                                        )
                                     }
+
+                                    Text(
+                                        text = holdDescription,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            lineHeight = 18.sp
+                                        ),
+                                        color = if (holdActiveLive) {
+                                            scheme.primary
+                                        } else {
+                                            scheme.onSurfaceVariant
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -1508,8 +1505,8 @@ fun BatteryScreen(
 
                                         Text(
                                             text = localizedLabel(
-                                                "Memaksimalkan kecepatan pengisian sesuai kemampuan perangkat, bukan melebihi kapasitas bawaannya. Perangkat akan lebih panas saat mengisi daya.",
-                                                "Maximizes charging speed up to your device's rated hardware capability, not beyond it. The device will run hotter while charging."
+                                                "Melonggarkan pembatasan termal selama pengisian daya agar kecepatan tetap mendekati kapasitas bawaan perangkat keras. Suhu perangkat dapat meningkat selama proses pengisian.",
+                                                "Relaxes thermal throttling while charging so input stays closer to hardware capability. Device temperature may increase during charging."
                                             ),
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 lineHeight = 18.sp
@@ -1569,16 +1566,16 @@ private fun BatteryGuideSheetContent() {
                 subtitle = localizedLabel("Cara kerja", "How it works"),
                 items = listOf(
                     localizedLabel(
-                        "Mengunci persentase baterai saat aplikasi/game aktif dimulai sambil tercolok charger, lalu menjeda arus untuk mengurangi panas pengisian.",
-                        "Locks battery percentage when an enabled app/game launches on charger, pausing charging to reduce heat."
+                        "Saat aplikasi atau gim yang terdaftar dijalankan dengan pengisi daya terpasang, pengisian daya dijeda pada tingkat baterai saat itu guna menekan peningkatan suhu.",
+                        "When a tracked app or game runs while plugged in, charging is paused at the current battery level to help keep temperatures lower."
                     ),
                     localizedLabel(
-                        "Pengisian otomatis berlanjut jika baterai turun 2% di bawah level terkunci, dan tidak pernah dijeda saat baterai di bawah 20%.",
-                        "Charging resumes if battery drops 2% below the locked level, and is never paused below the 20% safety floor."
+                        "Pengisian daya dilanjutkan secara otomatis apabila kapasitas turun 2% dari titik jeda, dan tidak pernah dijeda saat baterai berada di bawah 20%.",
+                        "Charging resumes automatically if battery level drops 2% below the hold point, and is never paused below 20%."
                     ),
                     localizedLabel(
-                        "Bisa di-override per aplikasi (Default / Aktif / Nonaktif) melalui halaman profil di menu Aplikasi.",
-                        "Supports per-app overrides (Default / On / Off) from each app's profile in Apps."
+                        "Pengaturan per aplikasi (Default, Aktif, atau Nonaktif) dapat disesuaikan melalui tab Aplikasi.",
+                        "Per-app overrides (Default, On, or Off) can be configured from the Apps tab."
                     )
                 )
             )
@@ -1588,12 +1585,12 @@ private fun BatteryGuideSheetContent() {
                 subtitle = localizedLabel("Cara kerja", "How it works"),
                 items = listOf(
                     localizedLabel(
-                        "Geser antara 20%–90% untuk mengatur batas pengisian harian, atau ke 100% untuk menonaktifkannya.",
-                        "Slide between 20%–90% to set a daily charge limit, or to 100% to disable it."
+                        "Atur penggeser pada rentang 20%–90% untuk membatasi pengisian daya harian, atau geser ke 100% untuk mengisi penuh secara normal.",
+                        "Set the slider between 20%–90% to cap daily charging, or move it to 100% for normal full charging."
                     ),
                     localizedLabel(
-                        "Pengisian berlanjut saat baterai turun 5% di bawah target agar tidak terus terputus dan tersambung.",
-                        "Charging resumes after a 5% drop below target to avoid repeated on/off cycling."
+                        "Pengisian daya kembali aktif setelah kapasitas turun 5% di bawah target guna mencegah siklus putus-sambung berulang.",
+                        "Charging resumes after a 5% drop below the target to prevent repeated start-stop cycles."
                     )
                 )
             )
@@ -1603,12 +1600,12 @@ private fun BatteryGuideSheetContent() {
                 subtitle = localizedLabel("Cara kerja", "How it works"),
                 items = listOf(
                     localizedLabel(
-                        "Hanya aktif ketika charger terhubung dan status baterai sedang mengisi daya, sehingga thermal tetap normal saat perangkat tidak dicas.",
-                        "Only activates while a charger is connected and actively charging, keeping thermal management normal during regular use."
+                        "Hanya aktif ketika perangkat sedang mengisi daya, sehingga pengelolaan termal standar tetap berjalan normal saat pengisi daya tidak terpasang.",
+                        "Active only while charging, keeping standard thermal management untouched during unplugged use."
                     ),
                     localizedLabel(
-                        "Otomatis berhenti dan memulihkan layanan thermal saat kabel dicabut, baterai penuh, ChargeHold aktif, atau batas pengisian tercapai.",
-                        "Automatically stops and restores thermal services when unplugged, full, during ChargeHold, or at the charge limit."
+                        "Layanan termal dipulihkan secara otomatis saat kabel dilepas, baterai penuh, ChargeHold aktif, atau batas pengisian tercapai.",
+                        "Thermal services are restored automatically when unplugged, full, while ChargeHold is active, or once the charge limit is reached."
                     )
                 )
             )
@@ -1618,8 +1615,8 @@ private fun BatteryGuideSheetContent() {
                 subtitle = localizedLabel("Rekomendasi", "Recommendation"),
                 items = listOf(
                     localizedLabel(
-                        "Jalankan pemindaian saat charger terpasang dan baterai di bawah 95%, atau pilih dan uji tiap node kernel secara langsung dari daftar.",
-                        "Run a scan while plugged in below 95%, or pick and test individual kernel nodes directly from the list."
+                        "Jalankan pemindaian saat pengisi daya terpasang dengan kapasitas baterai di bawah 95%, atau pilih dan uji node kernel satu per satu melalui daftar manual.",
+                        "Run a scan while plugged in below 95%, or select and test individual kernel nodes from the manual list."
                     )
                 )
             )
