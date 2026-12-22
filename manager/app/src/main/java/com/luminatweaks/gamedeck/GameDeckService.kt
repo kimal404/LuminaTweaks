@@ -199,9 +199,23 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private val touchInjector by lazy {
         TouchInjector(mappingClient, { realScreenSize().first }, { realScreenSize().second })
     }
-    private val macroPlayer by lazy { MacroPlayer(serviceScope, touchInjector) }
-    private val mappingOverlay by lazy {
-        MappingOverlayController(this, windowManager, touchInjector, macroPlayer)
+    private val touchCapture by lazy { TouchCapture(serviceScope, ::displayRotation) }
+    private val macroPlayer: MacroPlayer by lazy {
+        MacroPlayer(serviceScope, touchInjector) { playingId ->
+            mappingOverlay.setPlayingMacroId(playingId)
+        }
+    }
+    private val mappingOverlay: MappingOverlayController by lazy {
+        MappingOverlayController(
+            context = this,
+            windowManager = windowManager,
+            lifecycleOwner = this,
+            viewModelStoreOwner = this,
+            savedStateRegistryOwner = this,
+            recomposerProvider = { recomposer },
+            injector = touchInjector,
+            player = macroPlayer
+        )
     }
     private val mappingActions by lazy {
         MappingActions(
@@ -367,6 +381,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         cachedRrModes = null
         updateWindowLayout()
         freeformManager?.onConfigurationChanged()
+        if (isAttached && !mappingBusy) syncMappingOverlay()
     }
 
     override fun onDestroy() {
@@ -374,6 +389,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         GameDeckRecordService.stopRecording(this)
         telemetryJob?.cancel()
         transitionJob?.cancel()
+        touchCapture.stop()
         freeformManager?.releaseAll()
         detachOverlay()
         mappingClient.shutdown()
@@ -1170,6 +1186,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         removeCrosshairOverlay()
         removeFloatingRecordOverlay()
         mappingBusy = false
+        touchCapture.stop()
         mappingOverlay.hide()
         panelHostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
@@ -2226,16 +2243,19 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         return dm.widthPixels to dm.heightPixels
     }
 
+    @Suppress("DEPRECATION")
+    private fun displayRotation(): Int = windowManager.defaultDisplay.rotation
+
     private fun updateMappingConfig(updated: MappingConfig) {
         mappingConfig = updated
         MappingStore.save(this, updated)
-        uiState.value = uiState.value.copy(mapping = updated)
+        uiState.value = uiState.value.copy(mapping = updated, mappingError = null)
         refreshMapping()
     }
 
-    /** Connects the root helper when needed, then shows or hides the play-mode buttons. */
+    /** Connects the root helper when attached, then shows or hides the play-mode buttons. */
     private fun refreshMapping() {
-        if (mappingConfig.enabled && !uiState.value.mappingRootReady) {
+        if (!uiState.value.mappingRootReady) {
             serviceScope.launch {
                 val ok = withContext(Dispatchers.IO) { touchInjector.connect() }
                 uiState.value = uiState.value.copy(mappingRootReady = ok)
@@ -2276,24 +2296,95 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         )
     }
 
+    /**
+     * Passively records real user touches via root `getevent` while leaving the game 100%
+     * interactive. On Save, stores the macro and automatically binds a floating mapping button.
+     */
     private fun startMacroRecord() {
         setExpanded(false)
+        uiState.value = uiState.value.copy(mappingError = null)
         mappingBusy = true
-        mappingOverlay.showRecord { steps ->
-            mappingBusy = false
-            if (steps != null && steps.size >= 2) {
-                val next = mappingConfig.macros.size + 1
-                val macro = Macro(
-                    id = java.util.UUID.randomUUID().toString(),
-                    name = "Macro $next",
-                    steps = steps,
-                    repeat = false
-                )
-                updateMappingConfig(mappingConfig.copy(macros = mappingConfig.macros + macro))
-            } else {
+        val recorder = MacroRecorder(
+            isIgnoredArea = { fx, fy -> mappingOverlay.isInsideRecordPill(fx, fy) }
+        )
+
+        mappingOverlay.showRecordPill(
+            onSave = {
+                touchCapture.stop()
+                mappingOverlay.hide()
+                mappingBusy = false
+                val steps = recorder.finish()
+                if (steps.size >= 2) {
+                    val next = mappingConfig.macros.size + 1
+                    val macro = Macro(
+                        id = java.util.UUID.randomUUID().toString(),
+                        name = "Macro $next",
+                        steps = steps,
+                        repeat = false
+                    )
+                    val newButtons = if (mappingConfig.buttons.size < MAX_BUTTONS) {
+                        mappingConfig.buttons + newMapButton(
+                            count = mappingConfig.buttons.size,
+                            mode = ButtonMode.MACRO,
+                            macroId = macro.id
+                        )
+                    } else {
+                        mappingConfig.buttons
+                    }
+                    updateMappingConfig(
+                        mappingConfig.copy(
+                            enabled = true,
+                            buttons = newButtons,
+                            macros = mappingConfig.macros + macro
+                        )
+                    )
+                } else {
+                    uiState.value = uiState.value.copy(
+                        mappingError = deckText(
+                            this,
+                            "Tidak ada aksi yang terekam. Sentuh layar di dalam game sebelum menekan simpan.",
+                            "No actions were recorded. Tap inside the game before pressing save."
+                        )
+                    )
+                    syncMappingOverlay()
+                    setExpanded(true)
+                }
+            },
+            onCancel = {
+                touchCapture.stop()
+                mappingOverlay.hide()
+                mappingBusy = false
                 syncMappingOverlay()
+                setExpanded(true)
             }
-            setExpanded(true)
+        )
+
+        serviceScope.launch {
+            val err = touchCapture.start { raw ->
+                recorder.onTouch(raw.action, raw.slot, raw.x, raw.y, raw.timeMs)
+                mappingOverlay.updateRecordTapCount(recorder.tapCount)
+            }
+            if (err != null) {
+                touchCapture.stop()
+                mappingOverlay.hide()
+                mappingBusy = false
+                val msg = if (err == "device") {
+                    deckText(
+                        this@GameDeckService,
+                        "Perangkat layar sentuh tidak ditemukan untuk perekaman.",
+                        "Touchscreen input device not found for recording."
+                    )
+                } else {
+                    deckText(
+                        this@GameDeckService,
+                        "Gagal memulai perekaman sentuhan. Pastikan izin root tersedia.",
+                        "Failed to start touch capture. Make sure root access is granted."
+                    )
+                }
+                uiState.value = uiState.value.copy(mappingError = msg)
+                syncMappingOverlay()
+                setExpanded(true)
+            }
         }
     }
 
@@ -2304,7 +2395,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             val ok = withContext(Dispatchers.IO) { touchInjector.connect() }
             uiState.value = uiState.value.copy(mappingRootReady = ok)
             if (!ok) return@launch
-            delay(600)
+            delay(500)
             macroPlayer.play(macro)
         }
     }

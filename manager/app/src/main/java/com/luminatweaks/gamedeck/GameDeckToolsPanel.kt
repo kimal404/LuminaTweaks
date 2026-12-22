@@ -169,6 +169,7 @@ internal fun DeckToolsPanel(
             ToolsSubpage.MAPPING -> DeckMappingPanel(
                 config = state.mapping,
                 rootReady = state.mappingRootReady,
+                errorNotice = state.mappingError,
                 cornerRadiusDp = state.cornerRadiusDp,
                 compact = isCompact,
                 actions = mappingActions,

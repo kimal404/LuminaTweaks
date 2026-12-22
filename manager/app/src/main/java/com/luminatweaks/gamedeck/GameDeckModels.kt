@@ -130,6 +130,7 @@ data class GameDeckUiState(
     val crosshair: CrosshairConfig = CrosshairConfig(),
     val mapping: MappingConfig = MappingConfig(false, emptyList(), emptyList()),
     val mappingRootReady: Boolean = false,
+    val mappingError: String? = null,
     val screenRecordConfig: ScreenRecordConfig = ScreenRecordConfig(),
     val isScreenRecording: Boolean = false,
     val isScreenRecordPaused: Boolean = false,
