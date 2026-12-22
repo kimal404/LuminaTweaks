@@ -190,6 +190,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var composeView: ComposeView? = null
     private var panelLayoutParams: WindowManager.LayoutParams? = null
     private var crosshairView: CrosshairOverlayView? = null
+    private var floatingRecordView: ComposeView? = null
+    private var floatingRecordParams: WindowManager.LayoutParams? = null
     private var crosshairConfig = CrosshairConfig()
     private var screenRecordConfig = ScreenRecordConfig()
     private var screenRecorder: GameDeckScreenRecorder? = null
@@ -285,6 +287,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         isScreenRecording = recording,
                         screenRecordElapsedSec = sec
                     )
+                    syncFloatingRecordOverlay()
                 },
                 onNotice = { msg, icon ->
                     val key = System.currentTimeMillis()
@@ -1149,6 +1152,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             windowKey = "${activeConfig.side.key}|false"
             handleContainer.post { updateGestureExclusion() }
             syncCrosshairOverlay()
+            syncFloatingRecordOverlay()
         }.onFailure {
             runCatching { windowManager.removeViewImmediate(panelContainer) }
             runCatching { windowManager.removeViewImmediate(handleContainer) }
@@ -1164,6 +1168,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         recomposer = null
         screenRecorder?.stopIfRunning()
         removeCrosshairOverlay()
+        removeFloatingRecordOverlay()
         panelHostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView = null
@@ -2169,6 +2174,70 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private fun removeCrosshairOverlay() {
         crosshairView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         crosshairView = null
+    }
+
+    private fun syncFloatingRecordOverlay() {
+        if (!isAttached || !uiState.value.isScreenRecording) {
+            removeFloatingRecordOverlay()
+            return
+        }
+        if (floatingRecordView != null) return
+        val activeRecomposer = recomposer ?: return
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = (44f * resources.displayMetrics.density).roundToInt()
+            windowAnimations = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        val view = ComposeView(this).apply {
+            compositionContext = activeRecomposer
+            setViewTreeLifecycleOwner(this@GameDeckService)
+            setViewTreeViewModelStoreOwner(this@GameDeckService)
+            setViewTreeSavedStateRegistryOwner(this@GameDeckService)
+            setContent {
+                LuminaTheme {
+                    FloatingRecordPill(
+                        elapsedSec = uiState.value.screenRecordElapsedSec,
+                        onStop = { screenRecorder?.stop() },
+                        onDrag = { dx, dy ->
+                            val lp = floatingRecordParams ?: return@FloatingRecordPill
+                            lp.x += dx.roundToInt()
+                            lp.y += dy.roundToInt()
+                            runCatching { windowManager.updateViewLayout(this, lp) }
+                        }
+                    )
+                }
+            }
+        }
+        runCatching {
+            windowManager.addView(view, params)
+            floatingRecordView = view
+            floatingRecordParams = params
+        }
+    }
+
+    private fun removeFloatingRecordOverlay() {
+        floatingRecordView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        floatingRecordView = null
+        floatingRecordParams = null
     }
 
     private fun openManager() {
