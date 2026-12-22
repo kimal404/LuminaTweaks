@@ -128,7 +128,7 @@ internal fun DeckAppsPickerPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Pintasan Aplikasi",
+                text = deckLabel("Pintasan Aplikasi", "App Shortcuts"),
                 style = TextStyle(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -181,7 +181,7 @@ internal fun DeckAppsPickerPanel(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup",
+                    contentDescription = deckLabel("Tutup", "Close"),
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp)
                 )
@@ -214,7 +214,7 @@ internal fun DeckAppsPickerPanel(
                 ) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = "Cari aplikasi...",
+                            text = deckLabel("Cari aplikasi...", "Search apps..."),
                             fontSize = 12.sp,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
@@ -237,7 +237,7 @@ internal fun DeckAppsPickerPanel(
                 if (searchQuery.isNotEmpty()) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Hapus pencarian",
+                        contentDescription = deckLabel("Hapus pencarian", "Clear search"),
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier
                             .size(16.dp)
@@ -269,9 +269,9 @@ internal fun DeckAppsPickerPanel(
                     ) {
                         Text(
                             text = if (searchQuery.isNotBlank()) {
-                                "Aplikasi tidak ditemukan"
+                                deckLabel("Aplikasi tidak ditemukan", "No apps found")
                             } else {
-                                "Tidak ada aplikasi tersedia"
+                                deckLabel("Tidak ada aplikasi tersedia", "No apps available")
                             },
                             fontSize = 11.5.sp,
                             color = scheme.onSurfaceVariant

@@ -119,6 +119,12 @@ enum class CrosshairStyle(
     STYLE_6("style_6", "Gaya 6", R.drawable.ic_deck_crosshair_6),
     STYLE_7("style_7", "Gaya 7", R.drawable.ic_deck_crosshair_7);
 
+    @Composable
+    fun localizedLabel(): String {
+        val idx = ordinal + 1
+        return deckLabel("Gaya $idx", "Style $idx")
+    }
+
     companion object {
         fun fromKey(raw: String?): CrosshairStyle =
             entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: STYLE_1
@@ -355,7 +361,7 @@ internal fun DeckCrosshairPanel(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Kembali",
+                    contentDescription = deckLabel("Kembali", "Back"),
                     tint = scheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
@@ -477,7 +483,7 @@ internal fun DeckCrosshairPanel(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     CrosshairSliderItem(
-                        label = "Ukuran",
+                        label = deckLabel("Ukuran", "Size"),
                         valueText = "${config.sizeDp} dp",
                         value = config.sizeDp.toFloat(),
                         range = 12f..64f,
@@ -564,7 +570,7 @@ private fun CrosshairColorCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Warna", style = chTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
+                Text(deckLabel("Warna", "Color"), style = chTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
                 Spacer(Modifier.weight(1f))
                 Row(
                     modifier = Modifier
@@ -628,7 +634,7 @@ private fun CrosshairColorCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "Tambah warna",
+                        contentDescription = deckLabel("Tambah warna", "Add color"),
                         tint = addFg,
                         modifier = Modifier.size(18.dp)
                     )
@@ -685,7 +691,7 @@ private fun CrosshairColorCard(
                     )
 
                     CrosshairSliderItem(
-                        label = "Kecerahan",
+                        label = deckLabel("Kecerahan", "Brightness"),
                         valueText = "${(wheelVal * 100f).roundToInt()}%",
                         value = wheelVal,
                         range = 0.05f..1f,
@@ -723,7 +729,7 @@ private fun CrosshairColorCard(
                                 }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("Batal", style = chTxt(10.5.sp, FontWeight.SemiBold), color = scheme.onSurfaceVariant)
+                            Text(deckLabel("Batal", "Cancel"), style = chTxt(10.5.sp, FontWeight.SemiBold), color = scheme.onSurfaceVariant)
                         }
                         Box(
                             modifier = Modifier
@@ -737,7 +743,7 @@ private fun CrosshairColorCard(
                                 }
                                 .padding(horizontal = 13.dp, vertical = 6.dp)
                         ) {
-                            Text("Tambah", style = chTxt(10.5.sp, FontWeight.Bold), color = scheme.onPrimary)
+                            Text(deckLabel("Tambah", "Add"), style = chTxt(10.5.sp, FontWeight.Bold), color = scheme.onPrimary)
                         }
                     }
                 }
@@ -855,7 +861,7 @@ private fun CrosshairPositionCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text("Posisi", style = chTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
+                Text(deckLabel("Posisi", "Position"), style = chTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
                 Text(
                     text = "X $offsetXDp · Y $offsetYDp",
                     style = chTxt(10.5.sp, FontWeight.SemiBold, tnum = true),
@@ -865,19 +871,19 @@ private fun CrosshairPositionCard(
                 )
             }
 
-            NudgeButton(Icons.Rounded.KeyboardArrowLeft, "Kiri") {
+            NudgeButton(Icons.Rounded.KeyboardArrowLeft, deckLabel("Kiri", "Left")) {
                 latestOnChange(latestX - 1, latestY)
             }
-            NudgeButton(Icons.Rounded.KeyboardArrowUp, "Atas") {
+            NudgeButton(Icons.Rounded.KeyboardArrowUp, deckLabel("Atas", "Up")) {
                 latestOnChange(latestX, latestY - 1)
             }
-            NudgeButton(Icons.Rounded.KeyboardArrowDown, "Bawah") {
+            NudgeButton(Icons.Rounded.KeyboardArrowDown, deckLabel("Bawah", "Down")) {
                 latestOnChange(latestX, latestY + 1)
             }
-            NudgeButton(Icons.Rounded.KeyboardArrowRight, "Kanan") {
+            NudgeButton(Icons.Rounded.KeyboardArrowRight, deckLabel("Kanan", "Right")) {
                 latestOnChange(latestX + 1, latestY)
             }
-            NudgeButton(Icons.Rounded.RestartAlt, "Reset posisi", repeatable = false) {
+            NudgeButton(Icons.Rounded.RestartAlt, deckLabel("Reset posisi", "Reset position"), repeatable = false) {
                 latestOnChange(0, 0)
             }
         }

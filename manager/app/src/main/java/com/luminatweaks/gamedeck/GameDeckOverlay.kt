@@ -762,7 +762,7 @@ private fun DeckSideRail(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = if (appsActive) "Tutup Pintasan" else "Tambah Aplikasi",
+                    contentDescription = if (appsActive) deckLabel("Tutup Pintasan", "Close Shortcuts") else deckLabel("Tambah Aplikasi", "Add App"),
                     tint = addFg,
                     modifier = Modifier
                         .size(21.dp)

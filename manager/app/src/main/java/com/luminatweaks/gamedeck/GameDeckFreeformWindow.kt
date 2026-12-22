@@ -1020,7 +1020,7 @@ private fun FreeformFloatingContent(
                 )
                 HeaderCircleAction(
                     icon = Icons.Rounded.OpenInFull,
-                    contentDescription = "Layar penuh",
+                    contentDescription = deckLabel("Layar penuh", "Fullscreen"),
                     containerColor = scheme.surfaceContainerHigh,
                     contentColor = scheme.onSurfaceVariant,
                     onClick = {
@@ -1030,7 +1030,7 @@ private fun FreeformFloatingContent(
                 )
                 HeaderCircleAction(
                     icon = Icons.Rounded.Close,
-                    contentDescription = "Tutup",
+                    contentDescription = deckLabel("Tutup", "Close"),
                     containerColor = scheme.errorContainer,
                     contentColor = scheme.onErrorContainer,
                     onClick = {

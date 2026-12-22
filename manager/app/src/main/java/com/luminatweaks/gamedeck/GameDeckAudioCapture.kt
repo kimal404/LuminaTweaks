@@ -24,6 +24,14 @@ enum class ScreenRecordAudioMode(val key: String, val label: String) {
     MIC("mic", "Mic"),
     INTERNAL_AND_MIC("both", "Semua");
 
+    @androidx.compose.runtime.Composable
+    fun localizedLabel(): String = when (this) {
+        OFF -> deckLabel("Mati", "Off")
+        INTERNAL -> deckLabel("Internal", "Internal")
+        MIC -> deckLabel("Mic", "Mic")
+        INTERNAL_AND_MIC -> deckLabel("Semua", "Both")
+    }
+
     val needsRecordAudioPermission: Boolean
         get() = this != OFF
 

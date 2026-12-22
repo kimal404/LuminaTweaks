@@ -213,7 +213,7 @@ class GameDeckRecordService : Service() {
             val mpManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = mpManager.getMediaProjection(resultCode, resultData)
             if (projection == null) {
-                emitNotice("Gagal memulai izin rekam layar", "error")
+                emitNotice(deckText(this, "Gagal memulai izin rekam layar", "Failed to start screen record permission"), "error")
                 cleanupAndStop()
                 return
             }
@@ -294,13 +294,13 @@ class GameDeckRecordService : Service() {
                 )
             }
             if (actualFps < requestedFps) {
-                emitNotice("${requestedFps} FPS tidak didukung · Pakai ${actualFps} FPS", "info")
+                emitNotice(deckText(this, "${requestedFps} FPS tidak didukung · Pakai ${actualFps} FPS", "${requestedFps} FPS unsupported · Using ${actualFps} FPS"), "info")
             }
-            updateNotification("Merekam $activeQualityLabel · $activeFps FPS")
+            updateNotification(deckText(this, "Merekam $activeQualityLabel · $activeFps FPS", "Recording $activeQualityLabel · $activeFps FPS"))
             startTimerLoop()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start screen recording", e)
-            emitNotice("Gagal mulai rekam: ${(e.message ?: "error").take(38)}", "error")
+            emitNotice(deckText(this, "Gagal mulai rekam: ${(e.message ?: "error").take(38)}", "Failed to start recording: ${(e.message ?: "error").take(38)}"), "error")
             cleanupAndStop()
         }
     }
@@ -373,10 +373,10 @@ class GameDeckRecordService : Service() {
                         elapsedSec = (accumulatedMs / 1000L).toInt().coerceAtLeast(0)
                     )
                 }
-                updateNotification("Rekaman dijeda · ${formatRecordDuration((accumulatedMs / 1000L).toInt())}")
+                updateNotification(deckText(this, "Rekaman dijeda · ${formatRecordDuration((accumulatedMs / 1000L).toInt())}", "Recording paused · ${formatRecordDuration((accumulatedMs / 1000L).toInt())}"))
             }.onFailure { e ->
                 Log.w(TAG, "MediaRecorder.pause() failed", e)
-                emitNotice("Jeda tidak didukung perangkat ini", "error")
+                emitNotice(deckText(this, "Jeda tidak didukung perangkat ini", "Pause not supported on this device"), "error")
             }
         } else {
             runCatching {
@@ -385,10 +385,10 @@ class GameDeckRecordService : Service() {
                 segmentStartMs = now
                 paused = false
                 _sessionState.update { it.copy(isPaused = false) }
-                updateNotification("Merekam $activeQualityLabel · $activeFps FPS")
+                updateNotification(deckText(this, "Merekam $activeQualityLabel · $activeFps FPS", "Recording $activeQualityLabel · $activeFps FPS"))
             }.onFailure { e ->
                 Log.w(TAG, "MediaRecorder.resume() failed", e)
-                emitNotice("Gagal melanjutkan rekaman", "error")
+                emitNotice(deckText(this, "Gagal melanjutkan rekaman", "Failed to resume recording"), "error")
             }
         }
     }
@@ -438,7 +438,7 @@ class GameDeckRecordService : Service() {
                 elapsedSec = 0
             )
         }
-        updateNotification("Menyimpan rekaman...")
+        updateNotification(deckText(this, "Menyimpan rekaman...", "Saving recording..."))
 
         serviceScope.launch {
             if (!wasPaused && totalActiveMs < 750L) {
@@ -482,9 +482,9 @@ class GameDeckRecordService : Service() {
                 cleanupTempFiles()
                 _sessionState.update { it.copy(isSaving = false) }
                 if (saved) {
-                    emitNotice("Rekaman tersimpan di Movies/LuminaTweaks", "check_circle")
+                    emitNotice(deckText(this@GameDeckRecordService, "Rekaman tersimpan di Movies/LuminaTweaks", "Recording saved to Movies/LuminaTweaks"), "check_circle")
                 } else {
-                    emitNotice("Rekaman gagal disimpan", "error")
+                    emitNotice(deckText(this@GameDeckRecordService, "Rekaman gagal disimpan", "Failed to save recording"), "error")
                 }
                 withContext(Dispatchers.Main) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -673,7 +673,7 @@ class GameDeckRecordService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "GameDeck Rekam Layar",
+            deckText(this, "GameDeck Rekam Layar", "GameDeck Screen Record"),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             setShowBadge(false)
@@ -710,10 +710,10 @@ class GameDeckRecordService : Service() {
         if (recordingActive) {
             builder.addAction(
                 if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
-                if (paused) "Lanjut" else "Jeda",
+                if (paused) deckText(this, "Lanjut", "Resume") else deckText(this, "Jeda", "Pause"),
                 pausePending
             )
-            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Berhenti", stopPending)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, deckText(this, "Berhenti", "Stop"), stopPending)
         }
         return builder.build()
     }

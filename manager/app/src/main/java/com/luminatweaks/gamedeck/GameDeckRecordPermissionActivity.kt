@@ -42,7 +42,10 @@ class GameDeckRecordPermissionActivity : ComponentActivity() {
     ) { granted ->
         if (!granted && pendingConfig.audioMode.needsRecordAudioPermission) {
             pendingConfig = pendingConfig.copy(audioMode = ScreenRecordAudioMode.OFF)
-            GameDeckRecordService.emitNotice("Izin audio ditolak · Rekam tanpa suara", "info")
+            GameDeckRecordService.emitNotice(
+                deckText(this, "Izin audio ditolak · Rekam tanpa suara", "Audio permission denied · Recording muted"),
+                "info"
+            )
         }
         requestScreenCapture()
     }
@@ -54,7 +57,10 @@ class GameDeckRecordPermissionActivity : ComponentActivity() {
         if (result.resultCode == RESULT_OK && data != null) {
             GameDeckRecordService.startRecording(this, result.resultCode, data, pendingConfig)
         } else {
-            GameDeckRecordService.emitNotice("Rekaman dibatalkan", "info")
+            GameDeckRecordService.emitNotice(
+                deckText(this, "Rekaman dibatalkan", "Recording cancelled"),
+                "info"
+            )
         }
         finishSilently()
     }
@@ -104,14 +110,20 @@ class GameDeckRecordPermissionActivity : ComponentActivity() {
     private fun requestScreenCapture() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
         if (manager == null) {
-            GameDeckRecordService.emitNotice("MediaProjection tidak tersedia", "error")
+            GameDeckRecordService.emitNotice(
+                deckText(this, "MediaProjection tidak tersedia", "MediaProjection unavailable"),
+                "error"
+            )
             finishSilently()
             return
         }
         runCatching {
             captureLauncher.launch(manager.createScreenCaptureIntent())
         }.onFailure {
-            GameDeckRecordService.emitNotice("Gagal membuka izin rekam layar", "error")
+            GameDeckRecordService.emitNotice(
+                deckText(this, "Gagal membuka izin rekam layar", "Failed to open screen record permission"),
+                "error"
+            )
             finishSilently()
         }
     }

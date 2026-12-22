@@ -179,8 +179,8 @@ internal fun DeckToolsPanel(
                     ) {
                         ToolsUniformActionTile(
                             icon = Icons.Rounded.PhotoCamera,
-                            title = "Screenshot",
-                            subtitle = "Tangkap layar",
+                            title = deckLabel("Screenshot", "Screenshot"),
+                            subtitle = deckLabel("Tangkap layar", "Capture screen"),
                             badgeBg = scheme.secondaryContainer,
                             badgeFg = scheme.onSecondaryContainer,
                             shape = tileShape,
@@ -193,7 +193,7 @@ internal fun DeckToolsPanel(
                         )
                         ToolsUniformActionTile(
                             icon = Icons.Rounded.CleaningServices,
-                            title = "Bersih RAM",
+                            title = deckLabel("Bersih RAM", "Clear RAM"),
                             subtitle = state.ramStatusLabel,
                             badgeBg = scheme.tertiaryContainer,
                             badgeFg = scheme.onTertiaryContainer,
@@ -213,8 +213,8 @@ internal fun DeckToolsPanel(
                     ) {
                         ToolsUniformToggleTile(
                             icon = Icons.Rounded.DoNotDisturbOn,
-                            title = "Jangan Ganggu",
-                            subtitle = if (state.dndEnabled) "Aktif" else "Mati",
+                            title = deckLabel("Jangan Ganggu", "Do Not Disturb"),
+                            subtitle = if (state.dndEnabled) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
                             checked = state.dndEnabled,
                             shape = tileShape,
                             height = tileHeight,
@@ -226,8 +226,8 @@ internal fun DeckToolsPanel(
                         )
                         ToolsUniformToggleTile(
                             icon = Icons.Rounded.ScreenLockRotation,
-                            title = "Kunci Rotasi",
-                            subtitle = if (state.rotationLocked) "Terkunci" else "Otomatis",
+                            title = deckLabel("Kunci Rotasi", "Rotation Lock"),
+                            subtitle = if (state.rotationLocked) deckLabel("Terkunci", "Locked") else deckLabel("Otomatis", "Auto"),
                             checked = state.rotationLocked,
                             shape = tileShape,
                             height = tileHeight,
@@ -245,8 +245,8 @@ internal fun DeckToolsPanel(
                     ) {
                         ToolsUniformToggleTile(
                             icon = Icons.Rounded.BrightnessAuto,
-                            title = "Kunci Cerah",
-                            subtitle = if (state.autoBrightnessLocked) "Manual" else "Otomatis",
+                            title = deckLabel("Kunci Cerah", "Brightness Lock"),
+                            subtitle = if (state.autoBrightnessLocked) deckLabel("Manual", "Manual") else deckLabel("Otomatis", "Auto"),
                             checked = state.autoBrightnessLocked,
                             shape = tileShape,
                             height = tileHeight,
@@ -258,8 +258,8 @@ internal fun DeckToolsPanel(
                         )
                         ToolsUniformToggleTile(
                             icon = Icons.Rounded.Visibility,
-                            title = "Layar Nyala",
-                            subtitle = if (state.keepScreenOn) "Aktif" else "Mati",
+                            title = deckLabel("Layar Nyala", "Keep Screen On"),
+                            subtitle = if (state.keepScreenOn) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
                             checked = state.keepScreenOn,
                             shape = tileShape,
                             height = tileHeight,
@@ -278,16 +278,16 @@ internal fun DeckToolsPanel(
                     val recPaused = state.isScreenRecording && state.isScreenRecordPaused
                     ToolsUniformFeatureRow(
                         icon = Icons.Rounded.Videocam,
-                        title = "Rekam Layar",
+                        title = deckLabel("Rekam Layar", "Screen Record"),
                         subtitle = when {
-                            state.isScreenRecordSaving -> "Menyimpan rekaman..."
-                            recPaused -> "Dijeda · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                            recLive -> "Merekam · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                            else -> "${state.screenRecordConfig.quality.label} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.audioMode.label}"
+                            state.isScreenRecordSaving -> deckLabel("Menyimpan rekaman...", "Saving recording...")
+                            recPaused -> "${deckLabel("Dijeda", "Paused")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
+                            recLive -> "${deckLabel("Merekam", "Recording")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
+                            else -> "${state.screenRecordConfig.quality.localizedLabel()} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.audioMode.localizedLabel()}"
                         },
                         pillText = when {
-                            state.isScreenRecordSaving -> "SIMPAN"
-                            recPaused -> "JEDA"
+                            state.isScreenRecordSaving -> deckLabel("SIMPAN", "SAVING")
+                            recPaused -> deckLabel("JEDA", "PAUSED")
                             recLive -> "LIVE"
                             else -> null
                         },
@@ -316,9 +316,9 @@ internal fun DeckToolsPanel(
                         icon = Icons.Rounded.GpsFixed,
                         title = "Crosshair",
                         subtitle = if (state.crosshair.enabled) {
-                            "Aktif · ${state.crosshair.style.label}"
+                            "${deckLabel("Aktif", "On")} · ${state.crosshair.style.localizedLabel()}"
                         } else {
-                            "Mati"
+                            deckLabel("Mati", "Off")
                         },
                         pillText = if (state.crosshair.enabled) "ON" else null,
                         active = state.crosshair.enabled,
@@ -737,7 +737,7 @@ private fun ToolsOpenManagerRow(
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Buka Lumina Manager",
+                text = deckLabel("Buka Lumina Manager", "Open Lumina Manager"),
                 style = toolsText(11.5.sp, FontWeight.Bold),
                 color = scheme.onSurface,
                 maxLines = 1,

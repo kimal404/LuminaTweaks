@@ -453,7 +453,7 @@ internal fun DeckMusicCard(
                     verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Text(
-                        text = info.title.ifBlank { if (preview) "Tidak ada musik" else "-" },
+                        text = info.title.ifBlank { if (preview) deckLabel("Tidak ada musik", "No music") else "-" },
                         style = musicTxt(12.sp, FontWeight.Bold),
                         color = scheme.onSurface,
                         maxLines = 1,

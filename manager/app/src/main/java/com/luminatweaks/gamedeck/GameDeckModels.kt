@@ -1,9 +1,14 @@
 package com.luminatweaks.gamedeck
 
+import android.app.LocaleManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.platform.LocalContext
 import com.luminatweaks.ui.screen.FloatingFpsConfig
+import java.util.Locale
 
 val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "music", "refresh_rate", "charge_hold", "fps_monitor", "sliders")
 
@@ -233,3 +238,27 @@ object GameDeckPrefs {
         return defaults
     }
 }
+
+internal fun deckIsIndonesian(context: Context): Boolean {
+    val appLang = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.getSystemService(LocaleManager::class.java)
+            ?.applicationLocales
+            ?.takeIf { !it.isEmpty }
+            ?.get(0)
+            ?.language
+    } else {
+        null
+    }
+    val lang = (appLang
+        ?: context.resources.configuration.locales.takeIf { !it.isEmpty }?.get(0)?.language
+        ?: Locale.getDefault().language)
+        .lowercase(Locale.ROOT)
+    return lang == "in" || lang == "id"
+}
+
+internal fun deckText(context: Context, id: String, en: String): String =
+    if (deckIsIndonesian(context)) id else en
+
+@Composable
+internal fun deckLabel(id: String, en: String): String =
+    deckText(LocalContext.current, id, en)

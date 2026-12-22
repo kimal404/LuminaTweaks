@@ -705,9 +705,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             brightnessPercent = brightnessPct,
             volumePercent = volumePct,
             volumeMuted = curVol == 0,
-            dndEnabled = (getSystemService(NotificationManager::class.java)
-                ?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL) !=
-                NotificationManager.INTERRUPTION_FILTER_ALL,
+            dndEnabled = readDndEnabled(),
             autoBrightnessLocked = autoBrightnessLocked,
             rotationLocked = rotationLocked,
             musicTitle = liveMedia.title,
@@ -1571,37 +1569,84 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             ?.modeId
     }
 
+    private fun readDndEnabled(): Boolean {
+        val filter = getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
+            ?: NotificationManager.INTERRUPTION_FILTER_ALL
+        if (filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        ) {
+            return true
+        }
+        val zen = runCatching {
+            Settings.Global.getInt(contentResolver, "zen_mode", 0)
+        }.getOrDefault(0)
+        return zen > 0
+    }
+
     private fun toggleDnd() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (!manager.isNotificationPolicyAccessGranted) {
-            showStatusBanner(
-                localizedText(
-                    "Izinkan akses Jangan Ganggu terlebih dahulu",
-                    "Allow Do Not Disturb access first"
-                ),
-                icon = "info"
-            )
-            runCatching {
-                startActivity(
-                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-            setExpanded(false)
-            return
-        }
-        val enable = manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+        val enable = !readDndEnabled()
         val target = if (enable) {
             NotificationManager.INTERRUPTION_FILTER_PRIORITY
         } else {
             NotificationManager.INTERRUPTION_FILTER_ALL
         }
-        val ok = runCatching {
-            manager.setInterruptionFilter(target)
-            true
-        }.getOrDefault(false)
-        if (ok) {
-            uiState.value = uiState.value.copy(dndEnabled = enable)
+        if (manager.isNotificationPolicyAccessGranted) {
+            val apiOk = runCatching {
+                manager.setInterruptionFilter(target)
+                true
+            }.getOrDefault(false)
+            if (apiOk && readDndEnabled() == enable) {
+                uiState.value = uiState.value.copy(dndEnabled = enable)
+                return
+            }
+        }
+
+        uiState.value = uiState.value.copy(dndEnabled = enable)
+        serviceScope.launch(Dispatchers.IO) {
+            val rootOk = runCatching {
+                val cmd = "cmd notification allow_dnd $packageName 2>/dev/null; " +
+                    "cmd notification set_dnd ${if (enable) "priority" else "off"} 2>/dev/null; " +
+                    "settings put global zen_mode ${if (enable) 1 else 0}"
+                val process = ProcessBuilder("su", "-c", cmd)
+                    .redirectErrorStream(true)
+                    .start()
+                if (!process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    false
+                } else {
+                    process.exitValue() == 0
+                }
+            }.getOrDefault(false)
+
+            if (rootOk) {
+                runCatching {
+                    if (manager.isNotificationPolicyAccessGranted) {
+                        manager.setInterruptionFilter(target)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    uiState.value = uiState.value.copy(dndEnabled = enable)
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    uiState.value = uiState.value.copy(dndEnabled = readDndEnabled())
+                    showStatusBanner(
+                        localizedText(
+                            "Izinkan akses Jangan Ganggu terlebih dahulu",
+                            "Allow Do Not Disturb access first"
+                        ),
+                        icon = "info"
+                    )
+                    runCatching {
+                        startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                    setExpanded(false)
+                }
+            }
         }
     }
 
@@ -2330,8 +2375,6 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         manager.createNotificationChannel(channel)
     }
 
-    private fun localizedText(id: String, en: String): String {
-        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
-        return if (lang == "in" || lang == "id") id else en
-    }
+    private fun localizedText(id: String, en: String): String =
+        deckText(this, id, en)
 }

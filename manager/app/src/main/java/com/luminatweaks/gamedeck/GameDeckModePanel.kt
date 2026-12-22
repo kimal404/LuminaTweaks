@@ -98,12 +98,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private data class ModeOption(val key: String, val label: String, val icon: ImageVector)
+private data class ModeOption(val key: String, val labelId: String, val labelEn: String, val icon: ImageVector)
 
 private val MODE_OPTIONS = listOf(
-    ModeOption("eco", "Eco", Icons.Rounded.Eco),
-    ModeOption("balanced", "Balance", Icons.Rounded.Tune),
-    ModeOption("performance", "Performa", Icons.Rounded.Bolt)
+    ModeOption("eco", "Eco", "Eco", Icons.Rounded.Eco),
+    ModeOption("balanced", "Balance", "Balanced", Icons.Rounded.Tune),
+    ModeOption("performance", "Performa", "Perf", Icons.Rounded.Bolt)
 )
 
 private val BENTO_KEYS = setOf("refresh_rate", "charge_hold", "fps_monitor")
@@ -324,12 +324,12 @@ private fun WidgetEditorButton(onClick: () -> Unit) {
         ) {
             Icon(
                 imageVector = Icons.Rounded.Widgets,
-                contentDescription = "Atur widget",
+                contentDescription = deckLabel("Atur widget", "Edit widgets"),
                 tint = scheme.primary,
                 modifier = Modifier.size(15.dp)
             )
             Text(
-                text = "Atur widget",
+                text = deckLabel("Atur widget", "Edit widgets"),
                 style = txt(11.5.sp),
                 color = scheme.onSurface,
                 maxLines = 1,
@@ -1306,7 +1306,7 @@ private fun ModeTiles(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Performa",
+                    text = deckLabel("Performa", "Performance"),
                     style = txt(12.sp, FontWeight.Bold),
                     color = scheme.onSurface,
                     maxLines = 1,
@@ -1344,7 +1344,7 @@ private fun ModeTiles(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = opt.label,
+                        text = deckLabel(opt.labelId, opt.labelEn),
                         style = txt(11.sp, if (selected) FontWeight.Bold else FontWeight.SemiBold),
                         color = fg,
                         maxLines = 1,
@@ -1521,7 +1521,7 @@ private fun ToggleTile(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (checked) "Aktif" else "Mati",
+                text = if (checked) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
                 style = txt(10.sp, FontWeight.Medium),
                 color = fg.copy(alpha = 0.72f),
                 maxLines = 1

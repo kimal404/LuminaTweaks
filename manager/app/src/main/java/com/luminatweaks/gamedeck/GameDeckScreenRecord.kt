@@ -101,6 +101,13 @@ enum class ScreenRecordQuality(val key: String, val label: String, val maxShortS
     SMOOTH("1080p", "1080p", 1080),
     NATIVE("native", "Asli", null);
 
+    @Composable
+    fun localizedLabel(): String = when (this) {
+        LIGHT -> "720p"
+        SMOOTH -> "1080p"
+        NATIVE -> deckLabel("Asli", "Native")
+    }
+
     companion object {
         fun fromKey(raw: String?): ScreenRecordQuality =
             entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: SMOOTH
@@ -315,14 +322,14 @@ internal fun DeckScreenRecordPanel(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Kembali",
+                    contentDescription = deckLabel("Kembali", "Back"),
                     tint = scheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
 
             Text(
-                text = "Rekam Layar",
+                text = deckLabel("Rekam Layar", "Screen Record"),
                 style = srTxt(13.5.sp, FontWeight.Bold),
                 color = scheme.onSurface,
                 maxLines = 1,
@@ -341,10 +348,10 @@ internal fun DeckScreenRecordPanel(
             ) {
                 Text(
                     text = when {
-                        isSaving -> "MENYIMPAN"
-                        isRecording && isPaused -> "JEDA"
+                        isSaving -> deckLabel("MENYIMPAN", "SAVING")
+                        isRecording && isPaused -> deckLabel("JEDA", "PAUSED")
                         isRecording -> "LIVE"
-                        else -> "SIAP"
+                        else -> deckLabel("SIAP", "READY")
                     },
                     style = srTxt(9.sp, FontWeight.ExtraBold),
                     color = when {
@@ -458,7 +465,7 @@ internal fun DeckScreenRecordPanel(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "Menggabungkan & menyimpan MP4...",
+                                        text = deckLabel("Menggabungkan & menyimpan MP4...", "Muxing & saving MP4..."),
                                         style = srTxt(11.sp, FontWeight.Bold),
                                         color = scheme.onSecondaryContainer,
                                         maxLines = 1
@@ -498,7 +505,7 @@ internal fun DeckScreenRecordPanel(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = if (paused) "Lanjut" else "Jeda",
+                                            text = if (paused) deckLabel("Lanjut", "Resume") else deckLabel("Jeda", "Pause"),
                                             style = srTxt(11.5.sp, FontWeight.Bold),
                                             color = if (paused) scheme.onPrimary else scheme.onErrorContainer,
                                             maxLines = 1
@@ -526,7 +533,7 @@ internal fun DeckScreenRecordPanel(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = "Berhenti",
+                                            text = deckLabel("Berhenti", "Stop"),
                                             style = srTxt(11.5.sp, FontWeight.Bold),
                                             color = scheme.onError,
                                             maxLines = 1
@@ -557,7 +564,7 @@ internal fun DeckScreenRecordPanel(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "Mulai Rekam",
+                                        text = deckLabel("Mulai Rekam", "Start Record"),
                                         style = srTxt(12.sp, FontWeight.Bold),
                                         color = scheme.onPrimary,
                                         maxLines = 1
@@ -588,20 +595,20 @@ internal fun DeckScreenRecordPanel(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Resolusi", style = srTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
+                            Text(deckLabel("Resolusi", "Resolution"), style = srTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
                             Spacer(Modifier.weight(1f))
                             Text(
                                 text = when (config.quality) {
-                                    ScreenRecordQuality.LIGHT -> "Paling ringan"
-                                    ScreenRecordQuality.SMOOTH -> "Tajam & mulus"
-                                    ScreenRecordQuality.NATIVE -> "Layar penuh"
+                                    ScreenRecordQuality.LIGHT -> deckLabel("Paling ringan", "Lightest")
+                                    ScreenRecordQuality.SMOOTH -> deckLabel("Tajam & mulus", "Sharp & smooth")
+                                    ScreenRecordQuality.NATIVE -> deckLabel("Layar penuh", "Full screen")
                                 },
                                 style = srTxt(10.sp, FontWeight.Medium),
                                 color = scheme.onSurfaceVariant
                             )
                         }
                         ExpressiveConnectedSelector(
-                            labels = ScreenRecordQuality.entries.map { it.label },
+                            labels = ScreenRecordQuality.entries.map { it.localizedLabel() },
                             selectedIndex = ScreenRecordQuality.entries.indexOf(config.quality),
                             enabledList = ScreenRecordQuality.entries.map { !locked },
                             onSelect = { idx ->
@@ -689,17 +696,17 @@ internal fun DeckScreenRecordPanel(
                             Spacer(Modifier.weight(1f))
                             Text(
                                 text = when (config.audioMode) {
-                                    ScreenRecordAudioMode.OFF -> "Tanpa suara"
-                                    ScreenRecordAudioMode.INTERNAL -> "Suara game"
-                                    ScreenRecordAudioMode.MIC -> "Mikrofon saja"
-                                    ScreenRecordAudioMode.INTERNAL_AND_MIC -> "Game + Mic"
+                                    ScreenRecordAudioMode.OFF -> deckLabel("Tanpa suara", "No audio")
+                                    ScreenRecordAudioMode.INTERNAL -> deckLabel("Suara game", "Game audio")
+                                    ScreenRecordAudioMode.MIC -> deckLabel("Mikrofon saja", "Mic only")
+                                    ScreenRecordAudioMode.INTERNAL_AND_MIC -> deckLabel("Game + Mic", "Game + Mic")
                                 },
                                 style = srTxt(10.sp, FontWeight.Medium),
                                 color = scheme.onSurfaceVariant
                             )
                         }
                         ExpressiveConnectedSelector(
-                            labels = ScreenRecordAudioMode.entries.map { it.label },
+                            labels = ScreenRecordAudioMode.entries.map { it.localizedLabel() },
                             selectedIndex = ScreenRecordAudioMode.entries.indexOf(config.audioMode),
                             enabledList = ScreenRecordAudioMode.entries.map { mode ->
                                 !locked && (!mode.usesInternal || internalSupported)
@@ -768,9 +775,9 @@ internal fun DeckScreenRecordPanel(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Tutup panel otomatis", style = srTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
+                            Text(deckLabel("Tutup panel otomatis", "Auto-collapse panel"), style = srTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
                             Text(
-                                text = "Sembunyikan panel saat mulai rekam",
+                                text = deckLabel("Sembunyikan panel saat mulai rekam", "Hide panel when recording starts"),
                                 style = srTxt(10.sp, FontWeight.Medium),
                                 color = scheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -826,7 +833,7 @@ internal fun DeckScreenRecordPanel(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            Text("Lokasi simpan", style = srTxt(11.sp, FontWeight.Bold), color = scheme.onSurface)
+                            Text(deckLabel("Lokasi simpan", "Save location"), style = srTxt(11.sp, FontWeight.Bold), color = scheme.onSurface)
                             Text(
                                 text = "Movies/LuminaTweaks · MP4 H.264",
                                 style = srTxt(10.sp, FontWeight.Medium),
@@ -990,7 +997,7 @@ internal fun FloatingRecordPill(
             ) {
                 Icon(
                     imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                    contentDescription = if (isPaused) "Lanjutkan rekam" else "Jeda rekam",
+                    contentDescription = if (isPaused) deckLabel("Lanjutkan rekam", "Resume recording") else deckLabel("Jeda rekam", "Pause recording"),
                     tint = pauseFg,
                     modifier = Modifier.size(13.dp)
                 )
@@ -1010,7 +1017,7 @@ internal fun FloatingRecordPill(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Stop,
-                    contentDescription = "Berhenti merekam",
+                    contentDescription = deckLabel("Berhenti merekam", "Stop recording"),
                     tint = scheme.onError,
                     modifier = Modifier.size(13.dp)
                 )
