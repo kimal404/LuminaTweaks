@@ -7,7 +7,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -59,6 +64,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.BottomSheetDefaults
@@ -84,6 +90,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -159,6 +166,9 @@ private const val CHARGE_HOLD_ENABLED_FILE = "$LUMINA_CONFIG_DIR/charge_hold_ena
 private const val CHARGE_HOLD_RUNTIME_FILE = "$LUMINA_CONFIG_DIR/charge_hold_runtime_state"
 private const val AVAILABLE_NODES_FILE = "$LUMINA_CONFIG_DIR/charge_nodes.json"
 private const val FAST_CHARGE_ENABLED_FILE = "$LUMINA_CONFIG_DIR/fast_charge_enabled"
+private const val FAST_CHARGE_TEMP_LIMIT_ENABLED_FILE = "$LUMINA_CONFIG_DIR/fast_charge_temp_limit_enabled"
+private const val FAST_CHARGE_TEMP_MAX_FILE = "$LUMINA_CONFIG_DIR/fast_charge_temp_max"
+private const val FAST_CHARGE_TEMP_RESUME_FILE = "$LUMINA_CONFIG_DIR/fast_charge_temp_resume"
 private const val FAST_CHARGE_RUNTIME_FILE = "$LUMINA_CONFIG_DIR/fast_charge_runtime_state"
 private const val CHARGE_CALIBRATE_CMD_FILE = "$LUMINA_CONFIG_DIR/charge_calibrate_cmd"
 private const val CHARGE_CALIBRATE_STATUS_FILE = "$LUMINA_CONFIG_DIR/charge_calibrate.json"
@@ -167,6 +177,12 @@ private const val DAEMON_DISABLED_FILE = "$LUMINA_CONFIG_DIR/daemon.disabled"
 private const val SLIDER_MIN_PERCENT = 20f
 private const val SLIDER_MAX_PERCENT = 100f
 private const val SLIDER_STEP_COUNT = 7
+private const val FC_TEMP_MAX_MIN = 38
+private const val FC_TEMP_MAX_MAX = 50
+private const val FC_TEMP_MAX_DEFAULT = 45
+private const val FC_TEMP_RESUME_MIN = 32
+private const val FC_TEMP_RESUME_DEFAULT = 40
+private const val FC_TEMP_MIN_GAP = 2
 private const val TELEMETRY_HISTORY_CAPACITY = 28
 
 internal data class ChargeNodeInfo(
@@ -378,12 +394,17 @@ private object BatteryUiCache {
     @Volatile var lastSavedTarget: Int? = null
     @Volatile var daemonState: DaemonRunState? = null
     @Volatile var fastChargeEnabled: Boolean? = null
+    @Volatile var fastChargeTempLimitEnabled: Boolean? = null
+    @Volatile var fastChargeTempMax: Int? = null
+    @Volatile var fastChargeTempResume: Int? = null
+    @Volatile var lastSavedFcTempKey: String? = null
     @Volatile var chargeHoldEnabled: Boolean? = null
     @Volatile var availableNodes: List<ChargeNodeInfo>? = null
 
     private val writerDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val writerScope = CoroutineScope(SupervisorJob() + writerDispatcher)
     private var limitDebounceJob: Job? = null
+    private var fcTempDebounceJob: Job? = null
 
     fun scheduleSaveLimit(target: Int, immediate: Boolean) {
         val snapped = snapChargeTarget(target.toFloat())
@@ -419,6 +440,40 @@ private object BatteryUiCache {
                 append(" && sync")
             }
             runSuCommand(cmd)
+        }
+    }
+
+    fun scheduleSaveFastChargeTempLimit(
+        enabled: Boolean,
+        maxC: Int,
+        resumeC: Int,
+        immediate: Boolean
+    ) {
+        val safeMax = maxC.coerceIn(FC_TEMP_MAX_MIN, FC_TEMP_MAX_MAX)
+        val safeResume = resumeC.coerceIn(FC_TEMP_RESUME_MIN, (safeMax - FC_TEMP_MIN_GAP).coerceAtLeast(FC_TEMP_RESUME_MIN))
+        fastChargeTempLimitEnabled = enabled
+        fastChargeTempMax = safeMax
+        fastChargeTempResume = safeResume
+        val key = "$enabled|$safeMax|$safeResume"
+        fcTempDebounceJob?.cancel()
+        fcTempDebounceJob = writerScope.launch {
+            if (!immediate) {
+                delay(280L)
+            }
+            if (lastSavedFcTempKey == key && !immediate) return@launch
+            val flag = if (enabled) "1" else "0"
+            val cmd = buildString {
+                append("mkdir -p ").append(LUMINA_CONFIG_DIR)
+                append(" && printf '%s\\n' '").append(safeMax).append("' > ").append(FAST_CHARGE_TEMP_MAX_FILE).append(".tmp")
+                append(" && mv -f ").append(FAST_CHARGE_TEMP_MAX_FILE).append(".tmp ").append(FAST_CHARGE_TEMP_MAX_FILE)
+                append(" && printf '%s\\n' '").append(safeResume).append("' > ").append(FAST_CHARGE_TEMP_RESUME_FILE).append(".tmp")
+                append(" && mv -f ").append(FAST_CHARGE_TEMP_RESUME_FILE).append(".tmp ").append(FAST_CHARGE_TEMP_RESUME_FILE)
+                append(" && printf '%s\\n' '").append(flag).append("' > ").append(FAST_CHARGE_TEMP_LIMIT_ENABLED_FILE).append(".tmp")
+                append(" && mv -f ").append(FAST_CHARGE_TEMP_LIMIT_ENABLED_FILE).append(".tmp ").append(FAST_CHARGE_TEMP_LIMIT_ENABLED_FILE)
+                append(" && sync")
+            }
+            runSuCommand(cmd)
+            lastSavedFcTempKey = key
         }
     }
 
@@ -491,6 +546,9 @@ fun BatteryScreen(
 
     var targetPercent by remember { mutableFloatStateOf((BatteryUiCache.targetPercent ?: 100).toFloat()) }
     var fastChargeEnabled by remember { mutableStateOf(BatteryUiCache.fastChargeEnabled ?: false) }
+    var fcTempLimitEnabled by remember { mutableStateOf(BatteryUiCache.fastChargeTempLimitEnabled ?: false) }
+    var fcTempMax by remember { mutableIntStateOf(BatteryUiCache.fastChargeTempMax ?: FC_TEMP_MAX_DEFAULT) }
+    var fcTempResume by remember { mutableIntStateOf(BatteryUiCache.fastChargeTempResume ?: FC_TEMP_RESUME_DEFAULT) }
     var chargeHoldEnabled by remember { mutableStateOf(BatteryUiCache.chargeHoldEnabled ?: false) }
     var supportState by remember { mutableStateOf(BatteryUiCache.supportState ?: ChargeSupportState.CHECKING) }
     var nodePath by remember { mutableStateOf(BatteryUiCache.nodePath) }
@@ -521,23 +579,37 @@ fun BatteryScreen(
                 "echo \"LIM_EN=$(cat $CHARGE_LIMIT_ENABLED_FILE 2>/dev/null)\"; " +
                     "echo \"LIM_TG=$(cat $CHARGE_LIMIT_TARGET_FILE 2>/dev/null)\"; " +
                     "echo \"HOLD_EN=$(cat $CHARGE_HOLD_ENABLED_FILE 2>/dev/null)\"; " +
-                    "echo \"FC_EN=$(cat $FAST_CHARGE_ENABLED_FILE 2>/dev/null)\""
+                    "echo \"FC_EN=$(cat $FAST_CHARGE_ENABLED_FILE 2>/dev/null)\"; " +
+                    "echo \"FC_TL_EN=$(cat $FAST_CHARGE_TEMP_LIMIT_ENABLED_FILE 2>/dev/null)\"; " +
+                    "echo \"FC_TL_MAX=$(cat $FAST_CHARGE_TEMP_MAX_FILE 2>/dev/null)\"; " +
+                    "echo \"FC_TL_RES=$(cat $FAST_CHARGE_TEMP_RESUME_FILE 2>/dev/null)\""
             )
 
             var enabledRaw = ""
             var targetRaw = ""
             var holdRaw = ""
             var fcRaw = ""
+            var fcTlEnRaw = ""
+            var fcTlMaxRaw = ""
+            var fcTlResRaw = ""
             initOut.lineSequence().forEach { line ->
                 when {
                     line.startsWith("LIM_EN=") -> enabledRaw = line.removePrefix("LIM_EN=").trim()
                     line.startsWith("LIM_TG=") -> targetRaw = line.removePrefix("LIM_TG=").trim()
                     line.startsWith("HOLD_EN=") -> holdRaw = line.removePrefix("HOLD_EN=").trim()
                     line.startsWith("FC_EN=") -> fcRaw = line.removePrefix("FC_EN=").trim()
+                    line.startsWith("FC_TL_EN=") -> fcTlEnRaw = line.removePrefix("FC_TL_EN=").trim()
+                    line.startsWith("FC_TL_MAX=") -> fcTlMaxRaw = line.removePrefix("FC_TL_MAX=").trim()
+                    line.startsWith("FC_TL_RES=") -> fcTlResRaw = line.removePrefix("FC_TL_RES=").trim()
                 }
             }
 
             val resolvedFastCharge = fcRaw == "1"
+            val resolvedFcTlEnabled = fcTlEnRaw == "1"
+            val resolvedFcTlMax = (fcTlMaxRaw.toIntOrNull() ?: FC_TEMP_MAX_DEFAULT)
+                .coerceIn(FC_TEMP_MAX_MIN, FC_TEMP_MAX_MAX)
+            val resolvedFcTlResume = (fcTlResRaw.toIntOrNull() ?: FC_TEMP_RESUME_DEFAULT)
+                .coerceIn(FC_TEMP_RESUME_MIN, (resolvedFcTlMax - FC_TEMP_MIN_GAP).coerceAtLeast(FC_TEMP_RESUME_MIN))
             val resolvedChargeHold = holdRaw == "1"
             val resolvedTarget = if (enabledRaw == "1") {
                 snapChargeTarget((targetRaw.toIntOrNull() ?: 80).toFloat())
@@ -553,6 +625,10 @@ fun BatteryScreen(
             val existingCal = readCalibrationSnapshot()
 
             BatteryUiCache.fastChargeEnabled = resolvedFastCharge
+            BatteryUiCache.fastChargeTempLimitEnabled = resolvedFcTlEnabled
+            BatteryUiCache.fastChargeTempMax = resolvedFcTlMax
+            BatteryUiCache.fastChargeTempResume = resolvedFcTlResume
+            BatteryUiCache.lastSavedFcTempKey = "$resolvedFcTlEnabled|$resolvedFcTlMax|$resolvedFcTlResume"
             BatteryUiCache.chargeHoldEnabled = resolvedChargeHold
             BatteryUiCache.availableNodes = detectedNodes
             BatteryUiCache.supportState = resolvedSupport
@@ -563,6 +639,9 @@ fun BatteryScreen(
 
             withContext(Dispatchers.Main) {
                 fastChargeEnabled = resolvedFastCharge
+                fcTempLimitEnabled = resolvedFcTlEnabled
+                fcTempMax = resolvedFcTlMax
+                fcTempResume = resolvedFcTlResume
                 chargeHoldEnabled = resolvedChargeHold
                 availableNodes = detectedNodes
                 supportState = resolvedSupport
@@ -1266,9 +1345,11 @@ fun BatteryScreen(
 
                     item(key = "smart_charge_controls") {
                         val fcHeldNow = fastChargeEnabled && liveSnapshot.fastChargeState == "paused"
+                        val fcCoolingNow = fastChargeEnabled && liveSnapshot.fastChargeState == "cooling"
+                        val controlCardCount = if (fastChargeEnabled) 3 else 2
                         val fcIconBg by animateColorAsState(
                             targetValue = if (fastChargeEnabled) {
-                                scheme.primary.copy(alpha = 0.16f)
+                                if (fcCoolingNow) scheme.tertiary.copy(alpha = 0.16f) else scheme.primary.copy(alpha = 0.16f)
                             } else {
                                 scheme.surfaceContainerHighest
                             },
@@ -1277,12 +1358,30 @@ fun BatteryScreen(
                         )
                         val fcIconTint by animateColorAsState(
                             targetValue = if (fastChargeEnabled) {
-                                scheme.primary
+                                if (fcCoolingNow) scheme.tertiary else scheme.primary
                             } else {
                                 scheme.onSurfaceVariant
                             },
                             animationSpec = tween(220),
                             label = "fcIconTint"
+                        )
+                        val fcTempIconBg by animateColorAsState(
+                            targetValue = when {
+                                fcCoolingNow -> scheme.tertiary.copy(alpha = 0.18f)
+                                fcTempLimitEnabled -> scheme.primary.copy(alpha = 0.16f)
+                                else -> scheme.surfaceContainerHighest
+                            },
+                            animationSpec = tween(220),
+                            label = "fcTempIconBg"
+                        )
+                        val fcTempIconTint by animateColorAsState(
+                            targetValue = when {
+                                fcCoolingNow -> scheme.tertiary
+                                fcTempLimitEnabled -> scheme.primary
+                                else -> scheme.onSurfaceVariant
+                            },
+                            animationSpec = tween(220),
+                            label = "fcTempIconTint"
                         )
 
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1304,7 +1403,7 @@ fun BatteryScreen(
                                                 Modifier
                                             }
                                         ),
-                                    shape = connectedContainerShape(index = 0, count = 2),
+                                    shape = connectedContainerShape(index = 0, count = controlCardCount),
                                     color = controlCardBg
                                 ) {
                                     Column(
@@ -1415,7 +1514,7 @@ fun BatteryScreen(
                                             fastChargeEnabled = next
                                             BatteryUiCache.saveFastCharge(next)
                                         },
-                                    shape = connectedContainerShape(index = 1, count = 2),
+                                    shape = connectedContainerShape(index = 1, count = controlCardCount),
                                     color = scheme.surfaceContainerLow
                                 ) {
                                     Column(
@@ -1460,7 +1559,7 @@ fun BatteryScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
 
-                                                if (fcHeldNow) {
+                                                if (fcHeldNow || fcCoolingNow) {
                                                     Box(
                                                         modifier = Modifier
                                                             .clip(CircleShape)
@@ -1469,7 +1568,11 @@ fun BatteryScreen(
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
-                                                            text = localizedLabel("Ditahan", "Held"),
+                                                            text = if (fcCoolingNow) {
+                                                                localizedLabel("Mendinginkan", "Cooling")
+                                                            } else {
+                                                                localizedLabel("Ditahan", "Held")
+                                                            },
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontWeight = FontWeight.SemiBold,
                                                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1513,6 +1616,263 @@ fun BatteryScreen(
                                             ),
                                             color = scheme.onSurfaceVariant
                                         )
+                                    }
+                                }
+
+                                AnimatedVisibility(
+                                    visible = fastChargeEnabled,
+                                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                                ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val next = !fcTempLimitEnabled
+                                                fcTempLimitEnabled = next
+                                                BatteryUiCache.scheduleSaveFastChargeTempLimit(
+                                                    enabled = next,
+                                                    maxC = fcTempMax,
+                                                    resumeC = fcTempResume,
+                                                    immediate = true
+                                                )
+                                            },
+                                        shape = connectedContainerShape(index = 2, count = 3),
+                                        color = scheme.surfaceContainerLow
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(fcTempIconBg),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Thermostat,
+                                                        contentDescription = null,
+                                                        tint = fcTempIconTint,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = localizedLabel("Batas Suhu", "Temp Limit"),
+                                                        style = MaterialTheme.typography.titleMedium.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                        ),
+                                                        color = scheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (fcTempLimitEnabled) {
+                                                            localizedLabel(
+                                                                "Turun di ${fcTempMax}°C · Lanjut ${fcTempResume}°C",
+                                                                "Cool at ${fcTempMax}°C · Resume ${fcTempResume}°C"
+                                                            )
+                                                        } else {
+                                                            localizedLabel("Tanpa batas suhu", "No thermal limit")
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                        ),
+                                                        color = if (fcCoolingNow) scheme.tertiary else scheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+
+                                                Switch(
+                                                    checked = fcTempLimitEnabled,
+                                                    onCheckedChange = { checked ->
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        fcTempLimitEnabled = checked
+                                                        BatteryUiCache.scheduleSaveFastChargeTempLimit(
+                                                            enabled = checked,
+                                                            maxC = fcTempMax,
+                                                            resumeC = fcTempResume,
+                                                            immediate = true
+                                                        )
+                                                    },
+                                                    thumbContent = {
+                                                        Icon(
+                                                            imageVector = if (fcTempLimitEnabled) {
+                                                                Icons.Rounded.Check
+                                                            } else {
+                                                                Icons.Rounded.Close
+                                                            },
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                                                        )
+                                                    }
+                                                )
+                                            }
+
+                                            AnimatedVisibility(
+                                                visible = fcTempLimitEnabled,
+                                                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                                                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                                            ) {
+                                                val resumeMax = (fcTempMax - FC_TEMP_MIN_GAP).coerceAtLeast(FC_TEMP_RESUME_MIN)
+                                                val maxRange = FC_TEMP_MAX_MIN.toFloat()..FC_TEMP_MAX_MAX.toFloat()
+                                                val maxSteps = (FC_TEMP_MAX_MAX - FC_TEMP_MAX_MIN - 1).coerceAtLeast(0)
+                                                val resumeRange = FC_TEMP_RESUME_MIN.toFloat()..resumeMax.toFloat()
+                                                val resumeSteps = (resumeMax - FC_TEMP_RESUME_MIN - 1).coerceAtLeast(0)
+
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 4.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = localizedLabel("Batas Maksimal", "Max Temp"),
+                                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                                fontWeight = FontWeight.Medium
+                                                            ),
+                                                            color = scheme.onSurface
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (fcCoolingNow) scheme.tertiaryContainer else scheme.primaryContainer
+                                                                )
+                                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            OdometerNumber(
+                                                                value = "${fcTempMax}°C",
+                                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                                    fontWeight = FontWeight.SemiBold
+                                                                ),
+                                                                color = if (fcCoolingNow) scheme.onTertiaryContainer else scheme.onPrimaryContainer
+                                                            )
+                                                        }
+                                                    }
+
+                                                    Slider(
+                                                        value = fcTempMax.toFloat(),
+                                                        onValueChange = { raw ->
+                                                            val nextMax = raw.roundToInt().coerceIn(FC_TEMP_MAX_MIN, FC_TEMP_MAX_MAX)
+                                                            sliderHaptics(nextMax.toFloat(), maxRange, maxSteps)
+                                                            if (nextMax != fcTempMax) {
+                                                                fcTempMax = nextMax
+                                                                val clampedResume = fcTempResume.coerceAtMost(
+                                                                    (nextMax - FC_TEMP_MIN_GAP).coerceAtLeast(FC_TEMP_RESUME_MIN)
+                                                                )
+                                                                fcTempResume = clampedResume
+                                                                BatteryUiCache.scheduleSaveFastChargeTempLimit(
+                                                                    enabled = fcTempLimitEnabled,
+                                                                    maxC = nextMax,
+                                                                    resumeC = clampedResume,
+                                                                    immediate = false
+                                                                )
+                                                            }
+                                                        },
+                                                        onValueChangeFinished = {
+                                                            BatteryUiCache.scheduleSaveFastChargeTempLimit(
+                                                                enabled = fcTempLimitEnabled,
+                                                                maxC = fcTempMax,
+                                                                resumeC = fcTempResume,
+                                                                immediate = true
+                                                            )
+                                                        },
+                                                        valueRange = maxRange,
+                                                        steps = maxSteps
+                                                    )
+
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = localizedLabel("Lanjut di Suhu", "Resume Temp"),
+                                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                                fontWeight = FontWeight.Medium
+                                                            ),
+                                                            color = scheme.onSurface
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(scheme.secondaryContainer)
+                                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            OdometerNumber(
+                                                                value = "${fcTempResume}°C",
+                                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                                    fontWeight = FontWeight.SemiBold
+                                                                ),
+                                                                color = scheme.onSecondaryContainer
+                                                            )
+                                                        }
+                                                    }
+
+                                                    Slider(
+                                                        value = fcTempResume.coerceIn(FC_TEMP_RESUME_MIN, resumeMax).toFloat(),
+                                                        onValueChange = { raw ->
+                                                            val nextResume = raw.roundToInt().coerceIn(FC_TEMP_RESUME_MIN, resumeMax)
+                                                            sliderHaptics(nextResume.toFloat(), resumeRange, resumeSteps)
+                                                            if (nextResume != fcTempResume) {
+                                                                fcTempResume = nextResume
+                                                                BatteryUiCache.scheduleSaveFastChargeTempLimit(
+                                                                    enabled = fcTempLimitEnabled,
+                                                                    maxC = fcTempMax,
+                                                                    resumeC = nextResume,
+                                                                    immediate = false
+                                                                )
+                                                            }
+                                                        },
+                                                        onValueChangeFinished = {
+                                                            BatteryUiCache.scheduleSaveFastChargeTempLimit(
+                                                                enabled = fcTempLimitEnabled,
+                                                                maxC = fcTempMax,
+                                                                resumeC = fcTempResume,
+                                                                immediate = true
+                                                            )
+                                                        },
+                                                        valueRange = resumeRange,
+                                                        steps = resumeSteps
+                                                    )
+
+                                                    Text(
+                                                        text = localizedLabel(
+                                                            "Saat suhu mencapai ${fcTempMax}°C, layanan termal dipulihkan sementara untuk menurunkan watt hingga baterai turun ke ${fcTempResume}°C.",
+                                                            "At ${fcTempMax}°C, thermal services are temporarily restored to lower wattage until battery cools down to ${fcTempResume}°C."
+                                                        ),
+                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                            lineHeight = 17.sp
+                                                        ),
+                                                        color = scheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1606,6 +1966,10 @@ private fun BatteryGuideSheetContent() {
                     localizedLabel(
                         "Layanan termal dipulihkan secara otomatis saat kabel dilepas, baterai penuh, ChargeHold aktif, atau batas pengisian tercapai.",
                         "Thermal services are restored automatically when unplugged, full, while ChargeHold is active, or once the charge limit is reached."
+                    ),
+                    localizedLabel(
+                        "Jika Batas Suhu diaktifkan, Fast Charging dijeda sementara (status Mendinginkan) saat suhu mencapai batas maksimal dan kembali aktif setelah baterai turun ke suhu lanjut.",
+                        "When Temp Limit is enabled, Fast Charging temporarily enters Cooling at the max temperature and resumes once the battery cools down to the resume temperature."
                     )
                 )
             )

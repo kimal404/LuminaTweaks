@@ -19,8 +19,19 @@ const AVAILABLE_NODES_FILE: &str = "/data/adb/.config/lumina/charge_nodes.json";
 const CHARGE_HOLD_ENABLED_FILE: &str = "/data/adb/.config/lumina/charge_hold_enabled";
 const CHARGE_HOLD_RUNTIME_FILE: &str = "/data/adb/.config/lumina/charge_hold_runtime_state";
 const FAST_CHARGE_ENABLED_FILE: &str = "/data/adb/.config/lumina/fast_charge_enabled";
+const FAST_CHARGE_TEMP_LIMIT_ENABLED_FILE: &str =
+    "/data/adb/.config/lumina/fast_charge_temp_limit_enabled";
+const FAST_CHARGE_TEMP_MAX_FILE: &str = "/data/adb/.config/lumina/fast_charge_temp_max";
+const FAST_CHARGE_TEMP_RESUME_FILE: &str = "/data/adb/.config/lumina/fast_charge_temp_resume";
 const FAST_CHARGE_RUNTIME_FILE: &str = "/data/adb/.config/lumina/fast_charge_runtime_state";
 const FAST_CHARGE_RESTORE_FILE: &str = "/data/adb/.config/lumina/fast_charge_restore_services";
+
+const FC_TEMP_MAX_MIN: i32 = 38;
+const FC_TEMP_MAX_MAX: i32 = 50;
+const FC_TEMP_MAX_DEFAULT: i32 = 45;
+const FC_TEMP_RESUME_MIN: i32 = 32;
+const FC_TEMP_RESUME_DEFAULT: i32 = 40;
+const FC_TEMP_MIN_GAP: i32 = 2;
 
 const FAST_CHARGE_THERMAL_SERVICES: &[&str] = &[
     "mi_thermald",
@@ -477,6 +488,35 @@ fn format_charge_hold_state(state: &str, target: u32, pkg: Option<&str>) -> Stri
 
 fn format_fast_charge_state(state: &str, stopped_services: usize) -> String {
     format!("{}|{}\n", state, stopped_services)
+}
+
+fn parse_fc_temp_thresholds(max_raw: Option<&str>, resume_raw: Option<&str>) -> (i32, i32) {
+    let max_c = max_raw
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .unwrap_or(FC_TEMP_MAX_DEFAULT)
+        .clamp(FC_TEMP_MAX_MIN, FC_TEMP_MAX_MAX);
+    let resume_upper = (max_c - FC_TEMP_MIN_GAP).max(FC_TEMP_RESUME_MIN);
+    let resume_c = resume_raw
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .unwrap_or(FC_TEMP_RESUME_DEFAULT)
+        .clamp(FC_TEMP_RESUME_MIN, resume_upper);
+    (max_c, resume_c)
+}
+
+fn next_fc_thermal_throttled(
+    currently_throttled: bool,
+    temp_c: Option<f32>,
+    max_c: i32,
+    resume_c: i32,
+) -> bool {
+    let Some(t) = temp_c else {
+        return currently_throttled;
+    };
+    if currently_throttled {
+        t > resume_c as f32
+    } else {
+        t >= max_c as f32
+    }
 }
 
 fn compute_hold_lock_target(capacity: u32, limit_active: bool, limit_target: u32) -> u32 {
@@ -1048,6 +1088,7 @@ pub struct BatteryController {
     last_hold_runtime_state: String,
     last_fc_enabled: bool,
     fc_active: bool,
+    fc_thermal_throttled: bool,
     last_fc_runtime_state: String,
     fc_stopped_services: Vec<String>,
     fc_baseline_currents: Vec<(String, u64)>,
@@ -1096,6 +1137,7 @@ impl BatteryController {
             last_hold_runtime_state: initial_hold_state,
             last_fc_enabled: false,
             fc_active: false,
+            fc_thermal_throttled: false,
             last_fc_runtime_state: initial_fc_state,
             fc_stopped_services: Vec::new(),
             fc_baseline_currents: probe_fast_charge_baselines(),
@@ -1906,6 +1948,7 @@ impl BatteryController {
         }
 
         if !fc_enabled {
+            self.fc_thermal_throttled = false;
             if self.fc_active || !self.fc_stopped_services.is_empty() {
                 self.deactivate_fast_charge("disabled", "off");
             } else {
@@ -1915,6 +1958,7 @@ impl BatteryController {
         }
 
         if self.paused || self.hold_active || self.calibration.is_some() {
+            self.fc_thermal_throttled = false;
             if self.fc_active || !self.fc_stopped_services.is_empty() {
                 self.deactivate_fast_charge("charge_control_active", "paused");
             } else {
@@ -1925,12 +1969,51 @@ impl BatteryController {
 
         let actively_charging = Self::is_cable_plugged() && Self::is_battery_charging();
         if !actively_charging {
+            self.fc_thermal_throttled = false;
             if self.fc_active || !self.fc_stopped_services.is_empty() {
                 self.deactivate_fast_charge("not_charging", "standby");
             } else {
                 self.sync_fast_charge_runtime_file("standby");
             }
             return;
+        }
+
+        let temp_limit_enabled = fs::read_to_string(FAST_CHARGE_TEMP_LIMIT_ENABLED_FILE)
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false);
+        if temp_limit_enabled {
+            let max_raw = fs::read_to_string(FAST_CHARGE_TEMP_MAX_FILE).ok();
+            let resume_raw = fs::read_to_string(FAST_CHARGE_TEMP_RESUME_FILE).ok();
+            let (max_c, resume_c) =
+                parse_fc_temp_thresholds(max_raw.as_deref(), resume_raw.as_deref());
+            let temp_c = crate::tweaks::thermal::read_battery_temp_c();
+            let throttled =
+                next_fc_thermal_throttled(self.fc_thermal_throttled, temp_c, max_c, resume_c);
+            if throttled {
+                let entering = !self.fc_thermal_throttled;
+                self.fc_thermal_throttled = true;
+                if entering || self.fc_active || !self.fc_stopped_services.is_empty() {
+                    self.deactivate_fast_charge("thermal_limit", "cooling");
+                    log!(
+                        "[BATTERY] Fast charge cooling ({:.1}C >= {}C, resume <= {}C)",
+                        temp_c.unwrap_or(max_c as f32),
+                        max_c,
+                        resume_c
+                    );
+                } else {
+                    self.sync_fast_charge_runtime_file("cooling");
+                }
+                return;
+            } else if self.fc_thermal_throttled {
+                self.fc_thermal_throttled = false;
+                log!(
+                    "[BATTERY] Fast charge resumed ({:.1}C <= {}C)",
+                    temp_c.unwrap_or(resume_c as f32),
+                    resume_c
+                );
+            }
+        } else {
+            self.fc_thermal_throttled = false;
         }
 
         let was_active = self.fc_active;
@@ -2319,6 +2402,7 @@ impl BatteryController {
         if self.calibration.is_some() {
             self.cancel_calibration("daemon_shutdown");
         }
+        self.fc_thermal_throttled = false;
         self.deactivate_fast_charge("daemon_shutdown", "off");
         self.hold_active = false;
         self.hold_session_armed = false;
@@ -2447,8 +2531,9 @@ mod tests {
     use super::{
         compute_hold_lock_target, format_charge_hold_state, format_fast_charge_state,
         format_runtime_state, infer_switch_values, is_charger_cooling_type,
-        is_dynamic_current_node, normalize_current_ma, parse_restore_state_line,
-        should_fail_trend_check, switch_mode_tag,
+        is_dynamic_current_node, next_fc_thermal_throttled, normalize_current_ma,
+        parse_fc_temp_thresholds, parse_restore_state_line, should_fail_trend_check,
+        switch_mode_tag,
     };
 
     #[test]
@@ -2539,5 +2624,22 @@ mod tests {
         assert!(is_charger_cooling_type("charger-cooler"));
         assert!(is_charger_cooling_type("battery"));
         assert!(!is_charger_cooling_type("cpu-cluster0"));
+    }
+
+    #[test]
+    fn fast_charge_temp_limit_thresholds_and_hysteresis() {
+        assert_eq!(parse_fc_temp_thresholds(None, None), (45, 40));
+        assert_eq!(parse_fc_temp_thresholds(Some("60"), Some("55")), (50, 48));
+        assert_eq!(parse_fc_temp_thresholds(Some("30"), Some("37")), (38, 36));
+        assert_eq!(parse_fc_temp_thresholds(Some("44"), Some("20")), (44, 32));
+        assert_eq!(parse_fc_temp_thresholds(Some("bad"), Some("43")), (45, 43));
+
+        assert!(!next_fc_thermal_throttled(false, Some(44.9), 45, 40));
+        assert!(next_fc_thermal_throttled(false, Some(45.0), 45, 40));
+        assert!(next_fc_thermal_throttled(true, Some(42.0), 45, 40));
+        assert!(next_fc_thermal_throttled(true, Some(40.1), 45, 40));
+        assert!(!next_fc_thermal_throttled(true, Some(40.0), 45, 40));
+        assert!(next_fc_thermal_throttled(true, None, 45, 40));
+        assert!(!next_fc_thermal_throttled(false, None, 45, 40));
     }
 }

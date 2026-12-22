@@ -154,6 +154,13 @@ fn read_celsius(path: &Path) -> Option<f32> {
         .and_then(normalize_temp)
 }
 
+pub fn read_battery_temp_c() -> Option<f32> {
+    BATTERY_TEMP_PATHS
+        .iter()
+        .map(Path::new)
+        .find_map(read_celsius)
+}
+
 fn discover_zones() -> Vec<Zone> {
     let mut zones = Vec::new();
     let Ok(entries) = fs::read_dir(THERMAL_DIR) else {
