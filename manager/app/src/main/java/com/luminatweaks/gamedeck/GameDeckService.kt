@@ -199,10 +199,12 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private val touchInjector by lazy {
         TouchInjector(mappingClient, { realScreenSize().first }, { realScreenSize().second })
     }
-    private val touchCapture by lazy { TouchCapture(serviceScope, ::displayRotation) }
+    private val touchCapture by lazy { TouchCapture(mappingClient, ::displayRotation) }
     private val macroPlayer: MacroPlayer by lazy {
         MacroPlayer(serviceScope, touchInjector) { playingId ->
-            mappingOverlay.setPlayingMacroId(playingId)
+            val repeating = playingId != null &&
+                mappingConfig.macros.firstOrNull { it.id == playingId }?.repeat == true
+            mappingOverlay.setPlayingMacroState(playingId, repeating)
         }
     }
     private val mappingOverlay: MappingOverlayController by lazy {
@@ -221,6 +223,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         MappingActions(
             onConfigChange = ::updateMappingConfig,
             onEditLayout = ::startMappingEdit,
+            onAddTapTrigger = ::addTapTriggerAndEdit,
             onRecord = ::startMacroRecord,
             onPlayMacro = ::playMacroTest
         )
@@ -1219,6 +1222,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             isWindowExpandedState.value = true
             panelHostView?.visibility = View.VISIBLE
             updateWindowLayout()
+            syncMappingOverlay()
             lastMetricsMs = 0L
             val cb = Choreographer.FrameCallback {
                 pendingExpandFrameCallback = null
@@ -1258,6 +1262,15 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             isHandleVisibleState.value = true
             updateWindowLayout()
         }
+        syncMappingOverlay()
+    }
+
+    private fun reopenPanelImmediate() {
+        reopenBlockedUntilMs = 0L
+        if (isCollapsing) {
+            finishCollapse()
+        }
+        setExpanded(true)
     }
 
     private fun updateWindowLayout() {
@@ -2255,13 +2268,16 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     /** Connects the root helper when attached, then shows or hides the play-mode buttons. */
     private fun refreshMapping() {
-        if (!uiState.value.mappingRootReady) {
+        if (!touchInjector.isConnected) {
             serviceScope.launch {
                 val ok = withContext(Dispatchers.IO) { touchInjector.connect() }
                 uiState.value = uiState.value.copy(mappingRootReady = ok)
                 syncMappingOverlay()
             }
         } else {
+            if (!uiState.value.mappingRootReady) {
+                uiState.value = uiState.value.copy(mappingRootReady = true)
+            }
             syncMappingOverlay()
         }
     }
@@ -2269,17 +2285,48 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private fun syncMappingOverlay() {
         if (mappingBusy) return
         val c = mappingConfig
-        if (!isAttached || !c.enabled || c.buttons.isEmpty() || !uiState.value.mappingRootReady) {
+        if (!isAttached || isExpanded || !c.enabled || c.buttons.isEmpty() || !touchInjector.isConnected) {
             mappingOverlay.hide()
         } else {
-            mappingOverlay.showPlay(c)
+            mappingOverlay.showPlay(c) { buttonId, fx, fy ->
+                val next = mappingConfig.copy(
+                    buttons = mappingConfig.buttons.map {
+                        if (it.id == buttonId) it.copy(x = fx, y = fy) else it
+                    }
+                )
+                mappingConfig = next
+                MappingStore.save(this, next)
+                uiState.value = uiState.value.copy(mapping = next)
+            }
         }
+    }
+
+    private fun addTapTriggerAndEdit() {
+        if (mappingConfig.buttons.size >= MAX_BUTTONS) return
+        val next = mappingConfig.copy(
+            enabled = true,
+            buttons = mappingConfig.buttons + newMapButton(
+                count = mappingConfig.buttons.size,
+                mode = ButtonMode.TAP,
+                macroId = null
+            )
+        )
+        mappingConfig = next
+        MappingStore.save(this, next)
+        uiState.value = uiState.value.copy(mapping = next, mappingError = null)
+        if (!touchInjector.isConnected) {
+            serviceScope.launch {
+                val ok = withContext(Dispatchers.IO) { touchInjector.connect() }
+                uiState.value = uiState.value.copy(mappingRootReady = ok)
+            }
+        }
+        startMappingEdit()
     }
 
     private fun startMappingEdit() {
         if (mappingConfig.buttons.isEmpty()) return
-        setExpanded(false)
         mappingBusy = true
+        setExpanded(false)
         mappingOverlay.showEdit(
             config = mappingConfig,
             onChange = { updated ->
@@ -2290,20 +2337,20 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             onDone = {
                 mappingBusy = false
                 mappingOverlay.hide()
-                syncMappingOverlay()
-                setExpanded(true)
+                reopenPanelImmediate()
             }
         )
     }
 
     /**
-     * Passively records real user touches via root `getevent` while leaving the game 100%
-     * interactive. On Save, stores the macro and automatically binds a floating mapping button.
+     * Passively records real user touches via unbuffered root kernel `/dev/input/event*` capture
+     * while leaving the game 100% interactive. On Save, stores the macro and spawns a floating
+     * draggable/clickable M-trigger over the game.
      */
     private fun startMacroRecord() {
-        setExpanded(false)
         uiState.value = uiState.value.copy(mappingError = null)
         mappingBusy = true
+        setExpanded(false)
         val recorder = MacroRecorder(
             isIgnoredArea = { fx, fy -> mappingOverlay.isInsideRecordPill(fx, fy) }
         )
@@ -2342,20 +2389,18 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     uiState.value = uiState.value.copy(
                         mappingError = deckText(
                             this,
-                            "Tidak ada aksi yang terekam. Sentuh layar di dalam game sebelum menekan simpan.",
-                            "No actions were recorded. Tap inside the game before pressing save."
+                            "Tidak ada sentuhan yang terekam. Lakukan aksi di dalam game sebelum menekan Simpan.",
+                            "No touches were recorded. Perform actions inside the game before pressing Save."
                         )
                     )
-                    syncMappingOverlay()
-                    setExpanded(true)
+                    reopenPanelImmediate()
                 }
             },
             onCancel = {
                 touchCapture.stop()
                 mappingOverlay.hide()
                 mappingBusy = false
-                syncMappingOverlay()
-                setExpanded(true)
+                reopenPanelImmediate()
             }
         )
 
@@ -2364,7 +2409,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 recorder.onTouch(raw.action, raw.slot, raw.x, raw.y, raw.timeMs)
                 mappingOverlay.updateRecordTapCount(recorder.tapCount)
             }
-            if (err != null) {
+            if (err == null) {
+                uiState.value = uiState.value.copy(mappingRootReady = true)
+            } else {
                 touchCapture.stop()
                 mappingOverlay.hide()
                 mappingBusy = false
@@ -2382,8 +2429,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     )
                 }
                 uiState.value = uiState.value.copy(mappingError = msg)
-                syncMappingOverlay()
-                setExpanded(true)
+                reopenPanelImmediate()
             }
         }
     }
@@ -2395,7 +2441,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             val ok = withContext(Dispatchers.IO) { touchInjector.connect() }
             uiState.value = uiState.value.copy(mappingRootReady = ok)
             if (!ok) return@launch
-            delay(500)
+            delay(450)
             macroPlayer.play(macro)
         }
     }

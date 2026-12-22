@@ -1,14 +1,10 @@
 package com.luminatweaks.gamedeck
 
 import android.os.SystemClock
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
-/** One touch event read from the kernel, already converted to display fractions (0..1). */
+/** One touch event read from the kernel, already converted to normalized coordinates (0..1). */
 data class RawTouch(
     val action: StepAction,
     val slot: Int,
@@ -51,6 +47,32 @@ fun parseTouchDevices(output: String): List<TouchDevice> {
     return result
 }
 
+/**
+ * Selects real hardware touchscreens and filters out virtual `uinput*` fingerprint/dummy nodes
+ * (e.g. Xiaomi/OnePlus `uinput-fpc`, `uinput-goodix`) when real touch devices exist.
+ */
+fun selectTouchDevices(devices: List<TouchDevice>): List<TouchDevice> {
+    if (devices.isEmpty()) return emptyList()
+    val pool = devices.filter { it.direct }.ifEmpty { devices }
+    val nonUinput = pool.filterNot { dev ->
+        val lower = dev.name.lowercase()
+        lower.startsWith("uinput") || lower.contains("fpc") || lower.contains("fingerprint")
+    }
+    return nonUinput.ifEmpty { pool }
+}
+
+/** Rotates sensor-natural normalized coordinates (0..1) to match current `Display.rotation` (0..3). */
+fun rotateNormalizedTouch(nx: Float, ny: Float, rotation: Int): Pair<Float, Float> {
+    val cx = nx.coerceIn(0f, 1f)
+    val cy = ny.coerceIn(0f, 1f)
+    return when (rotation) {
+        1 -> cy to (1f - cx)
+        2 -> (1f - cx) to (1f - cy)
+        3 -> (1f - cy) to cx
+        else -> cx to cy
+    }
+}
+
 private fun axisRange(block: String, axis: String): Pair<Int, Int>? {
     val m = Regex("$axis\\s*:\\s*value\\s+-?\\d+,\\s*min\\s+(-?\\d+),\\s*max\\s+(-?\\d+)").find(block)
         ?: return null
@@ -60,13 +82,14 @@ private fun axisRange(block: String, axis: String): Pair<Int, Int>? {
 }
 
 /**
- * Turns `getevent -lt` lines (multitouch protocol B) into DOWN/MOVE/UP events.
- * [rotation] returns the current Surface rotation (0..3); the touch panel always reports in its
- * natural orientation, so coordinates are rotated to match what the user sees.
+ * Unbuffered binary decoder for Linux kernel `/dev/input/event*` (`struct input_event`).
+ * - 64-bit ABI: 24 bytes per event (`tv_sec:8, tv_usec:8, type:2, code:2, value:4`).
+ * - 32-bit ABI: 16 bytes per event (`tv_sec:4, tv_usec:4, type:2, code:2, value:4`).
+ * Handles both Multitouch Protocol B (`ABS_MT_SLOT` + `ABS_MT_TRACKING_ID`) and `BTN_TOUCH` fallback.
  */
-class GetEventParser(
+class EvdevBinaryParser(
     private val device: TouchDevice,
-    private val rotation: () -> Int,
+    private val is64Bit: Boolean,
     private val clock: () -> Long = { SystemClock.uptimeMillis() },
     private val emit: (RawTouch) -> Unit
 ) {
@@ -79,52 +102,103 @@ class GetEventParser(
         var moved = false
     }
 
+    private val stride = if (is64Bit) 24 else 16
+    private val headerOffset = if (is64Bit) 16 else 8
+    private val remainder = ByteArray(24)
+    private var remainderLen = 0
+
     private val slots = Array(MAX_SLOTS) { Slot() }
     private var current = 0
-    private var timeMs = 0L
+    private var sawTrackingIdInPacket = false
+    private var pendingBtnTouch: Int? = null
 
-    fun feed(line: String) {
-        TIME.find(line)?.let {
-            val sec = it.groupValues[1].toLong()
-            val frac = it.groupValues[2].padEnd(3, '0').take(3).toLong()
-            timeMs = sec * 1000L + frac
-        } ?: run { timeMs = clock() }
+    fun feed(bytes: ByteArray, length: Int) {
+        var offset = 0
+        if (remainderLen > 0) {
+            val need = stride - remainderLen
+            if (length < need) {
+                System.arraycopy(bytes, 0, remainder, remainderLen, length)
+                remainderLen += length
+                return
+            }
+            System.arraycopy(bytes, 0, remainder, remainderLen, need)
+            decodeStruct(remainder, 0)
+            remainderLen = 0
+            offset = need
+        }
+        while (offset + stride <= length) {
+            decodeStruct(bytes, offset)
+            offset += stride
+        }
+        val left = length - offset
+        if (left > 0) {
+            System.arraycopy(bytes, offset, remainder, 0, left)
+            remainderLen = left
+        }
+    }
 
-        val m = EVENT.find(line) ?: return
-        val type = m.groupValues[1]
-        val code = m.groupValues[2]
-        val value = m.groupValues[3].toLong(16)
-        when {
-            type == "EV_ABS" && code == "ABS_MT_SLOT" -> current = value.toInt().coerceIn(0, MAX_SLOTS - 1)
-            type == "EV_ABS" && code == "ABS_MT_TRACKING_ID" -> {
-                val s = slots[current]
-                if (value == END_ID) s.ended = true else s.started = true
+    private fun decodeStruct(buf: ByteArray, base: Int) {
+        val bb = ByteBuffer.wrap(buf, base + headerOffset, 8).order(ByteOrder.LITTLE_ENDIAN)
+        val type = bb.short.toInt() and 0xffff
+        val code = bb.short.toInt() and 0xffff
+        val value = bb.int
+        onEvent(type, code, value)
+    }
+
+    fun onEvent(type: Int, code: Int, value: Int) {
+        when (type) {
+            EV_ABS -> when (code) {
+                ABS_MT_SLOT -> current = value.coerceIn(0, MAX_SLOTS - 1)
+                ABS_MT_TRACKING_ID -> {
+                    sawTrackingIdInPacket = true
+                    val s = slots[current]
+                    if (value < 0) s.ended = true else s.started = true
+                }
+                ABS_MT_POSITION_X, ABS_X -> {
+                    slots[current].x = value
+                    slots[current].moved = true
+                }
+                ABS_MT_POSITION_Y, ABS_Y -> {
+                    slots[current].y = value
+                    slots[current].moved = true
+                }
             }
-            type == "EV_ABS" && code == "ABS_MT_POSITION_X" -> {
-                slots[current].x = value.toInt()
-                slots[current].moved = true
+            EV_KEY -> if (code == BTN_TOUCH) {
+                pendingBtnTouch = value
             }
-            type == "EV_ABS" && code == "ABS_MT_POSITION_Y" -> {
-                slots[current].y = value.toInt()
-                slots[current].moved = true
+            EV_SYN -> if (code == SYN_REPORT) {
+                flush()
             }
-            type == "EV_SYN" && code == "SYN_REPORT" -> flush()
         }
     }
 
     private fun flush() {
+        val btn = pendingBtnTouch
+        if (!sawTrackingIdInPacket && btn != null) {
+            if (btn != 0) {
+                if (!slots[current].active) slots[current].started = true
+            } else {
+                for (s in slots) {
+                    if (s.active) s.ended = true
+                }
+            }
+        }
+        sawTrackingIdInPacket = false
+        pendingBtnTouch = null
+
+        val now = clock()
         for (i in slots.indices) {
             val s = slots[i]
             when {
                 s.started && !s.active -> {
                     s.active = true
-                    send(StepAction.DOWN, i, s)
+                    send(StepAction.DOWN, i, s, now)
                 }
                 s.ended && s.active -> {
                     s.active = false
-                    send(StepAction.UP, i, s)
+                    send(StepAction.UP, i, s, now)
                 }
-                s.moved && s.active -> send(StepAction.MOVE, i, s)
+                s.moved && s.active -> send(StepAction.MOVE, i, s, now)
             }
             s.started = false
             s.ended = false
@@ -132,95 +206,103 @@ class GetEventParser(
         }
     }
 
-    private fun send(action: StepAction, slot: Int, s: Slot) {
+    private fun send(action: StepAction, slot: Int, s: Slot, timeMs: Long) {
         val nx = ((s.x - device.minX).toFloat() / (device.maxX - device.minX)).coerceIn(0f, 1f)
         val ny = ((s.y - device.minY).toFloat() / (device.maxY - device.minY)).coerceIn(0f, 1f)
-        val (fx, fy) = when (rotation()) {
-            1 -> ny to (1f - nx)
-            2 -> (1f - nx) to (1f - ny)
-            3 -> (1f - ny) to nx
-            else -> nx to ny
-        }
-        emit(RawTouch(action, slot, fx, fy, timeMs))
+        emit(RawTouch(action, slot, nx, ny, timeMs))
     }
 
-    private companion object {
-        const val MAX_SLOTS = 10
-        const val END_ID = 0xffffffffL
-        val TIME = Regex("""\[\s*(\d+)\.(\d+)\]""")
-        val EVENT = Regex("""(EV_[A-Z]+)\s+([A-Z_0-9]+)\s+([0-9a-fA-F]{8})""")
+    companion object {
+        private const val MAX_SLOTS = 10
+        const val EV_SYN = 0x00
+        const val EV_KEY = 0x01
+        const val EV_ABS = 0x03
+        const val SYN_REPORT = 0x00
+        const val BTN_TOUCH = 0x14a
+        const val ABS_X = 0x00
+        const val ABS_Y = 0x01
+        const val ABS_MT_SLOT = 0x2f
+        const val ABS_MT_POSITION_X = 0x35
+        const val ABS_MT_POSITION_Y = 0x36
+        const val ABS_MT_TRACKING_ID = 0x39
     }
 }
 
 /**
- * Reads the real touchscreen through root `getevent`, without grabbing it, so the game keeps
- * receiving every touch while it is being recorded.
+ * Text parser kept for PTY `getevent -lt` fallback when direct `/dev/input/event*` open is blocked.
  */
-internal class TouchCapture(
-    private val scope: CoroutineScope,
-    private val rotation: () -> Int
+class GetEventParser(
+    private val device: TouchDevice,
+    private val rotation: () -> Int = { 0 },
+    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val emit: (RawTouch) -> Unit
 ) {
-    @Volatile
-    private var process: Process? = null
+    private val binary = EvdevBinaryParser(
+        device = device,
+        is64Bit = true,
+        clock = { lastTimeMs },
+        emit = { raw ->
+            val (rx, ry) = rotateNormalizedTouch(raw.x, raw.y, rotation())
+            emit(raw.copy(x = rx, y = ry))
+        }
+    )
+    private var lastTimeMs = 0L
 
-    @Volatile
-    private var childPid: Int? = null
+    fun feed(line: String) {
+        TIME.find(line)?.let {
+            val sec = it.groupValues[1].toLong()
+            val frac = it.groupValues[2].padEnd(3, '0').take(3).toLong()
+            lastTimeMs = sec * 1000L + frac
+        } ?: run { lastTimeMs = clock() }
 
-    /** Returns null when capture started, or a short error text. */
-    suspend fun start(onTouch: (RawTouch) -> Unit): String? = withContext(Dispatchers.IO) {
-        stop()
-        val listing = runCatching { suOutput("getevent -pl") }.getOrNull()
-            ?: return@withContext "root"
-        val devices = parseTouchDevices(listing)
-        val device = devices.firstOrNull { it.direct } ?: devices.firstOrNull()
-            ?: return@withContext "device"
-        val proc = runCatching {
-            ProcessBuilder("su", "-c", "echo $$; exec getevent -lt '${device.path}'")
-                .redirectErrorStream(true)
-                .start()
-        }.getOrNull() ?: return@withContext "root"
-        process = proc
-        val parser = GetEventParser(device, rotation, emit = onTouch)
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                    val firstLine = reader.readLine()?.trim()
-                    val parsedPid = firstLine?.toIntOrNull()
-                    if (parsedPid != null) {
-                        childPid = parsedPid
-                    } else if (firstLine != null) {
-                        parser.feed(firstLine)
-                    }
-                    var line = reader.readLine()
-                    while (line != null) {
-                        parser.feed(line)
-                        line = reader.readLine()
-                    }
+        val m = EVENT.find(line) ?: return
+        val type = m.groupValues[1]
+        val code = m.groupValues[2]
+        val rawVal = m.groupValues[3]
+        when {
+            type == "EV_ABS" -> {
+                val v = rawVal.toLongOrNull(16)?.toInt() ?: return
+                val c = when (code) {
+                    "ABS_MT_SLOT" -> EvdevBinaryParser.ABS_MT_SLOT
+                    "ABS_MT_TRACKING_ID" -> EvdevBinaryParser.ABS_MT_TRACKING_ID
+                    "ABS_MT_POSITION_X" -> EvdevBinaryParser.ABS_MT_POSITION_X
+                    "ABS_MT_POSITION_Y" -> EvdevBinaryParser.ABS_MT_POSITION_Y
+                    else -> return
                 }
+                binary.onEvent(EvdevBinaryParser.EV_ABS, c, v)
+            }
+            type == "EV_KEY" && code == "BTN_TOUCH" -> {
+                val down = rawVal == "DOWN" || rawVal == "00000001"
+                binary.onEvent(EvdevBinaryParser.EV_KEY, EvdevBinaryParser.BTN_TOUCH, if (down) 1 else 0)
+            }
+            type == "EV_SYN" && code == "SYN_REPORT" -> {
+                binary.onEvent(EvdevBinaryParser.EV_SYN, EvdevBinaryParser.SYN_REPORT, 0)
             }
         }
-        null
+    }
+
+    private companion object {
+        val TIME = Regex("""\[\s*(\d+)\.(\d+)\]""")
+        val EVENT = Regex("""(EV_[A-Z]+)\s+([A-Z_0-9]+)\s+([0-9a-fA-F]{8}|DOWN|UP)""")
+    }
+}
+
+/**
+ * Passively captures live touchscreen events through the root helper Binder bridge (unbuffered
+ * kernel `/dev/input/event*` reads) and rotates coordinates to match the current display rotation.
+ */
+internal class TouchCapture(
+    private val client: GameDeckFreeformClient,
+    private val rotation: () -> Int
+) {
+    suspend fun start(onTouch: (RawTouch) -> Unit): String? {
+        return client.startTouchCapture { raw ->
+            val (fx, fy) = rotateNormalizedTouch(raw.x, raw.y, rotation())
+            onTouch(raw.copy(x = fx, y = fy))
+        }
     }
 
     fun stop() {
-        val proc = process
-        val pid = childPid
-        process = null
-        childPid = null
-        if (proc != null) {
-            runCatching { proc.destroy() }
-        }
-        if (pid != null) {
-            scope.launch(Dispatchers.IO) {
-                runCatching { suOutput("kill -9 $pid 2>/dev/null || true") }
-            }
-        }
-    }
-
-    private fun suOutput(cmd: String): String {
-        val proc = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-        val text = proc.inputStream.bufferedReader().readText()
-        proc.waitFor()
-        return text
+        client.stopTouchCapture()
     }
 }

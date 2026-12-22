@@ -482,13 +482,164 @@ object GameDeckFreeformRoot {
         }
     }
 
+    @Volatile
+    private var touchCaptureSessionId = 0
+
+    private val touchCaptureLock = Any()
+    private val touchCaptureStreams = ArrayList<java.io.Closeable>()
+    private val touchCaptureProcesses = ArrayList<java.lang.Process>()
+    private val touchCaptureThreads = ArrayList<Thread>()
+
+    private fun startRootTouchCapture(callback: IBinder): Pair<Boolean, String?> {
+        stopRootTouchCapture()
+        val listing = runCatching {
+            val proc = ProcessBuilder("/system/bin/getevent", "-pl")
+                .redirectErrorStream(true)
+                .start()
+            val out = proc.inputStream.bufferedReader().use { it.readText() }
+            proc.waitFor(2, TimeUnit.SECONDS)
+            out
+        }.getOrDefault("")
+
+        val devices = selectTouchDevices(parseTouchDevices(listing))
+        if (devices.isEmpty()) {
+            System.err.println("startRootTouchCapture: no touch devices in getevent -pl")
+            return false to "device"
+        }
+
+        val sessionId: Int
+        synchronized(touchCaptureLock) {
+            touchCaptureSessionId += 1
+            sessionId = touchCaptureSessionId
+        }
+
+        runCatching {
+            callback.linkToDeath({
+                synchronized(touchCaptureLock) {
+                    if (touchCaptureSessionId == sessionId) {
+                        stopRootTouchCapture()
+                    }
+                }
+            }, 0)
+        }
+
+        val emitRaw: (RawTouch) -> Unit = { raw ->
+            if (callback.isBinderAlive) {
+                val p = Parcel.obtain()
+                try {
+                    p.writeInterfaceToken(FreeformIpc.TOUCH_CALLBACK_DESCRIPTOR)
+                    p.writeInt(raw.action.ordinal)
+                    p.writeInt(raw.slot)
+                    p.writeFloat(raw.x)
+                    p.writeFloat(raw.y)
+                    p.writeLong(raw.timeMs)
+                    callback.transact(FreeformIpc.TX_ON_RAW_TOUCH, p, null, IBinder.FLAG_ONEWAY)
+                } catch (_: Throwable) {
+                } finally {
+                    p.recycle()
+                }
+            }
+        }
+
+        val is64 = Process.is64Bit()
+        var startedCount = 0
+
+        synchronized(touchCaptureLock) {
+            for (dev in devices) {
+                val fis = runCatching { java.io.FileInputStream(dev.path) }.getOrNull()
+                if (fis != null) {
+                    touchCaptureStreams.add(fis)
+                    val parser = EvdevBinaryParser(dev, is64Bit = is64, emit = emitRaw)
+                    val stride = if (is64) 24 else 16
+                    val t = Thread({
+                        val buf = ByteArray(stride * 32)
+                        try {
+                            while (touchCaptureSessionId == sessionId && !Thread.currentThread().isInterrupted) {
+                                val n = fis.read(buf)
+                                if (n <= 0) break
+                                if (touchCaptureSessionId == sessionId) {
+                                    parser.feed(buf, n)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            runCatching { fis.close() }
+                        }
+                    }, "lumina-evdev-${dev.path.substringAfterLast('/')}").apply {
+                        isDaemon = true
+                        start()
+                    }
+                    touchCaptureThreads.add(t)
+                    startedCount += 1
+                } else {
+                    // Fallback: allocate PTY via `script` so getevent flushes every line immediately
+                    val proc = runCatching {
+                        ProcessBuilder(
+                            "/system/bin/sh",
+                            "-c",
+                            "exec script -q -c \"getevent -lt '${dev.path}'\" /dev/null"
+                        ).redirectErrorStream(true).start()
+                    }.getOrNull()
+                    if (proc != null) {
+                        touchCaptureProcesses.add(proc)
+                        val parser = GetEventParser(dev, rotation = { 0 }, emit = emitRaw)
+                        val t = Thread({
+                            try {
+                                proc.inputStream.bufferedReader().use { reader ->
+                                    var line = reader.readLine()
+                                    while (line != null && touchCaptureSessionId == sessionId) {
+                                        parser.feed(line)
+                                        line = reader.readLine()
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                            } finally {
+                                runCatching { proc.destroyForcibly() }
+                            }
+                        }, "lumina-pty-${dev.path.substringAfterLast('/')}").apply {
+                            isDaemon = true
+                            start()
+                        }
+                        touchCaptureThreads.add(t)
+                        startedCount += 1
+                    }
+                }
+            }
+        }
+
+        if (startedCount == 0) {
+            System.err.println("startRootTouchCapture: failed to open ${devices.map { it.path }}")
+            return false to "root"
+        }
+        return true to null
+    }
+
+    private fun stopRootTouchCapture() {
+        synchronized(touchCaptureLock) {
+            touchCaptureSessionId += 1
+            touchCaptureStreams.forEach { runCatching { it.close() } }
+            touchCaptureStreams.clear()
+            touchCaptureProcesses.forEach { runCatching { it.destroyForcibly() } }
+            touchCaptureProcesses.clear()
+            touchCaptureThreads.forEach { runCatching { it.interrupt() } }
+            touchCaptureThreads.clear()
+        }
+    }
+
     private fun injectEvent(displayId: Int, event: InputEvent) {
-        val target = inputInjectorTarget ?: return
-        val method = injectInputEventMethod ?: return
+        val target = inputInjectorTarget
+        val method = injectInputEventMethod
+        if (target == null || method == null) {
+            System.err.println("injectEvent: inputInjectorTarget unavailable")
+            return
+        }
         synchronized(inputLock) {
             runCatching {
                 setDisplayIdMethod?.invoke(event, displayId)
                 method.invoke(target, event, 0)
+            }.onFailure { err ->
+                val cause = (err as? java.lang.reflect.InvocationTargetException)?.targetException ?: err
+                System.err.println("injectEvent failed: ${cause.javaClass.simpleName}: ${cause.message}")
             }
         }
     }
@@ -586,8 +737,23 @@ object GameDeckFreeformRoot {
                     injectKey(displayId, keyCode)
                     true
                 }
+                FreeformIpc.TX_START_TOUCH_CAPTURE -> {
+                    data.enforceInterface(FreeformIpc.DESCRIPTOR)
+                    val callback = data.readStrongBinder()
+                    val (ok, err) = startRootTouchCapture(callback)
+                    reply?.writeNoException()
+                    reply?.writeInt(if (ok) 1 else 0)
+                    reply?.writeString(err)
+                    true
+                }
+                FreeformIpc.TX_STOP_TOUCH_CAPTURE -> {
+                    data.enforceInterface(FreeformIpc.DESCRIPTOR)
+                    stopRootTouchCapture()
+                    true
+                }
                 FreeformIpc.TX_SHUTDOWN -> {
                     data.enforceInterface(FreeformIpc.DESCRIPTOR)
+                    stopRootTouchCapture()
                     cleanupAllDisplays()
                     mainHandler?.post { exitProcess(0) }
                     true

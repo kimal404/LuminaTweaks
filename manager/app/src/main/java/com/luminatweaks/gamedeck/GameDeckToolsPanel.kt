@@ -31,8 +31,8 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.GpsFixed
-import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenLockRotation
 import androidx.compose.material.icons.rounded.Videocam
@@ -345,12 +345,14 @@ internal fun DeckToolsPanel(
                     )
 
                     ToolsUniformFeatureRow(
-                        icon = Icons.Rounded.TouchApp,
+                        icon = Icons.Rounded.AutoAwesomeMotion,
                         title = deckLabel("Mapping & Makro", "Mapping & Macro"),
                         subtitle = if (state.mapping.enabled) {
-                            "${deckLabel("Aktif", "On")} · ${state.mapping.buttons.size} ${deckLabel("tombol", "buttons")}"
+                            "${deckLabel("Aktif", "On")} · ${state.mapping.buttons.size} trigger · ${state.mapping.macros.size} ${deckLabel("makro", "macros")}"
+                        } else if (state.mapping.macros.isNotEmpty()) {
+                            "${deckLabel("Siap", "Ready")} · ${state.mapping.macros.size} ${deckLabel("makro tersimpan", "saved macros")}"
                         } else {
-                            deckLabel("Mati", "Off")
+                            deckLabel("Otomasi gerakan & trigger", "Action macro & triggers")
                         },
                         pillText = if (state.mapping.enabled) "ON" else null,
                         active = state.mapping.enabled,

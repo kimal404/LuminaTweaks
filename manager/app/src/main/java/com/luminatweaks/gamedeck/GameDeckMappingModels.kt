@@ -38,7 +38,8 @@ data class Macro(
 data class MappingConfig(
     val enabled: Boolean,
     val buttons: List<MapButton>,
-    val macros: List<Macro>
+    val macros: List<Macro>,
+    val lockPositions: Boolean = false
 )
 
 object MappingJson {
@@ -47,6 +48,7 @@ object MappingJson {
     fun encode(c: MappingConfig): String {
         val root = JSONObject()
         root.put("enabled", c.enabled)
+        root.put("lock", c.lockPositions)
         root.put("buttons", JSONArray().also { arr ->
             c.buttons.forEach { b ->
                 arr.put(JSONObject().apply {
@@ -85,7 +87,7 @@ object MappingJson {
     }
 
     fun decode(s: String?): MappingConfig {
-        val empty = MappingConfig(false, emptyList(), emptyList())
+        val empty = MappingConfig(false, emptyList(), emptyList(), lockPositions = false)
         if (s.isNullOrBlank()) return empty
         return try {
             val root = JSONObject(s)
@@ -123,7 +125,12 @@ object MappingJson {
                     Macro(o.getString("id"), o.getString("name"), steps, o.optBoolean("repeat", false))
                 }
             }.orEmpty()
-            MappingConfig(root.optBoolean("enabled", false), buttons, macros)
+            MappingConfig(
+                enabled = root.optBoolean("enabled", false),
+                buttons = buttons,
+                macros = macros,
+                lockPositions = root.optBoolean("lock", false)
+            )
         } catch (_: JSONException) {
             empty
         } catch (_: IllegalArgumentException) {

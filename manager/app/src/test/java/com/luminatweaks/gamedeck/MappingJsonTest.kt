@@ -24,7 +24,8 @@ class MappingJsonTest {
                     ),
                     repeat = true
                 )
-            )
+            ),
+            lockPositions = true
         )
         assertEquals(cfg, MappingJson.decode(MappingJson.encode(cfg)))
     }

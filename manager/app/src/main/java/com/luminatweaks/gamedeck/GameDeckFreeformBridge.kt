@@ -41,6 +41,11 @@ internal object FreeformIpc {
     const val TX_INJECT_MOTION = IBinder.FIRST_CALL_TRANSACTION + 6
     const val TX_INJECT_KEY = IBinder.FIRST_CALL_TRANSACTION + 7
     const val TX_SHUTDOWN = IBinder.FIRST_CALL_TRANSACTION + 8
+    const val TX_START_TOUCH_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 9
+    const val TX_STOP_TOUCH_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 10
+
+    const val TOUCH_CALLBACK_DESCRIPTOR = "com.luminatweaks.gamedeck.ITouchCaptureCallback"
+    const val TX_ON_RAW_TOUCH = IBinder.FIRST_CALL_TRANSACTION + 0
 }
 
 class GameDeckFreeformProvider : ContentProvider() {
@@ -369,7 +374,75 @@ internal class GameDeckFreeformClient(private val context: Context) {
         }
     }
 
+    val isConnected: Boolean
+        get() = remoteBinder?.isBinderAlive == true
+
+    @Volatile
+    private var activeTouchCallbackBinder: Binder? = null
+
+    /**
+     * Starts unbuffered kernel `/dev/input/event*` capture inside the root helper process.
+     * Returns `null` on success or a diagnostic error key (`"root"` / `"device"` / detail).
+     */
+    suspend fun startTouchCapture(onRawTouch: (RawTouch) -> Unit): String? =
+        withContext(Dispatchers.IO) {
+            val binder = ensureConnected() ?: return@withContext "root"
+            val callback = object : Binder() {
+                override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                    if (code == FreeformIpc.TX_ON_RAW_TOUCH) {
+                        data.enforceInterface(FreeformIpc.TOUCH_CALLBACK_DESCRIPTOR)
+                        val actionOrd = data.readInt()
+                        val slot = data.readInt()
+                        val nx = data.readFloat()
+                        val ny = data.readFloat()
+                        val timeMs = data.readLong()
+                        val action = StepAction.entries.getOrElse(actionOrd) { StepAction.MOVE }
+                        onRawTouch(RawTouch(action, slot, nx, ny, timeMs))
+                        return true
+                    }
+                    return super.onTransact(code, data, reply, flags)
+                }
+            }
+            activeTouchCallbackBinder = callback
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(FreeformIpc.DESCRIPTOR)
+                data.writeStrongBinder(callback)
+                if (!binder.transact(FreeformIpc.TX_START_TOUCH_CAPTURE, data, reply, 0)) {
+                    activeTouchCallbackBinder = null
+                    return@withContext "root"
+                }
+                reply.readException()
+                val ok = reply.readInt() == 1
+                val err = reply.readString()
+                if (ok) null else (err ?: "device")
+            } catch (t: Throwable) {
+                activeTouchCallbackBinder = null
+                Log.w(TAG, "startTouchCapture failed: ${t.message}")
+                "root"
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
+
+    fun stopTouchCapture() {
+        activeTouchCallbackBinder = null
+        val binder = remoteBinder ?: return
+        if (!binder.isBinderAlive) return
+        val data = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(FreeformIpc.DESCRIPTOR)
+            binder.transact(FreeformIpc.TX_STOP_TOUCH_CAPTURE, data, null, IBinder.FLAG_ONEWAY)
+        } catch (_: Throwable) {
+        } finally {
+            data.recycle()
+        }
+    }
+
     fun shutdown() {
+        stopTouchCapture()
         val binder = remoteBinder
         remoteBinder = null
         if (binder != null && binder.isBinderAlive) {
