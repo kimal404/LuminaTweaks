@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
@@ -130,7 +132,7 @@ internal fun formatRecordDuration(totalSec: Int): String {
 
 internal class GameDeckScreenRecorder(
     private val context: Context,
-    private val onStateChange: (recording: Boolean, elapsedSec: Int) -> Unit,
+    private val onStateChange: (recording: Boolean, paused: Boolean, elapsedSec: Int) -> Unit,
     private val onNotice: (message: String, icon: String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -140,21 +142,34 @@ internal class GameDeckScreenRecorder(
     private var activeProcess: Process? = null
     @Volatile
     private var activeOutPath: String? = null
-    private var startElapsedMs = 0L
+    private var accumulatedMs = 0L
+    private var segmentStartMs = 0L
     private var pendingStart: Runnable? = null
 
     @Volatile
     var isRecording: Boolean = false
         private set
 
+    @Volatile
+    var isPaused: Boolean = false
+        private set
+
     private val pidFile: File
         get() = File(context.cacheDir, "gamedeck_screenrecord.pid")
 
+    private fun currentElapsedSec(): Int {
+        val activeMs = if (isRecording && !isPaused) {
+            (System.currentTimeMillis() - segmentStartMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return ((accumulatedMs + activeMs) / 1000L).toInt().coerceAtLeast(0)
+    }
+
     private val ticker = object : Runnable {
         override fun run() {
-            if (!isRecording) return
-            val sec = ((System.currentTimeMillis() - startElapsedMs) / 1000L).toInt().coerceAtLeast(0)
-            onStateChange(true, sec)
+            if (!isRecording || isPaused) return
+            onStateChange(true, false, currentElapsedSec())
             mainHandler.postDelayed(this, 1000L)
         }
     }
@@ -174,12 +189,48 @@ internal class GameDeckScreenRecorder(
         }
     }
 
+    fun togglePause() {
+        if (!isRecording || stopRequested.get()) return
+        val nextPaused = !isPaused
+        val now = System.currentTimeMillis()
+        if (nextPaused) {
+            accumulatedMs += (now - segmentStartMs).coerceAtLeast(0L)
+            isPaused = true
+            mainHandler.removeCallbacks(ticker)
+        } else {
+            segmentStartMs = now
+            isPaused = false
+            mainHandler.removeCallbacks(ticker)
+            mainHandler.postDelayed(ticker, 1000L)
+        }
+        onStateChange(true, nextPaused, currentElapsedSec())
+
+        val sig = if (nextPaused) "STOP" else "CONT"
+        val outPath = activeOutPath
+        thread(name = "lumina-rec-pause", isDaemon = true) {
+            val pf = pidFile.absolutePath.replace("'", "'\\''")
+            val qOut = outPath?.replace("'", "'\\''").orEmpty()
+            val cmd = buildString {
+                append("p=\$(cat '$pf' 2>/dev/null); ")
+                append("if [ -n \"\$p\" ] && kill -0 \"\$p\" 2>/dev/null; then kill -$sig \"\$p\" 2>/dev/null; fi")
+                if (qOut.isNotEmpty()) {
+                    append("; pkill -$sig -f '$qOut' 2>/dev/null")
+                }
+            }
+            runCatching {
+                ProcessBuilder("su", "-c", cmd)
+                    .start()
+                    .waitFor(2, TimeUnit.SECONDS)
+            }
+        }
+    }
+
     fun stop() {
         pendingStart?.let {
             mainHandler.removeCallbacks(it)
             pendingStart = null
             busy.set(false)
-            onStateChange(false, 0)
+            onStateChange(false, false, 0)
             return
         }
         if (!isRecording) return
@@ -189,7 +240,7 @@ internal class GameDeckScreenRecorder(
             val pf = pidFile.absolutePath.replace("'", "'\\''")
             val qOut = outPath?.replace("'", "'\\''").orEmpty()
             val pkillFallback = if (qOut.isNotEmpty()) {
-                "pkill -2 -f '$qOut' 2>/dev/null; "
+                "pkill -CONT -f '$qOut' 2>/dev/null; pkill -2 -f '$qOut' 2>/dev/null; "
             } else {
                 ""
             }
@@ -197,11 +248,12 @@ internal class GameDeckScreenRecorder(
                 for i in 1 2 3 4 5 6 7 8 9 10; do
                     p=${'$'}(cat '$pf' 2>/dev/null)
                     if [ -n "${'$'}p" ] && kill -0 "${'$'}p" 2>/dev/null; then
+                        kill -CONT "${'$'}p" 2>/dev/null
                         kill -2 "${'$'}p" 2>/dev/null
                         $pkillFallback
                         break
                     fi
-                    ${if (qOut.isNotEmpty()) "if pkill -2 -f '$qOut' 2>/dev/null; then break; fi" else ""}
+                    ${if (qOut.isNotEmpty()) "pkill -CONT -f '$qOut' 2>/dev/null; if pkill -2 -f '$qOut' 2>/dev/null; then break; fi" else ""}
                     sleep 0.1
                 done
             """.trimIndent()
@@ -215,10 +267,10 @@ internal class GameDeckScreenRecorder(
                 val forceCmd = buildString {
                     append("p=\$(cat '$pf' 2>/dev/null); ")
                     append("if [ -n \"\$p\" ] && kill -0 \"\$p\" 2>/dev/null; then ")
-                    append("kill -15 \"\$p\" 2>/dev/null; sleep 0.3; kill -9 \"\$p\" 2>/dev/null; ")
+                    append("kill -CONT \"\$p\" 2>/dev/null; kill -15 \"\$p\" 2>/dev/null; sleep 0.3; kill -9 \"\$p\" 2>/dev/null; ")
                     append("fi")
                     if (qOut.isNotEmpty()) {
-                        append("; pkill -15 -f '$qOut' 2>/dev/null; sleep 0.2; pkill -9 -f '$qOut' 2>/dev/null")
+                        append("; pkill -CONT -f '$qOut' 2>/dev/null; pkill -15 -f '$qOut' 2>/dev/null; sleep 0.2; pkill -9 -f '$qOut' 2>/dev/null")
                     }
                 }
                 runCatching {
@@ -256,10 +308,12 @@ internal class GameDeckScreenRecorder(
         val cmd = "mkdir -p '$qDir' || exit 1; rm -f '$qPid'; echo \$\$ > '$qPid'; exec /system/bin/screenrecord --bit-rate $bitrateBps ${sizeFlag}--time-limit $timeLimit '$qOut'"
 
         activeOutPath = outFile.absolutePath
+        accumulatedMs = 0L
+        segmentStartMs = System.currentTimeMillis()
+        isPaused = false
         isRecording = true
-        startElapsedMs = System.currentTimeMillis()
         mainHandler.post {
-            onStateChange(true, 0)
+            onStateChange(true, false, 0)
             mainHandler.postDelayed(ticker, 1000L)
         }
 
@@ -280,6 +334,8 @@ internal class GameDeckScreenRecorder(
                 activeOutPath = null
                 runCatching { pidFile.delete() }
                 isRecording = false
+                isPaused = false
+                accumulatedMs = 0L
                 busy.set(false)
                 val userStopped = stopRequested.getAndSet(false)
                 val valid = if (outFile.canRead()) {
@@ -301,7 +357,7 @@ internal class GameDeckScreenRecorder(
                 }
                 mainHandler.post {
                     mainHandler.removeCallbacks(ticker)
-                    onStateChange(false, 0)
+                    onStateChange(false, false, 0)
                     when {
                         valid -> onNotice("Rekaman tersimpan di Movies/LuminaTweaks", "check_circle")
                         errMsg.isNotBlank() -> onNotice("Gagal rekam: ${errMsg.lineSequence().first().take(42)}", "error")
@@ -817,23 +873,53 @@ private fun ScreenRecordSegmentRow(
 @Composable
 internal fun FloatingRecordPill(
     elapsedSec: Int,
+    isPaused: Boolean,
+    onTogglePause: () -> Unit,
     onStop: () -> Unit,
     onDrag: (dx: Float, dy: Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val haptic = LocalHapticFeedback.current
+    val pauseSrc = remember { MutableInteractionSource() }
     val stopSrc = remember { MutableInteractionSource() }
-    val pulseAlpha by rememberInfiniteTransition(label = "floatRecPulse").animateFloat(
-        initialValue = 1f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "floatRecPulseAlpha"
+
+    val containerBg by animateColorAsState(
+        targetValue = if (isPaused) scheme.surfaceContainerHigh else scheme.errorContainer,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "floatRecBg"
     )
+    val contentFg by animateColorAsState(
+        targetValue = if (isPaused) scheme.onSurface else scheme.onErrorContainer,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "floatRecFg"
+    )
+    val pauseBg by animateColorAsState(
+        targetValue = if (isPaused) scheme.primary else scheme.onErrorContainer.copy(alpha = 0.14f),
+        animationSpec = motion.fastEffectsSpec(),
+        label = "floatRecPauseBg"
+    )
+    val pauseFg by animateColorAsState(
+        targetValue = if (isPaused) scheme.onPrimary else scheme.onErrorContainer,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "floatRecPauseFg"
+    )
+    val pulseAlpha = if (isPaused) {
+        0.55f
+    } else {
+        val alpha by rememberInfiniteTransition(label = "floatRecPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 0.25f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "floatRecPulseAlpha"
+        )
+        alpha
+    }
 
     Surface(
         modifier = modifier
-            .height(36.dp)
+            .height(28.dp)
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
@@ -841,37 +927,53 @@ internal fun FloatingRecordPill(
                 }
             },
         shape = CircleShape,
-        color = scheme.errorContainer,
-        contentColor = scheme.onErrorContainer
+        color = containerBg,
+        contentColor = contentFg
     ) {
         Row(
-            modifier = Modifier.padding(start = 11.dp, end = 4.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(6.dp)
                     .graphicsLayer { alpha = pulseAlpha }
                     .clip(CircleShape)
-                    .background(scheme.error)
+                    .background(if (isPaused) scheme.onSurfaceVariant else scheme.error)
             )
 
             Text(
                 text = formatRecordDuration(elapsedSec),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum",
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onErrorContainer,
+                style = srTxt(10.5.sp, FontWeight.Bold, tnum = true),
+                color = contentFg,
                 maxLines = 1,
                 softWrap = false
             )
 
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(22.dp)
+                    .then(pressScale(pauseSrc, 0.88f))
+                    .clip(CircleShape)
+                    .background(pauseBg)
+                    .clickable(interactionSource = pauseSrc, indication = null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePause()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = if (isPaused) "Lanjutkan rekam" else "Jeda rekam",
+                    tint = pauseFg,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
                     .then(pressScale(stopSrc, 0.88f))
                     .clip(CircleShape)
                     .background(scheme.error)
@@ -885,7 +987,7 @@ internal fun FloatingRecordPill(
                     imageVector = Icons.Rounded.Stop,
                     contentDescription = "Berhenti merekam",
                     tint = scheme.onError,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(13.dp)
                 )
             }
         }

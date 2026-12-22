@@ -282,9 +282,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         if (screenRecorder == null) {
             screenRecorder = GameDeckScreenRecorder(
                 context = this,
-                onStateChange = { recording, sec ->
+                onStateChange = { recording, paused, sec ->
                     uiState.value = uiState.value.copy(
                         isScreenRecording = recording,
+                        isScreenRecordPaused = paused,
                         screenRecordElapsedSec = sec
                     )
                     syncFloatingRecordOverlay()
@@ -2216,6 +2217,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 LuminaTheme {
                     FloatingRecordPill(
                         elapsedSec = uiState.value.screenRecordElapsedSec,
+                        isPaused = uiState.value.isScreenRecordPaused,
+                        onTogglePause = { screenRecorder?.togglePause() },
                         onStop = { screenRecorder?.stop() },
                         onDrag = { dx, dy ->
                             val lp = floatingRecordParams ?: return@FloatingRecordPill
