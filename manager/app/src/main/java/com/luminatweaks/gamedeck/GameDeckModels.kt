@@ -1,12 +1,11 @@
 package com.luminatweaks.gamedeck
 
-
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 import com.luminatweaks.ui.screen.FloatingFpsConfig
 
-val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "music", "refresh_rate", "sliders")
+val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "music", "refresh_rate", "charge_hold", "fps_monitor", "sliders")
 
 enum class GameDeckSide(val key: String) {
     LEFT("left"),
@@ -18,13 +17,49 @@ enum class GameDeckSide(val key: String) {
     }
 }
 
+enum class GameDeckTelemetryStyle(val key: String) {
+    RING("ring"),
+    BAR("bar"),
+    GAUGE("gauge");
+
+    companion object {
+        fun fromKey(raw: String?): GameDeckTelemetryStyle =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: RING
+    }
+}
+
+enum class GameDeckDensity(val key: String) {
+    COMPACT("compact"),
+    COMFORTABLE("comfortable");
+
+    companion object {
+        fun fromKey(raw: String?): GameDeckDensity =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: COMPACT
+    }
+}
+
+enum class GameDeckHandleStyle(val key: String) {
+    PILL("pill"),
+    LINE("line"),
+    HIDDEN("hidden");
+
+    companion object {
+        fun fromKey(raw: String?): GameDeckHandleStyle =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: PILL
+    }
+}
+
 data class GameDeckConfig(
     val enabled: Boolean = false,
     val autoGame: Boolean = true,
     val side: GameDeckSide = GameDeckSide.LEFT,
     val opacity: Float = 0.94f,
     val quickApps: Set<String> = emptySet(),
-    val edgeYOffsetPx: Int = 0
+    val edgeYOffsetPx: Int = 0,
+    val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
+    val cornerRadiusDp: Int = 22,
+    val density: GameDeckDensity = GameDeckDensity.COMPACT,
+    val handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL
 )
 
 @Immutable
@@ -38,6 +73,10 @@ data class GameDeckUiState(
     val expanded: Boolean = false,
     val side: GameDeckSide = GameDeckSide.LEFT,
     val opacity: Float = 0.94f,
+    val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
+    val cornerRadiusDp: Int = 22,
+    val density: GameDeckDensity = GameDeckDensity.COMPACT,
+    val handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL,
     val fps: Int = 0,
     val frametimeMs: Float = 0f,
     val targetHz: Int = 60,
@@ -50,6 +89,7 @@ data class GameDeckUiState(
     val profileAutoMode: Boolean = true,
     val isCharging: Boolean = false,
     val isBatterySaver: Boolean = false,
+    val chargeHoldEnabled: Boolean = false,
     val rrModes: List<Int> = emptyList(),
     val selectedRrHz: Int? = null,
     val rrPerApp: Boolean = false,
@@ -65,6 +105,8 @@ data class GameDeckUiState(
     val showProfileWidget: Boolean = true,
     val showMusicWidget: Boolean = true,
     val showRefreshRateWidget: Boolean = true,
+    val showChargeHoldWidget: Boolean = true,
+    val showFpsMonitorWidget: Boolean = true,
     val showKeepScreenOnWidget: Boolean = true,
     val showSlidersWidget: Boolean = true,
     val widgetOrder: List<String> = DEFAULT_DASHBOARD_WIDGET_ORDER,
@@ -80,6 +122,10 @@ data class GameDeckUiState(
     val statusBanner: String? = null,
     val statusBannerIcon: String = "check_circle",
     val statusBannerKey: Long = 0L,
+    val crosshair: CrosshairConfig = CrosshairConfig(),
+    val screenRecordConfig: ScreenRecordConfig = ScreenRecordConfig(),
+    val isScreenRecording: Boolean = false,
+    val screenRecordElapsedSec: Int = 0,
     val quickApps: List<GameDeckQuickApp> = emptyList()
 )
 
@@ -94,7 +140,11 @@ object GameDeckPrefs {
             side = GameDeckSide.fromKey(sp.getString("side", GameDeckSide.LEFT.key)),
             opacity = sp.getFloat("opacity", 0.94f).coerceIn(0.45f, 1f),
             quickApps = sp.getStringSet("quick_apps", emptySet()).orEmpty().toSet(),
-            edgeYOffsetPx = sp.getInt("edge_y_offset_px", 0)
+            edgeYOffsetPx = sp.getInt("edge_y_offset_px", 0),
+            telemetryStyle = GameDeckTelemetryStyle.fromKey(sp.getString("telemetry_style", GameDeckTelemetryStyle.RING.key)),
+            cornerRadiusDp = sp.getInt("corner_radius_dp", 22).coerceIn(14, 30),
+            density = GameDeckDensity.fromKey(sp.getString("density", GameDeckDensity.COMPACT.key)),
+            handleStyle = GameDeckHandleStyle.fromKey(sp.getString("handle_style", GameDeckHandleStyle.PILL.key))
         )
     }
 
@@ -106,6 +156,10 @@ object GameDeckPrefs {
             .putFloat("opacity", config.opacity.coerceIn(0.45f, 1f))
             .putStringSet("quick_apps", config.quickApps)
             .putInt("edge_y_offset_px", config.edgeYOffsetPx)
+            .putString("telemetry_style", config.telemetryStyle.key)
+            .putInt("corner_radius_dp", config.cornerRadiusDp.coerceIn(14, 30))
+            .putString("density", config.density.key)
+            .putString("handle_style", config.handleStyle.key)
             .apply()
     }
 
@@ -125,6 +179,8 @@ object GameDeckPrefs {
         val showProfile: Boolean = true,
         val showMusic: Boolean = true,
         val showRefreshRate: Boolean = true,
+        val showChargeHold: Boolean = true,
+        val showFpsMonitor: Boolean = true,
         val showKeepScreenOn: Boolean = true,
         val showSliders: Boolean = true,
         val order: List<String> = DEFAULT_DASHBOARD_WIDGET_ORDER
@@ -137,6 +193,8 @@ object GameDeckPrefs {
             showProfile = sp.getBoolean("widget_profile", true),
             showMusic = sp.getBoolean("widget_music", true),
             showRefreshRate = sp.getBoolean("widget_refresh_rate", true),
+            showChargeHold = sp.getBoolean("widget_charge_hold", true),
+            showFpsMonitor = sp.getBoolean("widget_fps_monitor", true),
             showKeepScreenOn = sp.getBoolean("widget_keep_screen_on", true),
             showSliders = sp.getBoolean("widget_sliders", true),
             order = normalizeWidgetOrder(sp.getString("widget_order", null))
@@ -150,6 +208,8 @@ object GameDeckPrefs {
             .putBoolean("widget_profile", widgets.showProfile)
             .putBoolean("widget_music", widgets.showMusic)
             .putBoolean("widget_refresh_rate", widgets.showRefreshRate)
+            .putBoolean("widget_charge_hold", widgets.showChargeHold)
+            .putBoolean("widget_fps_monitor", widgets.showFpsMonitor)
             .putBoolean("widget_keep_screen_on", widgets.showKeepScreenOn)
             .putBoolean("widget_sliders", widgets.showSliders)
             .putString("widget_order", normalizeWidgetOrder(widgets.order.joinToString(",")).joinToString(","))

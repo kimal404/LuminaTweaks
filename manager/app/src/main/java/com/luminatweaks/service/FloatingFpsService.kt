@@ -217,8 +217,14 @@ class FloatingFpsService : Service() {
     private var cachedProfile = "Balanced"
     private var sensorStampMs = 0L
     private var cacheStampMs = 0L
+    private enum class ForegroundGameState {
+        GAME,
+        NON_GAME,
+        UNKNOWN
+    }
+
     private var fgCheckStampMs = 0L
-    private var cachedFgGame = false
+    private var cachedFgState = ForegroundGameState.UNKNOWN
     private var cachedLauncherPkg: String? = null
     private var launcherStampMs = 0L
     private var lastAppliedConfig: FloatingFpsConfig? = null
@@ -265,6 +271,7 @@ class FloatingFpsService : Service() {
 
         val loaded = FloatingFpsPrefs.load(this)
         activeConfig = loaded
+        fgCheckStampMs = 0L
 
         if (!loaded.enabled && System.currentTimeMillis() >= burstUntilMs) {
             startForegroundCompat()
@@ -345,31 +352,36 @@ class FloatingFpsService : Service() {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val screenAwake = pm?.isInteractive ?: true
 
-                val (feed, fgGame) = withContext(Dispatchers.IO) {
+                val (feed, fgState) = withContext(Dispatchers.IO) {
                     val f = readFeed()
-                    val daemonFreshGame = f != null && now - f.epochMs <= FEED_MAX_AGE_MS && f.gameActive
-                    val g = if (!cfg.autoGame || !screenAwake) {
-                        false
-                    } else if (daemonFreshGame) {
-                        cachedFgGame = true
-                        fgCheckStampMs = now
-                        true
+                    val state = if (!cfg.autoGame || !screenAwake) {
+                        ForegroundGameState.UNKNOWN
                     } else if (now - fgCheckStampMs >= 1_000L) {
                         fgCheckStampMs = now
-                        cachedFgGame = isForegroundGameActive(now, f)
-                        cachedFgGame
+                        cachedFgState = detectForegroundGameState(now)
+                        cachedFgState
                     } else {
-                        cachedFgGame
+                        cachedFgState
                     }
-                    f to g
+                    f to state
                 }
 
                 val fresh = feed != null && now - feed.epochMs <= FEED_MAX_AGE_MS
+                val feedPkg = feed?.packageName
                 val daemonGameActive = fresh && feed?.gameActive == true &&
-                    (feed.packageName == null || !disabledGamePackages.contains(feed.packageName))
-                val detectedGame = fgGame || daemonGameActive
+                    !feedPkg.isNullOrBlank() &&
+                    feedPkg != packageName &&
+                    !isLauncherPackage(feedPkg) &&
+                    !disabledGamePackages.contains(feedPkg)
+                val detectedGame = when (fgState) {
+                    ForegroundGameState.GAME -> true
+                    ForegroundGameState.NON_GAME -> false
+                    ForegroundGameState.UNKNOWN -> daemonGameActive
+                }
                 if (detectedGame) {
                     lastGameSeenMs = now
+                } else if (fgState == ForegroundGameState.NON_GAME) {
+                    lastGameSeenMs = 0L
                 }
 
                 val show = screenAwake && (inBurst || (cfg.enabled && (
@@ -488,7 +500,7 @@ class FloatingFpsService : Service() {
         }
     }
 
-    private suspend fun isForegroundGameActive(nowMs: Long, feed: Feed?): Boolean {
+    private suspend fun detectForegroundGameState(nowMs: Long): ForegroundGameState {
         if (!usageAccessGranted) {
             usageAccessGranted = true
             val pkg = packageName
@@ -498,6 +510,8 @@ class FloatingFpsService : Service() {
             )
         }
 
+        var sawResumed = false
+        var currentPkgPaused = false
         val usm = getSystemService(UsageStatsManager::class.java)
         if (usm != null) {
             val lookback = if (lastForegroundPkg == null) 300_000L else 15_000L
@@ -506,31 +520,53 @@ class FloatingFpsService : Service() {
                 val ev = UsageEvents.Event()
                 while (events.hasNextEvent()) {
                     events.getNextEvent(ev)
-                    if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED && ev.timeStamp >= lastForegroundTs) {
-                        val pkg = ev.packageName
-                        if (!pkg.isNullOrBlank() &&
-                            pkg != "android" &&
-                            pkg != "com.android.systemui" &&
-                            !pkg.contains("permissioncontroller", ignoreCase = true)
-                        ) {
+                    val pkg = ev.packageName
+                    if (pkg.isNullOrBlank() ||
+                        pkg == "android" ||
+                        pkg == "com.android.systemui" ||
+                        pkg.contains("permissioncontroller", ignoreCase = true)
+                    ) {
+                        continue
+                    }
+                    val isStopped = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        ev.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+                    if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
+                        if (ev.timeStamp >= lastForegroundTs) {
                             lastForegroundTs = ev.timeStamp
                             lastForegroundPkg = pkg
+                            sawResumed = true
+                            currentPkgPaused = false
+                        }
+                    } else if (ev.eventType == UsageEvents.Event.ACTIVITY_PAUSED || isStopped) {
+                        if (pkg == lastForegroundPkg && ev.timeStamp > lastForegroundTs) {
+                            currentPkgPaused = true
                         }
                     }
                 }
             }
         }
 
-        if (lastForegroundPkg == null && nowMs - lastFgRootFallbackMs >= 1_500L) {
+        val needRootProbe = lastForegroundPkg == null ||
+            currentPkgPaused ||
+            (!sawResumed && cachedFgState == ForegroundGameState.GAME && nowMs - lastFgRootFallbackMs >= 1_500L)
+
+        if (needRootProbe && (currentPkgPaused || nowMs - lastFgRootFallbackMs >= 1_500L)) {
             lastFgRootFallbackMs = nowMs
             val detected = probeForegroundPackageRoot()
             if (!detected.isNullOrBlank()) {
                 lastForegroundPkg = detected
+                lastForegroundTs = nowMs
+                currentPkgPaused = false
+            } else if (currentPkgPaused) {
+                lastForegroundPkg = null
             }
         }
 
-        val feedPkg = feed?.takeIf { nowMs - it.epochMs <= FEED_MAX_AGE_MS && it.gameActive }?.packageName
-        val fg = lastForegroundPkg ?: feedPkg ?: return false
+        val fg = lastForegroundPkg ?: return ForegroundGameState.UNKNOWN
+        return if (isGamePackage(fg)) ForegroundGameState.GAME else ForegroundGameState.NON_GAME
+    }
+
+    private fun isGamePackage(fg: String): Boolean {
         if (fg == packageName || isLauncherPackage(fg)) return false
         if (disabledGamePackages.contains(fg)) return false
         if (trackedGamePackages.contains(fg)) return true
@@ -567,12 +603,25 @@ class FloatingFpsService : Service() {
 
     private fun probeForegroundPackageRoot(): String? {
         val raw = runSuOutput(
-            "dumpsys window displays 2>/dev/null | grep -m1 'mCurrentFocus' || " +
-                "dumpsys activity activities 2>/dev/null | grep -m1 'ResumedActivity'"
+            "dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity=|mResumedActivity:|ResumedActivity:' | head -n 6; " +
+                "dumpsys window displays 2>/dev/null | grep 'mCurrentFocus=' | head -n 3"
         )
         if (raw.isBlank()) return null
-        val match = Regex("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+)/").find(raw)
-        return match?.groupValues?.getOrNull(1)
+        val regex = Regex("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+)/")
+        val lines = raw.lineSequence().toList()
+        val ordered = lines.filter { it.contains("topResumedActivity") } +
+            lines.filter { !it.contains("topResumedActivity") && it.contains("ResumedActivity") } +
+            lines.filter { it.contains("mCurrentFocus") }
+        for (line in ordered) {
+            if (line.contains("=null")) continue
+            val pkg = regex.find(line)?.groupValues?.getOrNull(1) ?: continue
+            if (pkg == "android" ||
+                pkg == "com.android.systemui" ||
+                pkg.contains("permissioncontroller", ignoreCase = true)
+            ) continue
+            return pkg
+        }
+        return null
     }
 
     private fun isLauncherPackage(pkg: String): Boolean {
@@ -659,8 +708,7 @@ class FloatingFpsService : Service() {
         val epochMs = parts[1].toLongOrNull()?.takeIf { it > 0L } ?: return null
         val frametime = parts.getOrNull(2)?.toFloatOrNull()
             ?: if (fps > 0f) 1000f / fps else 0f
-        val gameActive = parts.getOrNull(3)?.let { it == "1" || it.equals("true", true) }
-            ?: (fps > 0f)
+        val gameActive = parts.getOrNull(3)?.let { it == "1" || it.equals("true", true) } ?: false
         val pkg = parts.getOrNull(4)?.takeIf { it.isNotBlank() && it != "-" }
         return Feed(fps, frametime, epochMs, gameActive, pkg)
     }

@@ -189,6 +189,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var panelHostView: FrameLayout? = null
     private var composeView: ComposeView? = null
     private var panelLayoutParams: WindowManager.LayoutParams? = null
+    private var crosshairView: CrosshairOverlayView? = null
+    private var crosshairConfig = CrosshairConfig()
+    private var screenRecordConfig = ScreenRecordConfig()
+    private var screenRecorder: GameDeckScreenRecorder? = null
     private var pendingExpandFrameCallback: Choreographer.FrameCallback? = null
     private var telemetryJob: Job? = null
     private var transitionJob: Job? = null
@@ -271,6 +275,42 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         activeConfig = GameDeckPrefs.load(this)
         dashboardWidgets = GameDeckPrefs.loadWidgets(this)
+        crosshairConfig = CrosshairPrefs.load(this)
+        screenRecordConfig = ScreenRecordPrefs.load(this)
+        screenRecorder = GameDeckScreenRecorder(
+            context = this,
+            onStateChange = { recording, sec ->
+                uiState.value = uiState.value.copy(
+                    isScreenRecording = recording,
+                    screenRecordElapsedSec = sec
+                )
+            },
+            onNotice = { msg, icon ->
+                val key = System.currentTimeMillis()
+                uiState.value = uiState.value.copy(
+                    statusBanner = msg,
+                    statusBannerIcon = icon,
+                    statusBannerKey = key
+                )
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (uiState.value.statusBannerKey == key) {
+                        uiState.value = uiState.value.copy(statusBanner = null)
+                    }
+                }, 2600L)
+            }
+        )
+        uiState.value = uiState.value.copy(
+            crosshair = crosshairConfig,
+            screenRecordConfig = screenRecordConfig
+        )
+        uiState.value = uiState.value.copy(
+            side = activeConfig.side,
+            opacity = activeConfig.opacity,
+            telemetryStyle = activeConfig.telemetryStyle,
+            cornerRadiusDp = activeConfig.cornerRadiusDp,
+            density = activeConfig.density,
+            handleStyle = activeConfig.handleStyle
+        )
         LuminaMediaListenerService.bind(this) { pushLiveMediaToUi() }
         serviceScope.launch(Dispatchers.IO) {
             val listenerComp = "${packageName}/${LuminaMediaListenerService::class.java.name}"
@@ -424,6 +464,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         expanded = isExpanded,
                         side = config.side,
                         opacity = config.opacity,
+                        telemetryStyle = config.telemetryStyle,
+                        cornerRadiusDp = config.cornerRadiusDp,
+                        density = config.density,
+                        handleStyle = config.handleStyle,
                         fps = snapshot.fps,
                         frametimeMs = snapshot.frametimeMs,
                         targetHz = snapshot.targetHz,
@@ -436,6 +480,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         profileAutoMode = profileAutoMode,
                         isCharging = snapshot.isCharging,
                         isBatterySaver = snapshot.isBatterySaver,
+                        chargeHoldEnabled = snapshot.chargeHoldEnabled,
                         rrModes = snapshot.rrModes,
                         selectedRrHz = snapshot.selectedRrHz,
                         rrPerApp = snapshot.rrPerApp,
@@ -451,6 +496,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         showProfileWidget = dashboardWidgets.showProfile,
                         showMusicWidget = dashboardWidgets.showMusic,
                         showRefreshRateWidget = dashboardWidgets.showRefreshRate,
+                        showChargeHoldWidget = dashboardWidgets.showChargeHold,
+                        showFpsMonitorWidget = dashboardWidgets.showFpsMonitor,
                         showKeepScreenOnWidget = dashboardWidgets.showKeepScreenOn,
                         showSlidersWidget = dashboardWidgets.showSliders,
                         widgetOrder = dashboardWidgets.order,
@@ -483,6 +530,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val profileOverride: String,
         val isCharging: Boolean,
         val isBatterySaver: Boolean,
+        val chargeHoldEnabled: Boolean,
         val rrModes: List<Int>,
         val selectedRrHz: Int?,
         val rrPerApp: Boolean,
@@ -638,10 +686,15 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         } else {
             emptyList()
         }
-        val configuredRr = gamePackage
+        val activeAppConfig = gamePackage
             ?.let { runCatching { ConfigRepository.getAppConfigs()[it] }.getOrNull() }
+        val configuredRr = activeAppConfig
             ?.refreshRate
             ?.takeIf { it.isNotBlank() && !it.equals("default", ignoreCase = true) }
+        val chargeHoldEnabled = activeAppConfig
+            ?.chargeHold
+            ?.trim()
+            ?.equals("on", ignoreCase = true) == true
         val perAppHz = configuredRr?.toIntOrNull()?.let { value ->
             rrModeMap.firstOrNull { it.id == value }?.hz
                 ?: value.takeIf { supportedRefreshRates().contains(it) }
@@ -658,6 +711,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             batteryPercent = battery,
             isCharging = isCharging,
             isBatterySaver = isBatterySaver,
+            chargeHoldEnabled = chargeHoldEnabled,
             profile = profileProp,
             profileOverride = overrideProp,
             rrModes = supportedRefreshRates(),
@@ -802,14 +856,17 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     private fun showStatusBanner(message: String, icon: String = "check_circle") {
         statusBannerJob?.cancel()
+        val key = SystemClock.elapsedRealtime()
         uiState.value = uiState.value.copy(
             statusBanner = message,
             statusBannerIcon = icon,
-            statusBannerKey = System.currentTimeMillis()
+            statusBannerKey = key
         )
         statusBannerJob = serviceScope.launch {
             delay(STATUS_BANNER_MS)
-            uiState.value = uiState.value.copy(statusBanner = null)
+            if (uiState.value.statusBannerKey == key) {
+                uiState.value = uiState.value.copy(statusBanner = null)
+            }
         }
     }
 
@@ -869,6 +926,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         uiState.value = uiState.value.copy(
             side = activeConfig.side,
             opacity = activeConfig.opacity,
+            telemetryStyle = activeConfig.telemetryStyle,
+            cornerRadiusDp = activeConfig.cornerRadiusDp,
+            density = activeConfig.density,
+            handleStyle = activeConfig.handleStyle,
             expanded = false
         )
         isWindowExpandedState.value = false
@@ -894,7 +955,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     GameDeckEdgeHandle(
                         isLeft = uiState.value.side == GameDeckSide.LEFT,
                         isPressed = isHandlePressedState.value,
-                        visible = isHandleVisibleState.value
+                        visible = isHandleVisibleState.value,
+                        handleStyle = uiState.value.handleStyle
                     )
                 }
             }
@@ -1016,7 +1078,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         onToggleDashboardWidget = ::toggleDashboardWidget,
                         onResetDashboardWidgets = ::resetDashboardWidgets,
                         onMoveDashboardWidget = ::moveDashboardWidget,
+                        onCommitWidgetLayout = ::commitDashboardWidgetLayout,
                         onToggleKeepScreenOn = ::toggleKeepScreenOn,
+                        onToggleChargeHold = ::toggleChargeHold,
                         onToggleDnd = ::toggleDnd,
                         onToggleAutoBrightnessLock = ::toggleAutoBrightnessLock,
                         onToggleRotationLock = ::toggleRotationLock,
@@ -1027,6 +1091,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         onAppPickerVisibilityChanged = ::setAppPickerOpen,
                         onWidgetEditorVisibilityChanged = ::setWidgetEditorOpen,
                         onFloatingHudChange = ::applyFloatingHudConfig,
+                        onCrosshairChange = ::updateCrosshairConfig,
+                        onScreenRecordConfigChange = ::updateScreenRecordConfig,
+                        onToggleScreenRecord = ::toggleScreenRecord,
                         onOpenManager = ::openManager,
                         onCollapseSettled = ::handleCollapseSettled
                     )
@@ -1079,6 +1146,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             isCollapsing = false
             windowKey = "${activeConfig.side.key}|false"
             handleContainer.post { updateGestureExclusion() }
+            syncCrosshairOverlay()
         }.onFailure {
             runCatching { windowManager.removeViewImmediate(panelContainer) }
             runCatching { windowManager.removeViewImmediate(handleContainer) }
@@ -1092,6 +1160,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         recomposerJob?.cancel()
         runCatching { recomposer?.cancel() }
         recomposer = null
+        screenRecorder?.stopIfRunning()
+        removeCrosshairOverlay()
         panelHostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView = null
@@ -1289,16 +1359,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private fun selectProfileOverride(name: String?) {
-        if (profileAutoMode || name == null) {
-            showStatusBanner(
-                localizedText(
-                    "Matikan Auto Mode dulu untuk memilih profil",
-                    "Turn off Auto Mode to choose a profile"
-                ),
-                icon = "info"
-            )
-            return
-        }
+        if (name == null) return
+        profileAutoMode = false
 
         val label = when (name) {
             "eco" -> "Eco"
@@ -1308,7 +1370,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
         pendingOverrideLabel = label
         pendingOverrideUntilMs = System.currentTimeMillis() + 4_000L
-        uiState.value = uiState.value.copy(profileOverride = label)
+        uiState.value = uiState.value.copy(
+            profileAutoMode = false,
+            profileOverride = label
+        )
 
         serviceScope.launch {
             val ok = withContext(Dispatchers.IO) {
@@ -1316,10 +1381,6 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             }
             if (!ok) {
                 pendingOverrideLabel = null
-                showStatusBanner(
-                    localizedText("Gagal menerapkan profil", "Failed to apply profile"),
-                    icon = "error"
-                )
             }
         }
     }
@@ -1332,10 +1393,6 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 profileAutoMode = false,
                 profileOverride = uiState.value.profile
             )
-            showStatusBanner(
-                localizedText("Mode manual — pilih profil", "Manual mode — select a profile"),
-                icon = "info"
-            )
             return
         }
 
@@ -1346,14 +1403,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             profileOverride = "Auto"
         )
         serviceScope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 DaemonManager.clearProfileOverride()
-            }
-            if (!ok) {
-                showStatusBanner(
-                    localizedText("Gagal kembali ke Auto Mode", "Failed to restore Auto Mode"),
-                    icon = "error"
-                )
             }
         }
     }
@@ -1657,6 +1708,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private fun toggleMusicPlayPause() {
+        showStatusBanner(LuminaMediaListenerService.debugInfo(), icon = "info")
         LuminaMediaListenerService.playPause(this)
         serviceScope.launch {
             delay(180L)
@@ -1702,6 +1754,37 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         updateWindowLayout()
     }
 
+    private fun toggleChargeHold() {
+        val nextEnabled = !uiState.value.chargeHoldEnabled
+        val gamePkg = uiState.value.gamePackage
+        if (gamePkg.isNullOrBlank()) {
+            showStatusBanner(
+                localizedText("Buka game terlebih dahulu", "Open a game first"),
+                icon = "info"
+            )
+            return
+        }
+        uiState.value = uiState.value.copy(chargeHoldEnabled = nextEnabled)
+        serviceScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val configs = ConfigRepository.getAppConfigs()
+                val profile = configs[gamePkg] ?: AppProfileConfig(pkg = gamePkg, custom = true)
+                ConfigRepository.saveAppConfig(
+                    profile.copy(chargeHold = if (nextEnabled) "on" else "off")
+                )
+            }
+            if (result.isFailure) {
+                withContext(Dispatchers.Main) {
+                    uiState.value = uiState.value.copy(chargeHoldEnabled = !nextEnabled)
+                    showStatusBanner(
+                        localizedText("Gagal mengubah ChargeHold", "Failed to update ChargeHold"),
+                        icon = "error"
+                    )
+                }
+            }
+        }
+    }
+
     private fun applyFloatingHudConfig(config: FloatingFpsConfig) {
         FloatingFpsPrefs.save(this, config)
         uiState.value = uiState.value.copy(floatingHud = config)
@@ -1737,6 +1820,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             showProfileWidget = widgets.showProfile,
             showMusicWidget = widgets.showMusic,
             showRefreshRateWidget = widgets.showRefreshRate,
+            showChargeHoldWidget = widgets.showChargeHold,
+            showFpsMonitorWidget = widgets.showFpsMonitor,
             showKeepScreenOnWidget = widgets.showKeepScreenOn,
             showSlidersWidget = widgets.showSliders,
             widgetOrder = widgets.order
@@ -1757,6 +1842,23 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         applyDashboardWidgets(dashboardWidgets.copy(order = currentOrder))
     }
 
+    private fun commitDashboardWidgetLayout(order: List<String>, enabledKeys: Set<String>) {
+        val normalizedOrder = GameDeckPrefs.normalizeWidgetOrder(order.joinToString(","))
+        val cur = dashboardWidgets
+        applyDashboardWidgets(
+            cur.copy(
+                showTelemetry = "telemetry" in enabledKeys,
+                showProfile = "profile" in enabledKeys,
+                showMusic = "music" in enabledKeys,
+                showRefreshRate = "refresh_rate" in enabledKeys,
+                showChargeHold = "charge_hold" in enabledKeys,
+                showFpsMonitor = "fps_monitor" in enabledKeys,
+                showSliders = "sliders" in enabledKeys,
+                order = normalizedOrder
+            )
+        )
+    }
+
     private fun toggleDashboardWidget(widgetKey: String) {
         val cur = dashboardWidgets
         val candidate = when (widgetKey) {
@@ -1764,6 +1866,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             "profile" -> cur.copy(showProfile = !cur.showProfile)
             "music" -> cur.copy(showMusic = !cur.showMusic)
             "refresh_rate" -> cur.copy(showRefreshRate = !cur.showRefreshRate)
+            "charge_hold" -> cur.copy(showChargeHold = !cur.showChargeHold)
+            "fps_monitor" -> cur.copy(showFpsMonitor = !cur.showFpsMonitor)
             "sliders" -> cur.copy(showSliders = !cur.showSliders)
             else -> cur
         }
@@ -1772,6 +1876,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             candidate.showProfile,
             candidate.showMusic,
             candidate.showRefreshRate,
+            candidate.showChargeHold,
+            candidate.showFpsMonitor,
             candidate.showSliders
         ).count { it }
         if (activeCount == 0) {
@@ -1786,6 +1892,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             "profile" -> !cur.showProfile && candidate.showProfile
             "music" -> !cur.showMusic && candidate.showMusic
             "refresh_rate" -> !cur.showRefreshRate && candidate.showRefreshRate
+            "charge_hold" -> !cur.showChargeHold && candidate.showChargeHold
+            "fps_monitor" -> !cur.showFpsMonitor && candidate.showFpsMonitor
             "sliders" -> !cur.showSliders && candidate.showSliders
             else -> false
         }
@@ -1795,6 +1903,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 "profile" -> candidate.showProfile
                 "music" -> candidate.showMusic
                 "refresh_rate" -> candidate.showRefreshRate
+                "charge_hold" -> candidate.showChargeHold
+                "fps_monitor" -> candidate.showFpsMonitor
                 "sliders" -> candidate.showSliders
                 else -> false
             }
@@ -1982,6 +2092,81 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }.sortedBy { it.label.lowercase(Locale.ROOT) }
         uiState.value = uiState.value.copy(quickApps = nextQuickApps)
         lastMetricsMs = System.currentTimeMillis()
+    }
+
+    private fun updateScreenRecordConfig(updated: ScreenRecordConfig) {
+        screenRecordConfig = updated
+        ScreenRecordPrefs.save(this, updated)
+        uiState.value = uiState.value.copy(screenRecordConfig = updated)
+    }
+
+    private fun toggleScreenRecord() {
+        val recorder = screenRecorder ?: return
+        if (recorder.isRecording) {
+            recorder.stop()
+            return
+        }
+        val delayMs = if (screenRecordConfig.autoCollapse && uiState.value.expanded) {
+            uiState.value = uiState.value.copy(expanded = false)
+            360L
+        } else {
+            0L
+        }
+        recorder.start(screenRecordConfig, delayMs)
+    }
+
+    private fun updateCrosshairConfig(updated: CrosshairConfig) {
+        crosshairConfig = updated
+        CrosshairPrefs.save(this, updated)
+        uiState.value = uiState.value.copy(crosshair = updated)
+        syncCrosshairOverlay()
+    }
+
+    private fun syncCrosshairOverlay() {
+        if (!isAttached || !crosshairConfig.enabled) {
+            removeCrosshairOverlay()
+            return
+        }
+        val existing = crosshairView
+        if (existing != null) {
+            existing.config = crosshairConfig
+            return
+        }
+        val view = CrosshairOverlayView(this).apply {
+            config = crosshairConfig
+        }
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            windowAnimations = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        runCatching {
+            windowManager.addView(view, params)
+            crosshairView = view
+        }
+    }
+
+    private fun removeCrosshairOverlay() {
+        crosshairView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        crosshairView = null
     }
 
     private fun openManager() {

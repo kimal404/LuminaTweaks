@@ -55,9 +55,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.ViewSidebar
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -132,6 +136,8 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
             GameDeckService.sync(context, updated)
         }
     }
+
+
 
     fun setEnabled(enabled: Boolean) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -265,6 +271,75 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     opacity = config.opacity,
                                     onOpacityChange = { newOpacity ->
                                         save(config.copy(opacity = newOpacity))
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "panel_custom_group") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DeckSectionLabel(title = "Kostumisasi Panel")
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                DeckConnectedOptionChipsRow(
+                                    index = 0,
+                                    count = 4,
+                                    icon = Icons.Rounded.Speed,
+                                    title = "Gaya Telemetri",
+                                    options = listOf(
+                                        GameDeckTelemetryStyle.RING to "Ring",
+                                        GameDeckTelemetryStyle.BAR to "Bar",
+                                        GameDeckTelemetryStyle.GAUGE to "Gauge"
+                                    ),
+                                    selected = config.telemetryStyle,
+                                    onSelect = { style ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        save(config.copy(telemetryStyle = style))
+                                    }
+                                )
+
+                                DeckConnectedOptionChipsRow(
+                                    index = 1,
+                                    count = 4,
+                                    icon = Icons.Rounded.GridView,
+                                    title = "Kepadatan",
+                                    options = listOf(
+                                        GameDeckDensity.COMPACT to "Rapat",
+                                        GameDeckDensity.COMFORTABLE to "Lega"
+                                    ),
+                                    selected = config.density,
+                                    onSelect = { d ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        save(config.copy(density = d))
+                                    }
+                                )
+
+                                DeckConnectedCornerRadiusRow(
+                                    index = 2,
+                                    count = 4,
+                                    radiusDp = config.cornerRadiusDp,
+                                    onRadiusChange = { r ->
+                                        save(config.copy(cornerRadiusDp = r))
+                                    }
+                                )
+
+                                DeckConnectedOptionChipsRow(
+                                    index = 3,
+                                    count = 4,
+                                    icon = Icons.Rounded.Visibility,
+                                    title = "Gaya Handle",
+                                    options = listOf(
+                                        GameDeckHandleStyle.PILL to "Pill",
+                                        GameDeckHandleStyle.LINE to "Garis",
+                                        GameDeckHandleStyle.HIDDEN to "Sembunyi"
+                                    ),
+                                    selected = config.handleStyle,
+                                    onSelect = { hs ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        save(config.copy(handleStyle = hs))
                                     }
                                 )
                             }
@@ -631,3 +706,140 @@ private fun DeckConnectedOpacityRow(
         )
     }
 }
+
+@Composable
+private fun <T> DeckConnectedOptionChipsRow(
+    index: Int,
+    count: Int,
+    icon: ImageVector,
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = deckConnectedShape(index = index, count = count)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeckSquircleIcon(icon = icon)
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerHighest)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            options.forEach { (value, label) ->
+                val isSelected = value == selected
+                val bg by animateColorAsState(
+                    targetValue = if (isSelected) scheme.primary else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "optChipBg"
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "optChipFg"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(bg)
+                        .clickable { if (!isSelected) onSelect(value) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckConnectedCornerRadiusRow(
+    index: Int,
+    count: Int,
+    radiusDp: Int,
+    onRadiusChange: (Int) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val shape = deckConnectedShape(index = index, count = count)
+    var sliderVal by remember(radiusDp) { mutableFloatStateOf(radiusDp.coerceIn(14, 30).toFloat()) }
+    val displayed = sliderVal.roundToInt().coerceIn(14, 30)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeckSquircleIcon(icon = Icons.Rounded.Widgets)
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = "Radius Sudut",
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "$displayed dp",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = scheme.primary
+            )
+        }
+
+        Slider(
+            value = sliderVal,
+            onValueChange = { raw ->
+                val next = raw.roundToInt().coerceIn(14, 30)
+                if (next != displayed && next % 2 == 0) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                sliderVal = raw
+                onRadiusChange(next)
+            },
+            valueRange = 14f..30f,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+

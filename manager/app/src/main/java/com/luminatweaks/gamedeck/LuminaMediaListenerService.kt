@@ -218,15 +218,32 @@ class LuminaMediaListenerService : NotificationListenerService() {
             notifyListeners()
         }
 
+        fun debugInfo(): String {
+            val c = activeController ?: return "ctrl=null"
+            val pb = c.playbackState
+            return "ctrl=${c.packageName} st=${pb?.state} act=${pb?.actions}"
+        }
+
         fun playPause(context: Context) {
             val ctrl = activeController
             if (ctrl != null) {
                 val st = ctrl.playbackState?.state
-                if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                val wasPlaying = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+                if (wasPlaying) {
                     ctrl.transportControls.pause()
                 } else {
                     ctrl.transportControls.play()
                 }
+                mainHandler.postDelayed({
+                    val now = activeController?.playbackState?.state
+                    val nowPlaying = now == PlaybackState.STATE_PLAYING || now == PlaybackState.STATE_BUFFERING
+                    if (nowPlaying == wasPlaying) {
+                        dispatchMediaKey(
+                            context,
+                            if (wasPlaying) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY
+                        )
+                    }
+                }, 500L)
             } else {
                 dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             }

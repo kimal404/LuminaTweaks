@@ -2,7 +2,7 @@
 
 package com.luminatweaks.gamedeck
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -11,14 +11,13 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,18 +37,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -85,7 +80,6 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,22 +102,28 @@ private val DeckExitEasing = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
 private enum class DeckTab {
     MODE,
     TOOLS,
-    APPS
+    APPS,
+    WIDGETS
 }
 
 @Composable
 internal fun GameDeckEdgeHandle(
     isLeft: Boolean,
     isPressed: Boolean,
-    visible: Boolean
+    visible: Boolean,
+    handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL
 ) {
+    if (handleStyle == GameDeckHandleStyle.HIDDEN) return
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val density = LocalDensity.current
     var hinting by remember { mutableStateOf(true) }
 
+    val isLine = handleStyle == GameDeckHandleStyle.LINE
     val handleWidth by animateDpAsState(
         targetValue = when {
+            isLine && isPressed -> 4.dp
+            isLine -> 3.dp
             isPressed -> 8.dp
             hinting -> 7.dp
             else -> 5.dp
@@ -133,6 +133,8 @@ internal fun GameDeckEdgeHandle(
     )
     val handleHeight by animateDpAsState(
         targetValue = when {
+            isLine && isPressed -> 54.dp
+            isLine -> 42.dp
             isPressed -> 62.dp
             hinting -> 58.dp
             else -> 48.dp
@@ -187,19 +189,21 @@ internal fun GameDeckEdgeHandle(
             shape = CircleShape,
             color = scheme.primary,
             contentColor = scheme.onPrimary,
-            shadowElevation = 3.dp
+            shadowElevation = if (isLine) 1.dp else 3.dp
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(11.dp)
-                        .graphicsLayer { scaleX = if (isLeft) 1f else -1f }
-                )
+            if (!isLine) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(11.dp)
+                            .graphicsLayer { scaleX = if (isLeft) 1f else -1f }
+                    )
+                }
             }
         }
     }
@@ -226,7 +230,9 @@ fun GameDeckRoot(
     onToggleDashboardWidget: (String) -> Unit = {},
     onResetDashboardWidgets: () -> Unit = {},
     onMoveDashboardWidget: (Int, Int) -> Unit = { _, _ -> },
+    onCommitWidgetLayout: (List<String>, Set<String>) -> Unit = { _, _ -> },
     onToggleKeepScreenOn: () -> Unit = {},
+    onToggleChargeHold: () -> Unit = {},
     onToggleDnd: () -> Unit,
     onToggleAutoBrightnessLock: () -> Unit,
     onToggleRotationLock: () -> Unit,
@@ -237,6 +243,9 @@ fun GameDeckRoot(
     onAppPickerVisibilityChanged: (Boolean) -> Unit = {},
     onWidgetEditorVisibilityChanged: (Boolean) -> Unit = {},
     onFloatingHudChange: (FloatingFpsConfig) -> Unit = {},
+    onCrosshairChange: (CrosshairConfig) -> Unit = {},
+    onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
+    onToggleScreenRecord: () -> Unit = {},
     onOpenManager: () -> Unit,
     onCollapseSettled: () -> Unit
 ) {
@@ -278,15 +287,6 @@ fun GameDeckRoot(
         .coerceIn(with(density) { 300.dp.toPx() }, with(density) { 740.dp.toPx() })
         .coerceAtLeast(1f)
     val pivotY = (0.5f + (handleYOffsetPx.toFloat() / panelHeightPx)).coerceIn(0.10f, 0.90f)
-    var lastBanner by remember { mutableStateOf("") }
-    var lastBannerIcon by remember { mutableStateOf("check_circle") }
-    LaunchedEffect(current.statusBannerKey) {
-        current.statusBanner?.let {
-            lastBanner = it
-            lastBannerIcon = current.statusBannerIcon
-        }
-    }
-    val bannerText = current.statusBanner ?: lastBanner
 
     Box(modifier = Modifier.fillMaxSize()) {
         GameDeckRailStage(
@@ -297,25 +297,34 @@ fun GameDeckRoot(
             onCollapse = onCollapse,
             onQuickAppClick = onQuickAppClick,
             onToggleQuickApp = onToggleQuickApp,
-            onAppPickerVisibilityChanged = onAppPickerVisibilityChanged
+            onAppPickerVisibilityChanged = onAppPickerVisibilityChanged,
+            onCommitWidgetLayout = onCommitWidgetLayout,
+            onResetDashboardWidgets = onResetDashboardWidgets,
+            onWidgetEditorVisibilityChanged = onWidgetEditorVisibilityChanged,
+            onProfileSelected = onProfileSelected,
+            onSetAutoMode = onSetAutoMode,
+            onRefreshRateSelected = onRefreshRateSelected,
+            onToggleChargeHold = onToggleChargeHold,
+            onFloatingHudChange = onFloatingHudChange,
+            onMusicPrevious = onMusicPrevious,
+            onMusicPlayPause = onMusicPlayPause,
+            onMusicNext = onMusicNext,
+            onMusicSeek = onMusicSeek,
+            onOpenMusicApp = onOpenMusicApp,
+            onBrightnessChanged = onBrightnessChanged,
+            onVolumeChanged = onVolumeChanged,
+            onToggleMute = onToggleMute,
+            onToggleKeepScreenOn = onToggleKeepScreenOn,
+            onToggleDnd = onToggleDnd,
+            onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
+            onToggleRotationLock = onToggleRotationLock,
+            onClearRam = onClearRam,
+            onTakeScreenshot = onTakeScreenshot,
+            onOpenManager = onOpenManager,
+            onCrosshairChange = onCrosshairChange,
+            onScreenRecordConfigChange = onScreenRecordConfigChange,
+            onToggleScreenRecord = onToggleScreenRecord
         )
-
-        AnimatedVisibility(
-            visible = current.statusBanner != null,
-            enter = fadeIn(tween(200)) + slideInVertically(
-                animationSpec = tween(200),
-                initialOffsetY = { it / 2 }
-            ),
-            exit = fadeOut(tween(200)) + slideOutVertically(
-                animationSpec = tween(200),
-                targetOffsetY = { it / 2 }
-            ),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 18.dp)
-        ) {
-            StatusBannerPill(text = bannerText, iconName = lastBannerIcon)
-        }
     }
 }
 
@@ -328,7 +337,33 @@ private fun GameDeckRailStage(
     onCollapse: () -> Unit,
     onQuickAppClick: (String) -> Unit,
     onToggleQuickApp: (String) -> Unit,
-    onAppPickerVisibilityChanged: (Boolean) -> Unit
+    onAppPickerVisibilityChanged: (Boolean) -> Unit,
+    onCommitWidgetLayout: (List<String>, Set<String>) -> Unit,
+    onResetDashboardWidgets: () -> Unit,
+    onWidgetEditorVisibilityChanged: (Boolean) -> Unit,
+    onProfileSelected: (String?) -> Unit,
+    onSetAutoMode: (Boolean) -> Unit,
+    onRefreshRateSelected: (Int?) -> Unit,
+    onToggleChargeHold: () -> Unit,
+    onFloatingHudChange: (FloatingFpsConfig) -> Unit,
+    onMusicPrevious: () -> Unit = {},
+    onMusicPlayPause: () -> Unit = {},
+    onMusicNext: () -> Unit = {},
+    onMusicSeek: (Long) -> Unit = {},
+    onOpenMusicApp: () -> Unit = {},
+    onBrightnessChanged: (Int, Boolean) -> Unit = { _, _ -> },
+    onVolumeChanged: (Int) -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onToggleKeepScreenOn: () -> Unit = {},
+    onToggleDnd: () -> Unit = {},
+    onToggleAutoBrightnessLock: () -> Unit = {},
+    onToggleRotationLock: () -> Unit = {},
+    onClearRam: () -> Unit = {},
+    onTakeScreenshot: () -> Unit = {},
+    onOpenManager: () -> Unit = {},
+    onCrosshairChange: (CrosshairConfig) -> Unit = {},
+    onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
+    onToggleScreenRecord: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -341,13 +376,18 @@ private fun GameDeckRailStage(
     var activeTab by remember { mutableStateOf(DeckTab.MODE) }
     var lastMainTab by remember { mutableStateOf(DeckTab.MODE) }
     val appsOpen = activeTab == DeckTab.APPS
+    val widgetsOpen = activeTab == DeckTab.WIDGETS
 
     LaunchedEffect(appsOpen) {
         onAppPickerVisibilityChanged(appsOpen)
     }
 
+    LaunchedEffect(widgetsOpen) {
+        onWidgetEditorVisibilityChanged(widgetsOpen)
+    }
+
     LaunchedEffect(isWindowExpanded) {
-        if (!isWindowExpanded && activeTab == DeckTab.APPS) {
+        if (!isWindowExpanded && (activeTab == DeckTab.APPS || activeTab == DeckTab.WIDGETS)) {
             activeTab = lastMainTab
         }
     }
@@ -358,14 +398,14 @@ private fun GameDeckRailStage(
         val railWidth = if (isCompactPortrait) 64.dp else DECK_RAIL_WIDTH_DP.dp
         val gap = if (isCompactPortrait) 8.dp else DECK_RAIL_GAP_DP.dp
         val availableWidth = (maxWidth - horizPad * 2).coerceAtLeast(280.dp)
-        val pickerWidth = (availableWidth - railWidth - gap).coerceIn(220.dp, 354.dp)
+        val panelWidth = (availableWidth - railWidth - gap).coerceIn(220.dp, DECK_CARD_WIDTH_DP.dp)
         val heightFraction = if (isCompactPortrait) 0.70f else 0.86f
         val railHeight = (maxHeight * heightFraction).coerceIn(
             if (isCompactPortrait) 380.dp else 296.dp,
             if (isCompactPortrait) 600.dp else 400.dp
         )
 
-        val totalWidthDp = if (appsOpen) railWidth + gap + pickerWidth else railWidth
+        val totalWidthDp = railWidth + gap + panelWidth
         val fullSlidePx = with(density) { (totalWidthDp + horizPad + 18.dp).toPx() }
         val closeThresholdPx = with(density) { 24.dp.toPx() }
 
@@ -428,121 +468,185 @@ private fun GameDeckRailStage(
         }
 
         val shellBg = scheme.surfaceContainerLow.copy(alpha = safeAlpha)
+        val scrimAlpha = if (widgetsOpen) 0.48f else 0.26f
 
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.26f * progress))
-                .pointerInput(Unit) {
-                    detectTapGestures { onCollapse() }
+                .background(Color.Black.copy(alpha = scrimAlpha * progress))
+                .pointerInput(widgetsOpen) {
+                    detectTapGestures {
+                        if (!widgetsOpen) {
+                            onCollapse()
+                        }
+                    }
                 }
         )
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .displayCutoutPadding()
-                .padding(horizontal = horizPad, vertical = 8.dp)
-        ) {
-            val railNode: @Composable () -> Unit = {
-                DeckSideRail(
-                    width = railWidth,
-                    height = railHeight,
-                    backgroundColor = shellBg,
-                    activeTab = activeTab,
-                    quickApps = state.quickApps,
-                    dismissSwipe = dismissSwipe,
-                    onSelectTab = { tab ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (tab == DeckTab.APPS) {
-                            activeTab = if (activeTab == DeckTab.APPS) lastMainTab else DeckTab.APPS
-                        } else {
-                            lastMainTab = tab
-                            activeTab = tab
+        AnimatedContent(
+            targetState = widgetsOpen,
+            transitionSpec = {
+                (fadeIn(tween(180)) + scaleIn(initialScale = 0.97f, animationSpec = tween(200))) togetherWith
+                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = tween(160)))
+            },
+            label = "deckFullWidgetEditorSwitch"
+        ) { showFullEditor ->
+            if (showFullEditor) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(scheme.surface)
+                        .graphicsLayer {
+                            alpha = (progress / 0.55f).coerceIn(0f, 1f)
                         }
-                    },
-                    onQuickAppClick = { pkg ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onQuickAppClick(pkg)
-                    }
-                )
-            }
-
-            val appsPickerNode: @Composable () -> Unit = {
-                AnimatedVisibility(
-                    visible = appsOpen,
-                    enter = fadeIn(tween(180)) +
-                        expandHorizontally(
-                            expandFrom = if (isLeft) Alignment.Start else Alignment.End,
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f)
-                        ) +
-                        scaleIn(
-                            initialScale = 0.94f,
-                            transformOrigin = TransformOrigin(if (isLeft) 0f else 1f, 0.5f),
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f)
-                        ),
-                    exit = fadeOut(tween(130)) +
-                        shrinkHorizontally(
-                            shrinkTowards = if (isLeft) Alignment.Start else Alignment.End,
-                            animationSpec = tween(170, easing = DeckExitEasing)
-                        ) +
-                        scaleOut(
-                            targetScale = 0.95f,
-                            transformOrigin = TransformOrigin(if (isLeft) 0f else 1f, 0.5f),
-                            animationSpec = tween(150)
-                        )
                 ) {
-                    val panelShape = RoundedCornerShape(30.dp)
                     Box(
                         modifier = Modifier
-                            .padding(
-                                start = if (isLeft) gap else 0.dp,
-                                end = if (isLeft) 0.dp else gap
-                            )
-                            .width(pickerWidth)
-                            .height(railHeight)
-                            .shadow(12.dp, panelShape)
-                            .clip(panelShape)
-                            .background(shellBg)
+                            .fillMaxSize()
+                            .displayCutoutPadding()
+                            .padding(horizontal = horizPad, vertical = 8.dp)
                     ) {
-                        DeckAppsPickerPanel(
-                            quickApps = state.quickApps,
-                            onToggleQuickApp = { pkg ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleQuickApp(pkg)
-                            },
+                        DeckWidgetEditorPanel(
+                            state = state,
+                            onCommitWidgetLayout = onCommitWidgetLayout,
+                            onResetWidgets = onResetDashboardWidgets,
                             onClose = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activeTab = lastMainTab
+                                activeTab = DeckTab.MODE
                             }
                         )
                     }
                 }
-            }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .displayCutoutPadding()
+                        .padding(horizontal = horizPad, vertical = 8.dp)
+                ) {
+                    val railNode: @Composable () -> Unit = {
+                        DeckSideRail(
+                            width = railWidth,
+                            height = railHeight,
+                            backgroundColor = shellBg,
+                            activeTab = activeTab,
+                            quickApps = state.quickApps,
+                            dismissSwipe = dismissSwipe,
+                            onSelectTab = { tab ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (tab == DeckTab.APPS) {
+                                    activeTab = if (activeTab == DeckTab.APPS) lastMainTab else DeckTab.APPS
+                                } else {
+                                    lastMainTab = tab
+                                    activeTab = tab
+                                }
+                            },
+                            onQuickAppClick = { pkg ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onQuickAppClick(pkg)
+                            }
+                        )
+                    }
 
-            Row(
-                modifier = Modifier
-                    .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
-                    .graphicsLayer {
-                        val s = 0.96f + 0.04f * progress
-                        scaleX = s
-                        scaleY = s
-                        alpha = (progress / 0.55f).coerceIn(0f, 1f)
-                        translationX = if (isLeft) {
-                            -(1f - progress) * fullSlidePx
-                        } else {
-                            (1f - progress) * fullSlidePx
+                    val mainPanelNode: @Composable () -> Unit = {
+                        val panelShape = RoundedCornerShape((state.cornerRadiusDp + 6).coerceIn(18, 34).dp)
+                        Box(
+                            modifier = Modifier
+                                .width(panelWidth)
+                                .height(railHeight)
+                                .shadow(12.dp, panelShape)
+                                .clip(panelShape)
+                                .background(shellBg)
+                        ) {
+                            AnimatedContent(
+                                targetState = activeTab,
+                                transitionSpec = {
+                                    (fadeIn(tween(160)) + slideInVertically(
+                                        animationSpec = tween(190, easing = FastOutSlowInEasing),
+                                        initialOffsetY = { it / 18 }
+                                    )) togetherWith (fadeOut(tween(110)) + slideOutVertically(
+                                        animationSpec = tween(130, easing = FastOutSlowInEasing),
+                                        targetOffsetY = { -it / 22 }
+                                    ))
+                                },
+                                label = "deckTabPanelSwitch"
+                            ) { tab ->
+                                when (tab) {
+                                    DeckTab.MODE, DeckTab.WIDGETS -> DeckModePanel(
+                                        state = state,
+                                        onProfileSelected = onProfileSelected,
+                                        onSetAutoMode = onSetAutoMode,
+                                        onRefreshRateSelected = onRefreshRateSelected,
+                                        onToggleChargeHold = onToggleChargeHold,
+                                        onFloatingHudChange = onFloatingHudChange,
+                                        onMusicPrevious = onMusicPrevious,
+                                        onMusicPlayPause = onMusicPlayPause,
+                                        onMusicNext = onMusicNext,
+                                        onMusicSeek = onMusicSeek,
+                                        onOpenMusicApp = onOpenMusicApp,
+                                        onBrightnessChanged = onBrightnessChanged,
+                                        onVolumeChanged = onVolumeChanged,
+                                        onToggleMute = onToggleMute,
+                                        onOpenWidgetEditor = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            lastMainTab = DeckTab.MODE
+                                            activeTab = DeckTab.WIDGETS
+                                        }
+                                    )
+                                    DeckTab.TOOLS -> DeckToolsPanel(
+                                        state = state,
+                                        onToggleKeepScreenOn = onToggleKeepScreenOn,
+                                        onToggleDnd = onToggleDnd,
+                                        onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
+                                        onToggleRotationLock = onToggleRotationLock,
+                                        onClearRam = onClearRam,
+                                        onTakeScreenshot = onTakeScreenshot,
+                                        onOpenManager = onOpenManager,
+                                        onCrosshairChange = onCrosshairChange,
+                                        onScreenRecordConfigChange = onScreenRecordConfigChange,
+                                        onToggleScreenRecord = onToggleScreenRecord
+                                    )
+                                    DeckTab.APPS -> DeckAppsPickerPanel(
+                                        quickApps = state.quickApps,
+                                        onToggleQuickApp = { pkg ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleQuickApp(pkg)
+                                        },
+                                        onClose = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            activeTab = lastMainTab
+                                        }
+                                    )
+                                }
+                            }
                         }
-                        transformOrigin = TransformOrigin(if (isLeft) 0f else 1f, pivotY)
-                    },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isLeft) {
-                    railNode()
-                    appsPickerNode()
-                } else {
-                    appsPickerNode()
-                    railNode()
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                            .graphicsLayer {
+                                val s = 0.96f + 0.04f * progress
+                                scaleX = s
+                                scaleY = s
+                                alpha = (progress / 0.55f).coerceIn(0f, 1f)
+                                translationX = if (isLeft) {
+                                    -(1f - progress) * fullSlidePx
+                                } else {
+                                    (1f - progress) * fullSlidePx
+                                }
+                                transformOrigin = TransformOrigin(if (isLeft) 0f else 1f, pivotY)
+                            },
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isLeft) {
+                            railNode()
+                            mainPanelNode()
+                        } else {
+                            mainPanelNode()
+                            railNode()
+                        }
+                    }
                 }
             }
         }
@@ -582,7 +686,7 @@ private fun DeckSideRail(
             RailNavItem(
                 icon = Icons.Rounded.Speed,
                 label = "Mode",
-                selected = activeTab == DeckTab.MODE,
+                selected = activeTab == DeckTab.MODE || activeTab == DeckTab.WIDGETS,
                 onClick = { onSelectTab(DeckTab.MODE) }
             )
             RailNavItem(
@@ -784,50 +888,6 @@ private fun RailQuickAppTile(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
                 color = scheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusBannerPill(text: String, iconName: String) {
-    val scheme = MaterialTheme.colorScheme
-    val icon = when (iconName) {
-        "error" -> Icons.Rounded.Error
-        "info" -> Icons.Rounded.Info
-        else -> Icons.Rounded.CheckCircle
-    }
-    Surface(
-        shape = CircleShape,
-        color = scheme.surfaceContainerHighest,
-        contentColor = scheme.onSurface,
-        shadowElevation = 10.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (iconName == "error") scheme.error else scheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = text,
-                style = TextStyle(
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }
