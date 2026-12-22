@@ -193,6 +193,24 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var floatingRecordView: ComposeView? = null
     private var floatingRecordParams: WindowManager.LayoutParams? = null
     private var crosshairConfig = CrosshairConfig()
+    private var mappingConfig = MappingConfig(false, emptyList(), emptyList())
+    private var mappingBusy = false
+    private val mappingClient by lazy { GameDeckFreeformClient(this) }
+    private val touchInjector by lazy {
+        TouchInjector(mappingClient, { realScreenSize().first }, { realScreenSize().second })
+    }
+    private val macroPlayer by lazy { MacroPlayer(serviceScope, touchInjector) }
+    private val mappingOverlay by lazy {
+        MappingOverlayController(this, windowManager, touchInjector, macroPlayer)
+    }
+    private val mappingActions by lazy {
+        MappingActions(
+            onConfigChange = ::updateMappingConfig,
+            onEditLayout = ::startMappingEdit,
+            onRecord = ::startMacroRecord,
+            onPlayMacro = ::playMacroTest
+        )
+    }
     private var screenRecordConfig = ScreenRecordConfig()
     private var recordStateJob: Job? = null
     private var lastHandledRecordNoticeKey = 0L
@@ -280,9 +298,11 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         dashboardWidgets = GameDeckPrefs.loadWidgets(this)
         crosshairConfig = CrosshairPrefs.load(this)
         screenRecordConfig = ScreenRecordPrefs.load(this)
+        mappingConfig = MappingStore.load(this)
         ensureRecordStateObserver()
         uiState.value = uiState.value.copy(
             crosshair = crosshairConfig,
+            mapping = mappingConfig,
             screenRecordConfig = screenRecordConfig
         )
         uiState.value = uiState.value.copy(
@@ -356,6 +376,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         transitionJob?.cancel()
         freeformManager?.releaseAll()
         detachOverlay()
+        mappingClient.shutdown()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
@@ -1077,6 +1098,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         onScreenRecordConfigChange = ::updateScreenRecordConfig,
                         onToggleScreenRecord = ::toggleScreenRecord,
                         onTogglePauseScreenRecord = ::togglePauseScreenRecord,
+                        mappingActions = mappingActions,
                         onOpenManager = ::openManager,
                         onCollapseSettled = ::handleCollapseSettled
                     )
@@ -1131,6 +1153,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             handleContainer.post { updateGestureExclusion() }
             syncCrosshairOverlay()
             syncFloatingRecordOverlay()
+            refreshMapping()
         }.onFailure {
             runCatching { windowManager.removeViewImmediate(panelContainer) }
             runCatching { windowManager.removeViewImmediate(handleContainer) }
@@ -1146,6 +1169,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         recomposer = null
         removeCrosshairOverlay()
         removeFloatingRecordOverlay()
+        mappingBusy = false
+        mappingOverlay.hide()
         panelHostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         hostView = null
@@ -2192,6 +2217,96 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         CrosshairPrefs.save(this, updated)
         uiState.value = uiState.value.copy(crosshair = updated)
         syncCrosshairOverlay()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun realScreenSize(): Pair<Int, Int> {
+        val dm = android.util.DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(dm)
+        return dm.widthPixels to dm.heightPixels
+    }
+
+    private fun updateMappingConfig(updated: MappingConfig) {
+        mappingConfig = updated
+        MappingStore.save(this, updated)
+        uiState.value = uiState.value.copy(mapping = updated)
+        refreshMapping()
+    }
+
+    /** Connects the root helper when needed, then shows or hides the play-mode buttons. */
+    private fun refreshMapping() {
+        if (mappingConfig.enabled && !uiState.value.mappingRootReady) {
+            serviceScope.launch {
+                val ok = withContext(Dispatchers.IO) { touchInjector.connect() }
+                uiState.value = uiState.value.copy(mappingRootReady = ok)
+                syncMappingOverlay()
+            }
+        } else {
+            syncMappingOverlay()
+        }
+    }
+
+    private fun syncMappingOverlay() {
+        if (mappingBusy) return
+        val c = mappingConfig
+        if (!isAttached || !c.enabled || c.buttons.isEmpty() || !uiState.value.mappingRootReady) {
+            mappingOverlay.hide()
+        } else {
+            mappingOverlay.showPlay(c)
+        }
+    }
+
+    private fun startMappingEdit() {
+        if (mappingConfig.buttons.isEmpty()) return
+        setExpanded(false)
+        mappingBusy = true
+        mappingOverlay.showEdit(
+            config = mappingConfig,
+            onChange = { updated ->
+                mappingConfig = updated
+                MappingStore.save(this, updated)
+                uiState.value = uiState.value.copy(mapping = updated)
+            },
+            onDone = {
+                mappingBusy = false
+                mappingOverlay.hide()
+                syncMappingOverlay()
+                setExpanded(true)
+            }
+        )
+    }
+
+    private fun startMacroRecord() {
+        setExpanded(false)
+        mappingBusy = true
+        mappingOverlay.showRecord { steps ->
+            mappingBusy = false
+            if (steps != null && steps.size >= 2) {
+                val next = mappingConfig.macros.size + 1
+                val macro = Macro(
+                    id = java.util.UUID.randomUUID().toString(),
+                    name = "Macro $next",
+                    steps = steps,
+                    repeat = false
+                )
+                updateMappingConfig(mappingConfig.copy(macros = mappingConfig.macros + macro))
+            } else {
+                syncMappingOverlay()
+            }
+            setExpanded(true)
+        }
+    }
+
+    private fun playMacroTest(id: String) {
+        val macro = mappingConfig.macros.firstOrNull { it.id == id } ?: return
+        setExpanded(false)
+        serviceScope.launch {
+            val ok = withContext(Dispatchers.IO) { touchInjector.connect() }
+            uiState.value = uiState.value.copy(mappingRootReady = ok)
+            if (!ok) return@launch
+            delay(600)
+            macroPlayer.play(macro)
+        }
     }
 
     private fun syncCrosshairOverlay() {

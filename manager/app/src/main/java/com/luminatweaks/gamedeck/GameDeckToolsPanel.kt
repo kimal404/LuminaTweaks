@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenLockRotation
 import androidx.compose.material.icons.rounded.Videocam
@@ -78,7 +79,8 @@ import com.luminatweaks.ui.component.pressScale
 private enum class ToolsSubpage {
     MAIN,
     CROSSHAIR,
-    SCREEN_RECORD
+    SCREEN_RECORD,
+    MAPPING
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -114,6 +116,7 @@ internal fun DeckToolsPanel(
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
+    mappingActions: MappingActions = MappingActions.None,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -161,6 +164,14 @@ internal fun DeckToolsPanel(
                 onConfigChange = onScreenRecordConfigChange,
                 onToggleRecord = onToggleScreenRecord,
                 onTogglePause = onTogglePauseScreenRecord,
+                onBack = { subpage = ToolsSubpage.MAIN }
+            )
+            ToolsSubpage.MAPPING -> DeckMappingPanel(
+                config = state.mapping,
+                rootReady = state.mappingRootReady,
+                cornerRadiusDp = state.cornerRadiusDp,
+                compact = isCompact,
+                actions = mappingActions,
                 onBack = { subpage = ToolsSubpage.MAIN }
             )
             ToolsSubpage.MAIN -> Column(
@@ -324,6 +335,26 @@ internal fun DeckToolsPanel(
                         active = state.crosshair.enabled,
                         accent = ToolsFeatureAccent.PRIMARY,
                         spinBadge = false,
+                        shape = RoundedCornerShape(innerRadius),
+                        height = tileHeight,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            subpage = ToolsSubpage.CROSSHAIR
+                        }
+                    )
+
+                    ToolsUniformFeatureRow(
+                        icon = Icons.Rounded.TouchApp,
+                        title = deckLabel("Mapping & Makro", "Mapping & Macro"),
+                        subtitle = if (state.mapping.enabled) {
+                            "${deckLabel("Aktif", "On")} · ${state.mapping.buttons.size} ${deckLabel("tombol", "buttons")}"
+                        } else {
+                            deckLabel("Mati", "Off")
+                        },
+                        pillText = if (state.mapping.enabled) "ON" else null,
+                        active = state.mapping.enabled,
+                        accent = ToolsFeatureAccent.PRIMARY,
+                        spinBadge = false,
                         shape = RoundedCornerShape(
                             topStart = innerRadius,
                             topEnd = innerRadius,
@@ -333,7 +364,7 @@ internal fun DeckToolsPanel(
                         height = tileHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            subpage = ToolsSubpage.CROSSHAIR
+                            subpage = ToolsSubpage.MAPPING
                         }
                     )
                 }

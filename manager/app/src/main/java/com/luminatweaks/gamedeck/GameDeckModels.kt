@@ -128,6 +128,8 @@ data class GameDeckUiState(
     val statusBannerIcon: String = "check_circle",
     val statusBannerKey: Long = 0L,
     val crosshair: CrosshairConfig = CrosshairConfig(),
+    val mapping: MappingConfig = MappingConfig(false, emptyList(), emptyList()),
+    val mappingRootReady: Boolean = false,
     val screenRecordConfig: ScreenRecordConfig = ScreenRecordConfig(),
     val isScreenRecording: Boolean = false,
     val isScreenRecordPaused: Boolean = false,
