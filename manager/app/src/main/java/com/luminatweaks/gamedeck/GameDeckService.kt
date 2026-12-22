@@ -277,28 +277,30 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         dashboardWidgets = GameDeckPrefs.loadWidgets(this)
         crosshairConfig = CrosshairPrefs.load(this)
         screenRecordConfig = ScreenRecordPrefs.load(this)
-        screenRecorder = GameDeckScreenRecorder(
-            context = this,
-            onStateChange = { recording, sec ->
-                uiState.value = uiState.value.copy(
-                    isScreenRecording = recording,
-                    screenRecordElapsedSec = sec
-                )
-            },
-            onNotice = { msg, icon ->
-                val key = System.currentTimeMillis()
-                uiState.value = uiState.value.copy(
-                    statusBanner = msg,
-                    statusBannerIcon = icon,
-                    statusBannerKey = key
-                )
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    if (uiState.value.statusBannerKey == key) {
-                        uiState.value = uiState.value.copy(statusBanner = null)
-                    }
-                }, 2600L)
-            }
-        )
+        if (screenRecorder == null) {
+            screenRecorder = GameDeckScreenRecorder(
+                context = this,
+                onStateChange = { recording, sec ->
+                    uiState.value = uiState.value.copy(
+                        isScreenRecording = recording,
+                        screenRecordElapsedSec = sec
+                    )
+                },
+                onNotice = { msg, icon ->
+                    val key = System.currentTimeMillis()
+                    uiState.value = uiState.value.copy(
+                        statusBanner = msg,
+                        statusBannerIcon = icon,
+                        statusBannerKey = key
+                    )
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (uiState.value.statusBannerKey == key) {
+                            uiState.value = uiState.value.copy(statusBanner = null)
+                        }
+                    }, 2600L)
+                }
+            )
+        }
         uiState.value = uiState.value.copy(
             crosshair = crosshairConfig,
             screenRecordConfig = screenRecordConfig

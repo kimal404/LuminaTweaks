@@ -134,7 +134,10 @@ internal class GameDeckScreenRecorder(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val busy = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
+    @Volatile
     private var activeProcess: Process? = null
+    @Volatile
+    private var activeOutPath: String? = null
     private var startElapsedMs = 0L
     private var pendingStart: Runnable? = null
 
@@ -178,17 +181,49 @@ internal class GameDeckScreenRecorder(
             return
         }
         if (!isRecording) return
-        stopRequested.set(true)
+        if (!stopRequested.compareAndSet(false, true)) return
+        val outPath = activeOutPath
         thread(name = "lumina-rec-stop", isDaemon = true) {
             val pf = pidFile.absolutePath.replace("'", "'\\''")
-            val stopCmd = "for i in 1 2 3 4 5; do p=\$(cat '$pf' 2>/dev/null); if [ -n \"\$p\" ]; then kill -2 \"\$p\" 2>/dev/null; break; fi; sleep 0.1; done"
+            val qOut = outPath?.replace("'", "'\\''").orEmpty()
+            val pkillFallback = if (qOut.isNotEmpty()) {
+                "pkill -2 -f '$qOut' 2>/dev/null; "
+            } else {
+                ""
+            }
+            val stopCmd = """
+                for i in 1 2 3 4 5 6 7 8 9 10; do
+                    p=${'$'}(cat '$pf' 2>/dev/null)
+                    if [ -n "${'$'}p" ] && kill -0 "${'$'}p" 2>/dev/null; then
+                        kill -2 "${'$'}p" 2>/dev/null
+                        $pkillFallback
+                        break
+                    fi
+                    ${if (qOut.isNotEmpty()) "if pkill -2 -f '$qOut' 2>/dev/null; then break; fi" else ""}
+                    sleep 0.1
+                done
+            """.trimIndent()
             runCatching {
                 ProcessBuilder("su", "-c", stopCmd)
                     .start()
                     .waitFor(3, TimeUnit.SECONDS)
             }
             val proc = activeProcess
-            if (proc != null && !proc.waitFor(6, TimeUnit.SECONDS)) {
+            if (proc != null && !proc.waitFor(5, TimeUnit.SECONDS)) {
+                val forceCmd = buildString {
+                    append("p=\$(cat '$pf' 2>/dev/null); ")
+                    append("if [ -n \"\$p\" ] && kill -0 \"\$p\" 2>/dev/null; then ")
+                    append("kill -15 \"\$p\" 2>/dev/null; sleep 0.3; kill -9 \"\$p\" 2>/dev/null; ")
+                    append("fi")
+                    if (qOut.isNotEmpty()) {
+                        append("; pkill -15 -f '$qOut' 2>/dev/null; sleep 0.2; pkill -9 -f '$qOut' 2>/dev/null")
+                    }
+                }
+                runCatching {
+                    ProcessBuilder("su", "-c", forceCmd)
+                        .start()
+                        .waitFor(3, TimeUnit.SECONDS)
+                }
                 proc.destroyForcibly()
             }
         }
@@ -218,6 +253,7 @@ internal class GameDeckScreenRecorder(
         // exec menjaga PID sama dengan $$ dan tetap di foreground agar SIGINT memfinalisasi MP4
         val cmd = "mkdir -p '$qDir' || exit 1; rm -f '$qPid'; echo \$\$ > '$qPid'; exec /system/bin/screenrecord --bit-rate $bitrateBps ${sizeFlag}--time-limit $timeLimit '$qOut'"
 
+        activeOutPath = outFile.absolutePath
         isRecording = true
         startElapsedMs = System.currentTimeMillis()
         mainHandler.post {
@@ -239,6 +275,7 @@ internal class GameDeckScreenRecorder(
                 errMsg = t.message.orEmpty()
             } finally {
                 activeProcess = null
+                activeOutPath = null
                 runCatching { pidFile.delete() }
                 isRecording = false
                 busy.set(false)
