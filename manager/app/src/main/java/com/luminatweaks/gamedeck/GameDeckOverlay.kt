@@ -246,6 +246,7 @@ fun GameDeckRoot(
     onCrosshairChange: (CrosshairConfig) -> Unit = {},
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
+    onTogglePauseScreenRecord: () -> Unit = {},
     onOpenManager: () -> Unit,
     onCollapseSettled: () -> Unit
 ) {
@@ -323,7 +324,8 @@ fun GameDeckRoot(
             onOpenManager = onOpenManager,
             onCrosshairChange = onCrosshairChange,
             onScreenRecordConfigChange = onScreenRecordConfigChange,
-            onToggleScreenRecord = onToggleScreenRecord
+            onToggleScreenRecord = onToggleScreenRecord,
+            onTogglePauseScreenRecord = onTogglePauseScreenRecord
         )
     }
 }
@@ -363,7 +365,8 @@ private fun GameDeckRailStage(
     onOpenManager: () -> Unit = {},
     onCrosshairChange: (CrosshairConfig) -> Unit = {},
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
-    onToggleScreenRecord: () -> Unit = {}
+    onToggleScreenRecord: () -> Unit = {},
+    onTogglePauseScreenRecord: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -603,7 +606,8 @@ private fun GameDeckRailStage(
                                         onOpenManager = onOpenManager,
                                         onCrosshairChange = onCrosshairChange,
                                         onScreenRecordConfigChange = onScreenRecordConfigChange,
-                                        onToggleScreenRecord = onToggleScreenRecord
+                                        onToggleScreenRecord = onToggleScreenRecord,
+                                        onTogglePauseScreenRecord = onTogglePauseScreenRecord
                                     )
                                     DeckTab.APPS -> DeckAppsPickerPanel(
                                         quickApps = state.quickApps,

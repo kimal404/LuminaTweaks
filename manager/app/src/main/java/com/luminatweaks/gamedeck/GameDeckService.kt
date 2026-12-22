@@ -194,7 +194,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var floatingRecordParams: WindowManager.LayoutParams? = null
     private var crosshairConfig = CrosshairConfig()
     private var screenRecordConfig = ScreenRecordConfig()
-    private var screenRecorder: GameDeckScreenRecorder? = null
+    private var recordStateJob: Job? = null
+    private var lastHandledRecordNoticeKey = 0L
     private var pendingExpandFrameCallback: Choreographer.FrameCallback? = null
     private var telemetryJob: Job? = null
     private var transitionJob: Job? = null
@@ -279,32 +280,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         dashboardWidgets = GameDeckPrefs.loadWidgets(this)
         crosshairConfig = CrosshairPrefs.load(this)
         screenRecordConfig = ScreenRecordPrefs.load(this)
-        if (screenRecorder == null) {
-            screenRecorder = GameDeckScreenRecorder(
-                context = this,
-                onStateChange = { recording, paused, sec ->
-                    uiState.value = uiState.value.copy(
-                        isScreenRecording = recording,
-                        isScreenRecordPaused = paused,
-                        screenRecordElapsedSec = sec
-                    )
-                    syncFloatingRecordOverlay()
-                },
-                onNotice = { msg, icon ->
-                    val key = System.currentTimeMillis()
-                    uiState.value = uiState.value.copy(
-                        statusBanner = msg,
-                        statusBannerIcon = icon,
-                        statusBannerKey = key
-                    )
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        if (uiState.value.statusBannerKey == key) {
-                            uiState.value = uiState.value.copy(statusBanner = null)
-                        }
-                    }, 2600L)
-                }
-            )
-        }
+        ensureRecordStateObserver()
         uiState.value = uiState.value.copy(
             crosshair = crosshairConfig,
             screenRecordConfig = screenRecordConfig
@@ -374,6 +350,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     override fun onDestroy() {
+        recordStateJob?.cancel()
+        GameDeckRecordService.stopRecording(this)
         telemetryJob?.cancel()
         transitionJob?.cancel()
         freeformManager?.releaseAll()
@@ -1100,6 +1078,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         onCrosshairChange = ::updateCrosshairConfig,
                         onScreenRecordConfigChange = ::updateScreenRecordConfig,
                         onToggleScreenRecord = ::toggleScreenRecord,
+                        onTogglePauseScreenRecord = ::togglePauseScreenRecord,
                         onOpenManager = ::openManager,
                         onCollapseSettled = ::handleCollapseSettled
                     )
@@ -1167,7 +1146,6 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         recomposerJob?.cancel()
         runCatching { recomposer?.cancel() }
         recomposer = null
-        screenRecorder?.stopIfRunning()
         removeCrosshairOverlay()
         removeFloatingRecordOverlay()
         panelHostView?.let { runCatching { windowManager.removeViewImmediate(it) } }
@@ -2108,19 +2086,54 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         uiState.value = uiState.value.copy(screenRecordConfig = updated)
     }
 
+    private fun ensureRecordStateObserver() {
+        if (recordStateJob?.isActive == true) return
+        recordStateJob = serviceScope.launch(Dispatchers.Main) {
+            GameDeckRecordService.sessionState.collect { session ->
+                uiState.value = uiState.value.copy(
+                    isScreenRecording = session.isRecording,
+                    isScreenRecordPaused = session.isPaused,
+                    isScreenRecordSaving = session.isSaving,
+                    screenRecordElapsedSec = session.elapsedSec
+                )
+                syncFloatingRecordOverlay()
+                val notice = session.notice
+                if (notice != null && notice.key != lastHandledRecordNoticeKey) {
+                    lastHandledRecordNoticeKey = notice.key
+                    showStatusBanner(notice.message, notice.icon)
+                }
+            }
+        }
+    }
+
     private fun toggleScreenRecord() {
-        val recorder = screenRecorder ?: return
-        if (recorder.isRecording) {
-            recorder.stop()
+        val session = GameDeckRecordService.sessionState.value
+        if (session.isSaving) return
+        if (session.isRecording) {
+            GameDeckRecordService.stopRecording(this)
             return
         }
-        val delayMs = if (screenRecordConfig.autoCollapse && uiState.value.expanded) {
-            uiState.value = uiState.value.copy(expanded = false)
-            360L
+        val fpsOptions = GameDeckCodecHelper.getFpsOptions(this, screenRecordConfig.quality.maxShortSide)
+        val safeFps = fpsOptions.firstOrNull { it.fps == screenRecordConfig.fps && it.supported }?.fps
+            ?: fpsOptions.lastOrNull { it.supported }?.fps
+            ?: 60
+        val effectiveConfig = if (safeFps != screenRecordConfig.fps) {
+            screenRecordConfig.copy(fps = safeFps).also { updateScreenRecordConfig(it) }
         } else {
-            0L
+            screenRecordConfig
         }
-        recorder.start(screenRecordConfig, delayMs)
+        if (effectiveConfig.autoCollapse && isExpanded) {
+            setExpanded(false)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                GameDeckRecordPermissionActivity.launch(this, effectiveConfig)
+            }, 220L)
+        } else {
+            GameDeckRecordPermissionActivity.launch(this, effectiveConfig)
+        }
+    }
+
+    private fun togglePauseScreenRecord() {
+        GameDeckRecordService.togglePause(this)
     }
 
     private fun updateCrosshairConfig(updated: CrosshairConfig) {
@@ -2218,8 +2231,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     FloatingRecordPill(
                         elapsedSec = uiState.value.screenRecordElapsedSec,
                         isPaused = uiState.value.isScreenRecordPaused,
-                        onTogglePause = { screenRecorder?.togglePause() },
-                        onStop = { screenRecorder?.stop() },
+                        onTogglePause = ::togglePauseScreenRecord,
+                        onStop = { GameDeckRecordService.stopRecording(this@GameDeckService) },
                         onDrag = { dx, dy ->
                             val lp = floatingRecordParams ?: return@FloatingRecordPill
                             lp.x += dx.roundToInt()

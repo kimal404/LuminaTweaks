@@ -126,6 +126,7 @@ data class GameDeckUiState(
     val screenRecordConfig: ScreenRecordConfig = ScreenRecordConfig(),
     val isScreenRecording: Boolean = false,
     val isScreenRecordPaused: Boolean = false,
+    val isScreenRecordSaving: Boolean = false,
     val screenRecordElapsedSec: Int = 0,
     val quickApps: List<GameDeckQuickApp> = emptyList()
 )

@@ -92,6 +92,7 @@ internal fun DeckToolsPanel(
     onCrosshairChange: (CrosshairConfig) -> Unit = {},
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
+    onTogglePauseScreenRecord: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -126,11 +127,14 @@ internal fun DeckToolsPanel(
             ToolsSubpage.SCREEN_RECORD -> DeckScreenRecordPanel(
                 config = state.screenRecordConfig,
                 isRecording = state.isScreenRecording,
+                isPaused = state.isScreenRecordPaused,
+                isSaving = state.isScreenRecordSaving,
                 elapsedSec = state.screenRecordElapsedSec,
                 cornerRadiusDp = state.cornerRadiusDp,
                 compact = isCompact,
                 onConfigChange = onScreenRecordConfigChange,
                 onToggleRecord = onToggleScreenRecord,
+                onTogglePause = onTogglePauseScreenRecord,
                 onBack = { subpage = ToolsSubpage.MAIN }
             )
             ToolsSubpage.MAIN -> Column(
@@ -238,13 +242,17 @@ internal fun DeckToolsPanel(
                     ToolsNavTile(
                         icon = Icons.Rounded.Videocam,
                         title = "Rekam Layar",
-                        subtitle = if (state.isScreenRecording) {
-                            "Merekam · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                        } else {
-                            "${state.screenRecordConfig.quality.label} · ${state.screenRecordConfig.bitrateMbps} Mbps"
+                        subtitle = when {
+                            state.isScreenRecordSaving -> "Menyimpan rekaman..."
+                            state.isScreenRecording && state.isScreenRecordPaused ->
+                                "Dijeda · ${formatRecordDuration(state.screenRecordElapsedSec)}"
+                            state.isScreenRecording ->
+                                "Merekam · ${formatRecordDuration(state.screenRecordElapsedSec)}"
+                            else ->
+                                "${state.screenRecordConfig.quality.label} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.audioMode.label}"
                         },
-                        active = state.isScreenRecording,
-                        errorAccent = state.isScreenRecording,
+                        active = state.isScreenRecording || state.isScreenRecordSaving,
+                        errorAccent = state.isScreenRecording && !state.isScreenRecordPaused,
                         cornerRadius = radius,
                         compact = isCompact,
                         onClick = {
