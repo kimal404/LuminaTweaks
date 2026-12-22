@@ -3,7 +3,6 @@ package com.luminatweaks.gamedeck
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -121,10 +120,12 @@ internal fun DeckToolsPanel(
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val isCompact = state.density == GameDeckDensity.COMPACT
-    val outer = state.cornerRadiusDp.coerceIn(18, 28).dp
-    val inner = 8.dp
+    val radius = state.cornerRadiusDp.coerceIn(16, 24).dp
+    val innerRadius = 6.dp
+    val tileHeight = if (isCompact) 54.dp else 60.dp
     val pad = if (isCompact) 10.dp else 14.dp
-    val sectionGap = if (isCompact) 10.dp else 13.dp
+    val gridGap = if (isCompact) 6.dp else 8.dp
+    val sectionGap = if (isCompact) 8.dp else 10.dp
     var subpage by remember { mutableStateOf(ToolsSubpage.MAIN) }
 
     AnimatedContent(
@@ -169,47 +170,35 @@ internal fun DeckToolsPanel(
                     .padding(pad),
                 verticalArrangement = Arrangement.spacedBy(sectionGap)
             ) {
-                // 1. Aksi Cepat — soft pastel connected duo
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ToolsSectionCaption("Aksi Cepat")
+                // Uniform 2x3 soft grid — identical height, padding, corner radius & icon alignment
+                val tileShape = RoundedCornerShape(radius)
+                Column(verticalArrangement = Arrangement.spacedBy(gridGap)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(gridGap)
                     ) {
-                        ToolsQuickActionCard(
+                        ToolsUniformActionTile(
                             icon = Icons.Rounded.PhotoCamera,
                             title = "Screenshot",
                             subtitle = "Tangkap layar",
-                            containerColor = scheme.secondaryContainer.copy(alpha = 0.85f),
-                            contentColor = scheme.onSecondaryContainer,
-                            badgeColor = scheme.secondary.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(
-                                topStart = outer,
-                                bottomStart = outer,
-                                topEnd = inner,
-                                bottomEnd = inner
-                            ),
-                            compact = isCompact,
+                            badgeBg = scheme.secondaryContainer,
+                            badgeFg = scheme.onSecondaryContainer,
+                            shape = tileShape,
+                            height = tileHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onTakeScreenshot()
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        ToolsQuickActionCard(
+                        ToolsUniformActionTile(
                             icon = Icons.Rounded.CleaningServices,
                             title = "Bersih RAM",
                             subtitle = state.ramStatusLabel,
-                            containerColor = scheme.tertiaryContainer.copy(alpha = 0.85f),
-                            contentColor = scheme.onTertiaryContainer,
-                            badgeColor = scheme.tertiary.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(
-                                topStart = inner,
-                                bottomStart = inner,
-                                topEnd = outer,
-                                bottomEnd = outer
-                            ),
-                            compact = isCompact,
+                            badgeBg = scheme.tertiaryContainer,
+                            badgeFg = scheme.onTertiaryContainer,
+                            shape = tileShape,
+                            height = tileHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onClearRam()
@@ -217,159 +206,140 @@ internal fun DeckToolsPanel(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                }
 
-                // 2. Fokus & Layar — PixelPlayer soft grouped 2x2 matrix
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ToolsSectionCaption("Fokus & Layar")
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            ToolsSoftToggleTile(
-                                icon = Icons.Rounded.DoNotDisturbOn,
-                                title = "Jangan Ganggu",
-                                subtitle = if (state.dndEnabled) "Aktif" else "Mati",
-                                checked = state.dndEnabled,
-                                topStart = outer,
-                                topEnd = inner,
-                                bottomStart = inner,
-                                bottomEnd = inner,
-                                compact = isCompact,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleDnd()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            ToolsSoftToggleTile(
-                                icon = Icons.Rounded.ScreenLockRotation,
-                                title = "Kunci Rotasi",
-                                subtitle = if (state.rotationLocked) "Terkunci" else "Otomatis",
-                                checked = state.rotationLocked,
-                                topStart = inner,
-                                topEnd = outer,
-                                bottomStart = inner,
-                                bottomEnd = inner,
-                                compact = isCompact,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleRotationLock()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            ToolsSoftToggleTile(
-                                icon = Icons.Rounded.BrightnessAuto,
-                                title = "Kunci Cerah",
-                                subtitle = if (state.autoBrightnessLocked) "Manual" else "Otomatis",
-                                checked = state.autoBrightnessLocked,
-                                topStart = inner,
-                                topEnd = inner,
-                                bottomStart = outer,
-                                bottomEnd = inner,
-                                compact = isCompact,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleAutoBrightnessLock()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            ToolsSoftToggleTile(
-                                icon = Icons.Rounded.Visibility,
-                                title = "Layar Nyala",
-                                subtitle = if (state.keepScreenOn) "Aktif" else "Mati",
-                                checked = state.keepScreenOn,
-                                topStart = inner,
-                                topEnd = inner,
-                                bottomStart = inner,
-                                bottomEnd = outer,
-                                compact = isCompact,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleKeepScreenOn()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                // 3. Studio & Overlay — grouped soft feature cards
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ToolsSectionCaption("Studio & Overlay")
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        val recLive = state.isScreenRecording && !state.isScreenRecordPaused
-                        val recPaused = state.isScreenRecording && state.isScreenRecordPaused
-                        ToolsExpressiveFeatureRow(
-                            icon = Icons.Rounded.Videocam,
-                            title = "Rekam Layar",
-                            subtitle = when {
-                                state.isScreenRecordSaving -> "Menyimpan rekaman..."
-                                recPaused -> "Dijeda · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                                recLive -> "Merekam · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                                else -> "${state.screenRecordConfig.quality.label} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.audioMode.label}"
-                            },
-                            pillText = when {
-                                state.isScreenRecordSaving -> "SIMPAN"
-                                recPaused -> "JEDA"
-                                recLive -> "LIVE"
-                                else -> null
-                            },
-                            active = state.isScreenRecording || state.isScreenRecordSaving,
-                            accent = when {
-                                recLive -> ToolsFeatureAccent.ERROR
-                                recPaused -> ToolsFeatureAccent.TERTIARY
-                                state.isScreenRecordSaving -> ToolsFeatureAccent.SECONDARY
-                                else -> ToolsFeatureAccent.PRIMARY
-                            },
-                            spinBadge = recLive,
-                            shape = RoundedCornerShape(
-                                topStart = outer,
-                                topEnd = outer,
-                                bottomStart = inner,
-                                bottomEnd = inner
-                            ),
-                            compact = isCompact,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gridGap)
+                    ) {
+                        ToolsUniformToggleTile(
+                            icon = Icons.Rounded.DoNotDisturbOn,
+                            title = "Jangan Ganggu",
+                            subtitle = if (state.dndEnabled) "Aktif" else "Mati",
+                            checked = state.dndEnabled,
+                            shape = tileShape,
+                            height = tileHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                subpage = ToolsSubpage.SCREEN_RECORD
-                            }
+                                onToggleDnd()
+                            },
+                            modifier = Modifier.weight(1f)
                         )
-
-                        ToolsExpressiveFeatureRow(
-                            icon = Icons.Rounded.GpsFixed,
-                            title = "Crosshair",
-                            subtitle = if (state.crosshair.enabled) {
-                                "Gaya ${state.crosshair.style.label}"
-                            } else {
-                                "Bidik presisi layar"
-                            },
-                            pillText = if (state.crosshair.enabled) "ON" else null,
-                            active = state.crosshair.enabled,
-                            accent = ToolsFeatureAccent.PRIMARY,
-                            spinBadge = false,
-                            shape = RoundedCornerShape(
-                                topStart = inner,
-                                topEnd = inner,
-                                bottomStart = outer,
-                                bottomEnd = outer
-                            ),
-                            compact = isCompact,
+                        ToolsUniformToggleTile(
+                            icon = Icons.Rounded.ScreenLockRotation,
+                            title = "Kunci Rotasi",
+                            subtitle = if (state.rotationLocked) "Terkunci" else "Otomatis",
+                            checked = state.rotationLocked,
+                            shape = tileShape,
+                            height = tileHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                subpage = ToolsSubpage.CROSSHAIR
-                            }
+                                onToggleRotationLock()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gridGap)
+                    ) {
+                        ToolsUniformToggleTile(
+                            icon = Icons.Rounded.BrightnessAuto,
+                            title = "Kunci Cerah",
+                            subtitle = if (state.autoBrightnessLocked) "Manual" else "Otomatis",
+                            checked = state.autoBrightnessLocked,
+                            shape = tileShape,
+                            height = tileHeight,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleAutoBrightnessLock()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ToolsUniformToggleTile(
+                            icon = Icons.Rounded.Visibility,
+                            title = "Layar Nyala",
+                            subtitle = if (state.keepScreenOn) "Aktif" else "Mati",
+                            checked = state.keepScreenOn,
+                            shape = tileShape,
+                            height = tileHeight,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleKeepScreenOn()
+                            },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
-                ToolsOpenManagerPill(
+                // Studio & Overlay grouped pair — exact same height, padding & 34.dp icon alignment
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val recLive = state.isScreenRecording && !state.isScreenRecordPaused
+                    val recPaused = state.isScreenRecording && state.isScreenRecordPaused
+                    ToolsUniformFeatureRow(
+                        icon = Icons.Rounded.Videocam,
+                        title = "Rekam Layar",
+                        subtitle = when {
+                            state.isScreenRecordSaving -> "Menyimpan rekaman..."
+                            recPaused -> "Dijeda · ${formatRecordDuration(state.screenRecordElapsedSec)}"
+                            recLive -> "Merekam · ${formatRecordDuration(state.screenRecordElapsedSec)}"
+                            else -> "${state.screenRecordConfig.quality.label} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.audioMode.label}"
+                        },
+                        pillText = when {
+                            state.isScreenRecordSaving -> "SIMPAN"
+                            recPaused -> "JEDA"
+                            recLive -> "LIVE"
+                            else -> null
+                        },
+                        active = state.isScreenRecording || state.isScreenRecordSaving,
+                        accent = when {
+                            recLive -> ToolsFeatureAccent.ERROR
+                            recPaused -> ToolsFeatureAccent.TERTIARY
+                            state.isScreenRecordSaving -> ToolsFeatureAccent.SECONDARY
+                            else -> ToolsFeatureAccent.PRIMARY
+                        },
+                        spinBadge = recLive,
+                        shape = RoundedCornerShape(
+                            topStart = radius,
+                            topEnd = radius,
+                            bottomStart = innerRadius,
+                            bottomEnd = innerRadius
+                        ),
+                        height = tileHeight,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            subpage = ToolsSubpage.SCREEN_RECORD
+                        }
+                    )
+
+                    ToolsUniformFeatureRow(
+                        icon = Icons.Rounded.GpsFixed,
+                        title = "Crosshair",
+                        subtitle = if (state.crosshair.enabled) {
+                            "Aktif · ${state.crosshair.style.label}"
+                        } else {
+                            "Mati"
+                        },
+                        pillText = if (state.crosshair.enabled) "ON" else null,
+                        active = state.crosshair.enabled,
+                        accent = ToolsFeatureAccent.PRIMARY,
+                        spinBadge = false,
+                        shape = RoundedCornerShape(
+                            topStart = innerRadius,
+                            topEnd = innerRadius,
+                            bottomStart = radius,
+                            bottomEnd = radius
+                        ),
+                        height = tileHeight,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            subpage = ToolsSubpage.CROSSHAIR
+                        }
+                    )
+                }
+
+                ToolsOpenManagerRow(
+                    shape = tileShape,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onOpenManager()
@@ -388,71 +358,66 @@ private enum class ToolsFeatureAccent {
 }
 
 @Composable
-private fun ToolsSectionCaption(text: String) {
-    Text(
-        text = text,
-        style = toolsText(10.5.sp, FontWeight.Bold),
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
-        maxLines = 1,
-        modifier = Modifier.padding(horizontal = 4.dp)
-    )
-}
-
-@Composable
-private fun ToolsQuickActionCard(
+private fun ToolsUniformActionTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    containerColor: Color,
-    contentColor: Color,
-    badgeColor: Color,
+    badgeBg: Color,
+    badgeFg: Color,
     shape: Shape,
-    compact: Boolean,
+    height: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
+
     Surface(
         modifier = modifier
+            .height(height)
             .then(pressScale(src, 0.96f))
             .clip(shape)
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         shape = shape,
-        color = containerColor,
-        contentColor = contentColor
+        color = scheme.surfaceContainer,
+        contentColor = scheme.onSurface
     ) {
-        Column(
+        Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = if (compact) 10.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(badgeColor),
+                    .background(badgeBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = contentColor,
+                    tint = badgeFg,
                     modifier = Modifier.size(17.dp)
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = title,
-                    style = toolsText(12.sp, FontWeight.Bold),
-                    color = contentColor,
+                    style = toolsText(11.5.sp, FontWeight.Bold),
+                    color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = toolsText(10.sp, FontWeight.Medium, tnum = true),
-                    color = contentColor.copy(alpha = 0.74f),
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -463,28 +428,19 @@ private fun ToolsQuickActionCard(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ToolsSoftToggleTile(
+private fun ToolsUniformToggleTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
     checked: Boolean,
-    topStart: Dp,
-    topEnd: Dp,
-    bottomStart: Dp,
-    bottomEnd: Dp,
-    compact: Boolean,
+    shape: Shape,
+    height: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val src = remember { MutableInteractionSource() }
-
-    val activeRadius = 18.dp
-    val rTS by animateDpAsState(if (checked) activeRadius else topStart, motion.fastSpatialSpec(), label = "tTS")
-    val rTE by animateDpAsState(if (checked) activeRadius else topEnd, motion.fastSpatialSpec(), label = "tTE")
-    val rBS by animateDpAsState(if (checked) activeRadius else bottomStart, motion.fastSpatialSpec(), label = "tBS")
-    val rBE by animateDpAsState(if (checked) activeRadius else bottomEnd, motion.fastSpatialSpec(), label = "tBE")
 
     val bg by animateColorAsState(
         targetValue = if (checked) scheme.primaryContainer else scheme.surfaceContainer,
@@ -518,20 +474,13 @@ private fun ToolsSoftToggleTile(
     val path = remember { Path() }
     val matrix = remember { Matrix() }
 
-    val tileShape = RoundedCornerShape(
-        topStart = rTS,
-        topEnd = rTE,
-        bottomStart = rBS,
-        bottomEnd = rBE
-    )
-
     Surface(
         modifier = modifier
-            .height(if (compact) 58.dp else 64.dp)
+            .height(height)
             .then(pressScale(src, 0.96f))
-            .clip(tileShape)
+            .clip(shape)
             .clickable(interactionSource = src, indication = null, onClick = onClick),
-        shape = tileShape,
+        shape = shape,
         color = bg,
         contentColor = fg
     ) {
@@ -588,7 +537,7 @@ private fun ToolsSoftToggleTile(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ToolsExpressiveFeatureRow(
+private fun ToolsUniformFeatureRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -597,7 +546,7 @@ private fun ToolsExpressiveFeatureRow(
     accent: ToolsFeatureAccent,
     spinBadge: Boolean,
     shape: Shape,
-    compact: Boolean,
+    height: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -673,7 +622,7 @@ private fun ToolsExpressiveFeatureRow(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (compact) 58.dp else 64.dp)
+            .height(height)
             .then(pressScale(src, 0.97f))
             .clip(shape)
             .clickable(interactionSource = src, indication = null, onClick = onClick),
@@ -684,13 +633,13 @@ private fun ToolsExpressiveFeatureRow(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(34.dp)
                     .drawBehind {
                         if (size.width <= 0f || size.height <= 0f) return@drawBehind
                         path.rewind()
@@ -708,7 +657,7 @@ private fun ToolsExpressiveFeatureRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = badgeFg,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
 
@@ -718,7 +667,7 @@ private fun ToolsExpressiveFeatureRow(
             ) {
                 Text(
                     text = title,
-                    style = toolsText(12.sp, FontWeight.Bold),
+                    style = toolsText(11.5.sp, FontWeight.Bold),
                     color = fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -726,7 +675,7 @@ private fun ToolsExpressiveFeatureRow(
                 Text(
                     text = subtitle,
                     style = toolsText(10.sp, FontWeight.Medium, tnum = true),
-                    color = fg.copy(alpha = 0.74f),
+                    color = fg.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -755,7 +704,8 @@ private fun ToolsExpressiveFeatureRow(
 }
 
 @Composable
-private fun ToolsOpenManagerPill(
+private fun ToolsOpenManagerRow(
+    shape: Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -765,20 +715,20 @@ private fun ToolsOpenManagerPill(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(42.dp)
             .then(pressScale(src, 0.97f))
-            .clip(CircleShape)
+            .clip(shape)
             .clickable(interactionSource = src, indication = null, onClick = onClick),
-        shape = CircleShape,
+        shape = shape,
         color = scheme.surfaceContainerHigh,
         contentColor = scheme.onSurface
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
