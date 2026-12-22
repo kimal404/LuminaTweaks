@@ -17,7 +17,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -44,9 +43,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -816,6 +813,7 @@ private fun ScreenRecordSegmentRow(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun FloatingRecordPill(
     elapsedSec: Int,
@@ -828,14 +826,14 @@ internal fun FloatingRecordPill(
     val stopSrc = remember { MutableInteractionSource() }
     val pulseAlpha by rememberInfiniteTransition(label = "floatRecPulse").animateFloat(
         initialValue = 1f,
-        targetValue = 0.28f,
+        targetValue = 0.25f,
         animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
         label = "floatRecPulseAlpha"
     )
 
     Surface(
         modifier = modifier
-            .padding(4.dp)
+            .height(36.dp)
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
@@ -843,63 +841,51 @@ internal fun FloatingRecordPill(
                 }
             },
         shape = CircleShape,
-        color = scheme.surfaceContainerHigh,
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.28f))
+        color = scheme.errorContainer,
+        contentColor = scheme.onErrorContainer
     ) {
         Row(
-            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            modifier = Modifier.padding(start = 11.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(8.dp)
+                    .graphicsLayer { alpha = pulseAlpha }
                     .clip(CircleShape)
-                    .background(scheme.errorContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .graphicsLayer { alpha = pulseAlpha }
-                        .clip(CircleShape)
-                        .background(scheme.error)
-                )
-            }
+                    .background(scheme.error)
+            )
 
             Text(
                 text = formatRecordDuration(elapsedSec),
-                style = MaterialTheme.typography.labelLarge.copy(
+                style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
-                color = scheme.onSurface,
+                color = scheme.onErrorContainer,
                 maxLines = 1,
                 softWrap = false
             )
 
-            FilledIconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onStop()
-                },
+            Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .then(pressScale(stopSrc, 0.90f)),
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = scheme.error,
-                    contentColor = scheme.onError
-                ),
-                interactionSource = stopSrc
+                    .size(28.dp)
+                    .then(pressScale(stopSrc, 0.88f))
+                    .clip(CircleShape)
+                    .background(scheme.error)
+                    .clickable(interactionSource = stopSrc, indication = null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onStop()
+                    },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Stop,
                     contentDescription = "Berhenti merekam",
-                    modifier = Modifier.size(16.dp)
+                    tint = scheme.onError,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
