@@ -1584,26 +1584,37 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private fun toggleDnd() {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val manager = getSystemService(NotificationManager::class.java)
         val enable = !readDndEnabled()
         val target = if (enable) {
             NotificationManager.INTERRUPTION_FILTER_PRIORITY
         } else {
             NotificationManager.INTERRUPTION_FILTER_ALL
         }
-        if (manager.isNotificationPolicyAccessGranted) {
-            val apiOk = runCatching {
-                manager.setInterruptionFilter(target)
-                true
-            }.getOrDefault(false)
-            if (apiOk && readDndEnabled() == enable) {
-                uiState.value = uiState.value.copy(dndEnabled = enable)
-                return
-            }
-        }
 
         uiState.value = uiState.value.copy(dndEnabled = enable)
         serviceScope.launch(Dispatchers.IO) {
+            val binderOk = DaemonManager.setDnd(enable)
+            if (binderOk) {
+                withContext(Dispatchers.Main) {
+                    uiState.value = uiState.value.copy(dndEnabled = enable)
+                }
+                return@launch
+            }
+
+            if (manager != null && manager.isNotificationPolicyAccessGranted) {
+                val apiOk = runCatching {
+                    manager.setInterruptionFilter(target)
+                    true
+                }.getOrDefault(false)
+                if (apiOk && readDndEnabled() == enable) {
+                    withContext(Dispatchers.Main) {
+                        uiState.value = uiState.value.copy(dndEnabled = enable)
+                    }
+                    return@launch
+                }
+            }
+
             val rootOk = runCatching {
                 val cmd = "cmd notification allow_dnd $packageName 2>/dev/null; " +
                     "cmd notification set_dnd ${if (enable) "priority" else "off"} 2>/dev/null; " +
@@ -1620,11 +1631,6 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             }.getOrDefault(false)
 
             if (rootOk) {
-                runCatching {
-                    if (manager.isNotificationPolicyAccessGranted) {
-                        manager.setInterruptionFilter(target)
-                    }
-                }
                 withContext(Dispatchers.Main) {
                     uiState.value = uiState.value.copy(dndEnabled = enable)
                 }

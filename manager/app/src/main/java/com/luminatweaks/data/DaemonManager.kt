@@ -304,6 +304,19 @@ object DaemonManager {
         runSuCmd(ipcCommand("CLEAR_PROFILE_OVERRIDE"), 4).contains("OK")
     }
 
+    suspend fun setDnd(enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val mode = if (enabled) "priority" else "off"
+        runSuCmd(ipcCommand("DND $mode"), 4).contains("OK")
+    }
+
+    suspend fun getDndEnabled(): Boolean? = withContext(Dispatchers.IO) {
+        val out = runSuCmd(ipcCommand("ZEN"), 4).trim()
+        if (!out.startsWith("ZEN ")) return@withContext null
+        val filter = out.removePrefix("ZEN ").trim().split(' ').firstOrNull()?.toIntOrNull()
+            ?: return@withContext null
+        filter > 1
+    }
+
     suspend fun requestFpsPreview(seconds: Int): Boolean = withContext(Dispatchers.IO) {
         val clamped = seconds.coerceIn(1, 3600)
         runSuCmd(ipcCommand("FPS_PREVIEW $clamped"), 4).contains("OK")
