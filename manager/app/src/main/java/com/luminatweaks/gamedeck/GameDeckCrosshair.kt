@@ -368,7 +368,7 @@ internal fun DeckCrosshairPanel(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .deckFadingScroll(),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             CrosshairPreviewCard(config = config, radius = radius)

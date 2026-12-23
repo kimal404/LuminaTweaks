@@ -1,7 +1,6 @@
 package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -48,18 +46,13 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -75,8 +68,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.graphics.shapes.Morph
-import androidx.graphics.shapes.RoundedPolygon
 import com.luminatweaks.ui.component.pressScale
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -92,12 +83,6 @@ class MappingActions(
     companion object {
         val None = MappingActions({}, {}, {}, {}, {})
     }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private object MappingPanelShapes {
-    val Clover4: RoundedPolygon by lazy { MaterialShapes.Clover4Leaf.normalized() }
-    val Cookie9: RoundedPolygon by lazy { MaterialShapes.Cookie9Sided.normalized() }
 }
 
 private fun mpTxt(
@@ -139,16 +124,7 @@ internal fun DeckMappingPanel(
         animationSpec = motion.fastEffectsSpec(),
         label = "mpHeroBadgeFg"
     )
-    val morphProgress = remember { Animatable(if (config.enabled) 1f else 0f) }
-    LaunchedEffect(config.enabled) {
-        morphProgress.animateTo(
-            targetValue = if (config.enabled) 1f else 0f,
-            animationSpec = motion.defaultSpatialSpec()
-        )
-    }
-    val heroMorph = remember { Morph(MappingPanelShapes.Clover4, MappingPanelShapes.Cookie9) }
-    val heroMorphPath = remember { Path() }
-    val heroMorphMatrix = remember { Matrix() }
+    val scrollState = rememberScrollState()
 
     Column(
         modifier = modifier
@@ -182,7 +158,8 @@ internal fun DeckMappingPanel(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .deckFadingEdges(scrollState)
+                .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             val bannerText = errorNotice ?: if (!rootReady) {
@@ -240,18 +217,8 @@ internal fun DeckMappingPanel(
                         Box(
                             modifier = Modifier
                                 .size(46.dp)
-                                .drawBehind {
-                                    if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                                    heroMorphPath.rewind()
-                                    val outline = heroMorph.toPath(
-                                        morphProgress.value.coerceIn(0f, 1f),
-                                        heroMorphPath
-                                    )
-                                    heroMorphMatrix.reset()
-                                    heroMorphMatrix.scale(size.width, size.height)
-                                    outline.transform(heroMorphMatrix)
-                                    drawPath(outline, badgeBg)
-                                },
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(badgeBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(

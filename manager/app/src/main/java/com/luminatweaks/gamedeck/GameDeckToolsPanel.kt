@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -58,8 +60,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -76,6 +84,75 @@ import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import com.luminatweaks.ui.component.pressScale
+
+@Composable
+internal fun Modifier.deckFadingScroll(
+    maxFade: Dp = 22.dp
+): Modifier {
+    val scrollState = rememberScrollState()
+    return this
+        .deckFadingEdges(scrollState, maxFade)
+        .verticalScroll(scrollState)
+}
+
+internal fun Modifier.deckFadingEdges(
+    scrollState: ScrollState,
+    maxFade: Dp = 22.dp
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        val maxFadePx = maxFade.toPx()
+        val topFade = scrollState.value.toFloat().coerceAtMost(maxFadePx)
+        val maxScroll = scrollState.maxValue
+        val remaining = if (maxScroll == Int.MAX_VALUE) 0 else (maxScroll - scrollState.value).coerceAtLeast(0)
+        val bottomFade = remaining.toFloat().coerceAtMost(maxFadePx)
+        drawDeckFadingEdges(topFade, bottomFade)
+    }
+
+internal fun Modifier.deckFadingEdges(
+    gridState: LazyGridState,
+    maxFade: Dp = 22.dp
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        val maxFadePx = maxFade.toPx()
+        val topFade = when {
+            !gridState.canScrollBackward -> 0f
+            gridState.firstVisibleItemIndex > 0 -> maxFadePx
+            else -> gridState.firstVisibleItemScrollOffset.toFloat().coerceAtMost(maxFadePx)
+        }
+        val bottomFade = if (gridState.canScrollForward) maxFadePx else 0f
+        drawDeckFadingEdges(topFade, bottomFade)
+    }
+
+private fun ContentDrawScope.drawDeckFadingEdges(
+    topFade: Float,
+    bottomFade: Float
+) {
+    drawContent()
+    if (size.height > 0f && (topFade > 0.5f || bottomFade > 0.5f)) {
+        val topFrac = (topFade / size.height).coerceIn(0f, 0.25f)
+        val bottomFrac = (bottomFade / size.height).coerceIn(0f, 0.25f)
+        val stops = buildList {
+            if (topFrac > 0f) {
+                add(0f to Color.Transparent)
+                add(topFrac to Color.Black)
+            } else {
+                add(0f to Color.Black)
+            }
+            if (bottomFrac > 0f) {
+                add((1f - bottomFrac) to Color.Black)
+                add(1f to Color.Transparent)
+            } else {
+                add(1f to Color.Black)
+            }
+        }.toTypedArray()
+        drawRect(
+            brush = Brush.verticalGradient(*stops, startY = 0f, endY = size.height),
+            blendMode = BlendMode.DstIn
+        )
+    }
+}
 
 private enum class ToolsSubpage {
     MAIN,
@@ -375,6 +452,7 @@ private fun DeckUtilitiesPanel(
     val tileHeight = if (compact) 62.dp else 70.dp
     val tileShape = RoundedCornerShape(cornerRadiusDp.coerceIn(16, 24).dp)
     val backSrc = remember { MutableInteractionSource() }
+    val scrollState = rememberScrollState()
     val activeCount = listOf(
         state.dndEnabled,
         state.rotationLocked,
@@ -438,7 +516,8 @@ private fun DeckUtilitiesPanel(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .deckFadingEdges(scrollState)
+                .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(gridGap)
         ) {
             Row(
