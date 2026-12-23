@@ -45,8 +45,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -92,9 +93,9 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal const val DECK_RAIL_WIDTH_DP = 78f
+internal const val DECK_RAIL_WIDTH_DP = 76f
 internal const val DECK_RAIL_GAP_DP = 10f
-internal const val DECK_CARD_WIDTH_DP = 356f
+internal const val DECK_CARD_WIDTH_DP = 372f
 internal const val DECK_TOTAL_WIDTH_DP = DECK_RAIL_WIDTH_DP + DECK_RAIL_GAP_DP + DECK_CARD_WIDTH_DP
 internal const val MAX_DECK_QUICK_APPS = 8
 
@@ -406,10 +407,10 @@ private fun GameDeckRailStage(
         val gap = if (isCompactPortrait) 8.dp else DECK_RAIL_GAP_DP.dp
         val availableWidth = (maxWidth - horizPad * 2).coerceAtLeast(280.dp)
         val panelWidth = (availableWidth - railWidth - gap).coerceIn(220.dp, DECK_CARD_WIDTH_DP.dp)
-        val heightFraction = if (isCompactPortrait) 0.70f else 0.86f
+        val heightFraction = if (isCompactPortrait) 0.72f else 0.90f
         val railHeight = (maxHeight * heightFraction).coerceIn(
-            if (isCompactPortrait) 380.dp else 296.dp,
-            if (isCompactPortrait) 600.dp else 400.dp
+            if (isCompactPortrait) 400.dp else 300.dp,
+            if (isCompactPortrait) 640.dp else 440.dp
         )
 
         val totalWidthDp = railWidth + gap + panelWidth
@@ -542,6 +543,9 @@ private fun GameDeckRailStage(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (tab == DeckTab.APPS) {
                                     activeTab = if (activeTab == DeckTab.APPS) lastMainTab else DeckTab.APPS
+                                } else if (tab == DeckTab.WIDGETS) {
+                                    lastMainTab = DeckTab.MODE
+                                    activeTab = DeckTab.WIDGETS
                                 } else {
                                     lastMainTab = tab
                                     activeTab = tab
@@ -594,6 +598,7 @@ private fun GameDeckRailStage(
                                         onBrightnessChanged = onBrightnessChanged,
                                         onVolumeChanged = onVolumeChanged,
                                         onToggleMute = onToggleMute,
+                                        onToggleScreenRecord = onToggleScreenRecord,
                                         onOpenWidgetEditor = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             lastMainTab = DeckTab.MODE
@@ -695,9 +700,9 @@ private fun DeckSideRail(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             RailNavItem(
-                icon = Icons.Rounded.Speed,
+                icon = Icons.Rounded.Dashboard,
                 label = "Mode",
-                selected = activeTab == DeckTab.MODE || activeTab == DeckTab.WIDGETS,
+                selected = activeTab == DeckTab.MODE,
                 onClick = { onSelectTab(DeckTab.MODE) }
             )
             RailNavItem(
@@ -705,6 +710,12 @@ private fun DeckSideRail(
                 label = "Tools",
                 selected = activeTab == DeckTab.TOOLS,
                 onClick = { onSelectTab(DeckTab.TOOLS) }
+            )
+            RailNavItem(
+                icon = Icons.Rounded.Widgets,
+                label = deckLabel("Atur", "Layout"),
+                selected = activeTab == DeckTab.WIDGETS,
+                onClick = { onSelectTab(DeckTab.WIDGETS) }
             )
         }
 

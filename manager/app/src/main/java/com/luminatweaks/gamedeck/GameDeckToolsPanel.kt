@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenLockRotation
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -180,101 +181,231 @@ internal fun DeckToolsPanel(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(pad),
-                verticalArrangement = Arrangement.spacedBy(sectionGap)
+                verticalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 12.dp)
             ) {
-                // Uniform 2x3 soft grid — identical height, padding, corner radius & icon alignment
-                val tileShape = RoundedCornerShape(radius)
+                val cardShape = RoundedCornerShape(radius)
+                val innerWellShape = RoundedCornerShape((radius - 6.dp).coerceAtLeast(10.dp))
+                val showcaseHeight = if (isCompact) 114.dp else 124.dp
+                val qsHeight = if (isCompact) 68.dp else 74.dp
+
+                // Section 1: Big 2x2 Visual Feature Showcase Grid (elevated from reference #5)
+                Text(
+                    text = deckLabel("Fitur Overlay & Studio", "Overlay & Studio Features"),
+                    style = toolsText(11.sp, FontWeight.Bold),
+                    color = scheme.primary,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+
+                val recLive = state.isScreenRecording && !state.isScreenRecordPaused
+                val recPaused = state.isScreenRecording && state.isScreenRecordPaused
                 Column(verticalArrangement = Arrangement.spacedBy(gridGap)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(gridGap)
                     ) {
-                        ToolsUniformActionTile(
+                        ToolsShowcaseCard(
+                            icon = Icons.Rounded.Videocam,
+                            title = deckLabel("Rekam Layar", "Screen Record"),
+                            subtitle = when {
+                                state.isScreenRecordSaving -> deckLabel("Menyimpan...", "Saving...")
+                                recPaused -> "${deckLabel("Jeda", "Paused")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
+                                recLive -> formatRecordDuration(state.screenRecordElapsedSec)
+                                else -> "${state.screenRecordConfig.quality.localizedLabel()}@${state.screenRecordConfig.fps} · ${state.screenRecordConfig.bitrateMbps}M"
+                            },
+                            pillText = when {
+                                state.isScreenRecordSaving -> deckLabel("SIMPAN", "SAVE")
+                                recPaused -> deckLabel("JEDA", "PAUSE")
+                                recLive -> "LIVE"
+                                else -> null
+                            },
+                            active = state.isScreenRecording || state.isScreenRecordSaving,
+                            accent = when {
+                                recLive -> ToolsFeatureAccent.ERROR
+                                recPaused -> ToolsFeatureAccent.TERTIARY
+                                state.isScreenRecordSaving -> ToolsFeatureAccent.SECONDARY
+                                else -> ToolsFeatureAccent.PRIMARY
+                            },
+                            spinHalo = recLive,
+                            cardShape = cardShape,
+                            wellShape = innerWellShape,
+                            height = showcaseHeight,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                subpage = ToolsSubpage.SCREEN_RECORD
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ToolsShowcaseCard(
+                            icon = Icons.Rounded.GpsFixed,
+                            title = "Crosshair",
+                            subtitle = if (state.crosshair.enabled) {
+                                "${deckLabel("Aktif", "On")} · ${state.crosshair.style.localizedLabel()}"
+                            } else {
+                                deckLabel("Tidak aktif", "Inactive")
+                            },
+                            pillText = if (state.crosshair.enabled) "ON" else null,
+                            active = state.crosshair.enabled,
+                            accent = ToolsFeatureAccent.PRIMARY,
+                            spinHalo = false,
+                            cardShape = cardShape,
+                            wellShape = innerWellShape,
+                            height = showcaseHeight,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                subpage = ToolsSubpage.CROSSHAIR
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gridGap)
+                    ) {
+                        ToolsShowcaseCard(
+                            icon = Icons.Rounded.AutoAwesomeMotion,
+                            title = deckLabel("Mapping & Makro", "Mapping & Macro"),
+                            subtitle = when {
+                                state.mapping.enabled -> "${state.mapping.buttons.size} trigger · ${state.mapping.macros.size} ${deckLabel("makro", "macros")}"
+                                state.mapping.macros.isNotEmpty() -> "${state.mapping.macros.size} ${deckLabel("makro siap", "saved macros")}"
+                                else -> deckLabel("Kelola & rekam", "Record & manage")
+                            },
+                            pillText = if (state.mapping.enabled) "ON" else null,
+                            active = state.mapping.enabled,
+                            accent = ToolsFeatureAccent.TERTIARY,
+                            spinHalo = false,
+                            cardShape = cardShape,
+                            wellShape = innerWellShape,
+                            height = showcaseHeight,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                subpage = ToolsSubpage.MAPPING
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ToolsShowcaseCard(
+                            icon = Icons.Rounded.Tune,
+                            title = "Manager",
+                            subtitle = deckLabel("Setelan lengkap", "Full settings"),
+                            pillText = null,
+                            active = false,
+                            accent = ToolsFeatureAccent.SECONDARY,
+                            spinHalo = false,
+                            cardShape = cardShape,
+                            wellShape = innerWellShape,
+                            height = showcaseHeight,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenManager()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Section 2: Compact 3x2 Expressive Icon-Top Quick Controls
+                Text(
+                    text = deckLabel("Kontrol Cepat", "Quick Controls"),
+                    style = toolsText(11.sp, FontWeight.Bold),
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(gridGap)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gridGap)
+                    ) {
+                        ToolsQsSquareTile(
                             icon = Icons.Rounded.PhotoCamera,
-                            title = deckLabel("Screenshot", "Screenshot"),
-                            subtitle = deckLabel("Tangkap layar", "Capture screen"),
-                            badgeBg = scheme.secondaryContainer,
-                            badgeFg = scheme.onSecondaryContainer,
-                            shape = tileShape,
-                            height = tileHeight,
+                            label = deckLabel("Tangkap", "Capture"),
+                            checked = false,
+                            isAction = true,
+                            accentBg = scheme.secondaryContainer,
+                            accentFg = scheme.onSecondaryContainer,
+                            shape = RoundedCornerShape(radius - 2.dp),
+                            height = qsHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onTakeScreenshot()
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        ToolsUniformActionTile(
+                        ToolsQsSquareTile(
                             icon = Icons.Rounded.CleaningServices,
-                            title = deckLabel("Bersih RAM", "Clear RAM"),
-                            subtitle = state.ramStatusLabel,
-                            badgeBg = scheme.tertiaryContainer,
-                            badgeFg = scheme.onTertiaryContainer,
-                            shape = tileShape,
-                            height = tileHeight,
+                            label = deckLabel("RAM", "RAM"),
+                            checked = false,
+                            isAction = true,
+                            accentBg = scheme.tertiaryContainer,
+                            accentFg = scheme.onTertiaryContainer,
+                            shape = RoundedCornerShape(radius - 2.dp),
+                            height = qsHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onClearRam()
                             },
                             modifier = Modifier.weight(1f)
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(gridGap)
-                    ) {
-                        ToolsUniformToggleTile(
+                        ToolsQsSquareTile(
                             icon = Icons.Rounded.DoNotDisturbOn,
-                            title = deckLabel("Jangan Ganggu", "Do Not Disturb"),
-                            subtitle = if (state.dndEnabled) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
+                            label = "DND",
                             checked = state.dndEnabled,
-                            shape = tileShape,
-                            height = tileHeight,
+                            isAction = false,
+                            accentBg = scheme.primaryContainer,
+                            accentFg = scheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(radius - 2.dp),
+                            height = qsHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onToggleDnd()
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        ToolsUniformToggleTile(
-                            icon = Icons.Rounded.ScreenLockRotation,
-                            title = deckLabel("Kunci Rotasi", "Rotation Lock"),
-                            subtitle = if (state.rotationLocked) deckLabel("Terkunci", "Locked") else deckLabel("Otomatis", "Auto"),
-                            checked = state.rotationLocked,
-                            shape = tileShape,
-                            height = tileHeight,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleRotationLock()
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(gridGap)
                     ) {
-                        ToolsUniformToggleTile(
+                        ToolsQsSquareTile(
+                            icon = Icons.Rounded.ScreenLockRotation,
+                            label = deckLabel("Rotasi", "Rotate"),
+                            checked = state.rotationLocked,
+                            isAction = false,
+                            accentBg = scheme.primaryContainer,
+                            accentFg = scheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(radius - 2.dp),
+                            height = qsHeight,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleRotationLock()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ToolsQsSquareTile(
                             icon = Icons.Rounded.BrightnessAuto,
-                            title = deckLabel("Kunci Cerah", "Brightness Lock"),
-                            subtitle = if (state.autoBrightnessLocked) deckLabel("Manual", "Manual") else deckLabel("Otomatis", "Auto"),
+                            label = deckLabel("Cerah", "Bright"),
                             checked = state.autoBrightnessLocked,
-                            shape = tileShape,
-                            height = tileHeight,
+                            isAction = false,
+                            accentBg = scheme.primaryContainer,
+                            accentFg = scheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(radius - 2.dp),
+                            height = qsHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onToggleAutoBrightnessLock()
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        ToolsUniformToggleTile(
+                        ToolsQsSquareTile(
                             icon = Icons.Rounded.Visibility,
-                            title = deckLabel("Layar Nyala", "Keep Screen On"),
-                            subtitle = if (state.keepScreenOn) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
+                            label = deckLabel("Nyala", "Awake"),
                             checked = state.keepScreenOn,
-                            shape = tileShape,
-                            height = tileHeight,
+                            isAction = false,
+                            accentBg = scheme.primaryContainer,
+                            accentFg = scheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(radius - 2.dp),
+                            height = qsHeight,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onToggleKeepScreenOn()
@@ -283,109 +414,296 @@ internal fun DeckToolsPanel(
                         )
                     }
                 }
+            }
+        }
+    }
+}
 
-                // Studio & Overlay grouped stack — exact same height, padding & 34.dp icon alignment
-                Text(
-                    text = deckLabel("Fitur Overlay", "Overlay Features"),
-                    style = toolsText(11.sp, FontWeight.Bold),
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ToolsShowcaseCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    pillText: String?,
+    active: Boolean,
+    accent: ToolsFeatureAccent,
+    spinHalo: Boolean,
+    cardShape: Shape,
+    wellShape: Shape,
+    height: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val src = remember { MutableInteractionSource() }
+
+    val wellTargetBg = if (!active) {
+        scheme.surfaceContainerHigh
+    } else when (accent) {
+        ToolsFeatureAccent.ERROR -> scheme.errorContainer
+        ToolsFeatureAccent.TERTIARY -> scheme.tertiaryContainer
+        ToolsFeatureAccent.SECONDARY -> scheme.secondaryContainer
+        ToolsFeatureAccent.PRIMARY -> scheme.primaryContainer
+    }
+    val iconTargetFg = if (!active) {
+        scheme.onSurfaceVariant
+    } else when (accent) {
+        ToolsFeatureAccent.ERROR -> scheme.onErrorContainer
+        ToolsFeatureAccent.TERTIARY -> scheme.onTertiaryContainer
+        ToolsFeatureAccent.SECONDARY -> scheme.onSecondaryContainer
+        ToolsFeatureAccent.PRIMARY -> scheme.onPrimaryContainer
+    }
+    val haloTargetBg = if (!active) {
+        scheme.surfaceContainerHighest.copy(alpha = 0.65f)
+    } else when (accent) {
+        ToolsFeatureAccent.ERROR -> scheme.error
+        ToolsFeatureAccent.TERTIARY -> scheme.tertiary
+        ToolsFeatureAccent.SECONDARY -> scheme.secondary
+        ToolsFeatureAccent.PRIMARY -> scheme.primary
+    }
+    val haloTargetFg = if (!active) {
+        scheme.onSurface
+    } else when (accent) {
+        ToolsFeatureAccent.ERROR -> scheme.onError
+        ToolsFeatureAccent.TERTIARY -> scheme.onTertiary
+        ToolsFeatureAccent.SECONDARY -> scheme.onSecondary
+        ToolsFeatureAccent.PRIMARY -> scheme.onPrimary
+    }
+
+    val wellBg by animateColorAsState(wellTargetBg, motion.fastEffectsSpec(), label = "showcaseWellBg")
+    val haloBg by animateColorAsState(haloTargetBg, motion.fastEffectsSpec(), label = "showcaseHaloBg")
+    val haloFg by animateColorAsState(haloTargetFg, motion.fastEffectsSpec(), label = "showcaseHaloFg")
+    val chevronFg by animateColorAsState(iconTargetFg.copy(alpha = 0.7f), motion.fastEffectsSpec(), label = "showcaseChevronFg")
+
+    val morphProgress = remember { Animatable(if (active) 1f else 0f) }
+    val spinDeg = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        morphProgress.animateTo(if (active) 1f else 0f, motion.defaultSpatialSpec())
+    }
+    LaunchedEffect(spinHalo) {
+        if (spinHalo) {
+            var lastNs = 0L
+            while (true) {
+                withFrameNanos { frameNs ->
+                    if (lastNs != 0L) {
+                        val dt = ((frameNs - lastNs).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
+                        spinDeg.floatValue = (spinDeg.floatValue + dt * 28f) % 360f
+                    }
+                    lastNs = frameNs
+                }
+            }
+        }
+    }
+
+    val morph = remember { Morph(ToolsExpressiveShapes.Circle, ToolsExpressiveShapes.Cookie9) }
+    val path = remember { Path() }
+    val matrix = remember { Matrix() }
+
+    Surface(
+        modifier = modifier
+            .height(height)
+            .then(pressScale(src, 0.96f))
+            .clip(cardShape)
+            .clickable(interactionSource = src, indication = null, onClick = onClick),
+        shape = cardShape,
+        color = scheme.surfaceContainer,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (active) haloBg.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.16f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(wellShape)
+                    .background(wellBg)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                if (pillText != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = haloBg,
+                        modifier = Modifier.align(Alignment.TopStart)
+                    ) {
+                        Text(
+                            text = pillText,
+                            style = toolsText(8.sp, FontWeight.ExtraBold),
+                            color = haloFg,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = chevronFg,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .align(Alignment.TopEnd)
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val recLive = state.isScreenRecording && !state.isScreenRecordPaused
-                    val recPaused = state.isScreenRecording && state.isScreenRecordPaused
-                    ToolsUniformFeatureRow(
-                        icon = Icons.Rounded.Videocam,
-                        title = deckLabel("Rekam Layar", "Screen Record"),
-                        subtitle = when {
-                            state.isScreenRecordSaving -> deckLabel("Menyimpan rekaman...", "Saving recording...")
-                            recPaused -> "${deckLabel("Dijeda", "Paused")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                            recLive -> "${deckLabel("Merekam", "Recording")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                            else -> "${state.screenRecordConfig.quality.localizedLabel()} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.audioMode.localizedLabel()}"
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .align(Alignment.Center)
+                        .drawBehind {
+                            if (size.width <= 0f || size.height <= 0f) return@drawBehind
+                            path.rewind()
+                            val outline = morph.toPath(morphProgress.value.coerceIn(0f, 1f), path)
+                            matrix.reset()
+                            matrix.scale(size.width, size.height)
+                            outline.transform(matrix)
+                            rotate(spinDeg.floatValue) {
+                                drawPath(outline, haloBg)
+                            }
                         },
-                        pillText = when {
-                            state.isScreenRecordSaving -> deckLabel("SIMPAN", "SAVING")
-                            recPaused -> deckLabel("JEDA", "PAUSED")
-                            recLive -> "LIVE"
-                            else -> null
-                        },
-                        active = state.isScreenRecording || state.isScreenRecordSaving,
-                        accent = when {
-                            recLive -> ToolsFeatureAccent.ERROR
-                            recPaused -> ToolsFeatureAccent.TERTIARY
-                            state.isScreenRecordSaving -> ToolsFeatureAccent.SECONDARY
-                            else -> ToolsFeatureAccent.PRIMARY
-                        },
-                        spinBadge = recLive,
-                        shape = RoundedCornerShape(
-                            topStart = radius,
-                            topEnd = radius,
-                            bottomStart = innerRadius,
-                            bottomEnd = innerRadius
-                        ),
-                        height = tileHeight,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            subpage = ToolsSubpage.SCREEN_RECORD
-                        }
-                    )
-
-                    ToolsUniformFeatureRow(
-                        icon = Icons.Rounded.GpsFixed,
-                        title = "Crosshair",
-                        subtitle = if (state.crosshair.enabled) {
-                            "${deckLabel("Aktif", "On")} · ${state.crosshair.style.localizedLabel()}"
-                        } else {
-                            deckLabel("Mati", "Off")
-                        },
-                        pillText = if (state.crosshair.enabled) "ON" else null,
-                        active = state.crosshair.enabled,
-                        accent = ToolsFeatureAccent.PRIMARY,
-                        spinBadge = false,
-                        shape = RoundedCornerShape(innerRadius),
-                        height = tileHeight,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            subpage = ToolsSubpage.CROSSHAIR
-                        }
-                    )
-
-                    ToolsUniformFeatureRow(
-                        icon = Icons.Rounded.AutoAwesomeMotion,
-                        title = deckLabel("Mapping & Makro", "Mapping & Macro"),
-                        subtitle = if (state.mapping.enabled) {
-                            "${deckLabel("Aktif", "On")} · ${state.mapping.buttons.size} trigger · ${state.mapping.macros.size} ${deckLabel("makro", "macros")}"
-                        } else if (state.mapping.macros.isNotEmpty()) {
-                            "${deckLabel("Siap", "Ready")} · ${state.mapping.macros.size} ${deckLabel("makro tersimpan", "saved macros")}"
-                        } else {
-                            deckLabel("Otomasi gerakan & trigger", "Action macro & triggers")
-                        },
-                        pillText = if (state.mapping.enabled) "ON" else null,
-                        active = state.mapping.enabled,
-                        accent = ToolsFeatureAccent.PRIMARY,
-                        spinBadge = false,
-                        shape = RoundedCornerShape(
-                            topStart = innerRadius,
-                            topEnd = innerRadius,
-                            bottomStart = radius,
-                            bottomEnd = radius
-                        ),
-                        height = tileHeight,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            subpage = ToolsSubpage.MAPPING
-                        }
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = haloFg,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
+            }
 
-                ToolsOpenManagerRow(
-                    shape = tileShape,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenManager()
-                    }
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = toolsText(12.sp, FontWeight.Bold),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = toolsText(9.5.sp, FontWeight.Medium, tnum = true),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ToolsQsSquareTile(
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    isAction: Boolean,
+    accentBg: Color,
+    accentFg: Color,
+    shape: Shape,
+    height: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val src = remember { MutableInteractionSource() }
+
+    val bg by animateColorAsState(
+        targetValue = if (checked) scheme.primaryContainer else scheme.surfaceContainer,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "qsTileBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (checked) scheme.onPrimaryContainer else scheme.onSurface,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "qsTileFg"
+    )
+    val badgeBg by animateColorAsState(
+        targetValue = when {
+            isAction -> accentBg
+            checked -> scheme.primary
+            else -> scheme.surfaceContainerHigh
+        },
+        animationSpec = motion.fastEffectsSpec(),
+        label = "qsBadgeBg"
+    )
+    val badgeFg by animateColorAsState(
+        targetValue = when {
+            isAction -> accentFg
+            checked -> scheme.onPrimary
+            else -> scheme.onSurfaceVariant
+        },
+        animationSpec = motion.fastEffectsSpec(),
+        label = "qsBadgeFg"
+    )
+
+    val morphProgress = remember { Animatable(if (checked) 1f else 0f) }
+    LaunchedEffect(checked) {
+        morphProgress.animateTo(if (checked) 1f else 0f, motion.defaultSpatialSpec())
+    }
+    val morph = remember { Morph(ToolsExpressiveShapes.Circle, ToolsExpressiveShapes.Clover4) }
+    val path = remember { Path() }
+    val matrix = remember { Matrix() }
+
+    Surface(
+        modifier = modifier
+            .height(height)
+            .then(pressScale(src, 0.94f))
+            .clip(shape)
+            .clickable(interactionSource = src, indication = null, onClick = onClick),
+        shape = shape,
+        color = bg,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (checked) scheme.primary.copy(alpha = 0.28f) else scheme.outlineVariant.copy(alpha = 0.14f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .drawBehind {
+                        if (size.width <= 0f || size.height <= 0f) return@drawBehind
+                        path.rewind()
+                        val outline = morph.toPath(morphProgress.value.coerceIn(0f, 1f), path)
+                        matrix.reset()
+                        matrix.scale(size.width, size.height)
+                        outline.transform(matrix)
+                        drawPath(outline, badgeBg)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = badgeFg,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = toolsText(10.sp, if (checked) FontWeight.Bold else FontWeight.SemiBold),
+                color = fg,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

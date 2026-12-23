@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
@@ -76,6 +78,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -362,6 +365,38 @@ internal fun DeckScreenRecordPanel(
                     },
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
+            }
+
+            if (!locked) {
+                val resetSrc = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .then(pressScale(resetSrc, 0.92f))
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = resetSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onConfigChange(ScreenRecordConfig())
+                        }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = deckLabel("Reset", "Reset"),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Reset",
+                        style = srTxt(10.5.sp, FontWeight.Bold),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
@@ -651,10 +686,11 @@ internal fun DeckScreenRecordPanel(
                                 )
                             }
                         }
-                        ExpressiveConnectedSelector(
+                        ExpressiveOptionTileGrid(
                             labels = fpsOptions.map { "${it.fps} FPS" },
                             selectedIndex = fpsOptions.indexOfFirst { it.fps == effectiveFps }.coerceAtLeast(0),
                             enabledList = fpsOptions.map { !locked && it.supported },
+                            columns = 2,
                             onSelect = { idx ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onConfigChange(config.copy(fps = fpsOptions[idx].fps))
@@ -663,7 +699,7 @@ internal fun DeckScreenRecordPanel(
                     }
                 }
 
-                // 2: Audio Source
+                // 2: Audio Source (2x2 icon tiles)
                 val internalSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                 Surface(
                     modifier = Modifier
@@ -705,12 +741,21 @@ internal fun DeckScreenRecordPanel(
                                 color = scheme.onSurfaceVariant
                             )
                         }
-                        ExpressiveConnectedSelector(
+                        ExpressiveOptionTileGrid(
                             labels = ScreenRecordAudioMode.entries.map { it.localizedLabel() },
+                            icons = ScreenRecordAudioMode.entries.map {
+                                when (it) {
+                                    ScreenRecordAudioMode.OFF -> Icons.AutoMirrored.Rounded.VolumeOff
+                                    ScreenRecordAudioMode.INTERNAL -> Icons.Rounded.VideogameAsset
+                                    ScreenRecordAudioMode.MIC -> Icons.Rounded.Mic
+                                    ScreenRecordAudioMode.INTERNAL_AND_MIC -> Icons.Rounded.GraphicEq
+                                }
+                            },
                             selectedIndex = ScreenRecordAudioMode.entries.indexOf(config.audioMode),
                             enabledList = ScreenRecordAudioMode.entries.map { mode ->
                                 !locked && (!mode.usesInternal || internalSupported)
                             },
+                            columns = 2,
                             onSelect = { idx ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onConfigChange(config.copy(audioMode = ScreenRecordAudioMode.entries[idx]))
@@ -719,7 +764,7 @@ internal fun DeckScreenRecordPanel(
                     }
                 }
 
-                // 3: Bitrate
+                // 3: Bitrate (2x2 grid)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -746,10 +791,11 @@ internal fun DeckScreenRecordPanel(
                                 )
                             }
                         }
-                        ExpressiveConnectedSelector(
-                            labels = RECORD_BITRATE_OPTIONS.map { "${it}M" },
+                        ExpressiveOptionTileGrid(
+                            labels = RECORD_BITRATE_OPTIONS.map { "$it Mbps" },
                             selectedIndex = RECORD_BITRATE_OPTIONS.indexOf(config.bitrateMbps).coerceAtLeast(0),
                             enabledList = RECORD_BITRATE_OPTIONS.map { !locked },
+                            columns = 2,
                             onSelect = { idx ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onConfigChange(config.copy(bitrateMbps = RECORD_BITRATE_OPTIONS[idx]))
@@ -896,6 +942,124 @@ private fun ExpressiveConnectedSelector(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ExpressiveOptionTileGrid(
+    labels: List<String>,
+    selectedIndex: Int,
+    enabledList: List<Boolean>,
+    columns: Int = 2,
+    icons: List<ImageVector>? = null,
+    onSelect: (Int) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val safeCols = columns.coerceAtLeast(1)
+    val indexed = labels.mapIndexed { idx, label -> idx to label }
+    val rows = indexed.chunked(safeCols)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                rowItems.forEach { (index, label) ->
+                    val checked = index == selectedIndex
+                    val enabled = enabledList.getOrElse(index) { true }
+                    val src = remember { MutableInteractionSource() }
+                    val corner by animateDpAsState(
+                        targetValue = if (checked) 22.dp else 13.dp,
+                        animationSpec = motion.fastSpatialSpec(),
+                        label = "optTileCorner_$index"
+                    )
+                    val bg by animateColorAsState(
+                        targetValue = when {
+                            !enabled -> scheme.surfaceContainerHigh.copy(alpha = 0.42f)
+                            checked -> scheme.primary
+                            else -> scheme.surfaceContainerHigh
+                        },
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "optTileBg_$index"
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = when {
+                            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            checked -> scheme.onPrimary
+                            else -> scheme.onSurface
+                        },
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "optTileFg_$index"
+                    )
+                    val shape = RoundedCornerShape(corner)
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .then(pressScale(src, 0.96f, enabled))
+                            .semantics { role = Role.RadioButton }
+                            .clip(shape)
+                            .clickable(
+                                interactionSource = src,
+                                indication = null,
+                                enabled = enabled,
+                                onClick = { onSelect(index) }
+                            ),
+                        shape = shape,
+                        color = bg,
+                        contentColor = fg,
+                        border = if (checked) null else BorderStroke(
+                            1.dp,
+                            scheme.outlineVariant.copy(alpha = if (enabled) 0.30f else 0.14f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(
+                                6.dp,
+                                if (icons != null) Alignment.Start else Alignment.CenterHorizontally
+                            )
+                        ) {
+                            val icon = icons?.getOrNull(index)
+                            if (icon != null) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = label,
+                                style = srTxt(11.5.sp, if (checked) FontWeight.Bold else FontWeight.SemiBold, tnum = true),
+                                color = fg,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (icons != null) Modifier.weight(1f) else Modifier
+                            )
+                            if (checked) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
