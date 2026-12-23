@@ -37,7 +37,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -386,8 +390,29 @@ private fun GameDeckRailStage(
 
     var activeTab by remember { mutableStateOf(DeckTab.MODE) }
     var lastMainTab by remember { mutableStateOf(DeckTab.MODE) }
+    var toolsInSubpage by remember { mutableStateOf(false) }
+    val pagerState = rememberPagerState(
+        initialPage = if (lastMainTab == DeckTab.TOOLS) 1 else 0,
+        pageCount = { 2 }
+    )
+    var lastSyncedPage by remember { mutableStateOf(pagerState.currentPage) }
     val appsOpen = activeTab == DeckTab.APPS
     val widgetsOpen = activeTab == DeckTab.WIDGETS
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { Triple(pagerState.currentPage, pagerState.settledPage, pagerState.isScrollInProgress) }
+            .collect { (current, settled, scrolling) ->
+                val page = if (scrolling) current else settled
+                if (!scrolling || page != lastSyncedPage) {
+                    lastSyncedPage = page
+                    val pageTab = if (page == 0) DeckTab.MODE else DeckTab.TOOLS
+                    lastMainTab = pageTab
+                    if (activeTab == DeckTab.MODE || activeTab == DeckTab.TOOLS) {
+                        activeTab = pageTab
+                    }
+                }
+            }
+    }
 
     LaunchedEffect(appsOpen) {
         onAppPickerVisibilityChanged(appsOpen)
@@ -522,7 +547,9 @@ private fun GameDeckRailStage(
                             onCommitWidgetLayout = onCommitWidgetLayout,
                             onResetWidgets = onResetDashboardWidgets,
                             onClose = {
+                                lastMainTab = DeckTab.MODE
                                 activeTab = DeckTab.MODE
+                                scope.launch { pagerState.scrollToPage(0) }
                             }
                         )
                     }
@@ -544,11 +571,27 @@ private fun GameDeckRailStage(
                             dismissSwipe = dismissSwipe,
                             onSelectTab = { tab ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (tab == DeckTab.APPS) {
-                                    activeTab = if (activeTab == DeckTab.APPS) lastMainTab else DeckTab.APPS
-                                } else {
-                                    lastMainTab = tab
-                                    activeTab = tab
+                                when (tab) {
+                                    DeckTab.APPS -> {
+                                        activeTab = if (activeTab == DeckTab.APPS) lastMainTab else DeckTab.APPS
+                                    }
+                                    DeckTab.MODE, DeckTab.TOOLS -> {
+                                        val wasApps = activeTab == DeckTab.APPS
+                                        val targetPage = if (tab == DeckTab.TOOLS) 1 else 0
+                                        lastMainTab = tab
+                                        activeTab = tab
+                                        scope.launch {
+                                            if (wasApps) {
+                                                pagerState.scrollToPage(targetPage)
+                                            } else {
+                                                pagerState.animateScrollToPage(targetPage)
+                                            }
+                                        }
+                                    }
+                                    DeckTab.WIDGETS -> {
+                                        lastMainTab = tab
+                                        activeTab = tab
+                                    }
                                 }
                             },
                             onQuickAppClick = { pkg ->
@@ -560,6 +603,12 @@ private fun GameDeckRailStage(
 
                     val mainPanelNode: @Composable () -> Unit = {
                         val panelShape = RoundedCornerShape((state.cornerRadiusDp + 6).coerceIn(18, 34).dp)
+                        val pagerAlpha by animateFloatAsState(
+                            targetValue = if (appsOpen) 0f else 1f,
+                            animationSpec = tween(if (appsOpen) 110 else 160),
+                            label = "deckPagerAlpha"
+                        )
+                        val appsShieldSrc = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
                                 .width(panelWidth)
@@ -568,21 +617,16 @@ private fun GameDeckRailStage(
                                 .clip(panelShape)
                                 .background(shellBg)
                         ) {
-                            AnimatedContent(
-                                targetState = activeTab,
-                                transitionSpec = {
-                                    (fadeIn(tween(160)) + slideInVertically(
-                                        animationSpec = tween(190, easing = FastOutSlowInEasing),
-                                        initialOffsetY = { it / 18 }
-                                    )) togetherWith (fadeOut(tween(110)) + slideOutVertically(
-                                        animationSpec = tween(130, easing = FastOutSlowInEasing),
-                                        targetOffsetY = { -it / 22 }
-                                    ))
-                                },
-                                label = "deckTabPanelSwitch"
-                            ) { tab ->
-                                when (tab) {
-                                    DeckTab.MODE, DeckTab.WIDGETS -> DeckModePanel(
+                            HorizontalPager(
+                                state = pagerState,
+                                beyondViewportPageCount = 1,
+                                userScrollEnabled = !appsOpen && !(pagerState.settledPage == 1 && toolsInSubpage),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = pagerAlpha }
+                            ) { page ->
+                                if (page == 0) {
+                                    DeckModePanel(
                                         state = state,
                                         onProfileSelected = onProfileSelected,
                                         onSetAutoMode = onSetAutoMode,
@@ -597,13 +641,15 @@ private fun GameDeckRailStage(
                                         onBrightnessChanged = onBrightnessChanged,
                                         onVolumeChanged = onVolumeChanged,
                                         onToggleMute = onToggleMute,
+                                        onToggleScreenRecord = onToggleScreenRecord,
                                         onOpenWidgetEditor = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             lastMainTab = DeckTab.MODE
                                             activeTab = DeckTab.WIDGETS
                                         }
                                     )
-                                    DeckTab.TOOLS -> DeckToolsPanel(
+                                } else {
+                                    DeckToolsPanel(
                                         state = state,
                                         onToggleKeepScreenOn = onToggleKeepScreenOn,
                                         onToggleDnd = onToggleDnd,
@@ -617,9 +663,35 @@ private fun GameDeckRailStage(
                                         onToggleScreenRecord = onToggleScreenRecord,
                                         onTogglePauseScreenRecord = onTogglePauseScreenRecord,
                                         onGameLockChange = onGameLockChange,
-                                        mappingActions = mappingActions
+                                        mappingActions = mappingActions,
+                                        onSubpageChanged = { toolsInSubpage = it }
                                     )
-                                    DeckTab.APPS -> DeckAppsPickerPanel(
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = appsOpen,
+                                enter = fadeIn(tween(160)) + slideInVertically(
+                                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                                    initialOffsetY = { it / 18 }
+                                ),
+                                exit = fadeOut(tween(110)) + slideOutVertically(
+                                    animationSpec = tween(130, easing = FastOutSlowInEasing),
+                                    targetOffsetY = { -it / 22 }
+                                ),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .clickable(
+                                                interactionSource = appsShieldSrc,
+                                                indication = null,
+                                                onClick = {}
+                                            )
+                                    )
+                                    DeckAppsPickerPanel(
                                         quickApps = state.quickApps,
                                         onToggleQuickApp = { pkg ->
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

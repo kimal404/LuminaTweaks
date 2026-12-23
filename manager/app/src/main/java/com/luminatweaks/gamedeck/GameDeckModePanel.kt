@@ -47,6 +47,12 @@ import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -172,7 +178,8 @@ internal fun DeckModePanel(
     onOpenMusicApp: () -> Unit = {},
     onBrightnessChanged: (Int, Boolean) -> Unit = { _, _ -> },
     onVolumeChanged: (Int) -> Unit = {},
-    onToggleMute: () -> Unit = {}
+    onToggleMute: () -> Unit = {},
+    onToggleScreenRecord: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val isCompact = state.density == GameDeckDensity.COMPACT
@@ -266,6 +273,17 @@ internal fun DeckModePanel(
             .padding(outerPad),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
+        ScreenRecordShortcutPill(
+            isRecording = state.isScreenRecording,
+            isPaused = state.isScreenRecordPaused,
+            isSaving = state.isScreenRecordSaving,
+            elapsedSec = state.screenRecordElapsedSec,
+            compact = isCompact,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggleScreenRecord()
+            }
+        )
 
         AnimatedVisibility(
             visible = !state.statusBanner.isNullOrBlank(),
@@ -345,6 +363,129 @@ internal fun DeckModePanel(
                 }
             }
             WidgetEditorButton(onClick = onOpenWidgetEditor)
+        }
+    }
+}
+
+@Composable
+private fun ScreenRecordShortcutPill(
+    isRecording: Boolean,
+    isPaused: Boolean,
+    isSaving: Boolean,
+    elapsedSec: Int,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val src = remember { MutableInteractionSource() }
+    val live = isRecording && !isPaused
+    val paused = isRecording && isPaused
+
+    val bg by animateColorAsState(
+        targetValue = when {
+            isSaving -> scheme.secondaryContainer
+            paused -> scheme.tertiaryContainer
+            live -> scheme.errorContainer
+            else -> scheme.surfaceContainerHighest
+        },
+        animationSpec = tween(180),
+        label = "modeRecPillBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            isSaving -> scheme.onSecondaryContainer
+            paused -> scheme.onTertiaryContainer
+            live -> scheme.onErrorContainer
+            else -> scheme.onSurface
+        },
+        animationSpec = tween(180),
+        label = "modeRecPillFg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            isSaving -> scheme.onSecondaryContainer
+            paused -> scheme.onTertiaryContainer
+            live -> scheme.error
+            else -> scheme.primary
+        },
+        animationSpec = tween(180),
+        label = "modeRecPillIcon"
+    )
+    val pulseAlpha = if (live) {
+        val pulse by rememberInfiniteTransition(label = "modeRecPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 0.35f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "modeRecPulseAlpha"
+        )
+        pulse
+    } else {
+        1f
+    }
+    val label = when {
+        isSaving -> deckLabel("Menyimpan...", "Saving...")
+        paused -> "${deckLabel("Jeda", "Paused")} · ${formatRecordDuration(elapsedSec)}"
+        live -> formatRecordDuration(elapsedSec)
+        else -> deckLabel("Rekam Layar", "Screen Record")
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .height(if (compact) 34.dp else 36.dp)
+                .then(pressScale(src, 0.94f))
+                .clip(CircleShape)
+                .background(bg)
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
+                .clickable(
+                    enabled = !isSaving,
+                    interactionSource = src,
+                    indication = null,
+                    onClick = onClick
+                )
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            when {
+                live -> Canvas(modifier = Modifier.size(10.dp)) {
+                    drawCircle(color = iconTint.copy(alpha = pulseAlpha))
+                }
+                paused -> Canvas(modifier = Modifier.size(12.dp)) {
+                    val barW = size.width * 0.28f
+                    val barH = size.height * 0.78f
+                    val top = (size.height - barH) / 2f
+                    val r = CornerRadius(barW / 2f, barW / 2f)
+                    drawRoundRect(
+                        color = iconTint,
+                        topLeft = Offset(size.width * 0.14f, top),
+                        size = Size(barW, barH),
+                        cornerRadius = r
+                    )
+                    drawRoundRect(
+                        color = iconTint,
+                        topLeft = Offset(size.width * 0.58f, top),
+                        size = Size(barW, barH),
+                        cornerRadius = r
+                    )
+                }
+                else -> Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = txt(11.5.sp, FontWeight.SemiBold, tnum = isRecording),
+                color = fg,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

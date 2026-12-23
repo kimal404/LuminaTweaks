@@ -116,6 +116,7 @@ internal fun DeckToolsPanel(
     onTogglePauseScreenRecord: () -> Unit = {},
     onGameLockChange: (GameLockConfig) -> Unit = {},
     mappingActions: MappingActions = MappingActions.None,
+    onSubpageChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -127,6 +128,10 @@ internal fun DeckToolsPanel(
     val pad = if (isCompact) 10.dp else 14.dp
     val sectionGap = if (isCompact) 8.dp else 10.dp
     var subpage by remember { mutableStateOf(ToolsSubpage.MAIN) }
+
+    LaunchedEffect(subpage) {
+        onSubpageChanged(subpage != ToolsSubpage.MAIN)
+    }
 
     AnimatedContent(
         targetState = subpage,
