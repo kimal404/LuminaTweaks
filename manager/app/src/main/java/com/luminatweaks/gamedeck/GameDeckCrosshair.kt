@@ -376,36 +376,6 @@ internal fun DeckCrosshairPanel(
                 modifier = Modifier.weight(1f)
             )
 
-            val resetSrc = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier
-                    .height(30.dp)
-                    .then(pressScale(resetSrc, 0.92f))
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHigh)
-                    .clickable(interactionSource = resetSrc, indication = null) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onChange(CrosshairConfig(enabled = config.enabled))
-                    }
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.RestartAlt,
-                    contentDescription = "Reset",
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = "Reset",
-                    style = chTxt(10.5.sp, FontWeight.Bold),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
             Switch(
                 checked = config.enabled,
                 onCheckedChange = { next ->
@@ -997,28 +967,15 @@ private fun CrosshairPreviewCard(
         renderCrosshairBitmap(ctx, config.style, config.colorArgb, previewSizeDp, config.thicknessDp, density)
             ?.asImageBitmap()
     }
-    val dotColor = scheme.onSurface.copy(alpha = 0.14f)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(94.dp)
+            .height(74.dp)
             .clip(RoundedCornerShape(radius))
-            .background(scheme.surfaceContainerLowest)
-            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.25f), RoundedCornerShape(radius)),
+            .background(scheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 12.dp.toPx()
-            val dotR = 1.dp.toPx()
-            var x = step / 2f
-            while (x < size.width) {
-                var y = step / 2f
-                while (y < size.height) {
-                    drawCircle(dotColor, dotR, Offset(x, y))
-                    y += step
-                }
-                x += step
-            }
             val cx = size.width / 2f
             val cy = size.height / 2f
             drawLine(guide, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1.dp.toPx())
@@ -1031,22 +988,8 @@ private fun CrosshairPreviewCard(
                 contentScale = ContentScale.Fit,
                 alpha = config.alpha,
                 modifier = Modifier
-                    .size((previewBmp.width / density).coerceAtMost(72f).dp)
+                    .size((previewBmp.width / density).coerceAtMost(68f).dp)
                     .graphicsLayer { rotationZ = config.rotationDeg.toFloat() }
-            )
-        }
-        Surface(
-            shape = CircleShape,
-            color = scheme.surfaceContainerHigh.copy(alpha = 0.88f),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(8.dp)
-        ) {
-            Text(
-                text = "${config.sizeDp}dp · ${(config.alpha * 100f).roundToInt()}%",
-                style = chTxt(9.sp, FontWeight.Bold, tnum = true),
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
             )
         }
     }

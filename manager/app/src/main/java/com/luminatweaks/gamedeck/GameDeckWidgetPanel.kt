@@ -4,7 +4,6 @@ package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -34,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
@@ -43,7 +41,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Widgets
@@ -528,29 +525,6 @@ internal fun DeckWidgetEditorPanel(
         }
     }
 
-    fun commitWidgetList(nextPlaced: List<String>) {
-        if (nextPlaced == localPlacedKeys) return
-        localPlacedKeys = nextPlaced
-        val baseOrder = if (currentState.widgetOrder.isEmpty()) {
-            DEFAULT_DASHBOARD_WIDGET_ORDER
-        } else {
-            currentState.widgetOrder
-        }
-        val newOrder = nextPlaced + baseOrder.filterNot { it in nextPlaced }
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        currentCommit(newOrder, nextPlaced.toSet())
-    }
-
-    fun removePlacedKey(key: String) {
-        if (activeDrag != null) return
-        commitWidgetList(localPlacedKeys.filterNot { it == key })
-    }
-
-    fun addTrayKey(key: String) {
-        if (activeDrag != null || key in localPlacedKeys) return
-        commitWidgetList(localPlacedKeys + key)
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -650,7 +624,7 @@ internal fun DeckWidgetEditorPanel(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ColumnSectionHeader(
-                            title = deckLabel("Posisi Panel", "Panel Layout"),
+                            title = "Posisi Panel",
                             countText = "${localPlacedKeys.size}/${READY_DECK_WIDGET_KEYS.size}",
                             activeAccent = activeDrag?.panelDropIndex != null
                         )
@@ -665,7 +639,6 @@ internal fun DeckWidgetEditorPanel(
                             onContentMeasured = { panelContentRect = it },
                             onItemRectMeasured = { k, r -> placedItemRects[k] = r },
                             onBodySizeMeasured = { k, s -> measuredBodySizes[k] = s },
-                            onRemoveKey = ::removePlacedKey,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -679,7 +652,7 @@ internal fun DeckWidgetEditorPanel(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ColumnSectionHeader(
-                            title = deckLabel("Pustaka Widget", "Widget Library"),
+                            title = "Widget",
                             activeAccent = activeDrag?.let { it.fromPanel && it.overTray } == true,
                             isRemoveHighlight = activeDrag?.let { it.fromPanel && it.overTray } == true
                         )
@@ -693,7 +666,6 @@ internal fun DeckWidgetEditorPanel(
                             onZoneMeasured = { trayZoneRect = it },
                             onItemRectMeasured = { k, r -> trayItemRects[k] = r },
                             onBodySizeMeasured = { k, s -> measuredBodySizes[k] = s },
-                            onAddKey = ::addTrayKey,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -966,7 +938,6 @@ private fun PanelDropPreviewSurface(
     onContentMeasured: (Rect) -> Unit,
     onItemRectMeasured: (String, Rect) -> Unit,
     onBodySizeMeasured: (String, IntSize) -> Unit,
-    onRemoveKey: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -996,14 +967,11 @@ private fun PanelDropPreviewSurface(
         buildPreviewRows(sequence)
     }
 
-    Surface(
-        modifier = modifier.onGloballyPositioned { onZoneMeasured(it.boundsInWindow()) },
-        shape = shellShape,
-        color = scheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            if (isDraggingOverPanel) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.28f)
-        )
+    Box(
+        modifier = modifier
+            .clip(shellShape)
+            .background(scheme.surfaceContainerLow)
+            .onGloballyPositioned { onZoneMeasured(it.boundsInWindow()) }
     ) {
         Column(
             modifier = Modifier
@@ -1044,7 +1012,7 @@ private fun PanelDropPreviewSurface(
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
-                                text = deckLabel("Ketuk + atau geser widget ke sini", "Tap + or drag widgets here"),
+                                text = "Geser widget ke sini",
                                 style = TextStyle(
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
@@ -1085,16 +1053,6 @@ private fun PanelDropPreviewSurface(
                                                 }
                                         ) {
                                             DeckWidgetRealPreview(key = k, state = state)
-                                            if (activeDrag == null) {
-                                                WidgetActionBadge(
-                                                    isAdd = false,
-                                                    contentDescription = deckLabel("Lepas widget", "Remove widget"),
-                                                    onClick = { onRemoveKey(k) },
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(top = 6.dp, end = 6.dp)
-                                                )
-                                            }
                                         }
                                     }
                                 }
@@ -1134,16 +1092,6 @@ private fun PanelDropPreviewSurface(
                                                                 fillWidth = true,
                                                                 compactHeight = 60.dp
                                                             )
-                                                            if (activeDrag == null) {
-                                                                WidgetActionBadge(
-                                                                    isAdd = false,
-                                                                    contentDescription = deckLabel("Lepas widget", "Remove widget"),
-                                                                    onClick = { onRemoveKey(k) },
-                                                                    modifier = Modifier
-                                                                        .align(Alignment.TopEnd)
-                                                                        .padding(top = 4.dp, end = 4.dp)
-                                                                )
-                                                            }
                                                         }
                                                     }
                                                 }
@@ -1180,16 +1128,6 @@ private fun PanelDropPreviewSurface(
                                                                 fillWidth = false,
                                                                 compactHeight = 60.dp
                                                             )
-                                                            if (activeDrag == null) {
-                                                                WidgetActionBadge(
-                                                                    isAdd = false,
-                                                                    contentDescription = deckLabel("Lepas widget", "Remove widget"),
-                                                                    onClick = { onRemoveKey(k) },
-                                                                    modifier = Modifier
-                                                                        .align(Alignment.TopEnd)
-                                                                        .padding(top = 4.dp, end = 4.dp)
-                                                                )
-                                                            }
                                                         }
                                                     }
                                                 }
@@ -1216,7 +1154,6 @@ private fun WidgetTraySurface(
     onZoneMeasured: (Rect) -> Unit,
     onItemRectMeasured: (String, Rect) -> Unit,
     onBodySizeMeasured: (String, IntSize) -> Unit,
-    onAddKey: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1235,141 +1172,129 @@ private fun WidgetTraySurface(
         buildPreviewRows(visibleTrayKeys.map { PreviewSequenceItem(it, isDropSlot = false) })
     }
 
-    Surface(
-        modifier = modifier.onGloballyPositioned { onZoneMeasured(it.boundsInWindow()) },
-        shape = shellShape,
-        color = scheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            if (removingOverTray) scheme.error.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.28f)
-        )
+    Box(
+        modifier = modifier
+            .clip(shellShape)
+            .background(scheme.surfaceContainerLow)
+            .onGloballyPositioned { onZoneMeasured(it.boundsInWindow()) }
+            .padding(12.dp)
     ) {
-        Box(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-            if (visibleTrayKeys.isEmpty() && !removingOverTray) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(scheme.surfaceContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = scheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = deckLabel("Semua widget terpasang", "All widgets placed"),
-                            style = TextStyle(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = deckLabel("Ketuk − atau geser ke sini untuk melepas", "Tap − or drag here to remove"),
-                            style = TextStyle(
-                                fontSize = 10.sp,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            } else {
+        if (visibleTrayKeys.isEmpty() && !removingOverTray) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(scheme.surfaceContainer),
+                contentAlignment = Alignment.Center
+            ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState, enabled = activeDrag == null),
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (removingOverTray && activeDrag != null) {
-                        val hDp = with(density) { activeDrag.previewSizePx.height.toDp() }
-                        val cDp = widgetCornerDp(activeDrag.key, previewWidthDp)
-                        DropGuideSlot(
-                            widgetKey = activeDrag.key,
-                            height = hDp,
-                            cornerRadius = cDp,
-                            tintColor = scheme.error,
-                            isRemove = true,
-                            modifier = if (activeDrag.key in COMPACT_PILL_WIDGET_KEYS) {
-                                Modifier.width(with(density) { activeDrag.previewSizePx.width.toDp() })
-                            } else {
-                                Modifier
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Semua widget terpasang",
+                        style = TextStyle(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "Tahan lalu geser item dari panel ke sini untuk melepas",
+                        style = TextStyle(
+                            fontSize = 10.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState, enabled = activeDrag == null),
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (removingOverTray && activeDrag != null) {
+                    val hDp = with(density) { activeDrag.previewSizePx.height.toDp() }
+                    val cDp = widgetCornerDp(activeDrag.key, previewWidthDp)
+                    DropGuideSlot(
+                        widgetKey = activeDrag.key,
+                        height = hDp,
+                        cornerRadius = cDp,
+                        tintColor = scheme.error,
+                        isRemove = true,
+                        modifier = if (activeDrag.key in COMPACT_PILL_WIDGET_KEYS) {
+                            Modifier.width(with(density) { activeDrag.previewSizePx.width.toDp() })
+                        } else {
+                            Modifier
+                                .widthIn(max = previewWidthDp)
+                                .fillMaxWidth()
+                        }
+                    )
+                }
+
+                trayRows.forEach { row ->
+                    when (row) {
+                        is PreviewRow.Full -> {
+                            val key = row.item.key
+                            val meta = remember(key) { deckWidgetMeta(key) }
+                            Column(
+                                modifier = Modifier
                                     .widthIn(max = previewWidthDp)
                                     .fillMaxWidth()
-                            }
-                        )
-                    }
-
-                    trayRows.forEach { row ->
-                        when (row) {
-                            is PreviewRow.Full -> {
-                                val key = row.item.key
-                                val meta = remember(key) { deckWidgetMeta(key) }
-                                Column(
+                                    .onGloballyPositioned { coords ->
+                                        onItemRectMeasured(key, coords.boundsInWindow())
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                TrayItemLabel(title = meta.title)
+                                Box(
                                     modifier = Modifier
-                                        .widthIn(max = previewWidthDp)
                                         .fillMaxWidth()
                                         .onGloballyPositioned { coords ->
-                                            onItemRectMeasured(key, coords.boundsInWindow())
-                                        },
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            onBodySizeMeasured(key, coords.size)
+                                        }
                                 ) {
-                                    TrayItemLabel(
-                                        title = meta.title,
-                                        fillWidth = true,
-                                        onAdd = if (activeDrag == null) ({ onAddKey(key) }) else null
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .onGloballyPositioned { coords ->
-                                                onBodySizeMeasured(key, coords.size)
-                                            }
-                                    ) {
-                                        DeckWidgetRealPreview(key = key, state = state)
-                                    }
+                                    DeckWidgetRealPreview(key = key, state = state)
                                 }
                             }
-                            is PreviewRow.CompactGroup -> {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    row.items.forEach { item ->
-                                        val key = item.key
-                                        val meta = remember(key) { deckWidgetMeta(key) }
-                                        Column(
+                        }
+                        is PreviewRow.CompactGroup -> {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                row.items.forEach { item ->
+                                    val key = item.key
+                                    val meta = remember(key) { deckWidgetMeta(key) }
+                                    Column(
+                                        modifier = Modifier.onGloballyPositioned { coords ->
+                                            onItemRectMeasured(key, coords.boundsInWindow())
+                                        },
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        TrayItemLabel(title = meta.title)
+                                        Box(
                                             modifier = Modifier.onGloballyPositioned { coords ->
-                                                onItemRectMeasured(key, coords.boundsInWindow())
-                                            },
-                                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            TrayItemLabel(
-                                                title = meta.title,
-                                                fillWidth = false,
-                                                onAdd = if (activeDrag == null) ({ onAddKey(key) }) else null
-                                            )
-                                            Box(
-                                                modifier = Modifier.onGloballyPositioned { coords ->
-                                                    onBodySizeMeasured(key, coords.size)
-                                                }
-                                            ) {
-                                                DeckWidgetRealPreview(key = key, state = state)
+                                                onBodySizeMeasured(key, coords.size)
                                             }
+                                        ) {
+                                            DeckWidgetRealPreview(key = key, state = state)
                                         }
                                     }
                                 }
@@ -1383,16 +1308,12 @@ private fun WidgetTraySurface(
 }
 
 @Composable
-private fun TrayItemLabel(
-    title: String,
-    fillWidth: Boolean,
-    onAdd: (() -> Unit)?
-) {
+private fun TrayItemLabel(title: String) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier).padding(horizontal = 4.dp),
+        modifier = Modifier.padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
             imageVector = Icons.Rounded.DragIndicator,
@@ -1409,55 +1330,8 @@ private fun TrayItemLabel(
             ),
             color = scheme.onSurfaceVariant,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = if (fillWidth) Modifier.weight(1f) else Modifier
+            overflow = TextOverflow.Ellipsis
         )
-        if (onAdd != null) {
-            WidgetActionBadge(
-                isAdd = true,
-                contentDescription = deckLabel("Tambah widget", "Add widget"),
-                onClick = onAdd
-            )
-        }
-    }
-}
-
-@Composable
-private fun WidgetActionBadge(
-    isAdd: Boolean,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val src = remember { MutableInteractionSource() }
-    Surface(
-        modifier = modifier
-            .size(22.dp)
-            .then(pressScale(src, 0.88f))
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = src,
-                indication = null,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
-            ),
-        shape = CircleShape,
-        color = if (isAdd) scheme.primary else scheme.errorContainer,
-        contentColor = if (isAdd) scheme.onPrimary else scheme.onErrorContainer,
-        shadowElevation = 2.dp,
-        border = if (isAdd) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.28f))
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (isAdd) Icons.Rounded.Add else Icons.Rounded.Remove,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(14.dp)
-            )
-        }
     }
 }
 

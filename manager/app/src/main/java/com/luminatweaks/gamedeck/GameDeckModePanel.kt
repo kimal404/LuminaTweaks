@@ -15,7 +15,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,22 +42,16 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import java.text.SimpleDateFormat
-import java.util.Date
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -100,7 +93,6 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -180,8 +172,7 @@ internal fun DeckModePanel(
     onOpenMusicApp: () -> Unit = {},
     onBrightnessChanged: (Int, Boolean) -> Unit = { _, _ -> },
     onVolumeChanged: (Int) -> Unit = {},
-    onToggleMute: () -> Unit = {},
-    onToggleScreenRecord: () -> Unit = {}
+    onToggleMute: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val isCompact = state.density == GameDeckDensity.COMPACT
@@ -282,7 +273,6 @@ internal fun DeckModePanel(
                     "profile" -> ModeTiles(
                         activeKey = activeKey,
                         auto = state.profileAutoMode,
-                        elapsed = rememberGameElapsed(state.gamePackage),
                         cornerRadius = cardRadius,
                         compact = isCompact,
                         onSelect = {
@@ -311,156 +301,7 @@ internal fun DeckModePanel(
                     )
                 }
             }
-            QuickScreenRecordCard(
-                state = state,
-                cornerRadius = cardRadius,
-                compact = isCompact,
-                onToggleRecord = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleScreenRecord()
-                }
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-        }
-    }
-}
-
-@Composable
-private fun QuickScreenRecordCard(
-    state: GameDeckUiState,
-    cornerRadius: Dp,
-    compact: Boolean,
-    onToggleRecord: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val src = remember { MutableInteractionSource() }
-    val recording = state.isScreenRecording
-    val saving = state.isScreenRecordSaving
-    val paused = state.isScreenRecording && state.isScreenRecordPaused
-
-    val bg by animateColorAsState(
-        targetValue = if (recording) scheme.errorContainer else scheme.surfaceContainer,
-        animationSpec = tween(200),
-        label = "quickRecBg"
-    )
-    val fg by animateColorAsState(
-        targetValue = if (recording) scheme.onErrorContainer else scheme.onSurface,
-        animationSpec = tween(200),
-        label = "quickRecFg"
-    )
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(pressScale(src, 0.98f, enabled = !saving)),
-        shape = RoundedCornerShape(cornerRadius),
-        color = bg,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (recording) 0.25f else 0.14f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = if (compact) 11.dp else 13.dp, vertical = if (compact) 9.dp else 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(
-                        when {
-                            recording -> scheme.error
-                            saving -> scheme.secondaryContainer
-                            else -> scheme.primaryContainer
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Videocam,
-                    contentDescription = null,
-                    tint = when {
-                        recording -> scheme.onError
-                        saving -> scheme.onSecondaryContainer
-                        else -> scheme.onPrimaryContainer
-                    },
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = deckLabel("Rekam Layar", "Screen Record"),
-                    style = txt(12.5.sp, FontWeight.Bold),
-                    color = fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = when {
-                        saving -> deckLabel("Menyimpan video...", "Saving MP4...")
-                        paused -> "${deckLabel("Dijeda", "Paused")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                        recording -> "${deckLabel("Merekam", "Recording")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                        else -> "${state.screenRecordConfig.quality.localizedLabel()} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.bitrateMbps}M"
-                    },
-                    style = txt(10.5.sp, FontWeight.Medium, tnum = true),
-                    color = fg.copy(alpha = 0.74f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .height(34.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            recording -> scheme.error
-                            saving -> scheme.surfaceContainerHighest
-                            else -> scheme.primaryContainer
-                        }
-                    )
-                    .clickable(
-                        interactionSource = src,
-                        indication = null,
-                        enabled = !saving,
-                        onClick = onToggleRecord
-                    )
-                    .padding(horizontal = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = if (recording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
-                    contentDescription = null,
-                    tint = when {
-                        recording -> scheme.onError
-                        saving -> scheme.onSurfaceVariant
-                        else -> scheme.error
-                    },
-                    modifier = Modifier.size(if (recording) 14.dp else 10.dp)
-                )
-                Text(
-                    text = when {
-                        saving -> deckLabel("Simpan", "Saving")
-                        recording -> "Stop"
-                        else -> deckLabel("Mulai", "Start")
-                    },
-                    style = txt(11.sp, FontWeight.Bold),
-                    color = when {
-                        recording -> scheme.onError
-                        saving -> scheme.onSurfaceVariant
-                        else -> scheme.onPrimaryContainer
-                    },
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+            WidgetEditorButton(onClick = onOpenWidgetEditor)
         }
     }
 }
@@ -745,379 +586,63 @@ private fun CoreCard(state: GameDeckUiState, preview: Boolean = false) {
         }
     }
 
-    val clockText by produceState(initialValue = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) {
-        while (true) {
-            value = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            delay(15_000L)
-        }
-    }
-    val heroShape = RoundedCornerShape(cardRadius + 2.dp)
-    val auraPrimary = scheme.primary.copy(alpha = 0.16f)
-    val auraTertiary = scheme.tertiary.copy(alpha = 0.10f)
-    val dotColor = scheme.onSurface.copy(alpha = 0.06f)
-    val heroSrc = remember { MutableInteractionSource() }
-
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (!preview) {
-                    Modifier
-                        .then(pressScale(heroSrc, 0.985f))
-                        .clip(heroShape)
-                        .clickable(interactionSource = heroSrc, indication = null, onClick = toggleGraph)
-                } else {
-                    Modifier
-                }
-            ),
-        shape = heroShape,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(cardRadius),
         color = scheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.28f))
+        border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.22f))
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            // Atmospheric Material You gradient wash + subtle tactical dot-matrix texture
-            Canvas(modifier = Modifier.matchParentSize()) {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(auraTertiary, Color.Transparent, auraPrimary),
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, 0f)
-                    )
-                )
-                val step = 12.dp.toPx()
-                val r = 1.dp.toPx()
-                var x = step / 2f
-                while (x < size.width) {
-                    var y = step / 2f
-                    while (y < size.height) {
-                        drawCircle(color = dotColor, radius = r, center = Offset(x, y))
-                        y += step
-                    }
-                    x += step
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isCompact) 13.dp else 15.dp, vertical = if (isCompact) 12.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Hero header row: live clock + hardware pills left, giant editorial FPS right
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isHot) scheme.errorContainer else scheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isHot) Icons.Rounded.Thermostat else Icons.Rounded.Speed,
-                            contentDescription = null,
-                            tint = if (isHot) scheme.onErrorContainer else scheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = clockText,
-                                style = txt(18.sp, FontWeight.ExtraBold, tnum = true, spacing = (-0.4).sp),
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isHot) scheme.errorContainer else scheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = if (isHot) state.tempLabel else "${state.targetHz} Hz",
-                                    style = txt(9.5.sp, FontWeight.Bold, tnum = true),
-                                    color = if (isHot) scheme.onErrorContainer else scheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${deckLabel("Baterai", "Battery")} ${state.batteryPercent}% · $powerWatt · ${state.tempLabel}",
-                            style = txt(10.sp, FontWeight.Medium, tnum = true),
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Column(horizontalAlignment = Alignment.End) {
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = if (state.fps > 0) "${state.fps}" else "--",
-                                style = txt(32.sp, FontWeight.ExtraBold, tnum = true, spacing = (-1.2).sp),
-                                color = if (state.fps > 0) scheme.primary else scheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Text(
-                                text = "FPS",
-                                style = txt(9.5.sp, FontWeight.Bold, spacing = 0.5.sp),
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 5.dp)
-                            )
-                        }
-                        if (state.frametimeMs > 0f) {
-                            Text(
-                                text = String.format(Locale.US, "%.1f ms", state.frametimeMs),
-                                style = txt(9.sp, FontWeight.SemiBold, tnum = true),
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(scheme.outlineVariant.copy(alpha = 0.30f))
-                )
-
-                Crossfade(
-                    targetState = showGraph,
-                    animationSpec = tween(160),
-                    label = "coreHeroBodyMode"
-                ) { graphMode ->
-                    if (graphMode) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(68.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                        ) {
-                            FpsSparklineBox(fpsHistory, state.fps, state.targetHz)
-                        }
-                    } else if (state.telemetryStyle == GameDeckTelemetryStyle.BAR) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                HorizontalMetricBar("CPU", state.cpuPercent, cpu, cpuColor, track)
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                HorizontalMetricBar("GPU", state.gpuPercent, gpu, gpuColor, track)
-                            }
-                        }
-                    } else if (state.telemetryStyle == GameDeckTelemetryStyle.GAUGE) {
-                        CoreHeroGaugeStrip(
-                            fps = state.fps,
-                            targetHz = state.targetHz,
-                            cpuPercent = state.cpuPercent,
-                            gpuPercent = state.gpuPercent,
-                            cpu = cpu,
-                            gpu = gpu,
-                            cpuColor = cpuColor,
-                            gpuColor = gpuColor,
-                            track = track
-                        )
-                    } else {
-                        CoreHeroRingStrip(
-                            cpuPercent = state.cpuPercent,
-                            gpuPercent = state.gpuPercent,
-                            cpu = cpu,
-                            gpu = gpu,
-                            cpuColor = cpuColor,
-                            gpuColor = gpuColor,
-                            track = track
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CoreHeroRingStrip(
-    cpuPercent: Int,
-    gpuPercent: Int,
-    cpu: Float,
-    gpu: Float,
-    cpuColor: Color,
-    gpuColor: Color,
-    track: Color
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(54.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 5.5.dp.toPx()
-                val gap = 3.dp.toPx()
-                fun ring(inset: Float, frac: Float, color: Color) {
-                    val r = size.minDimension / 2f - inset - stroke / 2f
-                    val tl = Offset(size.width / 2f - r, size.height / 2f - r)
-                    val sz = Size(r * 2f, r * 2f)
-                    drawArc(
-                        color = track,
-                        startAngle = 135f,
-                        sweepAngle = 270f,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = sz,
-                        style = Stroke(stroke, cap = StrokeCap.Round)
-                    )
-                    if (frac > 0.005f) {
-                        drawArc(
-                            color = color,
-                            startAngle = 135f,
-                            sweepAngle = 270f * frac,
-                            useCenter = false,
-                            topLeft = tl,
-                            size = sz,
-                            style = Stroke(stroke, cap = StrokeCap.Round)
-                        )
-                    }
-                }
-                ring(0f, cpu, cpuColor)
-                ring(stroke + gap, gpu, gpuColor)
-            }
-            Text(
-                text = "LOAD",
-                style = txt(7.5.sp, FontWeight.ExtraBold, spacing = 0.4.sp),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1
+        when (state.telemetryStyle) {
+            GameDeckTelemetryStyle.BAR -> CoreBarContent(
+                state = state,
+                cpu = cpu,
+                gpu = gpu,
+                cpuColor = cpuColor,
+                gpuColor = gpuColor,
+                track = track,
+                isHot = isHot,
+                powerWatt = powerWatt,
+                elapsed = elapsed,
+                showGraph = showGraph,
+                fpsHistory = fpsHistory,
+                pad = pad,
+                preview = preview,
+                onToggleGraph = toggleGraph
             )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            HorizontalMetricBar("CPU", cpuPercent, cpu, cpuColor, track)
-            HorizontalMetricBar("GPU", gpuPercent, gpu, gpuColor, track)
-        }
-    }
-}
-
-@Composable
-private fun CoreHeroGaugeStrip(
-    fps: Int,
-    targetHz: Int,
-    cpuPercent: Int,
-    gpuPercent: Int,
-    cpu: Float,
-    gpu: Float,
-    cpuColor: Color,
-    gpuColor: Color,
-    track: Color
-) {
-    val scheme = MaterialTheme.colorScheme
-    val maxHz = maxOf(targetHz, 60).toFloat()
-    val fpsFrac by animateFloatAsState(
-        targetValue = if (fps > 0) (fps / maxHz).coerceIn(0f, 1f) else cpu,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 320f),
-        label = "heroGaugeFrac"
-    )
-    val activeColor = if (fps > 0) scheme.primary else scheme.secondary
-    val tickColor = scheme.onSurfaceVariant.copy(alpha = 0.35f)
-    val pctLabel = "${(fpsFrac * 100f).roundToInt()}%"
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(56.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 5.dp.toPx()
-                val r = size.minDimension / 2f - stroke
-                val cx = size.width / 2f
-                val cy = size.height / 2f + 2.dp.toPx()
-                val tl = Offset(cx - r, cy - r)
-                val sz = Size(r * 2f, r * 2f)
-                val startDeg = 160f
-                val sweepDeg = 220f
-                drawArc(
-                    color = track,
-                    startAngle = startDeg,
-                    sweepAngle = sweepDeg,
-                    useCenter = false,
-                    topLeft = tl,
-                    size = sz,
-                    style = Stroke(stroke, cap = StrokeCap.Round)
-                )
-                if (fpsFrac > 0.005f) {
-                    drawArc(
-                        color = activeColor,
-                        startAngle = startDeg,
-                        sweepAngle = sweepDeg * fpsFrac,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = sz,
-                        style = Stroke(stroke, cap = StrokeCap.Round)
-                    )
-                }
-                for (step in 0..4) {
-                    val deg = startDeg + (sweepDeg / 4f) * step
-                    val rad = deg * PI.toFloat() / 180f
-                    val inner = r - stroke * 0.9f
-                    val outer = r - stroke * 1.45f
-                    drawLine(
-                        color = tickColor,
-                        start = Offset(cx + cos(rad) * inner, cy + sin(rad) * inner),
-                        end = Offset(cx + cos(rad) * outer, cy + sin(rad) * outer),
-                        strokeWidth = 1.4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-                val needleRad = (startDeg + sweepDeg * fpsFrac) * PI.toFloat() / 180f
-                val tipX = cx + cos(needleRad) * r
-                val tipY = cy + sin(needleRad) * r
-                drawCircle(color = scheme.onPrimary, radius = 3.5.dp.toPx(), center = Offset(tipX, tipY))
-                drawCircle(color = activeColor, radius = 2.2.dp.toPx(), center = Offset(tipX, tipY))
-            }
-            Text(
-                text = pctLabel,
-                style = txt(9.5.sp, FontWeight.ExtraBold, tnum = true),
-                color = scheme.onSurface,
-                maxLines = 1,
-                modifier = Modifier.padding(top = 6.dp)
+            GameDeckTelemetryStyle.GAUGE -> CoreGaugeContent(
+                state = state,
+                cpu = cpu,
+                gpu = gpu,
+                cpuColor = cpuColor,
+                gpuColor = gpuColor,
+                track = track,
+                isHot = isHot,
+                powerWatt = powerWatt,
+                elapsed = elapsed,
+                showGraph = showGraph,
+                fpsHistory = fpsHistory,
+                pad = pad,
+                compact = isCompact,
+                preview = preview,
+                onToggleGraph = toggleGraph
             )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            HorizontalMetricBar("CPU", cpuPercent, cpu, cpuColor, track)
-            HorizontalMetricBar("GPU", gpuPercent, gpu, gpuColor, track)
+            GameDeckTelemetryStyle.RING -> CoreRingContent(
+                state = state,
+                cpu = cpu,
+                gpu = gpu,
+                cpuColor = cpuColor,
+                gpuColor = gpuColor,
+                track = track,
+                isHot = isHot,
+                powerWatt = powerWatt,
+                elapsed = elapsed,
+                showGraph = showGraph,
+                fpsHistory = fpsHistory,
+                pad = pad,
+                compact = isCompact,
+                preview = preview,
+                onToggleGraph = toggleGraph
+            )
         }
     }
 }
@@ -1755,61 +1280,41 @@ private fun StatChip(
 private fun ModeTiles(
     activeKey: String,
     auto: Boolean,
-    elapsed: Long? = null,
     cornerRadius: Dp = 22.dp,
     compact: Boolean = true,
     onSelect: (String) -> Unit,
     onToggleAuto: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val pad = if (compact) 11.dp else 13.dp
-    val btnH = if (compact) 40.dp else 44.dp
+    val pad = if (compact) 10.dp else 12.dp
+    val btnH = if (compact) 38.dp else 42.dp
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(cornerRadius),
-        color = scheme.surfaceContainer,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.14f))
+        color = scheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(pad),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 11.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                AutoChip(enabled = auto, onClick = onToggleAuto)
+                Text(
+                    text = deckLabel("Performa", "Performance"),
+                    style = txt(12.sp, FontWeight.Bold),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Spacer(Modifier.weight(1f))
-                if (elapsed != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Schedule,
-                                contentDescription = null,
-                                tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = formatElapsed(elapsed),
-                                style = txt(10.sp, FontWeight.Bold, tnum = true),
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
+                AutoChip(enabled = auto, onClick = onToggleAuto)
             }
 
             ConnectedSegmentRow(
@@ -1831,20 +1336,20 @@ private fun ModeTiles(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = opt.icon,
                         contentDescription = null,
                         tint = fg,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = deckLabel(opt.labelId, opt.labelEn),
-                        style = txt(11.5.sp, if (selected) FontWeight.Bold else FontWeight.SemiBold),
+                        style = txt(11.sp, if (selected) FontWeight.Bold else FontWeight.SemiBold),
                         color = fg,
                         maxLines = 1,
-                        softWrap = false
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1862,34 +1367,23 @@ private fun AutoChip(enabled: Boolean, onClick: () -> Unit) {
         label = "autoBg"
     )
     val fg by animateColorAsState(
-        if (enabled) scheme.onPrimaryContainer else scheme.onSurface,
+        if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
         tween(180),
         label = "autoFg"
     )
     Row(
         modifier = Modifier
-            .height(28.dp)
-            .then(pressScale(src, 0.93f))
+            .height(26.dp)
+            .then(pressScale(src, 0.92f))
             .clip(CircleShape)
             .background(bg)
             .clickable(interactionSource = src, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(
-            imageVector = if (enabled) Icons.Rounded.AutoAwesome else Icons.Rounded.Tune,
-            contentDescription = null,
-            tint = fg,
-            modifier = Modifier.size(13.dp)
-        )
-        Text(
-            text = if (enabled) deckLabel("Mode Auto", "Auto Mode") else deckLabel("Mode Manual", "Manual Mode"),
-            style = txt(10.5.sp, FontWeight.Bold),
-            color = fg,
-            maxLines = 1,
-            softWrap = false
-        )
+        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
+        Text("Auto", style = txt(10.5.sp, FontWeight.Bold), color = fg, maxLines = 1, softWrap = false)
     }
 }
 
@@ -2046,50 +1540,34 @@ private fun RefreshTile(
     onSelect: (Int?) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val pad = if (compact) 11.dp else 13.dp
-    val btnH = if (compact) 38.dp else 42.dp
+    val pad = if (compact) 10.dp else 12.dp
+    val btnH = if (compact) 36.dp else 40.dp
     val showUnit = modes.size <= 3
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(cornerRadius),
-        color = scheme.surfaceContainer,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.14f))
+        color = scheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(pad),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 11.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .height(26.dp)
-                        .clip(CircleShape)
-                        .background(scheme.surfaceContainerHigh)
-                        .padding(horizontal = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Speed,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "Refresh Rate",
-                        style = txt(10.5.sp, FontWeight.Bold),
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                Text(
+                    text = "Refresh Rate",
+                    style = txt(12.sp, FontWeight.Bold),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Spacer(Modifier.weight(1f))
                 Surface(
                     shape = CircleShape,
@@ -2101,7 +1579,7 @@ private fun RefreshTile(
                         color = scheme.onPrimaryContainer,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
                 }
             }
