@@ -1,12 +1,20 @@
 package com.luminatweaks.gamedeck
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,8 +29,6 @@ import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,19 +37,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+
+private fun sliderTxt(
+    size: androidx.compose.ui.unit.TextUnit,
+    weight: FontWeight = FontWeight.SemiBold,
+    tnum: Boolean = false
+) = TextStyle(
+    fontSize = size,
+    fontWeight = weight,
+    fontFeatureSettings = if (tnum) "tnum" else null,
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
 
 @Composable
 internal fun DeckSlidersCard(
@@ -78,16 +101,21 @@ internal fun DeckSlidersCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp)
+                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
         ) {
-            DeckSliderRow(
+            ExpressivePillSlider(
                 icon = brightnessIcon,
-                title = "Kecerahan",
+                title = deckLabel("Kecerahan", "Brightness"),
                 percent = brightnessPercent,
                 minPercent = 5,
                 muted = false,
+                activeColor = scheme.primary,
+                onActiveColor = scheme.onPrimary,
+                trackColor = scheme.surfaceContainerHighest,
+                onTrackColor = scheme.onSurfaceVariant,
                 interactive = interactive,
+                compact = compact,
                 onBadgeClick = { cur ->
                     val next = when {
                         cur < 30 -> 30
@@ -100,13 +128,18 @@ internal fun DeckSlidersCard(
                 onPercentChange = onBrightnessChanged
             )
 
-            DeckSliderRow(
+            ExpressivePillSlider(
                 icon = volumeIcon,
-                title = "Volume",
+                title = deckLabel("Volume", "Volume"),
                 percent = if (volumeMuted) 0 else volumePercent,
                 minPercent = 0,
                 muted = volumeMuted,
+                activeColor = scheme.secondaryContainer,
+                onActiveColor = scheme.onSecondaryContainer,
+                trackColor = scheme.surfaceContainerHighest,
+                onTrackColor = scheme.onSurfaceVariant,
                 interactive = interactive,
+                compact = compact,
                 onIconClick = onToggleMute,
                 onPercentChange = { pct, _ -> onVolumeChanged(pct) }
             )
@@ -139,23 +172,32 @@ internal fun DeckSlidersPreview(
     }
 }
 
+/**
+ * Thick M3E rounded-pill fill slider with dual-layer clipped foreground rendering so the icon,
+ * label, and tabular percentage remain crisp and high-contrast at every fill position.
+ */
 @Composable
-private fun DeckSliderRow(
+private fun ExpressivePillSlider(
     icon: ImageVector,
     title: String,
     percent: Int,
     minPercent: Int,
     muted: Boolean,
+    activeColor: Color,
+    onActiveColor: Color,
+    trackColor: Color,
+    onTrackColor: Color,
     interactive: Boolean,
+    compact: Boolean,
     onIconClick: (() -> Unit)? = null,
     onBadgeClick: ((Int) -> Unit)? = null,
     onPercentChange: (Int, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf(false) }
     var localPct by remember { mutableIntStateOf(percent.coerceIn(minPercent, 100)) }
+    val currentOnPercentChange by rememberUpdatedState(onPercentChange)
 
     LaunchedEffect(percent, dragging) {
         if (!dragging) {
@@ -163,103 +205,170 @@ private fun DeckSliderRow(
         }
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    val rawFrac = if (muted) 0f else (localPct / 100f).coerceIn(0f, 1f)
+    val animatedFrac by animateFloatAsState(
+        targetValue = rawFrac,
+        animationSpec = if (dragging) {
+            spring(dampingRatio = 1f, stiffness = 2400f)
+        } else {
+            spring(dampingRatio = 0.84f, stiffness = 420f)
+        },
+        label = "pillSliderFrac"
+    )
+    val valueText = if (muted) deckLabel("Mati", "Mute") else "$localPct%"
+    val barHeight = if (compact) 40.dp else 44.dp
+
+    fun updateFromFraction(frac: Float, finished: Boolean) {
+        val next = (frac * 100f).roundToInt().coerceIn(minPercent, 100)
+        if (next != localPct) {
+            if (next == minPercent || next == 100 || next / 10 != localPct / 10) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            localPct = next
+            currentOnPercentChange(next, finished)
+        } else if (finished) {
+            currentOnPercentChange(localPct, true)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(barHeight)
+            .clip(CircleShape)
+            .background(trackColor)
+            .then(
+                if (interactive) {
+                    Modifier
+                        .pointerInput(minPercent) {
+                            detectTapGestures { offset ->
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val frac = (offset.x / w).coerceIn(0f, 1f)
+                                updateFromFraction(frac, true)
+                            }
+                        }
+                        .pointerInput(minPercent) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    dragging = true
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    updateFromFraction((offset.x / w).coerceIn(0f, 1f), false)
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    currentOnPercentChange(localPct, true)
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    updateFromFraction((change.position.x / w).coerceIn(0f, 1f), false)
+                                }
+                            )
+                        }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        // Active pill fill
+        if (animatedFrac > 0.005f) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .fillMaxWidth(animatedFrac)
+                    .fillMaxHeight()
                     .clip(CircleShape)
-                    .then(
-                        if (interactive && onIconClick != null) {
-                            Modifier.clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onIconClick()
-                            }
-                        } else {
-                            Modifier
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = if (muted) scheme.onSurfaceVariant else scheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                    .background(activeColor)
             )
-            Spacer(modifier = Modifier.weight(1f))
-            Surface(
-                shape = CircleShape,
-                color = if (muted) scheme.surfaceContainerHigh else scheme.primaryContainer,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .then(
-                        if (interactive && onBadgeClick != null) {
-                            Modifier.clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onBadgeClick(localPct)
-                            }
-                        } else {
-                            Modifier
-                        }
-                    )
-            ) {
-                Text(
-                    text = if (muted) "Mati" else "$localPct%",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = if (muted) scheme.onSurfaceVariant else scheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
-                )
-            }
         }
 
-        Slider(
-            value = localPct.toFloat(),
-            onValueChange = { raw ->
-                dragging = true
-                val next = raw.roundToInt().coerceIn(minPercent, 100)
-                if (next != localPct) {
-                    if (next == minPercent || next == 100 || next / 10 != localPct / 10) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        // Base content layer (high contrast on track)
+        PillSliderContentRow(
+            icon = icon,
+            title = title,
+            valueText = valueText,
+            contentColor = onTrackColor,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Clipped active content layer (high contrast on fill)
+        if (animatedFrac > 0.01f) {
+            PillSliderContentRow(
+                icon = icon,
+                title = title,
+                valueText = valueText,
+                contentColor = onActiveColor,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        clipRect(right = size.width * animatedFrac) {
+                            this@drawWithContent.drawContent()
+                        }
                     }
-                    localPct = next
-                    onPercentChange(next, false)
-                }
-            },
-            onValueChangeFinished = {
-                dragging = false
-                onPercentChange(localPct, true)
-            },
-            valueRange = 0f..100f,
-            enabled = interactive,
-            colors = SliderDefaults.colors(
-                thumbColor = scheme.primary,
-                activeTrackColor = scheme.primary,
-                inactiveTrackColor = scheme.secondaryContainer,
-                disabledThumbColor = scheme.primary,
-                disabledActiveTrackColor = scheme.primary,
-                disabledInactiveTrackColor = scheme.secondaryContainer
-            ),
-            modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // Invisible tap hotspots for icon mute & percentage preset cycling
+        if (interactive && onIconClick != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(width = 40.dp, height = barHeight)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onIconClick()
+                    }
+            )
+        }
+        if (interactive && onBadgeClick != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(width = 56.dp, height = barHeight)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onBadgeClick(localPct)
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PillSliderContentRow(
+    icon: ImageVector,
+    title: String,
+    valueText: String,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = contentColor,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = title,
+            style = sliderTxt(12.sp, FontWeight.Bold),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = valueText,
+            style = sliderTxt(11.5.sp, FontWeight.Bold, tnum = true),
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

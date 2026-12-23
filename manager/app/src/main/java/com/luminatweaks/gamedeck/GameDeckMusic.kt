@@ -467,13 +467,14 @@ internal fun DeckMusicCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                MusicRoundButton(Icons.Rounded.SkipPrevious, 34, false) { DeckMusic.previous() }
+                MusicRoundButton(Icons.Rounded.SkipPrevious, 32, false, playing = false) { DeckMusic.previous() }
                 MusicRoundButton(
                     if (info.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    40,
-                    true
+                    38,
+                    true,
+                    playing = info.playing
                 ) { DeckMusic.playPause() }
-                MusicRoundButton(Icons.Rounded.SkipNext, 34, false) { DeckMusic.next() }
+                MusicRoundButton(Icons.Rounded.SkipNext, 32, false, playing = false) { DeckMusic.next() }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -496,14 +497,25 @@ internal fun DeckMusicCard(
 }
 
 @Composable
-private fun MusicRoundButton(icon: ImageVector, sizeDp: Int, filled: Boolean, onClick: () -> Unit) {
+private fun MusicRoundButton(
+    icon: ImageVector,
+    sizeDp: Int,
+    filled: Boolean,
+    playing: Boolean,
+    onClick: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
+    val corner by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (filled && playing) 12.dp else (sizeDp / 2).dp,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "musicBtnCorner"
+    )
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .then(pressScale(src, 0.9f))
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(corner))
             .background(if (filled) scheme.primary else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -512,7 +524,7 @@ private fun MusicRoundButton(icon: ImageVector, sizeDp: Int, filled: Boolean, on
             imageVector = icon,
             contentDescription = null,
             tint = if (filled) scheme.onPrimary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(if (filled) 24.dp else 22.dp)
+            modifier = Modifier.size(if (filled) 22.dp else 20.dp)
         )
     }
 }

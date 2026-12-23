@@ -589,7 +589,8 @@ private fun CoreCard(state: GameDeckUiState, preview: Boolean = false) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(cardRadius),
-        color = scheme.surfaceContainerHigh
+        color = scheme.surfaceContainerHigh,
+        border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.22f))
     ) {
         when (state.telemetryStyle) {
             GameDeckTelemetryStyle.BAR -> CoreBarContent(

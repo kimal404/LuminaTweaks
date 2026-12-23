@@ -284,7 +284,13 @@ internal fun DeckToolsPanel(
                     }
                 }
 
-                // Studio & Overlay grouped pair — exact same height, padding & 34.dp icon alignment
+                // Studio & Overlay grouped stack — exact same height, padding & 34.dp icon alignment
+                Text(
+                    text = deckLabel("Fitur Overlay", "Overlay Features"),
+                    style = toolsText(11.sp, FontWeight.Bold),
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val recLive = state.isScreenRecording && !state.isScreenRecordPaused
                     val recPaused = state.isScreenRecording && state.isScreenRecordPaused
@@ -662,7 +668,8 @@ private fun ToolsUniformFeatureRow(
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         shape = shape,
         color = bg,
-        contentColor = fg
+        contentColor = fg,
+        border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (active) 0.30f else 0.16f))
     ) {
         Row(
             modifier = Modifier

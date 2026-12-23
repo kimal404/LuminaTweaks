@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -91,9 +92,9 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal const val DECK_RAIL_WIDTH_DP = 74f
+internal const val DECK_RAIL_WIDTH_DP = 78f
 internal const val DECK_RAIL_GAP_DP = 10f
-internal const val DECK_CARD_WIDTH_DP = 354f
+internal const val DECK_CARD_WIDTH_DP = 356f
 internal const val DECK_TOTAL_WIDTH_DP = DECK_RAIL_WIDTH_DP + DECK_RAIL_GAP_DP + DECK_CARD_WIDTH_DP
 internal const val MAX_DECK_QUICK_APPS = 8
 
@@ -559,9 +560,10 @@ private fun GameDeckRailStage(
                             modifier = Modifier
                                 .width(panelWidth)
                                 .height(railHeight)
-                                .shadow(12.dp, panelShape)
+                                .shadow(14.dp, panelShape)
                                 .clip(panelShape)
                                 .background(shellBg)
+                                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.28f), panelShape)
                         ) {
                             AnimatedContent(
                                 targetState = activeTab,
@@ -680,9 +682,10 @@ private fun DeckSideRail(
         modifier = Modifier
             .width(width)
             .height(height)
-            .shadow(12.dp, railShape)
+            .shadow(14.dp, railShape)
             .clip(railShape)
             .background(backgroundColor)
+            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.28f), railShape)
             .then(dismissSwipe)
             .padding(horizontal = 6.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -707,11 +710,24 @@ private fun DeckSideRail(
 
         Box(
             modifier = Modifier
-                .padding(vertical = 12.dp)
-                .width(30.dp)
-                .height(2.dp)
+                .padding(top = 12.dp, bottom = 8.dp)
+                .width(28.dp)
+                .height(1.5.dp)
                 .clip(CircleShape)
-                .background(scheme.surfaceContainerHighest)
+                .background(scheme.outlineVariant.copy(alpha = 0.45f))
+        )
+
+        Text(
+            text = deckLabel("Apps", "Apps"),
+            style = TextStyle(
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(bottom = 8.dp)
         )
 
         Column(
