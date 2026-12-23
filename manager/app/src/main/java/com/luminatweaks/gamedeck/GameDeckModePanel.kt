@@ -285,30 +285,12 @@ internal fun DeckModePanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
             feedBlocks.forEach { block ->
                 when (block) {
                     is DeckFeedBlock.Merged -> {
                         if (block.mergeGroup == "core") {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(cardRadius),
-                                color = MaterialTheme.colorScheme.surfaceContainer
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    block.keys.forEachIndexed { idx, key ->
-                                        if (idx > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = if (isCompact) 10.dp else 14.dp)
-                                                    .height(1.dp)
-                                                    .background(dividerColor)
-                                            )
-                                        }
-                                        renderCoreSection(key, true)
-                                    }
-                                }
+                            block.keys.forEach { key ->
+                                renderCoreSection(key, false)
                             }
                         } else {
                             BentoGroup(
