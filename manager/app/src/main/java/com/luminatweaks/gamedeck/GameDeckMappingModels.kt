@@ -28,11 +28,26 @@ data class MacroStep(
     val delayMs: Long
 )
 
+val MACRO_SPEED_OPTIONS: List<Float> = listOf(1f, 2f, 3f, 5f)
+
+fun nextMacroSpeed(current: Float): Float {
+    val idx = MACRO_SPEED_OPTIONS.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }
+    return MACRO_SPEED_OPTIONS[(idx + 1) % MACRO_SPEED_OPTIONS.size]
+}
+
+fun formatMacroSpeed(speed: Float): String {
+    val clamped = if (speed.isFinite()) speed.coerceIn(1f, 5f) else 1f
+    val rounded = kotlin.math.round(clamped * 10f) / 10f
+    return if (rounded % 1f == 0f) "${rounded.toInt()}x" else "${rounded}x"
+}
+
 data class Macro(
     val id: String,
     val name: String,
     val steps: List<MacroStep>,
-    val repeat: Boolean
+    val repeat: Boolean,
+    val trimIdle: Boolean = true,
+    val speed: Float = 1f
 )
 
 data class MappingConfig(
@@ -69,6 +84,8 @@ object MappingJson {
                     put("id", m.id)
                     put("name", m.name)
                     put("repeat", m.repeat)
+                    put("trimIdle", m.trimIdle)
+                    put("speed", (if (m.speed.isFinite()) m.speed.coerceIn(1f, 5f) else 1f).toDouble())
                     put("steps", JSONArray().also { sa ->
                         m.steps.forEach { s ->
                             sa.put(JSONObject().apply {
@@ -122,7 +139,16 @@ object MappingJson {
                             )
                         }
                     }.orEmpty()
-                    Macro(o.getString("id"), o.getString("name"), steps, o.optBoolean("repeat", false))
+                    val rawSpeed = o.optDouble("speed", 1.0).toFloat()
+                    val speed = (if (rawSpeed.isFinite()) rawSpeed else 1f).coerceIn(1f, 5f)
+                    Macro(
+                        id = o.getString("id"),
+                        name = o.getString("name"),
+                        steps = steps,
+                        repeat = o.optBoolean("repeat", false),
+                        trimIdle = o.optBoolean("trimIdle", true),
+                        speed = speed
+                    )
                 }
             }.orEmpty()
             MappingConfig(

@@ -30,4 +30,31 @@ class MacroRecorderTest {
         assertEquals(2, steps.size)
         assertEquals(0L, steps.last().delayMs)
     }
+
+    @Test
+    fun effectiveDelayCapsOnlyDownWhenTrimIdleEnabled() {
+        val down = MacroStep(StepAction.DOWN, 0, 0.2f, 0.3f, 1500L)
+        val move = MacroStep(StepAction.MOVE, 0, 0.4f, 0.5f, 250L)
+        val up = MacroStep(StepAction.UP, 0, 0.4f, 0.5f, 400L)
+        assertEquals(90L, effectiveStepDelayMs(down, trimIdle = true, speed = 1f))
+        assertEquals(250L, effectiveStepDelayMs(move, trimIdle = true, speed = 1f))
+        assertEquals(400L, effectiveStepDelayMs(up, trimIdle = true, speed = 1f))
+    }
+
+    @Test
+    fun effectiveDelayPreservesDownWhenTrimIdleDisabled() {
+        val down = MacroStep(StepAction.DOWN, 0, 0.2f, 0.3f, 1500L)
+        assertEquals(1500L, effectiveStepDelayMs(down, trimIdle = false, speed = 1f))
+    }
+
+    @Test
+    fun effectiveDelayDividesBySpeedSafely() {
+        val down = MacroStep(StepAction.DOWN, 0, 0.2f, 0.3f, 1200L)
+        val move = MacroStep(StepAction.MOVE, 0, 0.4f, 0.5f, 200L)
+        assertEquals(45L, effectiveStepDelayMs(down, trimIdle = true, speed = 2f))
+        assertEquals(100L, effectiveStepDelayMs(move, trimIdle = true, speed = 2f))
+        assertEquals(200L, effectiveStepDelayMs(move, trimIdle = true, speed = 0f))
+        assertEquals(200L, effectiveStepDelayMs(move, trimIdle = true, speed = -1f))
+        assertEquals(200L, effectiveStepDelayMs(move, trimIdle = true, speed = Float.NaN))
+    }
 }

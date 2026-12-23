@@ -2354,9 +2354,60 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val recorder = MacroRecorder(
             isIgnoredArea = { fx, fy -> mappingOverlay.isInsideRecordPill(fx, fy) }
         )
+        var started = false
+        var starting = false
+        var cancelled = false
 
         mappingOverlay.showRecordPill(
+            onStart = {
+                if (started || starting || cancelled) return@showRecordPill
+                starting = true
+                serviceScope.launch {
+                    val err = touchCapture.start { raw ->
+                        recorder.onTouch(raw.action, raw.slot, raw.x, raw.y, raw.timeMs)
+                        mappingOverlay.updateRecordTapCount(recorder.tapCount)
+                    }
+                    if (cancelled) {
+                        touchCapture.stop()
+                        return@launch
+                    }
+                    starting = false
+                    if (err == null) {
+                        started = true
+                        uiState.value = uiState.value.copy(mappingRootReady = true)
+                        mappingOverlay.markRecordingActive()
+                    } else {
+                        touchCapture.stop()
+                        mappingOverlay.hide()
+                        mappingBusy = false
+                        val msg = if (err == "device") {
+                            deckText(
+                                this@GameDeckService,
+                                "Perangkat layar sentuh tidak ditemukan untuk perekaman.",
+                                "Touchscreen input device not found for recording."
+                            )
+                        } else {
+                            deckText(
+                                this@GameDeckService,
+                                "Gagal memulai perekaman sentuhan. Pastikan izin root tersedia.",
+                                "Failed to start touch capture. Make sure root access is granted."
+                            )
+                        }
+                        uiState.value = uiState.value.copy(mappingError = msg)
+                        reopenPanelImmediate()
+                    }
+                }
+            },
             onSave = {
+                if (!started) {
+                    cancelled = true
+                    if (starting) touchCapture.stop()
+                    mappingOverlay.hide()
+                    mappingBusy = false
+                    reopenPanelImmediate()
+                    return@showRecordPill
+                }
+                cancelled = true
                 touchCapture.stop()
                 mappingOverlay.hide()
                 mappingBusy = false
@@ -2367,7 +2418,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         id = java.util.UUID.randomUUID().toString(),
                         name = "Macro $next",
                         steps = steps,
-                        repeat = false
+                        repeat = false,
+                        trimIdle = true,
+                        speed = 1f
                     )
                     val newButtons = if (mappingConfig.buttons.size < MAX_BUTTONS) {
                         mappingConfig.buttons + newMapButton(
@@ -2397,41 +2450,13 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 }
             },
             onCancel = {
-                touchCapture.stop()
+                cancelled = true
+                if (started || starting) touchCapture.stop()
                 mappingOverlay.hide()
                 mappingBusy = false
                 reopenPanelImmediate()
             }
         )
-
-        serviceScope.launch {
-            val err = touchCapture.start { raw ->
-                recorder.onTouch(raw.action, raw.slot, raw.x, raw.y, raw.timeMs)
-                mappingOverlay.updateRecordTapCount(recorder.tapCount)
-            }
-            if (err == null) {
-                uiState.value = uiState.value.copy(mappingRootReady = true)
-            } else {
-                touchCapture.stop()
-                mappingOverlay.hide()
-                mappingBusy = false
-                val msg = if (err == "device") {
-                    deckText(
-                        this@GameDeckService,
-                        "Perangkat layar sentuh tidak ditemukan untuk perekaman.",
-                        "Touchscreen input device not found for recording."
-                    )
-                } else {
-                    deckText(
-                        this@GameDeckService,
-                        "Gagal memulai perekaman sentuhan. Pastikan izin root tersedia.",
-                        "Failed to start touch capture. Make sure root access is granted."
-                    )
-                }
-                uiState.value = uiState.value.copy(mappingError = msg)
-                reopenPanelImmediate()
-            }
-        }
     }
 
     private fun playMacroTest(id: String) {

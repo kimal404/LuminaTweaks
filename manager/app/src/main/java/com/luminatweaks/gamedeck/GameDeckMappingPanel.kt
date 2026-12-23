@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdsClick
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -560,6 +562,20 @@ internal fun DeckMappingPanel(
                                     })
                                 )
                             },
+                            onToggleTrimIdle = {
+                                actions.onConfigChange(
+                                    config.copy(macros = config.macros.map {
+                                        if (it.id == macro.id) it.copy(trimIdle = !it.trimIdle) else it
+                                    })
+                                )
+                            },
+                            onCycleSpeed = {
+                                actions.onConfigChange(
+                                    config.copy(macros = config.macros.map {
+                                        if (it.id == macro.id) it.copy(speed = nextMacroSpeed(it.speed)) else it
+                                    })
+                                )
+                            },
                             onBind = {
                                 if (config.buttons.size < MAX_BUTTONS) {
                                     val btn = newMapButton(config.buttons.size, ButtonMode.MACRO, macro.id)
@@ -628,6 +644,8 @@ private fun MacroGroupedCard(
     shape: Shape,
     onPlay: () -> Unit,
     onToggleRepeat: () -> Unit,
+    onToggleTrimIdle: () -> Unit,
+    onCycleSpeed: () -> Unit,
     onBind: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -751,6 +769,33 @@ private fun MacroGroupedCard(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onDelete()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CompactLabeledChip(
+                    icon = Icons.Rounded.Bolt,
+                    label = if (macro.trimIdle) "Turbo" else deckLabel("Asli", "Raw"),
+                    bg = if (macro.trimIdle) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                    fg = if (macro.trimIdle) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleTrimIdle()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                CompactLabeledChip(
+                    icon = Icons.Rounded.Speed,
+                    label = formatMacroSpeed(macro.speed),
+                    bg = if (macro.speed > 1f) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                    fg = if (macro.speed > 1f) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCycleSpeed()
                     },
                     modifier = Modifier.weight(1f)
                 )

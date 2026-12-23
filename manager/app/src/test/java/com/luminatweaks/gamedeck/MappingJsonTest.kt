@@ -49,4 +49,69 @@ class MappingJsonTest {
         assertEquals(1f, b.targetX, 0f)
         assertEquals(0f, b.targetY, 0f)
     }
+
+    @Test
+    fun roundTripKeepsTrimIdleAndSpeed() {
+        val cfg = MappingConfig(
+            enabled = true,
+            buttons = emptyList(),
+            macros = listOf(
+                Macro(
+                    id = "m1",
+                    name = "Fast Swap",
+                    steps = listOf(
+                        MacroStep(StepAction.DOWN, 0, 0.2f, 0.3f, 0L),
+                        MacroStep(StepAction.UP, 0, 0.2f, 0.3f, 80L)
+                    ),
+                    repeat = false,
+                    trimIdle = false,
+                    speed = 3f
+                )
+            )
+        )
+        assertEquals(cfg, MappingJson.decode(MappingJson.encode(cfg)))
+    }
+
+    @Test
+    fun decodeLegacyMacroDefaultsTrimIdleAndSpeed() {
+        val legacy = """
+            {
+              "enabled": true,
+              "buttons": [],
+              "macros": [
+                {
+                  "id": "m-old",
+                  "name": "Legacy",
+                  "repeat": false,
+                  "steps": [
+                    {"a": "DOWN", "p": 0, "x": 0.5, "y": 0.5, "d": 0},
+                    {"a": "UP", "p": 0, "x": 0.5, "y": 0.5, "d": 100}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val macro = MappingJson.decode(legacy).macros.single()
+        assertEquals(true, macro.trimIdle)
+        assertEquals(1f, macro.speed, 0f)
+    }
+
+    @Test
+    fun decodeClampsInvalidSpeed() {
+        fun decodeSpeed(rawSpeed: String): Float {
+            val json = """
+                {
+                  "enabled": true,
+                  "buttons": [],
+                  "macros": [
+                    {"id": "m", "name": "S", "repeat": false, "speed": $rawSpeed, "steps": []}
+                  ]
+                }
+            """.trimIndent()
+            return MappingJson.decode(json).macros.single().speed
+        }
+        assertEquals(1f, decodeSpeed("0"), 0f)
+        assertEquals(1f, decodeSpeed("-2"), 0f)
+        assertEquals(5f, decodeSpeed("99"), 0f)
+    }
 }

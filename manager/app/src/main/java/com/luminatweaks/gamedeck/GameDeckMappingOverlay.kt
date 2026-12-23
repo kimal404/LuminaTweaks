@@ -143,12 +143,30 @@ internal class MappingOverlayController(
 
     private val playingMacroIdState = mutableStateOf<String?>(null)
     private val activeTurboIdsState = mutableStateOf<Set<String>>(emptySet())
+    private val recordActiveState = mutableStateOf(false)
     private val recordElapsedSecState = mutableIntStateOf(0)
     private val recordTapCountState = mutableIntStateOf(0)
 
     @Volatile
     private var recordPillView: View? = null
     private var recordTimerTick: Runnable? = null
+
+    fun markRecordingActive() {
+        handler.post {
+            if (recordPillView == null || recordActiveState.value) return@post
+            recordActiveState.value = true
+            recordElapsedSecState.intValue = 0
+            recordTimerTick?.let { handler.removeCallbacks(it) }
+            val tick = object : Runnable {
+                override fun run() {
+                    recordElapsedSecState.intValue += 1
+                    handler.postDelayed(this, 1_000L)
+                }
+            }
+            recordTimerTick = tick
+            handler.postDelayed(tick, 1_000L)
+        }
+    }
 
     fun setPlayingMacroState(macroId: String?, repeating: Boolean) {
         handler.post {
@@ -207,6 +225,7 @@ internal class MappingOverlayController(
         recordTimerTick?.let { handler.removeCallbacks(it) }
         recordTimerTick = null
         recordPillView = null
+        recordActiveState.value = false
         playTriggers.clear()
         views.forEach { runCatching { windowManager.removeViewImmediate(it) } }
         views.clear()
@@ -558,11 +577,13 @@ internal class MappingOverlayController(
     // ---- Passive record mode (compact draggable M3E pill) ----
 
     fun showRecordPill(
+        onStart: () -> Unit,
         onSave: () -> Unit,
         onCancel: () -> Unit
     ) {
         hide()
         val recomposer = recomposerProvider() ?: return
+        recordActiveState.value = false
         recordElapsedSecState.intValue = 0
         recordTapCountState.intValue = 0
         val (screenW, _) = screenSize()
@@ -578,8 +599,10 @@ internal class MappingOverlayController(
 
         val pillCompose = createComposeView(recomposer) {
             MappingRecordFloatingPill(
+                isRecording = recordActiveState.value,
                 elapsedSec = recordElapsedSecState.intValue,
                 tapCount = recordTapCountState.intValue,
+                onStart = onStart,
                 onSave = onSave,
                 onCancel = onCancel
             )
@@ -587,15 +610,6 @@ internal class MappingOverlayController(
         val pillHost = createInteractiveBarHost(pillCompose, params)
         recordPillView = pillHost
         addWindow(pillHost, params)
-
-        val tick = object : Runnable {
-            override fun run() {
-                recordElapsedSecState.intValue += 1
-                handler.postDelayed(this, 1_000L)
-            }
-        }
-        recordTimerTick = tick
-        handler.postDelayed(tick, 1_000L)
     }
 
     /**
@@ -1109,29 +1123,37 @@ private fun MappingEditToolbarPill(onDone: () -> Unit) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MappingRecordFloatingPill(
+    isRecording: Boolean,
     elapsedSec: Int,
     tapCount: Int,
+    onStart: () -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val startSrc = remember { MutableInteractionSource() }
     val saveSrc = remember { MutableInteractionSource() }
     val cancelSrc = remember { MutableInteractionSource() }
 
-    val pulseAlpha by rememberInfiniteTransition(label = "macroRecPulse").animateFloat(
-        initialValue = 1f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "macroRecPulseAlpha"
-    )
+    val pulseAlpha = if (isRecording) {
+        val a by rememberInfiniteTransition(label = "macroRecPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 0.25f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "macroRecPulseAlpha"
+        )
+        a
+    } else {
+        1f
+    }
 
     Surface(
         modifier = Modifier.height(34.dp),
         shape = CircleShape,
-        color = scheme.surfaceContainerHigh.copy(alpha = 0.95f),
+        color = scheme.surfaceContainerHigh.copy(alpha = 0.96f),
         contentColor = scheme.onSurface,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f))
+        shadowElevation = 4.dp
     ) {
         Row(
             modifier = Modifier.padding(start = 11.dp, end = 5.dp),
@@ -1143,53 +1165,90 @@ private fun MappingRecordFloatingPill(
                     .size(7.dp)
                     .graphicsLayer { alpha = pulseAlpha }
                     .clip(CircleShape)
-                    .background(scheme.error)
+                    .background(if (isRecording) scheme.error else scheme.primary)
             )
-            Text(
-                text = formatRecordDuration(elapsedSec),
-                style = overlayHudTxt(11.sp, FontWeight.ExtraBold, tnum = true),
-                color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false
-            )
-            Surface(
-                shape = CircleShape,
-                color = if (tapCount > 0) scheme.primaryContainer else scheme.surfaceContainerHighest
-            ) {
+            if (!isRecording) {
                 Text(
-                    text = "$tapCount ${deckLabel("aksi", "acts")}",
-                    style = overlayHudTxt(10.sp, FontWeight.Bold, tnum = true),
-                    color = if (tapCount > 0) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    text = deckLabel("Siap", "Ready"),
+                    style = overlayHudTxt(11.sp, FontWeight.ExtraBold),
+                    color = scheme.onSurface,
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    softWrap = false
                 )
-            }
-            Row(
-                modifier = Modifier
-                    .height(25.dp)
-                    .then(pressScale(saveSrc, 0.92f))
-                    .clip(CircleShape)
-                    .background(scheme.primary)
-                    .clickable(interactionSource = saveSrc, indication = null) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSave()
-                    }
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = scheme.onPrimary,
-                    modifier = Modifier.size(13.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .height(25.dp)
+                        .then(pressScale(startSrc, 0.92f))
+                        .clip(CircleShape)
+                        .background(scheme.primary)
+                        .clickable(interactionSource = startSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onStart()
+                        }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = deckLabel("Mulai", "Start"),
+                        style = overlayHudTxt(10.5.sp, FontWeight.Bold),
+                        color = scheme.onPrimary,
+                        maxLines = 1
+                    )
+                }
+            } else {
                 Text(
-                    text = deckLabel("Simpan", "Save"),
-                    style = overlayHudTxt(10.5.sp, FontWeight.Bold),
-                    color = scheme.onPrimary,
-                    maxLines = 1
+                    text = formatRecordDuration(elapsedSec),
+                    style = overlayHudTxt(11.sp, FontWeight.ExtraBold, tnum = true),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false
                 )
+                Surface(
+                    shape = CircleShape,
+                    color = if (tapCount > 0) scheme.primaryContainer else scheme.surfaceContainerHighest
+                ) {
+                    Text(
+                        text = "$tapCount ${deckLabel("aksi", "acts")}",
+                        style = overlayHudTxt(10.sp, FontWeight.Bold, tnum = true),
+                        color = if (tapCount > 0) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .height(25.dp)
+                        .then(pressScale(saveSrc, 0.92f))
+                        .clip(CircleShape)
+                        .background(scheme.primary)
+                        .clickable(interactionSource = saveSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSave()
+                        }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = deckLabel("Simpan", "Save"),
+                        style = overlayHudTxt(10.5.sp, FontWeight.Bold),
+                        color = scheme.onPrimary,
+                        maxLines = 1
+                    )
+                }
             }
             Box(
                 modifier = Modifier

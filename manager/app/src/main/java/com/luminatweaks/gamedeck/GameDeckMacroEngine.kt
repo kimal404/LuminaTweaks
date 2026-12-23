@@ -106,6 +106,15 @@ class MacroRecorder(
     }
 }
 
+internal const val IDLE_DOWN_CAP_MS = 90L
+
+internal fun effectiveStepDelayMs(step: MacroStep, trimIdle: Boolean, speed: Float): Long {
+    val raw = step.delayMs.coerceAtLeast(0L)
+    val capped = if (trimIdle && step.action == StepAction.DOWN) minOf(raw, IDLE_DOWN_CAP_MS) else raw
+    val safeSpeed = if (speed.isFinite() && speed >= 1f) speed.coerceAtMost(5f) else 1f
+    return (capped / safeSpeed).toLong().coerceAtLeast(0L)
+}
+
 /** Replays a macro through [TouchInjector]; always releases injected pointers when it ends. */
 internal class MacroPlayer(
     private val scope: CoroutineScope,
@@ -129,7 +138,8 @@ internal class MacroPlayer(
             try {
                 do {
                     for (s in macro.steps) {
-                        if (s.delayMs > 0) delay(s.delayMs)
+                        val waitMs = effectiveStepDelayMs(s, macro.trimIdle, macro.speed)
+                        if (waitMs > 0L) delay(waitMs)
                         when (s.action) {
                             StepAction.DOWN -> injector.down(s.pointer, s.x, s.y)
                             StepAction.MOVE -> injector.move(s.pointer, s.x, s.y)
