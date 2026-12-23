@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenLockRotation
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -80,7 +81,8 @@ private enum class ToolsSubpage {
     MAIN,
     CROSSHAIR,
     SCREEN_RECORD,
-    MAPPING
+    MAPPING,
+    GAME_LOCK
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -94,12 +96,7 @@ private fun toolsText(
     size: TextUnit,
     weight: FontWeight = FontWeight.SemiBold,
     tnum: Boolean = false
-) = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
+) = deckText(size = size, weight = weight, tnum = tnum)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -116,6 +113,7 @@ internal fun DeckToolsPanel(
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
+    onGameLockChange: (GameLockConfig) -> Unit = {},
     mappingActions: MappingActions = MappingActions.None,
     modifier: Modifier = Modifier
 ) {
@@ -173,6 +171,20 @@ internal fun DeckToolsPanel(
                 cornerRadiusDp = state.cornerRadiusDp,
                 compact = isCompact,
                 actions = mappingActions,
+                onBack = { subpage = ToolsSubpage.MAIN }
+            )
+            ToolsSubpage.GAME_LOCK -> DeckGameLockPanel(
+                config = state.gameLock,
+                caps = state.gameLockCaps,
+                rotationLocked = state.rotationLocked,
+                autoBrightnessLocked = state.autoBrightnessLocked,
+                dndEnabled = state.dndEnabled,
+                cornerRadiusDp = state.cornerRadiusDp,
+                compact = isCompact,
+                onConfigChange = onGameLockChange,
+                onToggleRotationLock = onToggleRotationLock,
+                onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
+                onToggleDnd = onToggleDnd,
                 onBack = { subpage = ToolsSubpage.MAIN }
             )
             ToolsSubpage.MAIN -> Column(
@@ -317,12 +329,7 @@ internal fun DeckToolsPanel(
                             else -> ToolsFeatureAccent.PRIMARY
                         },
                         spinBadge = recLive,
-                        shape = RoundedCornerShape(
-                            topStart = radius,
-                            topEnd = radius,
-                            bottomStart = innerRadius,
-                            bottomEnd = innerRadius
-                        ),
+                        shape = deckGroupedShape(0, 4, radius, innerRadius),
                         height = tileHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -342,7 +349,7 @@ internal fun DeckToolsPanel(
                         active = state.crosshair.enabled,
                         accent = ToolsFeatureAccent.PRIMARY,
                         spinBadge = false,
-                        shape = RoundedCornerShape(innerRadius),
+                        shape = deckGroupedShape(1, 4, radius, innerRadius),
                         height = tileHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -364,16 +371,38 @@ internal fun DeckToolsPanel(
                         active = state.mapping.enabled,
                         accent = ToolsFeatureAccent.PRIMARY,
                         spinBadge = false,
-                        shape = RoundedCornerShape(
-                            topStart = innerRadius,
-                            topEnd = innerRadius,
-                            bottomStart = radius,
-                            bottomEnd = radius
-                        ),
+                        shape = deckGroupedShape(2, 4, radius, innerRadius),
                         height = tileHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             subpage = ToolsSubpage.MAPPING
+                        }
+                    )
+
+                    val lockActiveCount = listOf(
+                        state.gameLock.blockNav,
+                        state.gameLock.blockEdgePanel,
+                        state.gameLock.blockThreeFingerShot,
+                        state.gameLock.edgeAntiTouchDp > 0,
+                        state.gameLock.swipeStabilize
+                    ).count { it }
+                    ToolsUniformFeatureRow(
+                        icon = Icons.Rounded.Shield,
+                        title = deckLabel("Kunci Game", "Game Lock"),
+                        subtitle = if (lockActiveCount > 0) {
+                            "$lockActiveCount ${deckLabel("proteksi aktif", "locks active")}"
+                        } else {
+                            deckLabel("Anti-gangguan & tepi sentuh", "Anti-interference & touch")
+                        },
+                        pillText = if (lockActiveCount > 0) "ON" else null,
+                        active = lockActiveCount > 0,
+                        accent = ToolsFeatureAccent.SECONDARY,
+                        spinBadge = false,
+                        shape = deckGroupedShape(3, 4, radius, innerRadius),
+                        height = tileHeight,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            subpage = ToolsSubpage.GAME_LOCK
                         }
                     )
                 }
@@ -668,8 +697,7 @@ private fun ToolsUniformFeatureRow(
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         shape = shape,
         color = bg,
-        contentColor = fg,
-        border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (active) 0.30f else 0.16f))
+        contentColor = fg
     ) {
         Row(
             modifier = Modifier

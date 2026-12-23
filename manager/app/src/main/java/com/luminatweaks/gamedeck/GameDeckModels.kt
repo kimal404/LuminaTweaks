@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.luminatweaks.ui.screen.FloatingFpsConfig
 import java.util.Locale
 
-val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "music", "refresh_rate", "charge_hold", "fps_monitor", "sliders")
+val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "refresh_rate", "music", "charge_hold", "fps_monitor", "sliders")
 
 enum class GameDeckSide(val key: String) {
     LEFT("left"),
@@ -59,6 +59,7 @@ data class GameDeckConfig(
     val autoGame: Boolean = true,
     val side: GameDeckSide = GameDeckSide.LEFT,
     val opacity: Float = 0.94f,
+    val blurRadiusDp: Int = 18,
     val quickApps: Set<String> = emptySet(),
     val edgeYOffsetPx: Int = 0,
     val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
@@ -78,6 +79,7 @@ data class GameDeckUiState(
     val expanded: Boolean = false,
     val side: GameDeckSide = GameDeckSide.LEFT,
     val opacity: Float = 0.94f,
+    val blurRadiusDp: Int = 18,
     val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
     val cornerRadiusDp: Int = 22,
     val density: GameDeckDensity = GameDeckDensity.COMPACT,
@@ -131,6 +133,8 @@ data class GameDeckUiState(
     val mapping: MappingConfig = MappingConfig(false, emptyList(), emptyList()),
     val mappingRootReady: Boolean = false,
     val mappingError: String? = null,
+    val gameLock: GameLockConfig = GameLockConfig(),
+    val gameLockCaps: GameLockCaps = GameLockCaps(),
     val screenRecordConfig: ScreenRecordConfig = ScreenRecordConfig(),
     val isScreenRecording: Boolean = false,
     val isScreenRecordPaused: Boolean = false,
@@ -149,6 +153,7 @@ object GameDeckPrefs {
             autoGame = sp.getBoolean("auto_game", true),
             side = GameDeckSide.fromKey(sp.getString("side", GameDeckSide.LEFT.key)),
             opacity = sp.getFloat("opacity", 0.94f).coerceIn(0.45f, 1f),
+            blurRadiusDp = sp.getInt("blur_radius_dp", 18).coerceIn(0, 40),
             quickApps = sp.getStringSet("quick_apps", emptySet()).orEmpty().toSet(),
             edgeYOffsetPx = sp.getInt("edge_y_offset_px", 0),
             telemetryStyle = GameDeckTelemetryStyle.fromKey(sp.getString("telemetry_style", GameDeckTelemetryStyle.RING.key)),
@@ -164,6 +169,7 @@ object GameDeckPrefs {
             .putBoolean("auto_game", config.autoGame)
             .putString("side", config.side.key)
             .putFloat("opacity", config.opacity.coerceIn(0.45f, 1f))
+            .putInt("blur_radius_dp", config.blurRadiusDp.coerceIn(0, 40))
             .putStringSet("quick_apps", config.quickApps)
             .putInt("edge_y_offset_px", config.edgeYOffsetPx)
             .putString("telemetry_style", config.telemetryStyle.key)

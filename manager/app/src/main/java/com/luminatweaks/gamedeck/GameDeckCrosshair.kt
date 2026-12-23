@@ -342,56 +342,27 @@ internal fun DeckCrosshairPanel(
             .padding(pad),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .then(pressScale(backSrc, 0.90f))
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHigh)
-                    .clickable(interactionSource = backSrc, indication = null) {
+        DeckSubpageHeader(
+            title = "Crosshair",
+            onBack = onBack,
+            trailing = {
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = { next ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBack()
+                        onChange(config.copy(enabled = next))
                     },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowLeft,
-                    contentDescription = deckLabel("Kembali", "Back"),
-                    tint = scheme.onSurface,
-                    modifier = Modifier.size(20.dp)
+                    thumbContent = {
+                        Icon(
+                            imageVector = if (config.enabled) Icons.Filled.Check else Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = if (config.enabled) scheme.primary else scheme.surfaceContainerHighest,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
                 )
             }
-
-            Text(
-                text = "Crosshair",
-                style = chTxt(13.5.sp, FontWeight.Bold),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Switch(
-                checked = config.enabled,
-                onCheckedChange = { next ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onChange(config.copy(enabled = next))
-                },
-                thumbContent = {
-                    Icon(
-                        imageVector = if (config.enabled) Icons.Filled.Check else Icons.Filled.Close,
-                        contentDescription = null,
-                        tint = if (config.enabled) scheme.primary else scheme.surfaceContainerHighest,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                }
-            )
-        }
+        )
 
         Column(
             modifier = Modifier
@@ -1020,15 +991,10 @@ private fun CrosshairSliderItem(
                 )
             }
         }
-        Slider(
+        DeckExpressiveSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
             valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = scheme.primary,
-                activeTrackColor = scheme.primary,
-                inactiveTrackColor = scheme.secondaryContainer
-            ),
             modifier = Modifier.fillMaxWidth()
         )
     }

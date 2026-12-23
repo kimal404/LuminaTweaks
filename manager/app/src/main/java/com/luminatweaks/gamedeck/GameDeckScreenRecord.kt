@@ -172,22 +172,10 @@ private fun srTxt(
     size: TextUnit,
     weight: FontWeight = FontWeight.SemiBold,
     tnum: Boolean = false
-) = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
+) = deckText(size = size, weight = weight, tnum = tnum)
 
-private fun groupedRowShape(index: Int, count: Int, outer: Dp): Shape {
-    val inner = 6.dp
-    return when {
-        count <= 1 -> RoundedCornerShape(outer)
-        index == 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
-        index == count - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
-        else -> RoundedCornerShape(inner)
-    }
-}
+private fun groupedRowShape(index: Int, count: Int, outer: Dp): Shape =
+    deckGroupedShape(index = index, count = count, outer = outer)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -303,67 +291,38 @@ internal fun DeckScreenRecordPanel(
             .padding(pad),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .then(pressScale(backSrc, 0.90f))
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHigh)
-                    .clickable(interactionSource = backSrc, indication = null) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBack()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = deckLabel("Kembali", "Back"),
-                    tint = scheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Text(
-                text = deckLabel("Rekam Layar", "Screen Record"),
-                style = srTxt(13.5.sp, FontWeight.Bold),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Surface(
-                shape = CircleShape,
-                color = when {
-                    isSaving -> scheme.secondaryContainer
-                    isRecording && isPaused -> scheme.tertiaryContainer
-                    isRecording -> scheme.errorContainer
-                    else -> scheme.surfaceContainerHigh
-                }
-            ) {
-                Text(
-                    text = when {
-                        isSaving -> deckLabel("MENYIMPAN", "SAVING")
-                        isRecording && isPaused -> deckLabel("JEDA", "PAUSED")
-                        isRecording -> "LIVE"
-                        else -> deckLabel("SIAP", "READY")
-                    },
-                    style = srTxt(9.sp, FontWeight.ExtraBold),
+        DeckSubpageHeader(
+            title = deckLabel("Rekam Layar", "Screen Record"),
+            onBack = onBack,
+            trailing = {
+                Surface(
+                    shape = CircleShape,
                     color = when {
-                        isSaving -> scheme.onSecondaryContainer
-                        isRecording && isPaused -> scheme.onTertiaryContainer
-                        isRecording -> scheme.onErrorContainer
-                        else -> scheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+                        isSaving -> scheme.secondaryContainer
+                        isRecording && isPaused -> scheme.tertiaryContainer
+                        isRecording -> scheme.errorContainer
+                        else -> scheme.surfaceContainerHigh
+                    }
+                ) {
+                    Text(
+                        text = when {
+                            isSaving -> deckLabel("MENYIMPAN", "SAVING")
+                            isRecording && isPaused -> deckLabel("JEDA", "PAUSED")
+                            isRecording -> "LIVE"
+                            else -> deckLabel("SIAP", "READY")
+                        },
+                        style = srTxt(9.sp, FontWeight.ExtraBold),
+                        color = when {
+                            isSaving -> scheme.onSecondaryContainer
+                            isRecording && isPaused -> scheme.onTertiaryContainer
+                            isRecording -> scheme.onErrorContainer
+                            else -> scheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
-        }
+        )
 
         Column(
             modifier = Modifier
@@ -849,57 +808,18 @@ internal fun DeckScreenRecordPanel(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ExpressiveConnectedSelector(
     labels: List<String>,
     selectedIndex: Int,
     enabledList: List<Boolean>,
     onSelect: (Int) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-    ) {
-        labels.forEachIndexed { index, label ->
-            val checked = index == selectedIndex
-            val enabled = enabledList.getOrElse(index) { true }
-            val shapes = when (index) {
-                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                labels.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-            }
-            ToggleButton(
-                checked = checked,
-                onCheckedChange = { if (it && enabled) onSelect(index) },
-                enabled = enabled,
-                shapes = shapes,
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = scheme.surfaceContainerHigh,
-                    contentColor = scheme.onSurfaceVariant,
-                    checkedContainerColor = scheme.primary,
-                    checkedContentColor = scheme.onPrimary,
-                    disabledContainerColor = scheme.surfaceContainerHigh.copy(alpha = 0.45f),
-                    disabledContentColor = scheme.onSurfaceVariant.copy(alpha = 0.38f)
-                ),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .semantics { role = Role.RadioButton }
-            ) {
-                Text(
-                    text = label,
-                    style = srTxt(10.5.sp, if (checked) FontWeight.Bold else FontWeight.SemiBold, tnum = true),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
+) = DeckConnectedSelector(
+    labels = labels,
+    selectedIndex = selectedIndex,
+    enabledList = enabledList,
+    onSelect = onSelect
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

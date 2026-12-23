@@ -201,7 +201,7 @@ internal fun DeckModePanel(
         lastBannerIcon = state.statusBannerIcon
     }
 
-    val groups = remember(
+    val feedBlocks = remember(
         order,
         state.showTelemetryWidget,
         state.showProfileWidget,
@@ -213,7 +213,7 @@ internal fun DeckModePanel(
         hasMusic,
         rrModes.isNotEmpty()
     ) {
-        groupKeys(
+        buildDeckFeedBlocks(
             order.filter { key ->
                 when (key) {
                     "sliders" -> state.showSlidersWidget
@@ -226,6 +226,38 @@ internal fun DeckModePanel(
                 }
             }
         )
+    }
+
+    val renderCoreSection: @Composable (String, Boolean) -> Unit = { key, embedded ->
+        when (key) {
+            "telemetry" -> CoreCard(state = state, embedded = embedded)
+            "profile" -> ModeTiles(
+                activeKey = activeKey,
+                auto = state.profileAutoMode,
+                cornerRadius = cardRadius,
+                compact = isCompact,
+                embedded = embedded,
+                onSelect = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onProfileSelected(it)
+                },
+                onToggleAuto = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSetAutoMode(!state.profileAutoMode)
+                }
+            )
+            "refresh_rate" -> RefreshTile(
+                modes = rrModes,
+                activeHz = state.selectedRrHz ?: state.targetHz,
+                cornerRadius = cardRadius,
+                compact = isCompact,
+                embedded = embedded,
+                onSelect = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onRefreshRateSelected(it)
+                }
+            )
+        }
     }
 
     Column(
@@ -253,52 +285,81 @@ internal fun DeckModePanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            groups.forEach { group ->
-                when (group.first()) {
-                    "telemetry" -> CoreCard(state)
-                    "music" -> DeckMusicCard(
-                        cornerRadiusDp = state.cornerRadiusDp,
-                        compact = isCompact
-                    )
-                    "sliders" -> DeckSlidersCard(
-                        brightnessPercent = state.brightnessPercent,
-                        volumePercent = state.volumePercent,
-                        volumeMuted = state.volumeMuted,
-                        cornerRadiusDp = state.cornerRadiusDp,
-                        compact = isCompact,
-                        onBrightnessChanged = onBrightnessChanged,
-                        onVolumeChanged = onVolumeChanged,
-                        onToggleMute = onToggleMute
-                    )
-                    "profile" -> ModeTiles(
-                        activeKey = activeKey,
-                        auto = state.profileAutoMode,
-                        cornerRadius = cardRadius,
-                        compact = isCompact,
-                        onSelect = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onProfileSelected(it)
-                        },
-                        onToggleAuto = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSetAutoMode(!state.profileAutoMode)
+            val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+            feedBlocks.forEach { block ->
+                when (block) {
+                    is DeckFeedBlock.Merged -> {
+                        if (block.mergeGroup == "core") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(cardRadius),
+                                color = MaterialTheme.colorScheme.surfaceContainer
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    block.keys.forEachIndexed { idx, key ->
+                                        if (idx > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = if (isCompact) 10.dp else 14.dp)
+                                                    .height(1.dp)
+                                                    .background(dividerColor)
+                                            )
+                                        }
+                                        renderCoreSection(key, true)
+                                    }
+                                }
+                            }
+                        } else {
+                            BentoGroup(
+                                keys = block.keys,
+                                state = state,
+                                rrModes = rrModes,
+                                cornerRadius = cardRadius,
+                                compact = isCompact,
+                                onRefreshRateSelected = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRefreshRateSelected(it)
+                                },
+                                onToggleChargeHold = onToggleChargeHold,
+                                onToggleFpsMonitor = {
+                                    onFloatingHudChange(state.floatingHud.copy(enabled = !state.floatingHud.enabled))
+                                }
+                            )
                         }
-                    )
-                    else -> BentoGroup(
-                        keys = group,
-                        state = state,
-                        rrModes = rrModes,
-                        cornerRadius = cardRadius,
-                        compact = isCompact,
-                        onRefreshRateSelected = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onRefreshRateSelected(it)
-                        },
-                        onToggleChargeHold = onToggleChargeHold,
-                        onToggleFpsMonitor = {
-                            onFloatingHudChange(state.floatingHud.copy(enabled = !state.floatingHud.enabled))
-                        }
-                    )
+                    }
+                    is DeckFeedBlock.Single -> when (block.key) {
+                        "telemetry", "profile", "refresh_rate" -> renderCoreSection(block.key, false)
+                        "music" -> DeckMusicCard(
+                            cornerRadiusDp = state.cornerRadiusDp,
+                            compact = isCompact
+                        )
+                        "sliders" -> DeckSlidersCard(
+                            brightnessPercent = state.brightnessPercent,
+                            volumePercent = state.volumePercent,
+                            volumeMuted = state.volumeMuted,
+                            cornerRadiusDp = state.cornerRadiusDp,
+                            compact = isCompact,
+                            onBrightnessChanged = onBrightnessChanged,
+                            onVolumeChanged = onVolumeChanged,
+                            onToggleMute = onToggleMute
+                        )
+                        else -> BentoGroup(
+                            keys = listOf(block.key),
+                            state = state,
+                            rrModes = rrModes,
+                            cornerRadius = cardRadius,
+                            compact = isCompact,
+                            onRefreshRateSelected = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onRefreshRateSelected(it)
+                            },
+                            onToggleChargeHold = onToggleChargeHold,
+                            onToggleFpsMonitor = {
+                                onFloatingHudChange(state.floatingHud.copy(enabled = !state.floatingHud.enabled))
+                            }
+                        )
+                    }
                 }
             }
             WidgetEditorButton(onClick = onOpenWidgetEditor)
@@ -538,7 +599,7 @@ private fun formatElapsed(ms: Long): String {
 }
 
 @Composable
-private fun CoreCard(state: GameDeckUiState, preview: Boolean = false) {
+private fun CoreCard(state: GameDeckUiState, preview: Boolean = false, embedded: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val isCompact = state.density == GameDeckDensity.COMPACT
@@ -588,9 +649,8 @@ private fun CoreCard(state: GameDeckUiState, preview: Boolean = false) {
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cardRadius),
-        color = scheme.surfaceContainerHigh,
-        border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.22f))
+        shape = if (embedded) RoundedCornerShape(0.dp) else RoundedCornerShape(cardRadius),
+        color = if (embedded) Color.Transparent else scheme.surfaceContainer
     ) {
         when (state.telemetryStyle) {
             GameDeckTelemetryStyle.BAR -> CoreBarContent(
@@ -1282,6 +1342,7 @@ private fun ModeTiles(
     auto: Boolean,
     cornerRadius: Dp = 22.dp,
     compact: Boolean = true,
+    embedded: Boolean = false,
     onSelect: (String) -> Unit,
     onToggleAuto: () -> Unit
 ) {
@@ -1291,8 +1352,8 @@ private fun ModeTiles(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cornerRadius),
-        color = scheme.surfaceContainer
+        shape = if (embedded) RoundedCornerShape(0.dp) else RoundedCornerShape(cornerRadius),
+        color = if (embedded) Color.Transparent else scheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
@@ -1537,6 +1598,7 @@ private fun RefreshTile(
     activeHz: Int,
     cornerRadius: Dp = 22.dp,
     compact: Boolean = true,
+    embedded: Boolean = false,
     onSelect: (Int?) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1546,8 +1608,8 @@ private fun RefreshTile(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cornerRadius),
-        color = scheme.surfaceContainer
+        shape = if (embedded) RoundedCornerShape(0.dp) else RoundedCornerShape(cornerRadius),
+        color = if (embedded) Color.Transparent else scheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier

@@ -18,6 +18,7 @@
 
 package com.luminatweaks.gamedeck
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Opacity
@@ -255,7 +257,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                             ) {
                                 DeckConnectedSideSelectorRow(
                                     index = 0,
-                                    count = 2,
+                                    count = 3,
                                     side = config.side,
                                     onSelectSide = { newSide ->
                                         if (newSide != config.side) {
@@ -267,10 +269,19 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
 
                                 DeckConnectedOpacityRow(
                                     index = 1,
-                                    count = 2,
+                                    count = 3,
                                     opacity = config.opacity,
                                     onOpacityChange = { newOpacity ->
                                         save(config.copy(opacity = newOpacity))
+                                    }
+                                )
+
+                                DeckConnectedBlurRow(
+                                    index = 2,
+                                    count = 3,
+                                    blurRadiusDp = config.blurRadiusDp,
+                                    onBlurChange = { newBlur ->
+                                        save(config.copy(blurRadiusDp = newBlur))
                                     }
                                 )
                             }
@@ -691,17 +702,78 @@ private fun DeckConnectedOpacityRow(
             )
         }
 
-        Slider(
+        DeckExpressiveSlider(
             value = sliderVal,
+            valueRange = 0.45f..1f,
+            hapticDetentStep = 0.05f,
             onValueChange = { raw ->
-                val nextPct = (raw * 100f).roundToInt()
-                if (nextPct != pct && nextPct % 5 == 0) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
                 sliderVal = raw
                 onOpacityChange(raw)
             },
-            valueRange = 0.45f..1f,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun DeckConnectedBlurRow(
+    index: Int,
+    count: Int,
+    blurRadiusDp: Int,
+    onBlurChange: (Int) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val shape = deckConnectedShape(index = index, count = count)
+    var sliderVal by remember(blurRadiusDp) { mutableFloatStateOf(blurRadiusDp.coerceIn(0, 40).toFloat()) }
+    val displayed = sliderVal.roundToInt().coerceIn(0, 40)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeckSquircleIcon(icon = Icons.Rounded.BlurOn)
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Blur Latar Panel",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (supported) scheme.onSurface else scheme.onSurface.copy(alpha = 0.5f)
+                )
+                if (!supported) {
+                    Text(
+                        text = "Perlu Android 12+",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+            }
+            Text(
+                text = if (!supported) "-" else if (displayed == 0) "Mati" else "$displayed dp",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (supported) scheme.primary else scheme.onSurfaceVariant
+            )
+        }
+
+        DeckExpressiveSlider(
+            value = sliderVal,
+            valueRange = 0f..40f,
+            enabled = supported,
+            hapticDetentStep = 4f,
+            onValueChange = { raw ->
+                val next = raw.roundToInt().coerceIn(0, 40)
+                sliderVal = next.toFloat()
+                onBlurChange(next)
+            },
             modifier = Modifier.fillMaxWidth()
         )
     }
@@ -827,17 +899,15 @@ private fun DeckConnectedCornerRadiusRow(
             )
         }
 
-        Slider(
+        DeckExpressiveSlider(
             value = sliderVal,
+            valueRange = 14f..30f,
+            hapticDetentStep = 2f,
             onValueChange = { raw ->
                 val next = raw.roundToInt().coerceIn(14, 30)
-                if (next != displayed && next % 2 == 0) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-                sliderVal = raw
+                sliderVal = next.toFloat()
                 onRadiusChange(next)
             },
-            valueRange = 14f..30f,
             modifier = Modifier.fillMaxWidth()
         )
     }

@@ -104,22 +104,10 @@ private fun mpTxt(
     size: TextUnit,
     weight: FontWeight = FontWeight.SemiBold,
     tnum: Boolean = false
-) = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
+) = deckText(size = size, weight = weight, tnum = tnum)
 
-private fun mpGroupedShape(index: Int, count: Int, outer: Dp): Shape {
-    val inner = 6.dp
-    return when {
-        count <= 1 -> RoundedCornerShape(outer)
-        index == 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
-        index == count - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
-        else -> RoundedCornerShape(inner)
-    }
-}
+private fun mpGroupedShape(index: Int, count: Int, outer: Dp): Shape =
+    deckGroupedShape(index = index, count = count, outer = outer)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -168,57 +156,27 @@ internal fun DeckMappingPanel(
             .padding(pad),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
-        // Header matching DeckScreenRecordPanel & DeckCrosshairPanel
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .then(pressScale(backSrc, 0.90f))
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHigh)
-                    .clickable(interactionSource = backSrc, indication = null) {
+        DeckSubpageHeader(
+            title = deckLabel("Mapping & Makro", "Mapping & Macro"),
+            onBack = onBack,
+            trailing = {
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = { next ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBack()
+                        actions.onConfigChange(config.copy(enabled = next))
                     },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = deckLabel("Kembali", "Back"),
-                    tint = scheme.onSurface,
-                    modifier = Modifier.size(20.dp)
+                    thumbContent = {
+                        Icon(
+                            imageVector = if (config.enabled) Icons.Filled.Check else Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = if (config.enabled) scheme.primary else scheme.surfaceContainerHighest,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
                 )
             }
-
-            Text(
-                text = deckLabel("Mapping & Makro", "Mapping & Macro"),
-                style = mpTxt(13.5.sp, FontWeight.Bold),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Switch(
-                checked = config.enabled,
-                onCheckedChange = { next ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    actions.onConfigChange(config.copy(enabled = next))
-                },
-                thumbContent = {
-                    Icon(
-                        imageVector = if (config.enabled) Icons.Filled.Check else Icons.Filled.Close,
-                        contentDescription = null,
-                        tint = if (config.enabled) scheme.primary else scheme.surfaceContainerHighest,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                }
-            )
-        }
+        )
 
         Column(
             modifier = Modifier
@@ -543,7 +501,7 @@ internal fun DeckMappingPanel(
                     config.macros.forEachIndexed { idx, macro ->
                         val shape = mpGroupedShape(idx, config.macros.size, radius)
                         val acts = macro.steps.count { it.action == StepAction.DOWN }
-                        val durationSec = "%.1f".format(macro.steps.sumOf { it.delayMs } / 1000f)
+                        val durationSec = "%.1f".format(estimatedMacroDurationMs(macro) / 1000f)
                         val boundIndex = config.buttons.indexOfFirst {
                             it.mode == ButtonMode.MACRO && it.macroId == macro.id
                         }
@@ -569,10 +527,10 @@ internal fun DeckMappingPanel(
                                     })
                                 )
                             },
-                            onCycleSpeed = {
+                            onSelectSpeed = { nextSpeed ->
                                 actions.onConfigChange(
                                     config.copy(macros = config.macros.map {
-                                        if (it.id == macro.id) it.copy(speed = nextMacroSpeed(it.speed)) else it
+                                        if (it.id == macro.id) it.copy(speed = nextSpeed) else it
                                     })
                                 )
                             },
@@ -601,12 +559,7 @@ internal fun DeckMappingPanel(
 
             // Trigger Configuration Section
             if (config.buttons.isNotEmpty()) {
-                Text(
-                    text = deckLabel("Trigger Overlay", "Overlay Triggers"),
-                    style = mpTxt(11.sp, FontWeight.Bold),
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
+                DeckSectionLabel(title = deckLabel("Trigger Overlay", "Overlay Triggers"))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     config.buttons.forEachIndexed { index, button ->
                         TriggerGroupedCard(
@@ -634,7 +587,6 @@ internal fun DeckMappingPanel(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MacroGroupedCard(
     macro: Macro,
@@ -645,15 +597,15 @@ private fun MacroGroupedCard(
     onPlay: () -> Unit,
     onToggleRepeat: () -> Unit,
     onToggleTrimIdle: () -> Unit,
-    onCycleSpeed: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
     onBind: () -> Unit,
     onDelete: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val cookieMorph = remember { Morph(MappingPanelShapes.Cookie9, MappingPanelShapes.Cookie9) }
-    val cookiePath = remember { Path() }
-    val cookieMatrix = remember { Matrix() }
+    val selectedSpeedIdx = MACRO_SPEED_OPTIONS.indexOfFirst {
+        kotlin.math.abs(it - macro.speed) < 0.05f
+    }.coerceAtLeast(0)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -667,31 +619,24 @@ private fun MacroGroupedCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
-                        .drawBehind {
-                            if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                            cookiePath.rewind()
-                            val p = cookieMorph.toPath(1f, cookiePath)
-                            cookieMatrix.reset()
-                            cookieMatrix.scale(size.width, size.height)
-                            p.transform(cookieMatrix)
-                            drawPath(p, scheme.primaryContainer)
-                        },
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(scheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = scheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = macro.name,
                         style = mpTxt(12.sp, FontWeight.Bold),
@@ -709,17 +654,45 @@ private fun MacroGroupedCard(
 
                 if (boundCode != null) {
                     Surface(
-                        shape = RoundedCornerShape(7.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = scheme.secondaryContainer
                     ) {
                         Text(
                             text = boundCode,
                             style = mpTxt(9.5.sp, FontWeight.ExtraBold, tnum = true),
                             color = scheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DeckConnectedSelector(
+                    labels = MACRO_SPEED_OPTIONS.map { formatMacroSpeed(it) },
+                    selectedIndex = selectedSpeedIdx,
+                    onSelect = { idx ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectSpeed(MACRO_SPEED_OPTIONS[idx])
+                    },
+                    height = 30.dp,
+                    fontSize = 10.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactLabeledChip(
+                    icon = Icons.Rounded.Bolt,
+                    label = if (macro.trimIdle) "Turbo" else deckLabel("Asli", "Raw"),
+                    bg = if (macro.trimIdle) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                    fg = if (macro.trimIdle) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleTrimIdle()
+                    }
+                )
             }
 
             Row(
@@ -769,33 +742,6 @@ private fun MacroGroupedCard(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onDelete()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                CompactLabeledChip(
-                    icon = Icons.Rounded.Bolt,
-                    label = if (macro.trimIdle) "Turbo" else deckLabel("Asli", "Raw"),
-                    bg = if (macro.trimIdle) scheme.secondaryContainer else scheme.surfaceContainerHigh,
-                    fg = if (macro.trimIdle) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleTrimIdle()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                CompactLabeledChip(
-                    icon = Icons.Rounded.Speed,
-                    label = formatMacroSpeed(macro.speed),
-                    bg = if (macro.speed > 1f) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                    fg = if (macro.speed > 1f) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCycleSpeed()
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -1002,7 +948,7 @@ private fun TriggerGroupedCard(
                         )
                     }
                 }
-                Slider(
+                DeckExpressiveSlider(
                     value = button.size,
                     onValueChange = { onChange(button.copy(size = it)) },
                     valueRange = 0.2f..1f,
@@ -1013,53 +959,16 @@ private fun TriggerGroupedCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MappingConnectedSelector(
     labels: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-    ) {
-        labels.forEachIndexed { index, label ->
-            val checked = index == selectedIndex
-            val shapes = when {
-                labels.size == 1 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                index == labels.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-            }
-            ToggleButton(
-                checked = checked,
-                onCheckedChange = { if (it) onSelect(index) },
-                shapes = shapes,
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = scheme.surfaceContainerHigh,
-                    contentColor = scheme.onSurfaceVariant,
-                    checkedContainerColor = scheme.primary,
-                    checkedContentColor = scheme.onPrimary
-                ),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .semantics { role = Role.RadioButton }
-            ) {
-                Text(
-                    text = label,
-                    style = mpTxt(10.5.sp, if (checked) FontWeight.Bold else FontWeight.SemiBold, tnum = true),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
+) = DeckConnectedSelector(
+    labels = labels,
+    selectedIndex = selectedIndex,
+    onSelect = onSelect
+)
 
 internal const val MAX_BUTTONS = 8
 

@@ -193,6 +193,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var floatingRecordView: ComposeView? = null
     private var floatingRecordParams: WindowManager.LayoutParams? = null
     private var crosshairConfig = CrosshairConfig()
+    private var gameLockConfig = GameLockConfig()
+    private var gameLockCaps = GameLockCaps()
+    private val gameLockOverlay by lazy { GameLockOverlay(this, windowManager) }
     private var mappingConfig = MappingConfig(false, emptyList(), emptyList())
     private var mappingBusy = false
     private val mappingClient by lazy { GameDeckFreeformClient(this) }
@@ -316,15 +319,19 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         crosshairConfig = CrosshairPrefs.load(this)
         screenRecordConfig = ScreenRecordPrefs.load(this)
         mappingConfig = MappingStore.load(this)
+        gameLockConfig = GameLockPrefs.load(this)
         ensureRecordStateObserver()
         uiState.value = uiState.value.copy(
             crosshair = crosshairConfig,
             mapping = mappingConfig,
-            screenRecordConfig = screenRecordConfig
+            screenRecordConfig = screenRecordConfig,
+            gameLock = gameLockConfig,
+            gameLockCaps = gameLockCaps
         )
         uiState.value = uiState.value.copy(
             side = activeConfig.side,
             opacity = activeConfig.opacity,
+            blurRadiusDp = activeConfig.blurRadiusDp,
             telemetryStyle = activeConfig.telemetryStyle,
             cornerRadiusDp = activeConfig.cornerRadiusDp,
             density = activeConfig.density,
@@ -335,6 +342,17 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             val listenerComp = "${packageName}/${LuminaMediaListenerService::class.java.name}"
             runCatching { RootUtil.runAsRoot("cmd notification allow_listener $listenerComp") }
             LuminaMediaListenerService.syncSessions(this@GameDeckService)
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            val probed = GameLockRoot.probeCaps()
+            val shouldApply = withContext(Dispatchers.Main) {
+                gameLockCaps = probed
+                uiState.value = uiState.value.copy(gameLockCaps = probed)
+                if (isAttached) gameLockConfig else null
+            }
+            if (shouldApply != null) {
+                GameLockRoot.apply(shouldApply, probed)
+            }
         }
         edgeYOffsetPx = activeConfig.edgeYOffsetPx
         edgeYOffsetState.value = edgeYOffsetPx
@@ -385,6 +403,13 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         updateWindowLayout()
         freeformManager?.onConfigurationChanged()
         if (isAttached && !mappingBusy) syncMappingOverlay()
+        if (isAttached) {
+            gameLockOverlay.sync(
+                gameLockConfig,
+                enabled = !isExpanded,
+                avoidSide = activeConfig.side
+            )
+        }
     }
 
     override fun onDestroy() {
@@ -393,6 +418,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         telemetryJob?.cancel()
         transitionJob?.cancel()
         touchCapture.stop()
+        gameLockOverlay.hide()
+        CoroutineScope(Dispatchers.IO).launch { GameLockRoot.restoreAll() }
         freeformManager?.releaseAll()
         detachOverlay()
         mappingClient.shutdown()
@@ -462,7 +489,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     updateNotification(true)
                 }
 
-                val nextKey = "${config.side.key}|${isWindowExpandedState.value}"
+                val nextKey = "${config.side.key}|${isWindowExpandedState.value}|${config.blurRadiusDp}|$isWidgetEditorOpen"
                 if (nextKey != windowKey) {
                     windowKey = nextKey
                     updateWindowLayout()
@@ -488,6 +515,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         expanded = isExpanded,
                         side = config.side,
                         opacity = config.opacity,
+                        blurRadiusDp = config.blurRadiusDp,
                         telemetryStyle = config.telemetryStyle,
                         cornerRadiusDp = config.cornerRadiusDp,
                         density = config.density,
@@ -948,6 +976,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         uiState.value = uiState.value.copy(
             side = activeConfig.side,
             opacity = activeConfig.opacity,
+            blurRadiusDp = activeConfig.blurRadiusDp,
             telemetryStyle = activeConfig.telemetryStyle,
             cornerRadiusDp = activeConfig.cornerRadiusDp,
             density = activeConfig.density,
@@ -1117,6 +1146,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         onScreenRecordConfigChange = ::updateScreenRecordConfig,
                         onToggleScreenRecord = ::toggleScreenRecord,
                         onTogglePauseScreenRecord = ::togglePauseScreenRecord,
+                        onGameLockChange = ::updateGameLockConfig,
                         mappingActions = mappingActions,
                         onOpenManager = ::openManager,
                         onCollapseSettled = ::handleCollapseSettled
@@ -1172,6 +1202,16 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             handleContainer.post { updateGestureExclusion() }
             syncCrosshairOverlay()
             syncFloatingRecordOverlay()
+            gameLockOverlay.sync(gameLockConfig, enabled = !isExpanded, avoidSide = activeConfig.side)
+            val snapshotConfig = gameLockConfig
+            serviceScope.launch(Dispatchers.IO) {
+                val probed = GameLockRoot.probeCaps()
+                withContext(Dispatchers.Main) {
+                    gameLockCaps = probed
+                    uiState.value = uiState.value.copy(gameLockCaps = probed)
+                }
+                GameLockRoot.apply(snapshotConfig, probed)
+            }
             refreshMapping()
         }.onFailure {
             runCatching { windowManager.removeViewImmediate(panelContainer) }
@@ -1188,6 +1228,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         recomposer = null
         removeCrosshairOverlay()
         removeFloatingRecordOverlay()
+        gameLockOverlay.hide()
+        serviceScope.launch(Dispatchers.IO) { GameLockRoot.restoreAll() }
         mappingBusy = false
         touchCapture.stop()
         mappingOverlay.hide()
@@ -1222,6 +1264,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             isWindowExpandedState.value = true
             panelHostView?.visibility = View.VISIBLE
             updateWindowLayout()
+            gameLockOverlay.hide()
             syncMappingOverlay()
             lastMetricsMs = 0L
             val cb = Choreographer.FrameCallback {
@@ -1262,6 +1305,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             isHandleVisibleState.value = true
             updateWindowLayout()
         }
+        if (isAttached) {
+            gameLockOverlay.sync(gameLockConfig, enabled = true, avoidSide = activeConfig.side)
+        }
         syncMappingOverlay()
     }
 
@@ -1289,7 +1335,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             configurePanelLayoutParams(panelParams, expandedWindow = expanded)
             runCatching { windowManager.updateViewLayout(panelHost, panelParams) }
         }
-        windowKey = "${activeConfig.side.key}|$expanded"
+        windowKey = "${activeConfig.side.key}|$expanded|${activeConfig.blurRadiusDp}|$isWidgetEditorOpen"
     }
 
     private fun collapsedMaxOffsetPx(): Int {
@@ -1344,6 +1390,19 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
         if (keepScreenOnEnabled) {
             flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        }
+        val useWindowBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            expandedWindow &&
+            !isWidgetEditorOpen &&
+            activeConfig.blurRadiusDp > 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (useWindowBlur) {
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                params.blurBehindRadius = (activeConfig.blurRadiusDp * resources.displayMetrics.density).roundToInt()
+            } else {
+                flags = flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                params.blurBehindRadius = 0
+            }
         }
         params.flags = flags
         params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
@@ -2247,6 +2306,20 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         CrosshairPrefs.save(this, updated)
         uiState.value = uiState.value.copy(crosshair = updated)
         syncCrosshairOverlay()
+    }
+
+    private fun updateGameLockConfig(updated: GameLockConfig) {
+        val safe = updated.sanitized()
+        gameLockConfig = safe
+        GameLockPrefs.save(this, safe)
+        uiState.value = uiState.value.copy(gameLock = safe)
+        if (isAttached) {
+            gameLockOverlay.sync(safe, enabled = !isExpanded, avoidSide = activeConfig.side)
+            val capsSnapshot = gameLockCaps
+            serviceScope.launch(Dispatchers.IO) {
+                GameLockRoot.apply(safe, capsSnapshot)
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

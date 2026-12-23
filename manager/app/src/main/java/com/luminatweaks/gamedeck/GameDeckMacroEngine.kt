@@ -115,6 +115,15 @@ internal fun effectiveStepDelayMs(step: MacroStep, trimIdle: Boolean, speed: Flo
     return (capped / safeSpeed).toLong().coerceAtLeast(0L)
 }
 
+internal fun estimatedMacroDurationMs(macro: Macro): Long {
+    if (macro.steps.size < 2) return 0L
+    var total = 0L
+    for (step in macro.steps) {
+        total += effectiveStepDelayMs(step, macro.trimIdle, macro.speed)
+    }
+    return total
+}
+
 /** Replays a macro through [TouchInjector]; always releases injected pointers when it ends. */
 internal class MacroPlayer(
     private val scope: CoroutineScope,

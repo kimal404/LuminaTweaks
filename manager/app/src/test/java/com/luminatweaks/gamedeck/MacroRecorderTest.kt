@@ -57,4 +57,32 @@ class MacroRecorderTest {
         assertEquals(200L, effectiveStepDelayMs(move, trimIdle = true, speed = -1f))
         assertEquals(200L, effectiveStepDelayMs(move, trimIdle = true, speed = Float.NaN))
     }
+
+    @Test
+    fun estimatedDurationReflectsTrimIdleAndSpeed() {
+        val m = Macro(
+            id = "m1",
+            name = "Swap",
+            steps = listOf(
+                MacroStep(StepAction.DOWN, 0, 0.1f, 0.1f, 0L),
+                MacroStep(StepAction.UP, 0, 0.1f, 0.1f, 100L),
+                MacroStep(StepAction.DOWN, 0, 0.2f, 0.2f, 1500L),
+                MacroStep(StepAction.UP, 0, 0.2f, 0.2f, 100L)
+            ),
+            repeat = false,
+            trimIdle = true,
+            speed = 2f
+        )
+        // Effective: 0 + 50 + min(1500,90)/2=45 + 50 = 145
+        assertEquals(145L, estimatedMacroDurationMs(m))
+        assertEquals(1700L, estimatedMacroDurationMs(m.copy(trimIdle = false, speed = 1f)))
+    }
+
+    @Test
+    fun estimatedDurationHandlesShortMacrosAndBadSpeed() {
+        val empty = Macro("e", "Empty", emptyList(), false)
+        val single = Macro("s", "One", listOf(MacroStep(StepAction.DOWN, 0, 0f, 0f, 50L)), false)
+        assertEquals(0L, estimatedMacroDurationMs(empty))
+        assertEquals(0L, estimatedMacroDurationMs(single))
+    }
 }

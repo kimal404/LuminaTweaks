@@ -2,6 +2,7 @@
 
 package com.luminatweaks.gamedeck
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -20,7 +21,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -248,6 +248,7 @@ fun GameDeckRoot(
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
+    onGameLockChange: (GameLockConfig) -> Unit = {},
     mappingActions: MappingActions = MappingActions.None,
     onOpenManager: () -> Unit,
     onCollapseSettled: () -> Unit
@@ -328,6 +329,7 @@ fun GameDeckRoot(
             onScreenRecordConfigChange = onScreenRecordConfigChange,
             onToggleScreenRecord = onToggleScreenRecord,
             onTogglePauseScreenRecord = onTogglePauseScreenRecord,
+            onGameLockChange = onGameLockChange,
             mappingActions = mappingActions
         )
     }
@@ -370,6 +372,7 @@ private fun GameDeckRailStage(
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
+    onGameLockChange: (GameLockConfig) -> Unit = {},
     mappingActions: MappingActions = MappingActions.None
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -377,7 +380,8 @@ private fun GameDeckRailStage(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val isLeft = state.side == GameDeckSide.LEFT
-    val safeAlpha = state.opacity.coerceIn(0.65f, 1f)
+    val blurActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && state.blurRadiusDp > 0
+    val safeAlpha = state.opacity.coerceIn(if (blurActive) 0.45f else 0.65f, 1f)
     val progress = openProgress.value.coerceIn(0f, 1f)
 
     var activeTab by remember { mutableStateOf(DeckTab.MODE) }
@@ -563,7 +567,6 @@ private fun GameDeckRailStage(
                                 .shadow(14.dp, panelShape)
                                 .clip(panelShape)
                                 .background(shellBg)
-                                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.28f), panelShape)
                         ) {
                             AnimatedContent(
                                 targetState = activeTab,
@@ -613,6 +616,7 @@ private fun GameDeckRailStage(
                                         onScreenRecordConfigChange = onScreenRecordConfigChange,
                                         onToggleScreenRecord = onToggleScreenRecord,
                                         onTogglePauseScreenRecord = onTogglePauseScreenRecord,
+                                        onGameLockChange = onGameLockChange,
                                         mappingActions = mappingActions
                                     )
                                     DeckTab.APPS -> DeckAppsPickerPanel(
@@ -685,7 +689,6 @@ private fun DeckSideRail(
             .shadow(14.dp, railShape)
             .clip(railShape)
             .background(backgroundColor)
-            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.28f), railShape)
             .then(dismissSwipe)
             .padding(horizontal = 6.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
