@@ -273,18 +273,6 @@ internal fun DeckModePanel(
             .padding(outerPad),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
-        ScreenRecordShortcutPill(
-            isRecording = state.isScreenRecording,
-            isPaused = state.isScreenRecordPaused,
-            isSaving = state.isScreenRecordSaving,
-            elapsedSec = state.screenRecordElapsedSec,
-            compact = isCompact,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onToggleScreenRecord()
-            }
-        )
-
         AnimatedVisibility(
             visible = !state.statusBanner.isNullOrBlank(),
             enter = fadeIn(tween(150)) + expandVertically(tween(180)),
@@ -362,7 +350,27 @@ internal fun DeckModePanel(
                     }
                 }
             }
-            WidgetEditorButton(onClick = onOpenWidgetEditor)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                ScreenRecordShortcutPill(
+                    isRecording = state.isScreenRecording,
+                    isPaused = state.isScreenRecordPaused,
+                    isSaving = state.isScreenRecordSaving,
+                    elapsedSec = state.screenRecordElapsedSec,
+                    compact = isCompact,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleScreenRecord()
+                    }
+                )
+                WidgetEditorButton(
+                    compact = isCompact,
+                    onClick = onOpenWidgetEditor
+                )
+            }
         }
     }
 }
@@ -430,96 +438,92 @@ private fun ScreenRecordShortcutPill(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center
+        modifier = Modifier
+            .height(if (compact) 32.dp else 34.dp)
+            .then(pressScale(src, 0.94f))
+            .clip(CircleShape)
+            .background(bg)
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
+            .clickable(
+                enabled = !isSaving,
+                interactionSource = src,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .height(if (compact) 34.dp else 36.dp)
-                .then(pressScale(src, 0.94f))
-                .clip(CircleShape)
-                .background(bg)
-                .animateContentSize(animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
-                .clickable(
-                    enabled = !isSaving,
-                    interactionSource = src,
-                    indication = null,
-                    onClick = onClick
+        when {
+            live -> Canvas(modifier = Modifier.size(10.dp)) {
+                drawCircle(color = iconTint.copy(alpha = pulseAlpha))
+            }
+            paused -> Canvas(modifier = Modifier.size(12.dp)) {
+                val barW = size.width * 0.28f
+                val barH = size.height * 0.78f
+                val top = (size.height - barH) / 2f
+                val r = CornerRadius(barW / 2f, barW / 2f)
+                drawRoundRect(
+                    color = iconTint,
+                    topLeft = Offset(size.width * 0.14f, top),
+                    size = Size(barW, barH),
+                    cornerRadius = r
                 )
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            when {
-                live -> Canvas(modifier = Modifier.size(10.dp)) {
-                    drawCircle(color = iconTint.copy(alpha = pulseAlpha))
-                }
-                paused -> Canvas(modifier = Modifier.size(12.dp)) {
-                    val barW = size.width * 0.28f
-                    val barH = size.height * 0.78f
-                    val top = (size.height - barH) / 2f
-                    val r = CornerRadius(barW / 2f, barW / 2f)
-                    drawRoundRect(
-                        color = iconTint,
-                        topLeft = Offset(size.width * 0.14f, top),
-                        size = Size(barW, barH),
-                        cornerRadius = r
-                    )
-                    drawRoundRect(
-                        color = iconTint,
-                        topLeft = Offset(size.width * 0.58f, top),
-                        size = Size(barW, barH),
-                        cornerRadius = r
-                    )
-                }
-                else -> Icon(
-                    imageVector = Icons.Rounded.Videocam,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(16.dp)
+                drawRoundRect(
+                    color = iconTint,
+                    topLeft = Offset(size.width * 0.58f, top),
+                    size = Size(barW, barH),
+                    cornerRadius = r
                 )
             }
-            Text(
-                text = label,
-                style = txt(11.5.sp, FontWeight.SemiBold, tnum = isRecording),
-                color = fg,
-                maxLines = 1,
-                softWrap = false
+            else -> Icon(
+                imageVector = Icons.Rounded.Videocam,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(15.dp)
             )
         }
+        Text(
+            text = label,
+            style = txt(11.5.sp, FontWeight.SemiBold, tnum = isRecording),
+            color = fg,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
 @Composable
-private fun WidgetEditorButton(onClick: () -> Unit) {
+private fun WidgetEditorButton(
+    compact: Boolean,
+    onClick: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Row(
-            modifier = Modifier
-                .height(34.dp)
-                .then(pressScale(src, 0.92f))
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHighest)
-                .clickable(interactionSource = src, indication = null, onClick = onClick)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Widgets,
-                contentDescription = deckLabel("Atur widget", "Edit widgets"),
-                tint = scheme.primary,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = deckLabel("Atur widget", "Edit widgets"),
-                style = txt(11.5.sp),
-                color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+    Row(
+        modifier = Modifier
+            .height(if (compact) 32.dp else 34.dp)
+            .then(pressScale(src, 0.92f))
+            .clip(CircleShape)
+            .background(scheme.surfaceContainerHighest)
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Widgets,
+            contentDescription = deckLabel("Atur widget", "Edit widgets"),
+            tint = scheme.primary,
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            text = deckLabel("Atur widget", "Edit widgets"),
+            style = txt(11.5.sp),
+            color = scheme.onSurface,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
