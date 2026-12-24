@@ -373,7 +373,8 @@ internal class MappingOverlayController(
                             if (config.lockPositions && button.mode != ButtonMode.MACRO) {
                                 holdCommitted = true
                                 startHoldAction(button, pointerKey)
-                            } else if (!config.lockPositions && button.mode != ButtonMode.MACRO) {
+                            } else if (!config.lockPositions && button.mode != ButtonMode.MACRO &&
+                                !(button.mode == ButtonMode.TURBO && button.repeatTriggerMode == RepeatTriggerMode.TOGGLE)) {
                                 val r = Runnable {
                                     if (!dragging && pressedState.value) {
                                         holdCommitted = true
@@ -468,11 +469,15 @@ internal class MappingOverlayController(
             ButtonMode.TURBO -> {
                 if (button.repeatTriggerMode == RepeatTriggerMode.TOGGLE) {
                     toggleTurboLoop(button, pointerKey)
-                } else if (button.repeatStartDelayMs <= 0L) {
-                    val (tx, ty) = resolveRepeatTarget(button)
+                } else {
                     val interval = button.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
                     val hold = clampRepeatHoldMs(button.repeatHoldMs, interval)
-                    injector.tap(pointerKey, tx, ty, hold)
+                    val fire = Runnable {
+                        val (tx, ty) = resolveRepeatTarget(button)
+                        injector.tap(pointerKey, tx, ty, hold)
+                    }
+                    if (button.repeatStartDelayMs <= 0L) fire.run()
+                    else handler.postDelayed(fire, button.repeatStartDelayMs)
                 }
             }
             ButtonMode.MACRO -> {
@@ -1118,7 +1123,8 @@ internal class MappingOverlayController(
                                 repeatStartDelayMs = DEFAULT_REPEAT_START_DELAY_MS,
                                 repeatIntervalMs = DEFAULT_REPEAT_INTERVAL_MS,
                                 repeatHoldMs = DEFAULT_REPEAT_HOLD_MS,
-                                repeatRadiusPct = DEFAULT_REPEAT_RADIUS_PCT
+                                repeatRadiusPct = DEFAULT_REPEAT_RADIUS_PCT,
+                                repeatTriggerMode = DEFAULT_REPEAT_TRIGGER_MODE
                             )
                             val targetMacroId = if (selButton.mode == ButtonMode.MACRO) selButton.macroId else null
                             val nextMacros = if (targetMacroId != null) {
@@ -1568,6 +1574,7 @@ internal class MappingOverlayController(
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_SPLIT_TOUCH or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         return WindowManager.LayoutParams(w, h, overlayWindowType(), flags, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -2231,7 +2238,7 @@ private fun MappingEditListDrawer(
                             ?: deckLabel("Makro", "Macro")
                     }
                     val subtitle = when (btn.mode) {
-                        ButtonMode.TURBO -> "${btn.repeatIntervalMs}ms · ${btn.repeatHoldMs}ms · ${btn.repeatRadiusPct}%"
+                        ButtonMode.TURBO -> "${if (btn.repeatTriggerMode == RepeatTriggerMode.TOGGLE) "Toggle" else deckLabel("Tahan", "Hold")} · ${btn.repeatIntervalMs}ms · ${btn.repeatHoldMs}ms · ${btn.repeatRadiusPct}%"
                         ButtonMode.TAP -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
                         ButtonMode.MACRO -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
                     }
@@ -2776,6 +2783,26 @@ private fun MappingEditDetailDrawer(
                                 .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Text(
+                                text = deckLabel("Mode Pemicu", "Trigger mode"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant
+                            )
+                            DeckConnectedSelector(
+                                labels = listOf("Toggle", deckLabel("Tahan", "Hold")),
+                                selectedIndex = if (button.repeatTriggerMode == RepeatTriggerMode.TOGGLE) 0 else 1,
+                                onSelect = { idx ->
+                                    onUpdateButton(
+                                        button.copy(
+                                            repeatTriggerMode = if (idx == 0) RepeatTriggerMode.TOGGLE else RepeatTriggerMode.HOLD
+                                        ),
+                                        false
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 36.dp,
+                                fontSize = 11.sp
+                            )
                             DeckStepperRow(
                                 label = deckLabel("Jeda Mulai", "Start delay"),
                                 valueText = "${liveStartDelayMs}ms",

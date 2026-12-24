@@ -43,6 +43,8 @@ internal object FreeformIpc {
     const val TX_SHUTDOWN = IBinder.FIRST_CALL_TRANSACTION + 8
     const val TX_START_TOUCH_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 9
     const val TX_STOP_TOUCH_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 10
+    const val TX_INJECT_TOUCH_SLOT = IBinder.FIRST_CALL_TRANSACTION + 11
+    const val TX_RELEASE_TOUCH_SLOTS = IBinder.FIRST_CALL_TRANSACTION + 12
 
     const val TOUCH_CALLBACK_DESCRIPTOR = "com.luminatweaks.gamedeck.ITouchCaptureCallback"
     const val TX_ON_RAW_TOUCH = IBinder.FIRST_CALL_TRANSACTION + 0
@@ -353,6 +355,37 @@ internal class GameDeckFreeformClient(private val context: Context) {
             data.writeInt(displayId)
             event.writeToParcel(data, 0)
             binder.transact(FreeformIpc.TX_INJECT_MOTION, data, null, IBinder.FLAG_ONEWAY)
+        } catch (_: Throwable) {
+        } finally {
+            data.recycle()
+        }
+    }
+
+    fun injectTouchSlot(action: StepAction, callerKey: Int, fx: Float, fy: Float, rotation: Int) {
+        val binder = remoteBinder ?: return
+        if (!binder.isBinderAlive) return
+        val data = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(FreeformIpc.DESCRIPTOR)
+            data.writeInt(action.ordinal)
+            data.writeInt(callerKey)
+            data.writeFloat(fx)
+            data.writeFloat(fy)
+            data.writeInt(rotation)
+            binder.transact(FreeformIpc.TX_INJECT_TOUCH_SLOT, data, null, IBinder.FLAG_ONEWAY)
+        } catch (_: Throwable) {
+        } finally {
+            data.recycle()
+        }
+    }
+
+    fun releaseTouchSlots() {
+        val binder = remoteBinder ?: return
+        if (!binder.isBinderAlive) return
+        val data = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(FreeformIpc.DESCRIPTOR)
+            binder.transact(FreeformIpc.TX_RELEASE_TOUCH_SLOTS, data, null, IBinder.FLAG_ONEWAY)
         } catch (_: Throwable) {
         } finally {
             data.recycle()

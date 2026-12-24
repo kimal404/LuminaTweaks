@@ -142,7 +142,7 @@ class MappingJsonTest {
     }
 
     @Test
-    fun decodeLegacyButtonDefaultsRepeatTriggerModeToHold() {
+    fun decodeLegacyButtonDefaultsRepeatTriggerModeToToggle() {
         val legacy = """
             {
               "enabled": true,
@@ -153,7 +153,7 @@ class MappingJsonTest {
             }
         """.trimIndent()
         val btn = MappingJson.decode(legacy).buttons.single()
-        assertEquals(RepeatTriggerMode.HOLD, btn.repeatTriggerMode)
+        assertEquals(RepeatTriggerMode.TOGGLE, btn.repeatTriggerMode)
         assertEquals(DEFAULT_REPEAT_INTERVAL_MS, btn.repeatIntervalMs)
         assertEquals(DEFAULT_REPEAT_HOLD_MS, btn.repeatHoldMs)
     }
@@ -169,5 +169,16 @@ class MappingJsonTest {
     fun nextScheduledRepeatTickSkipsMissedTicksWhenStalled() {
         assertEquals(2L, nextScheduledRepeatTick(startMs = 1000L, nowMs = 1170L, periodMs = 80L, holdMs = 25L, currentTick = 2L))
         assertEquals(5L, nextScheduledRepeatTick(startMs = 1000L, nowMs = 1350L, periodMs = 80L, holdMs = 25L, currentTick = 2L))
+    }
+
+    @Test
+    fun presetJsonRoundTripsRepeatTriggerMode() {
+        for (mode in RepeatTriggerMode.entries) {
+            val b = MapButton("b", 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, ButtonMode.TURBO, null, repeatTriggerMode = mode)
+            val m = Macro("m", "M", emptyList(), false)
+            val json = MappingPresetCodec.encodeSingleJson(m, b)
+            val out = MappingPresetCodec.decode(json).getOrThrow()
+            assertEquals(mode, out.buttons.single().repeatTriggerMode)
+        }
     }
 }

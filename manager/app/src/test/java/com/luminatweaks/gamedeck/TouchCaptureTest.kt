@@ -134,4 +134,58 @@ class TouchCaptureTest {
         }
         return buf.array()
     }
+
+    @Test
+    fun unrotateInvertsRotate() {
+        for (r in 0..3) {
+            val (rx, ry) = rotateNormalizedTouch(0.2f, 0.7f, r)
+            val (ux, uy) = unrotateNormalizedTouch(rx, ry, r)
+            assertEquals(0.2f, ux, 1e-5f)
+            assertEquals(0.7f, uy, 1e-5f)
+        }
+    }
+
+    private fun decode(bytes: ByteArray): List<Triple<Int, Int, Int>> {
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        return (0 until bytes.size / 24).map { i ->
+            val base = i * 24 + 16
+            Triple(bb.getShort(base).toInt(), bb.getShort(base + 2).toInt(), bb.getInt(base + 4))
+        }
+    }
+
+    @Test
+    fun virtualTapUsesHighSlotAndKeepsBtnTouchWhileRealFingerDown() {
+        val dev = TouchDevice(
+            "/dev/input/event0", "ts", 0, 1079, 0, 2399, true,
+            hasMtSlot = true, maxSlot = 9, hasBtnTouch = true
+        )
+        val b = EvdevSlotFrameBuilder(dev, true)
+        // real finger down on slot 0
+        val real = packEvdevEvents(true, listOf(
+            Triple(0x03, 0x2f, 0), Triple(0x03, 0x39, 100), Triple(0, 0, 0)
+        ))
+        b.observeHardwareBytes(real, real.size)
+        val down = decode(b.buildDown(1, 0.5f, 0.5f, 0)!!)
+        assertTrue(down.contains(Triple(0x03, 0x2f, 9)))
+        val up = decode(b.buildUp(1)!!)
+        assertTrue(up.none { it.first == 0x01 && it.second == 0x14a && it.third == 0 })
+        // after real finger lifts, a new tap releases BTN_TOUCH
+        val lift = packEvdevEvents(true, listOf(
+            Triple(0x03, 0x2f, 0), Triple(0x03, 0x39, -1), Triple(0, 0, 0)
+        ))
+        b.observeHardwareBytes(lift, lift.size)
+        b.buildDown(1, 0.5f, 0.5f, 0)
+        val up2 = decode(b.buildUp(1)!!)
+        assertTrue(up2.contains(Triple(0x01, 0x14a, 0)))
+    }
+
+    @Test
+    fun identicalConsecutiveTapsStillEmitCoordinates() {
+        val dev = TouchDevice("/dev/input/event0", "ts", 0, 1079, 0, 2399, true, hasMtSlot = true)
+        val b = EvdevSlotFrameBuilder(dev, true)
+        val a = decode(b.buildDown(1, 0.5f, 0.5f, 0)!!).first { it.second == 0x35 }.third
+        b.buildUp(1)
+        val c = decode(b.buildDown(1, 0.5f, 0.5f, 0)!!).first { it.second == 0x35 }.third
+        assertTrue(a != c)
+    }
 }

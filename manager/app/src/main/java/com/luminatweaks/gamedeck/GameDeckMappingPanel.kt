@@ -482,7 +482,7 @@ internal fun DeckMappingPanel(
                             ButtonMode.MACRO -> deckLabel("Slot Makro", "Macro Slot")
                         }
                         val subtitle = if (button.mode == ButtonMode.TURBO) {
-                            "${button.repeatIntervalMs}ms · ${button.repeatHoldMs}ms · ${triggerChipHeightDp(button.size)}dp · ${(button.opacity * 100f).roundToInt()}%"
+                            "${if (button.repeatTriggerMode == RepeatTriggerMode.TOGGLE) "Toggle" else deckLabel("Tahan", "Hold")} · ${button.repeatIntervalMs}ms · ${button.repeatHoldMs}ms · ${triggerChipHeightDp(button.size)}dp · ${(button.opacity * 100f).roundToInt()}%"
                         } else {
                             "${triggerChipHeightDp(button.size)}dp · ${(button.opacity * 100f).roundToInt()}%"
                         }

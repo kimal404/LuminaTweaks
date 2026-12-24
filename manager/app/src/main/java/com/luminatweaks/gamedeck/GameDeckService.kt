@@ -200,7 +200,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var mappingBusy = false
     private val mappingClient by lazy { GameDeckFreeformClient(this) }
     private val touchInjector by lazy {
-        TouchInjector(mappingClient, { realScreenSize().first }, { realScreenSize().second })
+        TouchInjector(mappingClient, { realScreenSize().first }, { realScreenSize().second }, ::displayRotation)
     }
     private val touchCapture by lazy { TouchCapture(mappingClient, ::displayRotation) }
     private val macroPlayer: MacroPlayer by lazy {
@@ -1360,7 +1360,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val maxOffset = collapsedMaxOffsetPx()
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_SPLIT_TOUCH
         if (!touchable) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }

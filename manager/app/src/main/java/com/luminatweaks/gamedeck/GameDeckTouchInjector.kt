@@ -38,12 +38,13 @@ internal class PointerSlotAllocator(private val maxSlots: Int = 10) {
 }
 
 /**
- * Turns pointer down/move/up calls into multi-pointer MotionEvents sent through the root helper.
+ * Builds multi-pointer MotionEvents (fallback path used inside the root helper when the kernel
+ * slot injector is unavailable). Coordinates are normalized 0..1.
  */
-internal class TouchInjector(
-    private val client: GameDeckFreeformClient,
+internal class MultiPointerMotionSender(
     private val screenW: () -> Int,
-    private val screenH: () -> Int
+    private val screenH: () -> Int,
+    private val sink: (MotionEvent) -> Unit
 ) {
     private class Active(val callerKey: Int, val slotId: Int, var x: Float, var y: Float)
 
@@ -51,10 +52,7 @@ internal class TouchInjector(
     private val allocator = PointerSlotAllocator(MAX_POINTERS)
     private val active = ArrayList<Active>()
     private var downTime = 0L
-
-    val isConnected: Boolean get() = client.isConnected
-
-    suspend fun connect(): Boolean = client.ensureConnected() != null
+    private var lastEventTime = 0L
 
     fun down(pointer: Int, fx: Float, fy: Float) = synchronized(lock) {
         if (active.any { it.callerKey == pointer }) return@synchronized
@@ -62,62 +60,44 @@ internal class TouchInjector(
         if (slot < 0) return@synchronized
         val w = screenW().coerceAtLeast(1)
         val h = screenH().coerceAtLeast(1)
-        val a = Active(pointer, slot, fx.coerceIn(0f, 1f) * w, fy.coerceIn(0f, 1f) * h)
-        active.add(a)
+        active.add(Active(pointer, slot, fx.coerceIn(0f, 1f) * w, fy.coerceIn(0f, 1f) * h))
         val first = active.size == 1
         if (first) downTime = SystemClock.uptimeMillis()
-        val action = if (first) {
-            MotionEvent.ACTION_DOWN
-        } else {
-            MotionEvent.ACTION_POINTER_DOWN or (active.lastIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-        }
-        send(action)
+        send(
+            if (first) MotionEvent.ACTION_DOWN
+            else MotionEvent.ACTION_POINTER_DOWN or (active.lastIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        )
     }
 
     fun move(pointer: Int, fx: Float, fy: Float) = synchronized(lock) {
         val a = active.firstOrNull { it.callerKey == pointer } ?: return@synchronized
-        val w = screenW().coerceAtLeast(1)
-        val h = screenH().coerceAtLeast(1)
-        a.x = fx.coerceIn(0f, 1f) * w
-        a.y = fy.coerceIn(0f, 1f) * h
+        a.x = fx.coerceIn(0f, 1f) * screenW().coerceAtLeast(1)
+        a.y = fy.coerceIn(0f, 1f) * screenH().coerceAtLeast(1)
         send(MotionEvent.ACTION_MOVE)
     }
 
     fun up(pointer: Int) = synchronized(lock) {
         val index = active.indexOfFirst { it.callerKey == pointer }
         if (index < 0) return@synchronized
-        val action = if (active.size == 1) {
-            MotionEvent.ACTION_UP
-        } else {
-            MotionEvent.ACTION_POINTER_UP or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-        }
-        send(action)
+        send(
+            if (active.size == 1) MotionEvent.ACTION_UP
+            else MotionEvent.ACTION_POINTER_UP or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        )
         active.removeAt(index)
         allocator.release(pointer)
     }
 
-    fun tap(pointer: Int, fx: Float, fy: Float, holdMs: Long = 42L) {
-        down(pointer, fx, fy)
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            up(pointer)
-        }, holdMs)
-    }
-
     fun releaseAll() = synchronized(lock) {
-        if (active.isEmpty()) {
-            allocator.clear()
-            return@synchronized
-        }
         while (active.size > 1) {
             val removed = active[active.lastIndex]
             send(MotionEvent.ACTION_POINTER_UP or (active.lastIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT))
             active.removeAt(active.lastIndex)
             allocator.release(removed.callerKey)
         }
-        val last = active[0]
-        send(MotionEvent.ACTION_UP)
-        active.clear()
-        allocator.release(last.callerKey)
+        if (active.isNotEmpty()) {
+            send(MotionEvent.ACTION_UP)
+            active.clear()
+        }
         allocator.clear()
     }
 
@@ -138,13 +118,14 @@ internal class TouchInjector(
                 size = 1f
             }
         }
-        val now = SystemClock.uptimeMillis().coerceAtLeast(downTime)
+        val now = maxOf(SystemClock.uptimeMillis(), lastEventTime + 1, downTime)
+        lastEventTime = now
         val ev = MotionEvent.obtain(
             downTime, now, action, n, props, coords,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
         )
         try {
-            client.injectMotionEvent(DEFAULT_DISPLAY, ev)
+            sink(ev)
         } finally {
             ev.recycle()
         }
@@ -152,6 +133,56 @@ internal class TouchInjector(
 
     private companion object {
         const val MAX_POINTERS = 10
-        const val DEFAULT_DISPLAY = 0
+    }
+}
+
+/**
+ * Sends pointer down/move/up calls to the root helper, which injects them as extra multi-touch
+ * slots on the real touchscreen device so real-finger scrolling is never cancelled.
+ */
+internal class TouchInjector(
+    private val client: GameDeckFreeformClient,
+    private val screenW: () -> Int,
+    private val screenH: () -> Int,
+    private val rotation: () -> Int = { 0 }
+) {
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val pendingUps = HashMap<Int, Runnable>()
+
+    val isConnected: Boolean get() = client.isConnected
+
+    suspend fun connect(): Boolean = client.ensureConnected() != null
+
+    fun down(pointer: Int, fx: Float, fy: Float) {
+        client.injectTouchSlot(StepAction.DOWN, pointer, fx, fy, rotation())
+    }
+
+    fun move(pointer: Int, fx: Float, fy: Float) {
+        client.injectTouchSlot(StepAction.MOVE, pointer, fx, fy, rotation())
+    }
+
+    fun up(pointer: Int) {
+        client.injectTouchSlot(StepAction.UP, pointer, 0f, 0f, rotation())
+    }
+
+    fun tap(pointer: Int, fx: Float, fy: Float, holdMs: Long = 42L) {
+        val r = Runnable {
+            synchronized(pendingUps) { pendingUps.remove(pointer) }
+            up(pointer)
+        }
+        synchronized(pendingUps) {
+            pendingUps.remove(pointer)?.let { mainHandler.removeCallbacks(it) }
+            pendingUps[pointer] = r
+        }
+        down(pointer, fx, fy)
+        mainHandler.postDelayed(r, holdMs.coerceAtLeast(1L))
+    }
+
+    fun releaseAll() {
+        synchronized(pendingUps) {
+            pendingUps.values.forEach { mainHandler.removeCallbacks(it) }
+            pendingUps.clear()
+        }
+        client.releaseTouchSlots()
     }
 }

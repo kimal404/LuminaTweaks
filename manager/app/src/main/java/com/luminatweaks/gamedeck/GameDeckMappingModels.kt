@@ -33,7 +33,7 @@ data class MapButton(
     val repeatIntervalMs: Long = 82L,
     val repeatHoldMs: Long = 38L,
     val repeatRadiusPct: Int = 0,
-    val repeatTriggerMode: RepeatTriggerMode = RepeatTriggerMode.HOLD
+    val repeatTriggerMode: RepeatTriggerMode = DEFAULT_REPEAT_TRIGGER_MODE
 )
 
 data class MacroStep(
@@ -73,6 +73,7 @@ data class MappingConfig(
     val lockPositions: Boolean = false
 )
 
+internal val DEFAULT_REPEAT_TRIGGER_MODE = RepeatTriggerMode.TOGGLE
 internal const val DEFAULT_REPEAT_START_DELAY_MS = 0L
 internal const val DEFAULT_REPEAT_INTERVAL_MS = 82L
 internal const val DEFAULT_REPEAT_HOLD_MS = 38L
@@ -192,8 +193,8 @@ object MappingJson {
                         repeatHoldMs = clampRepeatHoldMs(o.optLong("repeatHold", DEFAULT_REPEAT_HOLD_MS), o.optLong("repeatInterval", DEFAULT_REPEAT_INTERVAL_MS)),
                         repeatRadiusPct = o.optInt("repeatRadius", DEFAULT_REPEAT_RADIUS_PCT).coerceIn(0, 100),
                         repeatTriggerMode = runCatching {
-                            RepeatTriggerMode.valueOf(o.optString("repeatTriggerMode", RepeatTriggerMode.HOLD.name))
-                        }.getOrDefault(RepeatTriggerMode.HOLD)
+                            RepeatTriggerMode.valueOf(o.optString("repeatTriggerMode", DEFAULT_REPEAT_TRIGGER_MODE.name))
+                        }.getOrDefault(DEFAULT_REPEAT_TRIGGER_MODE)
                     )
                 }
             }.orEmpty()
@@ -336,6 +337,7 @@ object MappingPresetCodec {
                         put("repeatInterval", b.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS))
                         put("repeatHold", clampRepeatHoldMs(b.repeatHoldMs, b.repeatIntervalMs))
                         put("repeatRadius", b.repeatRadiusPct.coerceIn(0, 100))
+                        put("repeatTriggerMode", b.repeatTriggerMode.name)
                     })
                 }
             })
@@ -427,7 +429,10 @@ object MappingPresetCodec {
                     repeatStartDelayMs = o.optLong("repeatStartDelay", DEFAULT_REPEAT_START_DELAY_MS).coerceIn(0L, MAX_REPEAT_START_DELAY_MS),
                     repeatIntervalMs = o.optLong("repeatInterval", DEFAULT_REPEAT_INTERVAL_MS).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS),
                     repeatHoldMs = clampRepeatHoldMs(o.optLong("repeatHold", DEFAULT_REPEAT_HOLD_MS), o.optLong("repeatInterval", DEFAULT_REPEAT_INTERVAL_MS)),
-                    repeatRadiusPct = o.optInt("repeatRadius", DEFAULT_REPEAT_RADIUS_PCT).coerceIn(0, 100)
+                    repeatRadiusPct = o.optInt("repeatRadius", DEFAULT_REPEAT_RADIUS_PCT).coerceIn(0, 100),
+                    repeatTriggerMode = runCatching {
+                        RepeatTriggerMode.valueOf(o.optString("repeatTriggerMode", DEFAULT_REPEAT_TRIGGER_MODE.name))
+                    }.getOrDefault(DEFAULT_REPEAT_TRIGGER_MODE)
                 )
             }
         }.orEmpty()

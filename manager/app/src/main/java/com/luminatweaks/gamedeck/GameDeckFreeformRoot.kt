@@ -92,6 +92,7 @@ object GameDeckFreeformRoot {
         if (appToken != null) {
             runCatching {
                 appToken.linkToDeath({
+                    releaseTouchSlots()
                     cleanupAllDisplays()
                     exitProcess(0)
                 }, 0)
@@ -626,6 +627,104 @@ object GameDeckFreeformRoot {
         }
     }
 
+    private val slotLock = Any()
+    private var slotProbed = false
+    private var slotStream: java.io.FileOutputStream? = null
+    private var slotBuilder: EvdevSlotFrameBuilder? = null
+    private var slotReader: java.io.FileInputStream? = null
+
+    private val fallbackSender: MultiPointerMotionSender by lazy {
+        MultiPointerMotionSender(
+            screenW = { realDisplaySize().first },
+            screenH = { realDisplaySize().second },
+            sink = { ev ->
+                ev.source = InputDevice.SOURCE_TOUCHSCREEN
+                injectEvent(android.view.Display.DEFAULT_DISPLAY, ev)
+            }
+        )
+    }
+
+    private fun realDisplaySize(): Pair<Int, Int> {
+        val d = displayManager?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val pt = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        d?.getRealSize(pt)
+        return if (pt.x > 0 && pt.y > 0) pt.x to pt.y else 1080 to 2400
+    }
+
+    /** Opens the primary touchscreen for writing; must be called with [slotLock] held. */
+    private fun ensureSlotStream(): Boolean {
+        if (slotStream != null) return true
+        if (slotProbed) return false
+        slotProbed = true
+        val listing = runCatching {
+            val proc = ProcessBuilder("/system/bin/getevent", "-pl").redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().use { it.readText() }
+            proc.waitFor(2, TimeUnit.SECONDS)
+            out
+        }.getOrDefault("")
+        val dev = selectTouchDevices(parseTouchDevices(listing))
+            .firstOrNull { it.hasMtSlot && it.maxSlot >= 3 } ?: return false
+        val out = runCatching { java.io.FileOutputStream(dev.path) }.getOrNull() ?: return false
+        val builder = EvdevSlotFrameBuilder(dev, Process.is64Bit())
+        val input = runCatching { java.io.FileInputStream(dev.path) }.getOrNull()
+        slotStream = out
+        slotBuilder = builder
+        slotReader = input
+        if (input != null) {
+            val stride = if (Process.is64Bit()) 24 else 16
+            Thread({
+                val buf = ByteArray(stride * 32)
+                try {
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        builder.observeHardwareBytes(buf, n)
+                    }
+                } catch (_: Throwable) {
+                }
+            }, "lumina-slot-observer").apply { isDaemon = true; start() }
+        }
+        return true
+    }
+
+    private fun injectTouchSlot(actionOrd: Int, key: Int, fx: Float, fy: Float, rotation: Int) {
+        val action = StepAction.entries.getOrElse(actionOrd) { StepAction.MOVE }
+        synchronized(slotLock) {
+            if (ensureSlotStream()) {
+                val b = slotBuilder
+                val packet = when (action) {
+                    StepAction.DOWN -> b?.buildDown(key, fx, fy, rotation)
+                    StepAction.MOVE -> b?.buildMove(key, fx, fy, rotation)
+                    StepAction.UP -> b?.buildUp(key)
+                }
+                if (packet != null) {
+                    val ok = runCatching { slotStream?.write(packet); slotStream?.flush() }.isSuccess
+                    if (ok) return
+                    runCatching { slotStream?.close() }
+                    slotStream = null
+                    System.err.println("evdev slot write failed; using MotionEvent fallback")
+                } else if (b != null) {
+                    return
+                }
+            }
+        }
+        when (action) {
+            StepAction.DOWN -> fallbackSender.down(key, fx, fy)
+            StepAction.MOVE -> fallbackSender.move(key, fx, fy)
+            StepAction.UP -> fallbackSender.up(key)
+        }
+    }
+
+    private fun releaseTouchSlots() {
+        synchronized(slotLock) {
+            slotBuilder?.buildReleaseAll()?.let { pkt ->
+                runCatching { slotStream?.write(pkt); slotStream?.flush() }
+            }
+        }
+        fallbackSender.releaseAll()
+    }
+
     private fun injectEvent(displayId: Int, event: InputEvent) {
         val target = inputInjectorTarget
         val method = injectInputEventMethod
@@ -751,8 +850,24 @@ object GameDeckFreeformRoot {
                     stopRootTouchCapture()
                     true
                 }
+                FreeformIpc.TX_INJECT_TOUCH_SLOT -> {
+                    data.enforceInterface(FreeformIpc.DESCRIPTOR)
+                    val a = data.readInt()
+                    val k = data.readInt()
+                    val x = data.readFloat()
+                    val y = data.readFloat()
+                    val r = data.readInt()
+                    injectTouchSlot(a, k, x, y, r)
+                    true
+                }
+                FreeformIpc.TX_RELEASE_TOUCH_SLOTS -> {
+                    data.enforceInterface(FreeformIpc.DESCRIPTOR)
+                    releaseTouchSlots()
+                    true
+                }
                 FreeformIpc.TX_SHUTDOWN -> {
                     data.enforceInterface(FreeformIpc.DESCRIPTOR)
+                    releaseTouchSlots()
                     stopRootTouchCapture()
                     cleanupAllDisplays()
                     mainHandler?.post { exitProcess(0) }
