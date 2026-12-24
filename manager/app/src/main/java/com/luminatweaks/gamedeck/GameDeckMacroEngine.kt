@@ -131,6 +131,8 @@ internal class MacroPlayer(
     private val onStateChanged: (playingMacroId: String?) -> Unit = {}
 ) {
     private var job: Job? = null
+    @Volatile
+    private var runToken = 0L
 
     @Volatile
     var activeMacroId: String? = null
@@ -141,6 +143,7 @@ internal class MacroPlayer(
     fun play(macro: Macro) {
         if (macro.steps.size < 2) return
         stop()
+        val token = ++runToken
         activeMacroId = macro.id
         onStateChanged(macro.id)
         job = scope.launch {
@@ -160,14 +163,18 @@ internal class MacroPlayer(
                 } while (macro.repeat && isActive)
             } finally {
                 injector.releaseAll()
-                activeMacroId = null
-                onStateChanged(null)
+                if (runToken == token) {
+                    activeMacroId = null
+                    job = null
+                    onStateChanged(null)
+                }
             }
         }
     }
 
     fun stop() {
         val hadJob = job != null || activeMacroId != null
+        runToken += 1
         job?.cancel()
         job = null
         activeMacroId = null

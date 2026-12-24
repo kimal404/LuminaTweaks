@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -23,41 +25,63 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdsClick
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,16 +91,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.compositionContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,8 +117,14 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.theme.LuminaTheme
+import java.util.UUID
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private object OverlayExpressiveShapes {
@@ -99,6 +132,8 @@ private object OverlayExpressiveShapes {
     val Clover4: RoundedPolygon by lazy { MaterialShapes.Clover4Leaf.normalized() }
     val Cookie9: RoundedPolygon by lazy { MaterialShapes.Cookie9Sided.normalized() }
 }
+
+private enum class EditDrawerMode { NONE, LIST, DETAIL }
 
 private fun overlayHudTxt(
     size: TextUnit,
@@ -111,12 +146,6 @@ private fun overlayHudTxt(
     platformStyle = PlatformTextStyle(includeFontPadding = false)
 )
 
-/**
- * Owns all floating mapping overlay windows (M3E Expressive Compose, zero emoji):
- * - Play-mode squircle HUD trigger chips (directly draggable when unlocked + instant tap/hold/macro)
- * - Target placement mode with live connector lines linking Tap/Turbo triggers to precision reticles
- * - Passive record-mode compact draggable M3E pill
- */
 internal class MappingOverlayController(
     private val context: Context,
     private val windowManager: WindowManager,
@@ -134,12 +163,28 @@ internal class MappingOverlayController(
         val params: WindowManager.LayoutParams
     )
 
+    private data class EditChipWindow(
+        val buttonId: String,
+        val buttonState: MutableState<MapButton>,
+        val codeState: MutableState<String>,
+        val view: View,
+        val params: WindowManager.LayoutParams
+    )
+
+    private data class EditReticleWindow(
+        val buttonId: String,
+        val codeState: MutableState<String>,
+        val modeState: MutableState<ButtonMode>,
+        val view: View,
+        val params: WindowManager.LayoutParams
+    )
+
     private val handler = Handler(Looper.getMainLooper())
     private val density = context.resources.displayMetrics.density
     private val views = ArrayList<View>()
     private val playTriggers = ArrayList<ManagedTriggerWindow>()
     private val turboTicks = HashMap<String, Runnable>()
-    private val toggledTurboIds = HashSet<String>()
+    private val turboUps = HashMap<String, Runnable>()
 
     private val playingMacroIdState = mutableStateOf<String?>(null)
     private val activeTurboIdsState = mutableStateOf<Set<String>>(emptySet())
@@ -150,6 +195,25 @@ internal class MappingOverlayController(
     @Volatile
     private var recordPillView: View? = null
     private var recordTimerTick: Runnable? = null
+
+    private val editConfigState = mutableStateOf(MappingConfig(false, emptyList(), emptyList()))
+    private var editBaselineConfig = MappingConfig(false, emptyList(), emptyList())
+    private val editDirtyState = mutableStateOf(false)
+    private val editSelectedIdState = mutableStateOf<String?>(null)
+    private val editSelectedMacroIdState = mutableStateOf<String?>(null)
+    private val editDrawerModeState = mutableStateOf(EditDrawerMode.NONE)
+    private val editChipWindows = ArrayList<EditChipWindow>()
+    private val editReticleWindows = ArrayList<EditReticleWindow>()
+    private var editConnectorView: ConnectorBackdropView? = null
+    private var editResizeHost: View? = null
+    private var editResizeParams: WindowManager.LayoutParams? = null
+    private var editResizeButtonId: String? = null
+    private var editDrawerHost: View? = null
+    private var editDrawerParams: WindowManager.LayoutParams? = null
+    private var editToolbarHost: View? = null
+    private var editToolbarParams: WindowManager.LayoutParams? = null
+    private var editOnChange: ((MappingConfig) -> Unit)? = null
+    private var editOnDone: (() -> Unit)? = null
 
     fun markRecordingActive() {
         handler.post {
@@ -175,13 +239,9 @@ internal class MappingOverlayController(
         }
     }
 
-    private fun updatePlayTriggersTouchable(playingMacroId: String?, repeating: Boolean) {
+    private fun updatePlayTriggersTouchable(playingMacroId: String?, @Suppress("UNUSED_PARAMETER") repeating: Boolean) {
         for (tw in playTriggers) {
-            val shouldPassThrough = when {
-                playingMacroId == null -> false
-                !repeating -> true
-                else -> tw.macroId != playingMacroId
-            }
+            val shouldPassThrough = playingMacroId != null && tw.macroId != playingMacroId
             val base = tw.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             val nextFlags = if (shouldPassThrough) {
                 base or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -199,7 +259,6 @@ internal class MappingOverlayController(
         handler.post { recordTapCountState.intValue = count }
     }
 
-    /** Returns true if normalized screen coordinate (fx, fy) falls inside the floating record pill. */
     fun isInsideRecordPill(fx: Float, fy: Float): Boolean {
         val v = recordPillView ?: return false
         val w = v.width
@@ -226,6 +285,22 @@ internal class MappingOverlayController(
         recordTimerTick = null
         recordPillView = null
         recordActiveState.value = false
+        editChipWindows.clear()
+        editReticleWindows.clear()
+        editConnectorView = null
+        editResizeHost = null
+        editResizeParams = null
+        editResizeButtonId = null
+        editDrawerHost = null
+        editDrawerParams = null
+        editToolbarHost = null
+        editToolbarParams = null
+        editOnChange = null
+        editOnDone = null
+        editSelectedIdState.value = null
+        editSelectedMacroIdState.value = null
+        editDrawerModeState.value = EditDrawerMode.NONE
+        editDirtyState.value = false
         playTriggers.clear()
         views.forEach { runCatching { windowManager.removeViewImmediate(it) } }
         views.clear()
@@ -235,11 +310,10 @@ internal class MappingOverlayController(
     private fun stopAllTurbos() {
         turboTicks.values.forEach { handler.removeCallbacks(it) }
         turboTicks.clear()
-        toggledTurboIds.clear()
+        turboUps.values.forEach { handler.removeCallbacks(it) }
+        turboUps.clear()
         activeTurboIdsState.value = emptySet()
     }
-
-    // ---- Play mode ----
 
     fun showPlay(
         config: MappingConfig,
@@ -251,10 +325,11 @@ internal class MappingOverlayController(
         val slopPx = 8f * density
 
         config.buttons.forEachIndexed { index, button ->
+            if (!button.enabled) return@forEachIndexed
             val pointerKey = PLAY_POINTER_KEY_BASE + index
             val pressedState = mutableStateOf(false)
+            val codeLabel = resolvedTriggerLabel(button, index + 1)
             val (chipW, chipH) = chipDimensionsPx(button)
-            val codeLabel = triggerCodeLabel(button.mode, index + 1)
 
             val composeView = createComposeView(recomposer) {
                 val runningMacro = button.mode == ButtonMode.MACRO &&
@@ -267,7 +342,8 @@ internal class MappingOverlayController(
                     mode = button.mode,
                     pressed = pressedState.value,
                     running = runningMacro || runningTurbo,
-                    editMode = false
+                    editMode = false,
+                    opacity = button.opacity
                 )
             }
 
@@ -362,10 +438,7 @@ internal class MappingOverlayController(
     private fun startHoldAction(button: MapButton, pointerKey: Int) {
         when (button.mode) {
             ButtonMode.TAP -> injector.down(pointerKey, button.targetX, button.targetY)
-            ButtonMode.TURBO -> {
-                toggledTurboIds.remove(button.id)
-                startTurboLoop(button, pointerKey)
-            }
+            ButtonMode.TURBO -> startTurboLoop(button, pointerKey)
             ButtonMode.MACRO -> Unit
         }
     }
@@ -382,12 +455,11 @@ internal class MappingOverlayController(
         when (button.mode) {
             ButtonMode.TAP -> injector.tap(pointerKey, button.targetX, button.targetY, TAP_PULSE_MS)
             ButtonMode.TURBO -> {
-                if (button.id in toggledTurboIds) {
-                    toggledTurboIds.remove(button.id)
-                    stopTurboLoop(button.id, pointerKey)
-                } else {
-                    toggledTurboIds.add(button.id)
-                    startTurboLoop(button, pointerKey)
+                if (button.repeatStartDelayMs <= 0L) {
+                    val (tx, ty) = resolveRepeatTarget(button)
+                    val interval = button.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                    val hold = clampRepeatHoldMs(button.repeatHoldMs, interval)
+                    injector.tap(pointerKey, tx, ty, hold)
                 }
             }
             ButtonMode.MACRO -> {
@@ -401,57 +473,253 @@ internal class MappingOverlayController(
         }
     }
 
+    private fun resolveRepeatTarget(button: MapButton): Pair<Float, Float> {
+        val pct = button.repeatRadiusPct.coerceIn(0, 100)
+        if (pct <= 0) return button.targetX to button.targetY
+        val (sw, sh) = screenSize()
+        val radiusPx = (pct / 100f) * REPEAT_MAX_RADIUS_DP * density
+        val angle = Random.nextDouble() * (2.0 * PI)
+        val dist = sqrt(Random.nextDouble()) * radiusPx
+        val tx = (button.targetX + (cos(angle) * dist).toFloat() / sw.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val ty = (button.targetY + (sin(angle) * dist).toFloat() / sh.coerceAtLeast(1)).coerceIn(0f, 1f)
+        return tx to ty
+    }
+
     private fun startTurboLoop(button: MapButton, pointerKey: Int) {
-        turboTicks.remove(button.id)?.let { handler.removeCallbacks(it) }
+        stopTurboLoop(button.id, pointerKey)
+        val startDelay = button.repeatStartDelayMs.coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+        val interval = button.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+        val hold = clampRepeatHoldMs(button.repeatHoldMs, interval)
         activeTurboIdsState.value = activeTurboIdsState.value + button.id
         val tick = object : Runnable {
             override fun run() {
-                injector.down(pointerKey, button.targetX, button.targetY)
-                handler.postDelayed({ injector.up(pointerKey) }, TURBO_HOLD_MS)
-                handler.postDelayed(this, TURBO_PERIOD_MS)
+                if (button.id !in activeTurboIdsState.value) return
+                val (tx, ty) = resolveRepeatTarget(button)
+                injector.down(pointerKey, tx, ty)
+                turboUps.remove(button.id)?.let { handler.removeCallbacks(it) }
+                val upTask = Runnable {
+                    turboUps.remove(button.id)
+                    injector.up(pointerKey)
+                }
+                turboUps[button.id] = upTask
+                handler.postDelayed(upTask, hold)
+                handler.postDelayed(this, interval)
             }
         }
         turboTicks[button.id] = tick
-        handler.post(tick)
+        if (startDelay > 0L) {
+            handler.postDelayed(tick, startDelay)
+        } else {
+            handler.post(tick)
+        }
     }
 
     private fun stopTurboLoop(buttonId: String, pointerKey: Int) {
         turboTicks.remove(buttonId)?.let { handler.removeCallbacks(it) }
+        turboUps.remove(buttonId)?.let { handler.removeCallbacks(it) }
         activeTurboIdsState.value = activeTurboIdsState.value - buttonId
         injector.up(pointerKey)
     }
 
-    // ---- Edit / Target Placement mode ----
-
     fun showEdit(
         config: MappingConfig,
+        initialSelectedId: String? = null,
+        initialMacroId: String? = null,
         onChange: (MappingConfig) -> Unit,
         onDone: () -> Unit
     ) {
         hide()
         val recomposer = recomposerProvider() ?: return
-        var current = config
-        val (screenW, screenH) = screenSize()
+        editBaselineConfig = config
+        editConfigState.value = config
+        editDirtyState.value = false
+        editOnChange = onChange
+        editOnDone = onDone
 
-        // 1. Non-touchable backdrop drawing live connector lines between Tap/Turbo chips and reticles
-        val connectorView = ConnectorBackdropView(context).apply {
-            buttons = current.buttons
+        val validBtnId = initialSelectedId?.takeIf { id -> config.buttons.any { it.id == id } }
+        val validMacroId = if (validBtnId == null) {
+            initialMacroId?.takeIf { id -> config.macros.any { it.id == id } }
+        } else {
+            null
         }
+        editSelectedIdState.value = validBtnId
+        editSelectedMacroIdState.value = validMacroId
+        editDrawerModeState.value = if (validBtnId != null || validMacroId != null) {
+            EditDrawerMode.DETAIL
+        } else {
+            EditDrawerMode.NONE
+        }
+
+        val (screenW, _) = screenSize()
+
+        val connectorView = ConnectorBackdropView(context).apply {
+            buttons = config.buttons
+            selectedId = validBtnId
+        }
+        editConnectorView = connectorView
         addWindow(connectorView, untouchableFullscreenParams())
 
-        // 2. Draggable triggers & target reticles
-        config.buttons.forEachIndexed { index, button ->
+        rebuildEditTargets(recomposer)
+
+        val toolbarCompose = createComposeView(recomposer) {
+            val cfg = editConfigState.value
+            val dirty = editDirtyState.value
+            val listOpen = editDrawerModeState.value == EditDrawerMode.LIST
+            MappingEditToolbarPill(
+                buttonCount = cfg.buttons.size,
+                isDirty = dirty,
+                listOpen = listOpen,
+                onToggleList = {
+                    val curMode = editDrawerModeState.value
+                    editSelectedMacroIdState.value = null
+                    editDrawerModeState.value = if (curMode == EditDrawerMode.LIST) {
+                        EditDrawerMode.NONE
+                    } else {
+                        EditDrawerMode.LIST
+                    }
+                    syncEditDrawerWindow(recomposer)
+                    syncEditDrawerFocusability()
+                },
+                onDiscard = {
+                    editConfigState.value = editBaselineConfig
+                    editDirtyState.value = false
+                    val selId = editSelectedIdState.value
+                    if (selId != null && editBaselineConfig.buttons.none { it.id == selId }) {
+                        editSelectedIdState.value = null
+                        if (editDrawerModeState.value == EditDrawerMode.DETAIL) {
+                            editDrawerModeState.value = EditDrawerMode.LIST
+                        }
+                    }
+                    val selMacroId = editSelectedMacroIdState.value
+                    if (selMacroId != null && editBaselineConfig.macros.none { it.id == selMacroId }) {
+                        editSelectedMacroIdState.value = null
+                        if (editDrawerModeState.value == EditDrawerMode.DETAIL) {
+                            editDrawerModeState.value = EditDrawerMode.LIST
+                        }
+                    }
+                    rebuildEditTargets(recomposer)
+                    syncEditDrawerWindow(recomposer)
+                    syncEditDrawerFocusability()
+                },
+                onSave = {
+                    val committed = editConfigState.value
+                    editBaselineConfig = committed
+                    editDirtyState.value = false
+                    editOnChange?.invoke(committed)
+                    editConnectorView?.invalidate()
+                },
+                onDone = {
+                    editOnDone?.invoke()
+                }
+            )
+        }
+        val toolbarParams = touchableWindowParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = ((screenW - dp(310)) / 2).coerceAtLeast(dp(12))
+            y = dp(12)
+        }
+        val toolbarHost = createInteractiveBarHost(toolbarCompose, toolbarParams)
+        editToolbarHost = toolbarHost
+        editToolbarParams = toolbarParams
+        addWindow(toolbarHost, toolbarParams)
+
+        if (editDrawerModeState.value != EditDrawerMode.NONE) {
+            syncEditDrawerWindow(recomposer)
+            syncEditDrawerFocusability()
+        }
+    }
+
+    private fun updateEditConfig(next: MappingConfig, rebuildTargets: Boolean = false) {
+        editConfigState.value = next
+        editDirtyState.value = next != editBaselineConfig
+        editConnectorView?.buttons = next.buttons
+        editConnectorView?.selectedId = editSelectedIdState.value
+        editConnectorView?.invalidate()
+        val recomposer = recomposerProvider() ?: return
+        if (rebuildTargets) {
+            rebuildEditTargets(recomposer)
+        } else {
+            syncEditChipAppearances(next)
+            syncEditResizeHandle(recomposer)
+        }
+        syncEditDrawerFocusability()
+    }
+
+    private fun selectEditButton(buttonId: String) {
+        val recomposer = recomposerProvider() ?: return
+        editSelectedIdState.value = buttonId
+        editSelectedMacroIdState.value = null
+        editDrawerModeState.value = EditDrawerMode.DETAIL
+        editConnectorView?.selectedId = buttonId
+        editConnectorView?.invalidate()
+        syncEditResizeHandle(recomposer)
+        syncEditDrawerWindow(recomposer)
+        syncEditDrawerFocusability()
+    }
+
+    private fun syncEditChipAppearances(cfg: MappingConfig) {
+        val (screenW, screenH) = screenSize()
+        cfg.buttons.forEachIndexed { idx, button ->
+            val code = resolvedTriggerLabel(button, idx + 1)
+            editChipWindows.firstOrNull { it.buttonId == button.id }?.let { cw ->
+                cw.buttonState.value = button
+                cw.codeState.value = code
+                val (chipW, chipH) = chipDimensionsPx(button)
+                val tx = (button.x * screenW - chipW / 2f).roundToInt()
+                    .coerceIn(0, (screenW - chipW).coerceAtLeast(0))
+                val ty = (button.y * screenH - chipH / 2f).roundToInt()
+                    .coerceIn(0, (screenH - chipH).coerceAtLeast(0))
+                if (cw.params.width != chipW || cw.params.height != chipH ||
+                    cw.params.x != tx || cw.params.y != ty
+                ) {
+                    cw.params.width = chipW
+                    cw.params.height = chipH
+                    cw.params.x = tx
+                    cw.params.y = ty
+                    runCatching { windowManager.updateViewLayout(cw.view, cw.params) }
+                }
+            }
+            editReticleWindows.firstOrNull { it.buttonId == button.id }?.let { rw ->
+                rw.codeState.value = code
+                rw.modeState.value = button.mode
+            }
+        }
+    }
+
+    private fun rebuildEditTargets(recomposer: Recomposer) {
+        editChipWindows.forEach { removeTrackedWindow(it.view) }
+        editChipWindows.clear()
+        editReticleWindows.forEach { removeTrackedWindow(it.view) }
+        editReticleWindows.clear()
+        removeResizeHandle()
+
+        val cfg = editConfigState.value
+        val (screenW, screenH) = screenSize()
+
+        editConnectorView?.buttons = cfg.buttons
+        editConnectorView?.selectedId = editSelectedIdState.value
+        editConnectorView?.invalidate()
+
+        cfg.buttons.forEachIndexed { index, button ->
             val (chipW, chipH) = chipDimensionsPx(button)
-            val codeLabel = triggerCodeLabel(button.mode, index + 1)
+            val codeLabel = resolvedTriggerLabel(button, index + 1)
             val pressedState = mutableStateOf(false)
+            val buttonState = mutableStateOf(button)
+            val codeState = mutableStateOf(codeLabel)
 
             val chipCompose = createComposeView(recomposer) {
+                val cur = buttonState.value
                 MappingTriggerChipContent(
-                    codeLabel = codeLabel,
-                    mode = button.mode,
+                    codeLabel = codeState.value,
+                    mode = cur.mode,
                     pressed = pressedState.value,
                     running = false,
-                    editMode = true
+                    editMode = true,
+                    opacity = cur.opacity,
+                    selected = editSelectedIdState.value == cur.id
                 )
             }
             val chipParams = touchableWindowParams(chipW, chipH)
@@ -459,27 +727,42 @@ internal class MappingOverlayController(
             val chipHost = createEditDragHost(
                 child = chipCompose,
                 params = chipParams,
-                winW = chipW,
-                winH = chipH,
+                winWProvider = { chipParams.width },
+                winHProvider = { chipParams.height },
                 onPressState = { pressedState.value = it },
+                onTap = { selectEditButton(button.id) },
                 onMove = { fx, fy, commit ->
-                    current = current.copy(buttons = current.buttons.map {
-                        if (it.id == button.id) it.copy(x = fx, y = fy) else it
-                    })
-                    connectorView.buttons = current.buttons
-                    connectorView.invalidate()
-                    if (commit) onChange(current)
+                    val next = editConfigState.value.copy(
+                        buttons = editConfigState.value.buttons.map {
+                            if (it.id == button.id) it.copy(x = fx, y = fy) else it
+                        }
+                    )
+                    editConfigState.value = next
+                    editDirtyState.value = next != editBaselineConfig
+                    editChipWindows.firstOrNull { it.buttonId == button.id }?.buttonState?.value =
+                        next.buttons.first { it.id == button.id }
+                    editConnectorView?.buttons = next.buttons
+                    editConnectorView?.invalidate()
+                    if (commit && editSelectedIdState.value == button.id) {
+                        syncEditDrawerSide()
+                    }
                 }
             )
-            addWindow(chipHost, chipParams)
+            if (addWindow(chipHost, chipParams)) {
+                editChipWindows.add(EditChipWindow(button.id, buttonState, codeState, chipHost, chipParams))
+            }
 
             if (button.mode != ButtonMode.MACRO) {
                 val rSize = reticlePx()
                 val reticlePressed = mutableStateOf(false)
+                val rCodeState = mutableStateOf(codeLabel)
+                val rModeState = mutableStateOf(button.mode)
                 val reticleCompose = createComposeView(recomposer) {
                     MappingTargetReticleContent(
-                        codeLabel = codeLabel,
-                        pressed = reticlePressed.value
+                        codeLabel = rCodeState.value,
+                        pressed = reticlePressed.value,
+                        selected = editSelectedIdState.value == button.id,
+                        repeatMode = rModeState.value == ButtonMode.TURBO
                     )
                 }
                 val reticleParams = touchableWindowParams(rSize, rSize)
@@ -495,78 +778,146 @@ internal class MappingOverlayController(
                 val reticleHost = createEditDragHost(
                     child = reticleCompose,
                     params = reticleParams,
-                    winW = rSize,
-                    winH = rSize,
+                    winWProvider = { rSize },
+                    winHProvider = { rSize },
                     onPressState = { reticlePressed.value = it },
+                    onTap = { selectEditButton(button.id) },
                     onMove = { fx, fy, commit ->
-                        current = current.copy(buttons = current.buttons.map {
-                            if (it.id == button.id) it.copy(targetX = fx, targetY = fy) else it
-                        })
-                        connectorView.buttons = current.buttons
-                        connectorView.invalidate()
-                        if (commit) onChange(current)
+                        val next = editConfigState.value.copy(
+                            buttons = editConfigState.value.buttons.map {
+                                if (it.id == button.id) it.copy(targetX = fx, targetY = fy) else it
+                            }
+                        )
+                        editConfigState.value = next
+                        editDirtyState.value = next != editBaselineConfig
+                        editConnectorView?.buttons = next.buttons
+                        editConnectorView?.invalidate()
+                        if (editResizeButtonId == button.id) {
+                            repositionResizeHandle(next.buttons.firstOrNull { it.id == button.id })
+                        }
+                        if (commit && editSelectedIdState.value == button.id) {
+                            syncEditDrawerSide()
+                        }
                     }
                 )
-                addWindow(reticleHost, reticleParams)
+                if (addWindow(reticleHost, reticleParams)) {
+                    editReticleWindows.add(EditReticleWindow(button.id, rCodeState, rModeState, reticleHost, reticleParams))
+                }
             }
         }
 
-        // 3. Top floating M3E toolbar pill (draggable + Done button)
-        val toolbarCompose = createComposeView(recomposer) {
-            MappingEditToolbarPill(onDone = onDone)
-        }
-        val toolbarParams = touchableWindowParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = ((screenW - dp(250)) / 2).coerceAtLeast(dp(12))
-            y = dp(24)
-        }
-        val toolbarHost = createInteractiveBarHost(toolbarCompose, toolbarParams)
-        addWindow(toolbarHost, toolbarParams)
+        syncEditResizeHandle(recomposer)
+        bringOverlayChromeToFront()
     }
 
-    private fun createEditDragHost(
+    private fun syncEditResizeHandle(recomposer: Recomposer) {
+        val selId = editSelectedIdState.value
+        val btn = selId?.let { id -> editConfigState.value.buttons.firstOrNull { it.id == id } }
+        if (btn == null || btn.mode != ButtonMode.TURBO) {
+            removeResizeHandle()
+            return
+        }
+        if (editResizeHost != null && editResizeButtonId == btn.id) {
+            repositionResizeHandle(btn)
+            return
+        }
+        removeResizeHandle()
+        val handlePx = dp(RESIZE_HANDLE_DP)
+        val composeView = createComposeView(recomposer) {
+            MappingRadiusResizeHandle()
+        }
+        val params = touchableWindowParams(handlePx, handlePx)
+        val (hx, hy) = computeResizeHandleCenter(btn)
+        val (sw, sh) = screenSize()
+        positionCentered(params, hx, hy, handlePx, handlePx, sw, sh)
+        val host = createEditResizeHandleHost(composeView, params, handlePx, btn.id)
+        if (addWindow(host, params)) {
+            editResizeHost = host
+            editResizeParams = params
+            editResizeButtonId = btn.id
+            bringOverlayChromeToFront()
+        }
+    }
+
+    private fun removeResizeHandle() {
+        editResizeHost?.let { removeTrackedWindow(it) }
+        editResizeHost = null
+        editResizeParams = null
+        editResizeButtonId = null
+    }
+
+    private fun computeResizeHandleCenter(btn: MapButton): Pair<Float, Float> {
+        val (sw, sh) = screenSize()
+        val maxRPx = REPEAT_MAX_RADIUS_DP * density
+        val radiusPx = (btn.repeatRadiusPct.coerceIn(0, 100) / 100f) * maxRPx
+        val rimPx = maxOf(24f * density, radiusPx)
+        val hx = btn.targetX * sw + DIAG_COS * rimPx
+        val hy = btn.targetY * sh + DIAG_COS * rimPx
+        return hx to hy
+    }
+
+    private fun repositionResizeHandle(btn: MapButton?) {
+        val host = editResizeHost ?: return
+        val params = editResizeParams ?: return
+        if (btn == null) return
+        val (sw, sh) = screenSize()
+        val handlePx = params.width
+        val (hx, hy) = computeResizeHandleCenter(btn)
+        val nx = (hx - handlePx / 2f).roundToInt().coerceIn(0, (sw - handlePx).coerceAtLeast(0))
+        val ny = (hy - handlePx / 2f).roundToInt().coerceIn(0, (sh - handlePx).coerceAtLeast(0))
+        if (params.x != nx || params.y != ny) {
+            params.x = nx
+            params.y = ny
+            runCatching { windowManager.updateViewLayout(host, params) }
+        }
+    }
+
+    private fun createEditResizeHandleHost(
         child: ComposeView,
         params: WindowManager.LayoutParams,
-        winW: Int,
-        winH: Int,
-        onPressState: (Boolean) -> Unit,
-        onMove: (fx: Float, fy: Float, commit: Boolean) -> Unit
+        handlePx: Int,
+        buttonId: String
     ): View = object : FrameLayout(context) {
         private var downRawX = 0f
         private var downRawY = 0f
-        private var startX = 0
-        private var startY = 0
+        private var startCenterX = 0f
+        private var startCenterY = 0f
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            val btn = editConfigState.value.buttons.firstOrNull { it.id == buttonId } ?: return true
             val (sw, sh) = screenSize()
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX
                     downRawY = ev.rawY
-                    startX = params.x
-                    startY = params.y
-                    onPressState(true)
+                    startCenterX = params.x + handlePx / 2f
+                    startCenterY = params.y + handlePx / 2f
                     return true
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = (startX + (ev.rawX - downRawX).roundToInt())
-                        .coerceIn(0, (sw - winW).coerceAtLeast(0))
-                    params.y = (startY + (ev.rawY - downRawY).roundToInt())
-                        .coerceIn(0, (sh - winH).coerceAtLeast(0))
-                    runCatching { windowManager.updateViewLayout(this, params) }
-                    val cx = ((params.x + winW / 2f) / sw.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val cy = ((params.y + winH / 2f) / sh.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onMove(cx, cy, false)
-                    return true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    onPressState(false)
-                    val cx = ((params.x + winW / 2f) / sw.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val cy = ((params.y + winH / 2f) / sh.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onMove(cx, cy, true)
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val fx = startCenterX + (ev.rawX - downRawX)
+                    val fy = startCenterY + (ev.rawY - downRawY)
+                    val tx = btn.targetX * sw
+                    val ty = btn.targetY * sh
+                    val dist = hypot(fx - tx, fy - ty)
+                    val maxRPx = REPEAT_MAX_RADIUS_DP * density
+                    val pct = if (dist <= 20f * density) {
+                        0
+                    } else {
+                        ((dist / maxRPx) * 100f).roundToInt().coerceIn(1, 100)
+                    }
+                    if (btn.repeatRadiusPct != pct) {
+                        val updated = editConfigState.value.copy(
+                            buttons = editConfigState.value.buttons.map {
+                                if (it.id == buttonId) it.copy(repeatRadiusPct = pct) else it
+                            }
+                        )
+                        editConfigState.value = updated
+                        editDirtyState.value = updated != editBaselineConfig
+                        editConnectorView?.buttons = updated.buttons
+                        editConnectorView?.invalidate()
+                        repositionResizeHandle(updated.buttons.firstOrNull { it.id == buttonId })
+                    }
                     return true
                 }
             }
@@ -574,7 +925,399 @@ internal class MappingOverlayController(
         }
     }.also { attachViewTreeOwners(it, child) }
 
-    // ---- Passive record mode (compact draggable M3E pill) ----
+    private fun syncEditDrawerWindow(recomposer: Recomposer) {
+        val mode = editDrawerModeState.value
+        if (mode == EditDrawerMode.NONE) {
+            editDrawerHost?.let { removeTrackedWindow(it) }
+            editDrawerHost = null
+            editDrawerParams = null
+            return
+        }
+        val (sw, sh) = screenSize()
+        val drawerW = dp(280).coerceAtMost((sw * 0.44f).roundToInt())
+        val drawerH = (sh - dp(74)).coerceIn(dp(200), dp(340))
+        val targetX = computeEditDrawerX(sw, drawerW)
+        val targetY = dp(60)
+
+        val existing = editDrawerHost
+        val existingParams = editDrawerParams
+        if (existing != null && existingParams != null) {
+            if (existingParams.x != targetX || existingParams.y != targetY ||
+                existingParams.width != drawerW || existingParams.height != drawerH
+            ) {
+                existingParams.x = targetX
+                existingParams.y = targetY
+                existingParams.width = drawerW
+                existingParams.height = drawerH
+                runCatching { windowManager.updateViewLayout(existing, existingParams) }
+            }
+            return
+        }
+
+        val drawerCompose = createComposeView(recomposer) {
+            val cfg = editConfigState.value
+            val curMode = editDrawerModeState.value
+            val selId = editSelectedIdState.value
+            val selIndex = selId?.let { id -> cfg.buttons.indexOfFirst { it.id == id } } ?: -1
+            val selButton = selIndex.takeIf { it >= 0 }?.let { cfg.buttons[it] }
+            val selMacro = if (selButton == null) {
+                editSelectedMacroIdState.value?.let { id -> cfg.macros.firstOrNull { it.id == id } }
+            } else {
+                null
+            }
+
+            when {
+                curMode == EditDrawerMode.DETAIL && selButton != null -> {
+                    MappingEditDetailDrawer(
+                        button = selButton,
+                        buttonIndex = selIndex,
+                        macros = cfg.macros,
+                        canDuplicate = cfg.buttons.size < MAX_BUTTONS,
+                        onBackToList = {
+                            editSelectedMacroIdState.value = null
+                            editDrawerModeState.value = EditDrawerMode.LIST
+                            syncEditDrawerSide()
+                            syncEditDrawerFocusability()
+                        },
+                        onUpdateButton = { updated, modeChanged ->
+                            val next = editConfigState.value.copy(
+                                buttons = editConfigState.value.buttons.map {
+                                    if (it.id == updated.id) updated else it
+                                }
+                            )
+                            updateEditConfig(next, rebuildTargets = modeChanged)
+                        },
+                        onLiveAppearance = { size, opacity ->
+                            editChipWindows.firstOrNull { it.buttonId == selButton.id }?.let { cw ->
+                                val live = cw.buttonState.value.copy(size = size, opacity = opacity)
+                                cw.buttonState.value = live
+                                val (screenW, screenH) = screenSize()
+                                val (chipW, chipH) = chipDimensionsPx(live)
+                                val nx = (live.x * screenW - chipW / 2f).roundToInt()
+                                    .coerceIn(0, (screenW - chipW).coerceAtLeast(0))
+                                val ny = (live.y * screenH - chipH / 2f).roundToInt()
+                                    .coerceIn(0, (screenH - chipH).coerceAtLeast(0))
+                                if (cw.params.width != chipW || cw.params.height != chipH ||
+                                    cw.params.x != nx || cw.params.y != ny
+                                ) {
+                                    cw.params.width = chipW
+                                    cw.params.height = chipH
+                                    cw.params.x = nx
+                                    cw.params.y = ny
+                                    runCatching { windowManager.updateViewLayout(cw.view, cw.params) }
+                                }
+                            }
+                        },
+                        onUpdateMacro = { updatedMacro ->
+                            val next = editConfigState.value.copy(
+                                macros = editConfigState.value.macros.map {
+                                    if (it.id == updatedMacro.id) updatedMacro else it
+                                }
+                            )
+                            updateEditConfig(next, rebuildTargets = false)
+                        },
+                        onReset = {
+                            val resetBtn = selButton.copy(
+                                size = 0.45f,
+                                opacity = 0.85f,
+                                label = null,
+                                repeatStartDelayMs = DEFAULT_REPEAT_START_DELAY_MS,
+                                repeatIntervalMs = DEFAULT_REPEAT_INTERVAL_MS,
+                                repeatHoldMs = DEFAULT_REPEAT_HOLD_MS,
+                                repeatRadiusPct = DEFAULT_REPEAT_RADIUS_PCT
+                            )
+                            val targetMacroId = if (selButton.mode == ButtonMode.MACRO) selButton.macroId else null
+                            val nextMacros = if (targetMacroId != null) {
+                                editConfigState.value.macros.map {
+                                    if (it.id == targetMacroId) it.copy(repeat = false, trimIdle = true, speed = 1f) else it
+                                }
+                            } else {
+                                editConfigState.value.macros
+                            }
+                            val next = editConfigState.value.copy(
+                                buttons = editConfigState.value.buttons.map {
+                                    if (it.id == selButton.id) resetBtn else it
+                                },
+                                macros = nextMacros
+                            )
+                            updateEditConfig(next, rebuildTargets = false)
+                        },
+                        onDuplicate = {
+                            val curCfg = editConfigState.value
+                            if (curCfg.buttons.size < MAX_BUTTONS) {
+                                val dup = selButton.copy(
+                                    id = UUID.randomUUID().toString(),
+                                    x = (selButton.x - 0.06f).coerceIn(0.08f, 0.92f),
+                                    y = (selButton.y + 0.08f).coerceIn(0.12f, 0.88f),
+                                    targetX = (selButton.targetX + 0.05f).coerceIn(0.08f, 0.92f),
+                                    targetY = (selButton.targetY + 0.05f).coerceIn(0.12f, 0.88f),
+                                    label = null,
+                                    enabled = true
+                                )
+                                editSelectedIdState.value = dup.id
+                                editSelectedMacroIdState.value = null
+                                updateEditConfig(
+                                    curCfg.copy(buttons = curCfg.buttons + dup),
+                                    rebuildTargets = true
+                                )
+                                syncEditDrawerSide()
+                            }
+                        },
+                        onDelete = {
+                            val next = editConfigState.value.copy(
+                                buttons = editConfigState.value.buttons.filterNot { it.id == selButton.id }
+                            )
+                            editSelectedIdState.value = null
+                            editSelectedMacroIdState.value = null
+                            editDrawerModeState.value = if (next.buttons.isEmpty()) {
+                                EditDrawerMode.NONE
+                            } else {
+                                EditDrawerMode.LIST
+                            }
+                            updateEditConfig(next, rebuildTargets = true)
+                            syncEditDrawerWindow(recomposer)
+                            syncEditDrawerFocusability()
+                        }
+                    )
+                }
+                curMode == EditDrawerMode.DETAIL && selMacro != null -> {
+                    MappingEditMacroOnlyDrawer(
+                        macro = selMacro,
+                        canBind = cfg.buttons.size < MAX_BUTTONS,
+                        onBackToList = {
+                            editSelectedMacroIdState.value = null
+                            editDrawerModeState.value = if (cfg.buttons.isEmpty()) {
+                                EditDrawerMode.NONE
+                            } else {
+                                EditDrawerMode.LIST
+                            }
+                            syncEditDrawerWindow(recomposer)
+                            syncEditDrawerFocusability()
+                        },
+                        onUpdateMacro = { updatedMacro ->
+                            val next = editConfigState.value.copy(
+                                macros = editConfigState.value.macros.map {
+                                    if (it.id == updatedMacro.id) updatedMacro else it
+                                }
+                            )
+                            updateEditConfig(next, rebuildTargets = false)
+                        },
+                        onBindToScreen = {
+                            val curCfg = editConfigState.value
+                            if (curCfg.buttons.size < MAX_BUTTONS) {
+                                val btn = newMapButton(curCfg.buttons.size, ButtonMode.MACRO, selMacro.id)
+                                editSelectedIdState.value = btn.id
+                                editSelectedMacroIdState.value = null
+                                updateEditConfig(
+                                    curCfg.copy(enabled = true, buttons = curCfg.buttons + btn),
+                                    rebuildTargets = true
+                                )
+                                syncEditDrawerSide()
+                            }
+                        },
+                        onDeleteMacro = {
+                            val next = editConfigState.value.copy(
+                                macros = editConfigState.value.macros.filterNot { it.id == selMacro.id },
+                                buttons = editConfigState.value.buttons.filterNot {
+                                    it.mode == ButtonMode.MACRO && it.macroId == selMacro.id
+                                }
+                            )
+                            editSelectedMacroIdState.value = null
+                            editDrawerModeState.value = if (next.buttons.isEmpty()) {
+                                EditDrawerMode.NONE
+                            } else {
+                                EditDrawerMode.LIST
+                            }
+                            updateEditConfig(next, rebuildTargets = true)
+                            syncEditDrawerWindow(recomposer)
+                            syncEditDrawerFocusability()
+                        }
+                    )
+                }
+                else -> {
+                    MappingEditListDrawer(
+                        buttons = cfg.buttons,
+                        macros = cfg.macros,
+                        selectedId = selId,
+                        canAdd = cfg.buttons.size < MAX_BUTTONS,
+                        onSelectButton = { id -> selectEditButton(id) },
+                        onAddButton = {
+                            val curCfg = editConfigState.value
+                            if (curCfg.buttons.size < MAX_BUTTONS) {
+                                val created = newMapButton(curCfg.buttons.size, ButtonMode.TAP, null)
+                                editSelectedIdState.value = created.id
+                                editSelectedMacroIdState.value = null
+                                editDrawerModeState.value = EditDrawerMode.DETAIL
+                                updateEditConfig(
+                                    curCfg.copy(buttons = curCfg.buttons + created),
+                                    rebuildTargets = true
+                                )
+                                syncEditDrawerSide()
+                            }
+                        },
+                        onClose = {
+                            editDrawerModeState.value = EditDrawerMode.NONE
+                            syncEditDrawerWindow(recomposer)
+                            syncEditDrawerFocusability()
+                        }
+                    )
+                }
+            }
+        }
+        val params = touchableWindowParams(drawerW, drawerH).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = targetX
+            y = targetY
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
+        val host = FrameLayout(context).also { attachViewTreeOwners(it, drawerCompose) }
+        if (addWindow(host, params)) {
+            editDrawerHost = host
+            editDrawerParams = params
+            syncEditDrawerFocusability()
+            bringToolbarToFront()
+        }
+    }
+
+    private fun syncEditDrawerFocusability() {
+        val host = editDrawerHost ?: return
+        val p = editDrawerParams ?: return
+        val cfg = editConfigState.value
+        val needsFocus = when (editDrawerModeState.value) {
+            EditDrawerMode.DETAIL -> {
+                val selBtn = editSelectedIdState.value?.let { id -> cfg.buttons.firstOrNull { it.id == id } }
+                (selBtn?.mode == ButtonMode.MACRO && selBtn.macroId != null) ||
+                    (selBtn == null && editSelectedMacroIdState.value != null)
+            }
+            else -> false
+        }
+        val base = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        val nextFlags = if (needsFocus) base else base or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (p.flags != nextFlags) {
+            p.flags = nextFlags
+            runCatching { windowManager.updateViewLayout(host, p) }
+        }
+    }
+
+    private fun computeEditDrawerX(screenW: Int, drawerW: Int): Int {
+        val margin = dp(10)
+        if (editDrawerModeState.value == EditDrawerMode.LIST) {
+            return (screenW - drawerW - margin).coerceAtLeast(margin)
+        }
+        val selId = editSelectedIdState.value
+        val btn = selId?.let { id -> editConfigState.value.buttons.firstOrNull { it.id == id } }
+        val anchorX = when {
+            btn == null -> 0.7f
+            btn.mode == ButtonMode.MACRO -> btn.x
+            else -> btn.targetX
+        }
+        return if (anchorX >= 0.48f) margin else (screenW - drawerW - margin).coerceAtLeast(margin)
+    }
+
+    private fun syncEditDrawerSide() {
+        val host = editDrawerHost ?: return
+        val params = editDrawerParams ?: return
+        val (sw, _) = screenSize()
+        val targetX = computeEditDrawerX(sw, params.width)
+        if (params.x != targetX) {
+            params.x = targetX
+            runCatching { windowManager.updateViewLayout(host, params) }
+        }
+    }
+
+    private fun bringOverlayChromeToFront() {
+        editDrawerHost?.let { host ->
+            val p = editDrawerParams ?: return@let
+            runCatching {
+                windowManager.removeViewImmediate(host)
+                windowManager.addView(host, p)
+            }
+        }
+        bringToolbarToFront()
+    }
+
+    private fun bringToolbarToFront() {
+        editToolbarHost?.let { host ->
+            val p = editToolbarParams ?: return@let
+            runCatching {
+                windowManager.removeViewImmediate(host)
+                windowManager.addView(host, p)
+            }
+        }
+    }
+
+    private fun removeTrackedWindow(view: View) {
+        views.remove(view)
+        runCatching { windowManager.removeViewImmediate(view) }
+    }
+
+    private fun createEditDragHost(
+        child: ComposeView,
+        params: WindowManager.LayoutParams,
+        winWProvider: () -> Int,
+        winHProvider: () -> Int,
+        onPressState: (Boolean) -> Unit,
+        onTap: () -> Unit,
+        onMove: (fx: Float, fy: Float, commit: Boolean) -> Unit
+    ): View {
+        val slopPx = 8f * density
+        return object : FrameLayout(context) {
+            private var downRawX = 0f
+            private var downRawY = 0f
+            private var startX = 0
+            private var startY = 0
+            private var dragging = false
+
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                val (sw, sh) = screenSize()
+                val winW = winWProvider()
+                val winH = winHProvider()
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        startX = params.x
+                        startY = params.y
+                        dragging = false
+                        onPressState(true)
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - downRawX
+                        val dy = ev.rawY - downRawY
+                        if (!dragging && hypot(dx, dy) > slopPx) {
+                            dragging = true
+                        }
+                        if (dragging) {
+                            params.x = (startX + dx.roundToInt())
+                                .coerceIn(0, (sw - winW).coerceAtLeast(0))
+                            params.y = (startY + dy.roundToInt())
+                                .coerceIn(0, (sh - winH).coerceAtLeast(0))
+                            runCatching { windowManager.updateViewLayout(this, params) }
+                            val cx = ((params.x + winW / 2f) / sw.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val cy = ((params.y + winH / 2f) / sh.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            onMove(cx, cy, false)
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        onPressState(false)
+                        if (dragging) {
+                            dragging = false
+                            val cx = ((params.x + winW / 2f) / sw.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val cy = ((params.y + winH / 2f) / sh.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            onMove(cx, cy, true)
+                        } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                            onTap()
+                        }
+                        return true
+                    }
+                }
+                return true
+            }
+        }.also { attachViewTreeOwners(it, child) }
+    }
 
     fun showRecordPill(
         onStart: () -> Unit,
@@ -612,10 +1355,6 @@ internal class MappingOverlayController(
         addWindow(pillHost, params)
     }
 
-    /**
-     * Wraps a Compose toolbar/pill so inner buttons receive normal taps while dragging anywhere
-     * on the bar (> 8dp) smoothly repositions the window using screen-absolute `rawX`/`rawY`.
-     */
     private fun createInteractiveBarHost(
         child: ComposeView,
         params: WindowManager.LayoutParams
@@ -674,8 +1413,6 @@ internal class MappingOverlayController(
         }.also { attachViewTreeOwners(it, child) }
     }
 
-    // ---- helpers ----
-
     private fun attachViewTreeOwners(container: FrameLayout, child: ComposeView) {
         container.setViewTreeLifecycleOwner(lifecycleOwner)
         container.setViewTreeViewModelStoreOwner(viewModelStoreOwner)
@@ -733,7 +1470,6 @@ internal class MappingOverlayController(
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-    /** Matches GameDeckService touchable overlays: NO FLAG_LAYOUT_NO_LIMITS so hit-testing is exact. */
     private fun touchableWindowParams(w: Int, h: Int): WindowManager.LayoutParams {
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -780,43 +1516,106 @@ internal class MappingOverlayController(
     private fun dp(v: Int): Int = (v * density).roundToInt()
 
     private fun chipDimensionsPx(b: MapButton): Pair<Int, Int> {
-        val hDp = (CHIP_MIN_H_DP + CHIP_RANGE_H_DP * b.size).roundToInt()
+        val hDp = triggerChipHeightDp(b.size)
         val wDp = (hDp * 1.48f).roundToInt()
         return dp(wDp) to dp(hDp)
     }
 
     private fun reticlePx(): Int = dp(46)
 
-    /** Non-touchable backdrop drawing live dashed lines between Tap/Turbo triggers and targets. */
     private inner class ConnectorBackdropView(ctx: Context) : View(ctx) {
         var buttons: List<MapButton> = emptyList()
+        var selectedId: String? = null
 
+        private val coordRect = RectF()
         private val scrimPaint = Paint().apply {
-            color = android.graphics.Color.argb(46, 8, 12, 20)
+            color = android.graphics.Color.argb(64, 8, 12, 20)
         }
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2f * density
-            color = android.graphics.Color.argb(190, 146, 178, 255)
+            strokeWidth = 1.8f * density
+            color = android.graphics.Color.argb(170, 146, 178, 255)
             pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
+        }
+        private val activeLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * density
+            color = android.graphics.Color.argb(235, 255, 224, 150)
+            pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
+        }
+        private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * density
+            color = android.graphics.Color.argb(135, 255, 255, 255)
+            pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
         }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = android.graphics.Color.argb(220, 255, 198, 109)
+            color = android.graphics.Color.argb(230, 255, 198, 109)
+        }
+        private val radiusFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.argb(58, 229, 57, 53)
+        }
+        private val coordBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.argb(220, 24, 26, 32)
+        }
+        private val coordTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = 10f * density
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
         override fun onDraw(canvas: Canvas) {
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
             val w = width.toFloat()
             val h = height.toFloat()
+            canvas.drawRect(0f, 0f, w, h, scrimPaint)
+
+            val activeBtn = selectedId?.let { id -> buttons.firstOrNull { it.id == id } }
+            if (activeBtn != null) {
+                val gx = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.x else activeBtn.targetX) * w
+                val gy = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.y else activeBtn.targetY) * h
+                canvas.drawLine(0f, gy, w, gy, guidePaint)
+                canvas.drawLine(gx, 0f, gx, h, guidePaint)
+            }
+
             for (b in buttons) {
                 if (b.mode == ButtonMode.MACRO) continue
+                val isSel = b.id == selectedId
                 val sx = b.x * w
                 val sy = b.y * h
                 val tx = b.targetX * w
                 val ty = b.targetY * h
-                canvas.drawLine(sx, sy, tx, ty, linePaint)
+                canvas.drawLine(sx, sy, tx, ty, if (isSel) activeLinePaint else linePaint)
+                if (b.mode == ButtonMode.TURBO && (b.repeatRadiusPct > 0 || isSel)) {
+                    val rawR = (b.repeatRadiusPct.coerceIn(0, 100) / 100f) * REPEAT_MAX_RADIUS_DP * density
+                    val rPx = if (isSel) maxOf(24f * density, rawR) else rawR
+                    canvas.drawCircle(tx, ty, rPx, radiusFillPaint)
+                }
                 canvas.drawCircle(tx, ty, 3.5f * density, dotPaint)
+            }
+
+            if (activeBtn != null) {
+                val gx = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.x else activeBtn.targetX) * w
+                val gy = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.y else activeBtn.targetY) * h
+                val coordText = "X ${gx.roundToInt()} · Y ${gy.roundToInt()}"
+                val textW = coordTextPaint.measureText(coordText)
+                val padH = 7f * density
+                val pillW = textW + padH * 2f
+                val pillH = 20f * density
+                val offsetR = if (activeBtn.mode == ButtonMode.TURBO) {
+                    maxOf(24f * density, (activeBtn.repeatRadiusPct / 100f) * REPEAT_MAX_RADIUS_DP * density)
+                } else {
+                    26f * density
+                }
+                val left = (gx - pillW / 2f).coerceIn(8f * density, (w - pillW - 8f * density).coerceAtLeast(8f * density))
+                val top = (gy - offsetR - pillH - 8f * density).coerceIn(60f * density, (h - pillH - 8f * density).coerceAtLeast(60f * density))
+                coordRect.set(left, top, left + pillW, top + pillH)
+                canvas.drawRoundRect(coordRect, 6f * density, 6f * density, coordBgPaint)
+                val fm = coordTextPaint.fontMetrics
+                val textY = top + pillH / 2f - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(coordText, left + padH, textY, coordTextPaint)
             }
         }
     }
@@ -825,10 +1624,8 @@ internal class MappingOverlayController(
         const val PLAY_POINTER_KEY_BASE = 100
         const val HOLD_COMMIT_MS = 135L
         const val TAP_PULSE_MS = 45L
-        const val TURBO_HOLD_MS = 38L
-        const val TURBO_PERIOD_MS = 82L
-        const val CHIP_MIN_H_DP = 36
-        const val CHIP_RANGE_H_DP = 20
+        const val RESIZE_HANDLE_DP = 30
+        const val DIAG_COS = 0.70710678f
     }
 }
 
@@ -838,6 +1635,12 @@ internal fun triggerCodeLabel(mode: ButtonMode, number: Int): String = when (mod
     ButtonMode.TAP -> "T$number"
 }
 
+internal fun resolvedTriggerLabel(button: MapButton, number: Int): String =
+    button.label?.takeIf { it.isNotBlank() } ?: triggerCodeLabel(button.mode, number)
+
+internal fun triggerChipHeightDp(size: Float): Int =
+    (36 + 20 * size.coerceIn(0.2f, 1f)).roundToInt()
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MappingTriggerChipContent(
@@ -845,7 +1648,9 @@ private fun MappingTriggerChipContent(
     mode: ButtonMode,
     pressed: Boolean,
     running: Boolean,
-    editMode: Boolean
+    editMode: Boolean,
+    opacity: Float = 0.85f,
+    selected: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -864,6 +1669,7 @@ private fun MappingTriggerChipContent(
         targetValue = when {
             running -> scheme.tertiaryContainer.copy(alpha = 0.94f)
             pressed -> scheme.primaryContainer.copy(alpha = 0.94f)
+            selected -> scheme.primaryContainer.copy(alpha = 0.94f)
             editMode -> scheme.secondaryContainer.copy(alpha = 0.90f)
             else -> scheme.surfaceContainerHigh.copy(alpha = 0.86f)
         },
@@ -873,7 +1679,7 @@ private fun MappingTriggerChipContent(
     val fg by animateColorAsState(
         targetValue = when {
             running -> scheme.onTertiaryContainer
-            pressed -> scheme.onPrimaryContainer
+            pressed || selected -> scheme.onPrimaryContainer
             editMode -> scheme.onSecondaryContainer
             else -> scheme.onSurface
         },
@@ -883,7 +1689,7 @@ private fun MappingTriggerChipContent(
     val badgeBg by animateColorAsState(
         targetValue = when {
             running -> scheme.tertiary
-            pressed -> scheme.primary
+            pressed || selected -> scheme.primary
             editMode -> scheme.secondary
             else -> scheme.primaryContainer
         },
@@ -893,21 +1699,12 @@ private fun MappingTriggerChipContent(
     val badgeFg by animateColorAsState(
         targetValue = when {
             running -> scheme.onTertiary
-            pressed -> scheme.onPrimary
+            pressed || selected -> scheme.onPrimary
             editMode -> scheme.onSecondary
             else -> scheme.onPrimaryContainer
         },
         animationSpec = motion.fastEffectsSpec(),
         label = "chipBadgeFg"
-    )
-    val borderCol by animateColorAsState(
-        targetValue = when {
-            running -> scheme.tertiary
-            pressed || editMode -> scheme.primary
-            else -> scheme.outlineVariant.copy(alpha = 0.60f)
-        },
-        animationSpec = motion.fastEffectsSpec(),
-        label = "chipBorder"
     )
 
     val morphProgress = remember { Animatable(if (running) 1f else 0f) }
@@ -958,6 +1755,7 @@ private fun MappingTriggerChipContent(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                alpha = if (editMode) maxOf(opacity.coerceIn(0.2f, 1f), 0.45f) else opacity.coerceIn(0.2f, 1f)
             },
         contentAlignment = Alignment.Center
     ) {
@@ -966,7 +1764,7 @@ private fun MappingTriggerChipContent(
             shape = RoundedCornerShape(corner),
             color = bg,
             contentColor = fg,
-            border = BorderStroke(1.2.dp, borderCol)
+            shadowElevation = if (selected) 4.dp else 0.dp
         ) {
             Row(
                 modifier = Modifier
@@ -1014,7 +1812,9 @@ private fun MappingTriggerChipContent(
 @Composable
 private fun MappingTargetReticleContent(
     codeLabel: String,
-    pressed: Boolean
+    pressed: Boolean,
+    selected: Boolean = false,
+    repeatMode: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -1023,8 +1823,21 @@ private fun MappingTargetReticleContent(
         animationSpec = motion.fastSpatialSpec(),
         label = "reticleScale"
     )
-    val accent = scheme.tertiary
-    val container = scheme.tertiaryContainer.copy(alpha = 0.72f)
+    val accent = when {
+        selected && repeatMode -> scheme.error
+        selected -> scheme.primary
+        else -> scheme.tertiary
+    }
+    val container = when {
+        selected && repeatMode -> scheme.errorContainer.copy(alpha = 0.72f)
+        selected -> scheme.primaryContainer.copy(alpha = 0.72f)
+        else -> scheme.tertiaryContainer.copy(alpha = 0.68f)
+    }
+    val badgeFg = when {
+        selected && repeatMode -> scheme.onError
+        selected -> scheme.onPrimary
+        else -> scheme.onTertiary
+    }
 
     Box(
         modifier = Modifier
@@ -1038,22 +1851,21 @@ private fun MappingTargetReticleContent(
                 val cy = size.height / 2f
                 val r = size.minDimension * 0.36f
                 drawCircle(color = container, radius = r)
-                drawCircle(color = accent, radius = r, style = Stroke(width = 2.dp.toPx()))
-                val arm = size.minDimension * 0.48f
+                val arm = size.minDimension * 0.44f
                 val gap = size.minDimension * 0.14f
                 val sw = 1.8.dp.toPx()
                 drawLine(accent, Offset(cx - arm, cy), Offset(cx - gap, cy), sw)
                 drawLine(accent, Offset(cx + gap, cy), Offset(cx + arm, cy), sw)
                 drawLine(accent, Offset(cx, cy - arm), Offset(cx, cy - gap), sw)
                 drawLine(accent, Offset(cx, cy + gap), Offset(cx, cy + arm), sw)
-                drawCircle(color = accent, radius = 2.4.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(color = accent, radius = 2.6.dp.toPx(), center = Offset(cx, cy))
             },
         contentAlignment = Alignment.TopEnd
     ) {
         Surface(
             shape = RoundedCornerShape(6.dp),
-            color = scheme.tertiary,
-            contentColor = scheme.onTertiary
+            color = accent,
+            contentColor = badgeFg
         ) {
             Text(
                 text = codeLabel,
@@ -1065,56 +1877,1052 @@ private fun MappingTargetReticleContent(
     }
 }
 
+@Composable
+private fun MappingRadiusResizeHandle() {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = CircleShape,
+        color = scheme.error,
+        contentColor = scheme.onError,
+        shadowElevation = 4.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.OpenInFull,
+                contentDescription = null,
+                tint = scheme.onError,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MappingEditToolbarPill(onDone: () -> Unit) {
+private fun MappingEditToolbarPill(
+    buttonCount: Int,
+    isDirty: Boolean,
+    listOpen: Boolean,
+    onToggleList: () -> Unit,
+    onDiscard: () -> Unit,
+    onSave: () -> Unit,
+    onDone: () -> Unit
+) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val listSrc = remember { MutableInteractionSource() }
+    val discardSrc = remember { MutableInteractionSource() }
+    val saveSrc = remember { MutableInteractionSource() }
     val doneSrc = remember { MutableInteractionSource() }
+    val lblButtons = deckLabel("Tombol", "Buttons")
+    val lblDiscard = deckLabel("Batal", "Discard")
+    val lblSave = deckLabel("Simpan", "Save")
+    val lblDone = deckLabel("Selesai", "Done")
 
     Surface(
-        shape = CircleShape,
-        color = scheme.surfaceContainerHigh.copy(alpha = 0.95f),
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerHigh.copy(alpha = 0.96f),
         contentColor = scheme.onSurface,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f))
+        shadowElevation = 6.dp
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = deckLabel("Geser tombol & titik target", "Drag triggers & targets"),
-                style = overlayHudTxt(11.5.sp, FontWeight.SemiBold),
-                color = scheme.onSurface,
-                maxLines = 1
+            Icon(
+                imageVector = Icons.Rounded.DragIndicator,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
-            Row(
-                modifier = Modifier
-                    .height(28.dp)
-                    .then(pressScale(doneSrc, 0.93f))
-                    .clip(CircleShape)
-                    .background(scheme.primary)
-                    .clickable(interactionSource = doneSrc, indication = null) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onDone()
-                    }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = scheme.surfaceContainerHighest
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = scheme.onPrimary,
-                    modifier = Modifier.size(14.dp)
-                )
                 Text(
-                    text = deckLabel("Selesai", "Done"),
-                    style = overlayHudTxt(11.sp, FontWeight.Bold),
-                    color = scheme.onPrimary,
+                    text = "$buttonCount/$MAX_BUTTONS",
+                    style = overlayHudTxt(10.5.sp, FontWeight.ExtraBold, tnum = true),
+                    color = scheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                     maxLines = 1
                 )
+            }
+            Row(
+                modifier = Modifier
+                    .height(32.dp)
+                    .then(pressScale(listSrc, 0.94f))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (listOpen) scheme.primaryContainer else scheme.secondaryContainer)
+                    .clickable(interactionSource = listSrc, indication = null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleList()
+                    }
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GridView,
+                    contentDescription = null,
+                    tint = if (listOpen) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = lblButtons,
+                    style = overlayHudTxt(11.sp, FontWeight.Bold),
+                    color = if (listOpen) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
+                    maxLines = 1
+                )
+            }
+
+            if (isDirty) {
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .then(pressScale(discardSrc, 0.94f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.errorContainer.copy(alpha = 0.85f))
+                        .clickable(interactionSource = discardSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDiscard()
+                        }
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = lblDiscard,
+                        style = overlayHudTxt(11.sp, FontWeight.Bold),
+                        color = scheme.onErrorContainer,
+                        maxLines = 1
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .then(pressScale(saveSrc, 0.94f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.primary)
+                        .clickable(interactionSource = saveSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSave()
+                        }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = lblSave,
+                        style = overlayHudTxt(11.sp, FontWeight.Bold),
+                        color = scheme.onPrimary,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .then(pressScale(doneSrc, 0.94f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.primary)
+                        .clickable(interactionSource = doneSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDone()
+                        }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = lblDone,
+                        style = overlayHudTxt(11.sp, FontWeight.Bold),
+                        color = scheme.onPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MappingEditListDrawer(
+    buttons: List<MapButton>,
+    macros: List<Macro>,
+    selectedId: String?,
+    canAdd: Boolean,
+    onSelectButton: (String) -> Unit,
+    onAddButton: () -> Unit,
+    onClose: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val scrollState = rememberScrollState()
+    val closeSrc = remember { MutableInteractionSource() }
+    val addSrc = remember { MutableInteractionSource() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.surfaceContainer.copy(alpha = 0.96f),
+        contentColor = scheme.onSurface,
+        shadowElevation = 8.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = deckLabel("Kelola Tombol", "Manage Buttons"),
+                    style = deckText(13.5.sp, FontWeight.ExtraBold),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .then(pressScale(closeSrc, 0.9f))
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = closeSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClose()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .deckFadingEdges(scrollState)
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                buttons.forEachIndexed { idx, btn ->
+                    val code = resolvedTriggerLabel(btn, idx + 1)
+                    val title = when (btn.mode) {
+                        ButtonMode.TAP -> deckLabel("Tap", "Tap")
+                        ButtonMode.TURBO -> deckLabel("Repeat Tap", "Repeat Tap")
+                        ButtonMode.MACRO -> macros.firstOrNull { it.id == btn.macroId }?.name
+                            ?: deckLabel("Makro", "Macro")
+                    }
+                    val subtitle = when (btn.mode) {
+                        ButtonMode.TURBO -> "${btn.repeatIntervalMs}ms · ${btn.repeatHoldMs}ms · ${btn.repeatRadiusPct}%"
+                        ButtonMode.TAP -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
+                        ButtonMode.MACRO -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
+                    }
+                    val isSel = btn.id == selectedId
+                    val rowSrc = remember(btn.id) { MutableInteractionSource() }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(pressScale(rowSrc, 0.97f))
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(interactionSource = rowSrc, indication = null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectButton(btn.id)
+                            },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSel) scheme.primaryContainer else scheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) scheme.primary else scheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = code,
+                                    style = overlayHudTxt(11.sp, FontWeight.ExtraBold, tnum = true),
+                                    color = if (isSel) scheme.onPrimary else scheme.onSecondaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = deckText(12.sp, FontWeight.Bold),
+                                    color = if (isSel) scheme.onPrimaryContainer else scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = deckText(10.sp, FontWeight.Medium, tnum = true),
+                                    color = if (isSel) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = if (isSel) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .then(pressScale(addSrc, 0.96f, canAdd))
+                    .clip(CircleShape)
+                    .background(if (canAdd) scheme.primary else scheme.surfaceContainerHigh)
+                    .clickable(interactionSource = addSrc, indication = null, enabled = canAdd) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAddButton()
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = if (canAdd) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = deckLabel("Tambah Tombol", "Add Button"),
+                    style = deckText(11.5.sp, FontWeight.Bold),
+                    color = if (canAdd) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MacroSettingsSection(
+    macro: Macro,
+    onUpdateMacro: (Macro) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    var draftName by remember(macro.id, macro.name) { mutableStateOf(macro.name) }
+    var draftSpeed by remember(macro.id, macro.speed) { mutableFloatStateOf(macro.speed) }
+
+    val saveName: () -> Unit = {
+        val cleaned = draftName.trim().take(40)
+        if (cleaned.isNotEmpty() && cleaned != macro.name) {
+            onUpdateMacro(macro.copy(name = cleaned))
+        }
+        focusManager.clearFocus()
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = deckLabel("Nama Makro", "Macro Name"),
+                style = deckText(11.sp, FontWeight.Bold),
+                color = scheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (draftName.isEmpty()) {
+                        Text(
+                            text = deckLabel("Misal: R1 Jual Item Freeze", "e.g. R1 Swap Freeze"),
+                            style = deckText(11.sp, FontWeight.Normal),
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = draftName,
+                        onValueChange = { if (it.length <= 40) draftName = it },
+                        singleLine = true,
+                        textStyle = deckText(11.5.sp, FontWeight.SemiBold).copy(color = scheme.onSurface),
+                        cursorBrush = SolidColor(scheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { saveName() }),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                val canSave = draftName.trim().isNotEmpty() && draftName.trim() != macro.name
+                val saveSrc = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .then(pressScale(saveSrc, 0.94f, canSave))
+                        .clip(CircleShape)
+                        .background(if (canSave) scheme.primary else scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = saveSrc, indication = null, enabled = canSave) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            saveName()
+                        }
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = deckLabel("OK", "OK"),
+                        style = deckText(11.sp, FontWeight.Bold),
+                        color = if (canSave) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            DeckConnectedSelector(
+                labels = listOf(deckLabel("Sekali", "Once"), "Loop"),
+                selectedIndex = if (macro.repeat) 1 else 0,
+                onSelect = { idx ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onUpdateMacro(macro.copy(repeat = idx == 1))
+                },
+                height = 34.dp,
+                fontSize = 11.sp
+            )
+            DeckConnectedSelector(
+                labels = listOf(deckLabel("Asli", "Raw"), "Turbo"),
+                selectedIndex = if (macro.trimIdle) 1 else 0,
+                onSelect = { idx ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onUpdateMacro(macro.copy(trimIdle = idx == 1))
+                },
+                height = 34.dp,
+                fontSize = 11.sp
+            )
+            DeckSteppedSlider(
+                label = deckLabel("Kecepatan", "Speed"),
+                valueText = formatSpeed2(draftSpeed),
+                value = draftSpeed,
+                valueRange = 1f..5f,
+                stepCount = SPEED_STEP_COUNT,
+                minLabel = "1.00x",
+                maxLabel = "5.00x",
+                onValueChange = { draftSpeed = it },
+                onValueChangeFinished = { onUpdateMacro(macro.copy(speed = it)) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MappingEditMacroOnlyDrawer(
+    macro: Macro,
+    canBind: Boolean,
+    onBackToList: () -> Unit,
+    onUpdateMacro: (Macro) -> Unit,
+    onBindToScreen: () -> Unit,
+    onDeleteMacro: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val scrollState = rememberScrollState()
+    val backSrc = remember { MutableInteractionSource() }
+    val bindSrc = remember { MutableInteractionSource() }
+    val delSrc = remember { MutableInteractionSource() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.surfaceContainer.copy(alpha = 0.96f),
+        contentColor = scheme.onSurface,
+        shadowElevation = 8.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .then(pressScale(backSrc, 0.9f))
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = backSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBackToList()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = scheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = macro.name,
+                    style = deckText(12.5.sp, FontWeight.ExtraBold),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .deckFadingEdges(scrollState)
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MacroSettingsSection(
+                    macro = macro,
+                    onUpdateMacro = onUpdateMacro
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .then(pressScale(bindSrc, 0.95f, canBind))
+                        .clip(CircleShape)
+                        .background(if (canBind) scheme.primary else scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = bindSrc, indication = null, enabled = canBind) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBindToScreen()
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = if (canBind) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = deckLabel("Pasang ke Layar", "Add to Screen"),
+                        style = deckText(11.sp, FontWeight.Bold),
+                        color = if (canBind) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        maxLines = 1
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .height(36.dp)
+                        .then(pressScale(delSrc, 0.92f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.errorContainer.copy(alpha = 0.8f))
+                        .clickable(interactionSource = delSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDeleteMacro()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = scheme.error,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MappingEditDetailDrawer(
+    button: MapButton,
+    buttonIndex: Int,
+    macros: List<Macro>,
+    canDuplicate: Boolean,
+    onBackToList: () -> Unit,
+    onUpdateButton: (MapButton, modeChanged: Boolean) -> Unit,
+    onLiveAppearance: (size: Float, opacity: Float) -> Unit,
+    onUpdateMacro: (Macro) -> Unit,
+    onReset: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val scrollState = rememberScrollState()
+    val backSrc = remember { MutableInteractionSource() }
+    val dupSrc = remember { MutableInteractionSource() }
+    val resetSrc = remember { MutableInteractionSource() }
+    val delSrc = remember { MutableInteractionSource() }
+
+    val displayCode = resolvedTriggerLabel(button, buttonIndex + 1)
+    val boundMacro = if (button.mode == ButtonMode.MACRO) {
+        macros.firstOrNull { it.id == button.macroId }
+    } else {
+        null
+    }
+
+    var draftSize by remember(button.id, button.size) { mutableFloatStateOf(button.size) }
+    var draftOpacity by remember(button.id, button.opacity) { mutableFloatStateOf(button.opacity) }
+    var draftStartDelay by remember(button.id, button.repeatStartDelayMs) {
+        mutableFloatStateOf(button.repeatStartDelayMs.toFloat())
+    }
+    var draftInterval by remember(button.id, button.repeatIntervalMs) {
+        mutableFloatStateOf(button.repeatIntervalMs.toFloat())
+    }
+    var draftHold by remember(button.id, button.repeatHoldMs) {
+        mutableFloatStateOf(button.repeatHoldMs.toFloat())
+    }
+    var draftRadius by remember(button.id, button.repeatRadiusPct) {
+        mutableFloatStateOf(button.repeatRadiusPct.toFloat())
+    }
+
+    val liveStartDelayMs = draftStartDelay.roundToInt().toLong()
+        .coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+    val liveIntervalMs = draftInterval.roundToInt().toLong()
+        .coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+    val maxHoldMs = (liveIntervalMs - REPEAT_GAP_MIN_MS)
+        .coerceIn(MIN_REPEAT_HOLD_MS, MAX_REPEAT_HOLD_MS)
+    val liveHoldMs = draftHold.roundToInt().toLong()
+        .coerceIn(MIN_REPEAT_HOLD_MS, maxHoldMs)
+    val liveRadiusPct = draftRadius.roundToInt().coerceIn(0, 100)
+
+    val commitRepeat: () -> Unit = {
+        val nextStart = draftStartDelay.roundToInt().toLong()
+            .coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+        val nextInterval = draftInterval.roundToInt().toLong()
+            .coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+        val nextHold = clampRepeatHoldMs(draftHold.roundToInt().toLong(), nextInterval)
+        val nextRadius = draftRadius.roundToInt().coerceIn(0, 100)
+        draftStartDelay = nextStart.toFloat()
+        draftInterval = nextInterval.toFloat()
+        draftHold = nextHold.toFloat()
+        draftRadius = nextRadius.toFloat()
+        onUpdateButton(
+            button.copy(
+                repeatStartDelayMs = nextStart,
+                repeatIntervalMs = nextInterval,
+                repeatHoldMs = nextHold,
+                repeatRadiusPct = nextRadius
+            ),
+            false
+        )
+    }
+
+    val titleText = "$displayCode · " + when (button.mode) {
+        ButtonMode.TAP -> deckLabel("Tap", "Tap")
+        ButtonMode.TURBO -> deckLabel("Repeat Tap", "Repeat Tap")
+        ButtonMode.MACRO -> boundMacro?.name ?: deckLabel("Makro", "Macro")
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.surfaceContainer.copy(alpha = 0.96f),
+        contentColor = scheme.onSurface,
+        shadowElevation = 8.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .then(pressScale(backSrc, 0.9f))
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = backSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBackToList()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = scheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = titleText,
+                    style = deckText(12.5.sp, FontWeight.ExtraBold),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = button.enabled,
+                    onCheckedChange = { next ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateButton(button.copy(enabled = next), false)
+                    },
+                    thumbContent = {
+                        Icon(
+                            imageVector = if (button.enabled) Icons.Filled.Check else Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = if (button.enabled) scheme.primary else scheme.surfaceContainerHighest,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .deckFadingEdges(scrollState)
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DeckConnectedSelector(
+                    labels = listOf("Tap", "Repeat", deckLabel("Makro", "Macro")),
+                    selectedIndex = button.mode.ordinal,
+                    onSelect = { idx ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val nextMode = ButtonMode.entries[idx]
+                        if (nextMode != button.mode) {
+                            val autoMacro = if (nextMode == ButtonMode.MACRO && button.macroId == null) {
+                                macros.firstOrNull()?.id
+                            } else {
+                                button.macroId
+                            }
+                            onUpdateButton(button.copy(mode = nextMode, macroId = autoMacro), true)
+                        }
+                    },
+                    height = 36.dp,
+                    fontSize = 11.sp
+                )
+
+                if (button.mode == ButtonMode.TURBO) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeckStepperRow(
+                                label = deckLabel("Jeda Mulai", "Start delay"),
+                                valueText = "${liveStartDelayMs}ms",
+                                canDecrement = liveStartDelayMs > 0L,
+                                canIncrement = liveStartDelayMs < MAX_REPEAT_START_DELAY_MS,
+                                onDecrement = {
+                                    val cur = draftStartDelay.roundToInt().toLong().coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+                                    val next = (cur - 10L).coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+                                    if (next == cur) false else {
+                                        draftStartDelay = next.toFloat()
+                                        true
+                                    }
+                                },
+                                onIncrement = {
+                                    val cur = draftStartDelay.roundToInt().toLong().coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+                                    val next = (cur + 10L).coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+                                    if (next == cur) false else {
+                                        draftStartDelay = next.toFloat()
+                                        true
+                                    }
+                                },
+                                onCommit = commitRepeat
+                            )
+                            DeckStepperRow(
+                                label = deckLabel("Interval", "Interval"),
+                                valueText = "${liveIntervalMs}ms",
+                                canDecrement = liveIntervalMs > MIN_REPEAT_INTERVAL_MS,
+                                canIncrement = liveIntervalMs < MAX_REPEAT_INTERVAL_MS,
+                                onDecrement = {
+                                    val cur = draftInterval.roundToInt().toLong().coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    val next = (cur - 10L).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    if (next == cur) false else {
+                                        draftInterval = next.toFloat()
+                                        val nextMaxHold = (next - REPEAT_GAP_MIN_MS).coerceIn(MIN_REPEAT_HOLD_MS, MAX_REPEAT_HOLD_MS)
+                                        if (draftHold > nextMaxHold.toFloat()) draftHold = nextMaxHold.toFloat()
+                                        true
+                                    }
+                                },
+                                onIncrement = {
+                                    val cur = draftInterval.roundToInt().toLong().coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    val next = (cur + 10L).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    if (next == cur) false else {
+                                        draftInterval = next.toFloat()
+                                        true
+                                    }
+                                },
+                                onCommit = commitRepeat
+                            )
+                            DeckStepperRow(
+                                label = deckLabel("Durasi Sentuh", "Tap duration"),
+                                valueText = "${liveHoldMs}ms",
+                                canDecrement = liveHoldMs > MIN_REPEAT_HOLD_MS,
+                                canIncrement = liveHoldMs < maxHoldMs,
+                                onDecrement = {
+                                    val curInt = draftInterval.roundToInt().toLong().coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    val curMax = (curInt - REPEAT_GAP_MIN_MS).coerceIn(MIN_REPEAT_HOLD_MS, MAX_REPEAT_HOLD_MS)
+                                    val cur = draftHold.roundToInt().toLong().coerceIn(MIN_REPEAT_HOLD_MS, curMax)
+                                    val next = (cur - 1L).coerceIn(MIN_REPEAT_HOLD_MS, curMax)
+                                    if (next == cur) false else {
+                                        draftHold = next.toFloat()
+                                        true
+                                    }
+                                },
+                                onIncrement = {
+                                    val curInt = draftInterval.roundToInt().toLong().coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    val curMax = (curInt - REPEAT_GAP_MIN_MS).coerceIn(MIN_REPEAT_HOLD_MS, MAX_REPEAT_HOLD_MS)
+                                    val cur = draftHold.roundToInt().toLong().coerceIn(MIN_REPEAT_HOLD_MS, curMax)
+                                    val next = (cur + 1L).coerceIn(MIN_REPEAT_HOLD_MS, curMax)
+                                    if (next == cur) false else {
+                                        draftHold = next.toFloat()
+                                        true
+                                    }
+                                },
+                                onCommit = commitRepeat
+                            )
+                            DeckStepperRow(
+                                label = deckLabel("Area Acak", "Radius"),
+                                valueText = "${liveRadiusPct}%",
+                                canDecrement = liveRadiusPct > 0,
+                                canIncrement = liveRadiusPct < 100,
+                                onDecrement = {
+                                    val cur = draftRadius.roundToInt().coerceIn(0, 100)
+                                    val next = (cur - 5).coerceIn(0, 100)
+                                    if (next == cur) false else {
+                                        draftRadius = next.toFloat()
+                                        true
+                                    }
+                                },
+                                onIncrement = {
+                                    val cur = draftRadius.roundToInt().coerceIn(0, 100)
+                                    val next = (cur + 5).coerceIn(0, 100)
+                                    if (next == cur) false else {
+                                        draftRadius = next.toFloat()
+                                        true
+                                    }
+                                },
+                                onCommit = commitRepeat
+                            )
+                        }
+                    }
+                }
+
+                if (button.mode == ButtonMode.MACRO) {
+                    if (macros.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            macros.chunked(2).forEach { rowMacros ->
+                                DeckConnectedSelector(
+                                    labels = rowMacros.map { it.name },
+                                    selectedIndex = rowMacros.indexOfFirst { it.id == button.macroId },
+                                    onSelect = { idx ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateButton(button.copy(macroId = rowMacros[idx].id), false)
+                                    },
+                                    height = 34.dp,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                        }
+                    }
+                    if (boundMacro != null) {
+                        MacroSettingsSection(
+                            macro = boundMacro,
+                            onUpdateMacro = onUpdateMacro
+                        )
+                    }
+                }
+
+                DeckConnectedSelector(
+                    labels = TRIGGER_SLOT_LABELS,
+                    selectedIndex = TRIGGER_SLOT_LABELS.indexOf(displayCode),
+                    onSelect = { idx ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateButton(button.copy(label = TRIGGER_SLOT_LABELS[idx]), false)
+                    },
+                    height = 34.dp,
+                    fontSize = 11.sp
+                )
+
+                DeckContinuousSlider(
+                    label = displayCode,
+                    valueText = "${triggerChipHeightDp(draftSize)}dp",
+                    value = draftSize,
+                    valueRange = 0.2f..1f,
+                    onValueChange = {
+                        draftSize = it
+                        onLiveAppearance(it, draftOpacity)
+                    },
+                    onValueChangeFinished = {
+                        onUpdateButton(button.copy(size = it), false)
+                    }
+                )
+
+                DeckContinuousSlider(
+                    label = deckLabel("Opasitas", "Opacity"),
+                    valueText = "${(draftOpacity * 100f).roundToInt()}%",
+                    value = draftOpacity,
+                    valueRange = 0.2f..1f,
+                    onValueChange = {
+                        draftOpacity = it
+                        onLiveAppearance(draftSize, it)
+                    },
+                    onValueChangeFinished = {
+                        onUpdateButton(button.copy(opacity = it), false)
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .then(pressScale(dupSrc, 0.95f, canDuplicate))
+                        .clip(CircleShape)
+                        .background(if (canDuplicate) scheme.secondaryContainer else scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = dupSrc, indication = null, enabled = canDuplicate) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDuplicate()
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        tint = if (canDuplicate) scheme.onSecondaryContainer else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = deckLabel("Duplikat", "Duplicate"),
+                        style = deckText(11.sp, FontWeight.Bold),
+                        color = if (canDuplicate) scheme.onSecondaryContainer else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        maxLines = 1
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(36.dp)
+                        .then(pressScale(resetSrc, 0.92f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .clickable(interactionSource = resetSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onReset()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = deckLabel("Reset", "Reset"),
+                        tint = scheme.onSurface,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(36.dp)
+                        .then(pressScale(delSrc, 0.92f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.errorContainer.copy(alpha = 0.8f))
+                        .clickable(interactionSource = delSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDelete()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = scheme.error,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
         }
     }

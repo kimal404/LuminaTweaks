@@ -226,9 +226,12 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         MappingActions(
             onConfigChange = ::updateMappingConfig,
             onEditLayout = ::startMappingEdit,
+            onEditButton = ::startMappingEditButton,
+            onEditMacro = ::startMappingEditMacro,
             onAddTapTrigger = ::addTapTriggerAndEdit,
             onRecord = ::startMacroRecord,
-            onPlayMacro = ::playMacroTest
+            onPlayMacro = ::playMacroTest,
+            onImportPreset = ::startPresetImport
         )
     }
     private var screenRecordConfig = ScreenRecordConfig()
@@ -2396,12 +2399,20 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         startMappingEdit()
     }
 
-    private fun startMappingEdit() {
-        if (mappingConfig.buttons.isEmpty()) return
+    private fun startMappingEdit() = openMappingEdit()
+
+    private fun startMappingEditButton(buttonId: String) = openMappingEdit(initialSelectedId = buttonId)
+
+    private fun startMappingEditMacro(macroId: String) = openMappingEdit(initialMacroId = macroId)
+
+    private fun openMappingEdit(initialSelectedId: String? = null, initialMacroId: String? = null) {
+        if (mappingConfig.buttons.isEmpty() && initialMacroId == null) return
         mappingBusy = true
         setExpanded(false)
         mappingOverlay.showEdit(
             config = mappingConfig,
+            initialSelectedId = initialSelectedId,
+            initialMacroId = initialMacroId,
             onChange = { updated ->
                 mappingConfig = updated
                 MappingStore.save(this, updated)
@@ -2413,6 +2424,36 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 reopenPanelImmediate()
             }
         )
+    }
+
+    private fun startPresetImport() {
+        setExpanded(false)
+        PresetImportBridge.onImported = { payload ->
+            val (nextCfg, info) = MappingPresetCodec.applyImport(
+                current = mappingConfig,
+                payload = payload,
+                replaceAll = false
+            )
+            updateMappingConfig(nextCfg)
+            val dropNote = if (info.droppedButtons > 0) " (${info.droppedButtons} dilewati)" else ""
+            android.widget.Toast.makeText(
+                this,
+                "Impor berhasil: ${info.macroCount} makro & ${info.addedButtons} trigger$dropNote",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+        PresetImportBridge.onClosed = {
+            reopenPanelImmediate()
+        }
+        val intent = android.content.Intent(this, PresetImportActivity::class.java).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            PresetImportBridge.onImported = null
+            PresetImportBridge.onClosed = null
+            android.widget.Toast.makeText(this, "Gagal membuka pemilih file", android.widget.Toast.LENGTH_SHORT).show()
+            reopenPanelImmediate()
+        }
     }
 
     /**
