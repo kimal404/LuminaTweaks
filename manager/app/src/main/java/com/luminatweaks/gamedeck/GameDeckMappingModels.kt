@@ -13,6 +13,8 @@ import android.util.Base64
 
 enum class ButtonMode { TAP, TURBO, MACRO }
 
+enum class RepeatTriggerMode { HOLD, TOGGLE }
+
 enum class StepAction { DOWN, MOVE, UP }
 
 data class MapButton(
@@ -30,7 +32,8 @@ data class MapButton(
     val repeatStartDelayMs: Long = 0L,
     val repeatIntervalMs: Long = 82L,
     val repeatHoldMs: Long = 38L,
-    val repeatRadiusPct: Int = 0
+    val repeatRadiusPct: Int = 0,
+    val repeatTriggerMode: RepeatTriggerMode = RepeatTriggerMode.HOLD
 )
 
 data class MacroStep(
@@ -88,6 +91,27 @@ internal fun clampRepeatHoldMs(holdMs: Long, intervalMs: Long): Long {
     return holdMs.coerceIn(MIN_REPEAT_HOLD_MS, maxHold)
 }
 
+/**
+ * Computes the next tick index anchored at [startMs].
+ * If scheduling fell behind by more than [holdMs], missed ticks are skipped
+ * to prevent burst-spamming catch-up taps after a stall.
+ */
+internal fun nextScheduledRepeatTick(
+    startMs: Long,
+    nowMs: Long,
+    periodMs: Long,
+    holdMs: Long,
+    currentTick: Long
+): Long {
+    if (periodMs <= 0L) return currentTick
+    val targetAt = startMs + currentTick * periodMs
+    return if (nowMs - targetAt > holdMs) {
+        ((nowMs - startMs).coerceAtLeast(0L) / periodMs) + 1L
+    } else {
+        currentTick
+    }
+}
+
 object MappingJson {
     private fun fraction(v: Double): Float = v.toFloat().coerceIn(0f, 1f)
 
@@ -113,6 +137,7 @@ object MappingJson {
                     put("repeatInterval", b.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS))
                     put("repeatHold", clampRepeatHoldMs(b.repeatHoldMs, b.repeatIntervalMs))
                     put("repeatRadius", b.repeatRadiusPct.coerceIn(0, 100))
+                    put("repeatTriggerMode", b.repeatTriggerMode.name)
                 })
             }
         })
@@ -165,7 +190,10 @@ object MappingJson {
                         repeatStartDelayMs = o.optLong("repeatStartDelay", DEFAULT_REPEAT_START_DELAY_MS).coerceIn(0L, MAX_REPEAT_START_DELAY_MS),
                         repeatIntervalMs = o.optLong("repeatInterval", DEFAULT_REPEAT_INTERVAL_MS).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS),
                         repeatHoldMs = clampRepeatHoldMs(o.optLong("repeatHold", DEFAULT_REPEAT_HOLD_MS), o.optLong("repeatInterval", DEFAULT_REPEAT_INTERVAL_MS)),
-                        repeatRadiusPct = o.optInt("repeatRadius", DEFAULT_REPEAT_RADIUS_PCT).coerceIn(0, 100)
+                        repeatRadiusPct = o.optInt("repeatRadius", DEFAULT_REPEAT_RADIUS_PCT).coerceIn(0, 100),
+                        repeatTriggerMode = runCatching {
+                            RepeatTriggerMode.valueOf(o.optString("repeatTriggerMode", RepeatTriggerMode.HOLD.name))
+                        }.getOrDefault(RepeatTriggerMode.HOLD)
                     )
                 }
             }.orEmpty()

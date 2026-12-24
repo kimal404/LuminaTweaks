@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -183,8 +184,8 @@ internal class MappingOverlayController(
     private val density = context.resources.displayMetrics.density
     private val views = ArrayList<View>()
     private val playTriggers = ArrayList<ManagedTriggerWindow>()
-    private val turboTicks = HashMap<String, Runnable>()
-    private val turboUps = HashMap<String, Runnable>()
+    private val repeatRunners = HashMap<String, RepeatTapRunner>()
+    private val toggledTurboIds = HashSet<String>()
 
     private val playingMacroIdState = mutableStateOf<String?>(null)
     private val activeTurboIdsState = mutableStateOf<Set<String>>(emptySet())
@@ -308,10 +309,9 @@ internal class MappingOverlayController(
     }
 
     private fun stopAllTurbos() {
-        turboTicks.values.forEach { handler.removeCallbacks(it) }
-        turboTicks.clear()
-        turboUps.values.forEach { handler.removeCallbacks(it) }
-        turboUps.clear()
+        repeatRunners.values.forEach { it.stop() }
+        repeatRunners.clear()
+        toggledTurboIds.clear()
         activeTurboIdsState.value = emptySet()
     }
 
@@ -438,7 +438,14 @@ internal class MappingOverlayController(
     private fun startHoldAction(button: MapButton, pointerKey: Int) {
         when (button.mode) {
             ButtonMode.TAP -> injector.down(pointerKey, button.targetX, button.targetY)
-            ButtonMode.TURBO -> startTurboLoop(button, pointerKey)
+            ButtonMode.TURBO -> {
+                if (button.repeatTriggerMode == RepeatTriggerMode.TOGGLE) {
+                    toggleTurboLoop(button, pointerKey)
+                } else {
+                    toggledTurboIds.remove(button.id)
+                    startTurboLoop(button, pointerKey)
+                }
+            }
             ButtonMode.MACRO -> Unit
         }
     }
@@ -446,7 +453,11 @@ internal class MappingOverlayController(
     private fun stopHoldAction(button: MapButton, pointerKey: Int) {
         when (button.mode) {
             ButtonMode.TAP -> injector.up(pointerKey)
-            ButtonMode.TURBO -> stopTurboLoop(button.id, pointerKey)
+            ButtonMode.TURBO -> {
+                if (button.repeatTriggerMode == RepeatTriggerMode.HOLD) {
+                    stopTurboLoop(button.id)
+                }
+            }
             ButtonMode.MACRO -> Unit
         }
     }
@@ -455,7 +466,9 @@ internal class MappingOverlayController(
         when (button.mode) {
             ButtonMode.TAP -> injector.tap(pointerKey, button.targetX, button.targetY, TAP_PULSE_MS)
             ButtonMode.TURBO -> {
-                if (button.repeatStartDelayMs <= 0L) {
+                if (button.repeatTriggerMode == RepeatTriggerMode.TOGGLE) {
+                    toggleTurboLoop(button, pointerKey)
+                } else if (button.repeatStartDelayMs <= 0L) {
                     val (tx, ty) = resolveRepeatTarget(button)
                     val interval = button.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
                     val hold = clampRepeatHoldMs(button.repeatHoldMs, interval)
@@ -485,40 +498,121 @@ internal class MappingOverlayController(
         return tx to ty
     }
 
-    private fun startTurboLoop(button: MapButton, pointerKey: Int) {
-        stopTurboLoop(button.id, pointerKey)
-        val startDelay = button.repeatStartDelayMs.coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
-        val interval = button.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
-        val hold = clampRepeatHoldMs(button.repeatHoldMs, interval)
-        activeTurboIdsState.value = activeTurboIdsState.value + button.id
-        val tick = object : Runnable {
-            override fun run() {
-                if (button.id !in activeTurboIdsState.value) return
-                val (tx, ty) = resolveRepeatTarget(button)
-                injector.down(pointerKey, tx, ty)
-                turboUps.remove(button.id)?.let { handler.removeCallbacks(it) }
-                val upTask = Runnable {
-                    turboUps.remove(button.id)
-                    injector.up(pointerKey)
-                }
-                turboUps[button.id] = upTask
-                handler.postDelayed(upTask, hold)
-                handler.postDelayed(this, interval)
-            }
-        }
-        turboTicks[button.id] = tick
-        if (startDelay > 0L) {
-            handler.postDelayed(tick, startDelay)
+    private fun toggleTurboLoop(button: MapButton, pointerKey: Int) {
+        if (button.id in toggledTurboIds) {
+            toggledTurboIds.remove(button.id)
+            stopTurboLoop(button.id)
         } else {
-            handler.post(tick)
+            toggledTurboIds.add(button.id)
+            startTurboLoop(button, pointerKey)
         }
     }
 
-    private fun stopTurboLoop(buttonId: String, pointerKey: Int) {
-        turboTicks.remove(buttonId)?.let { handler.removeCallbacks(it) }
-        turboUps.remove(buttonId)?.let { handler.removeCallbacks(it) }
+    private fun startTurboLoop(button: MapButton, pointerKey: Int) {
+        repeatRunners.remove(button.id)?.stop()
+        val startDelay = button.repeatStartDelayMs.coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+        val interval = button.repeatIntervalMs.coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+        val hold = clampRepeatHoldMs(button.repeatHoldMs, interval)
+        val runner = RepeatTapRunner(
+            handler = handler,
+            injector = injector,
+            pointerKey = pointerKey,
+            targetProvider = { resolveRepeatTarget(button) },
+            startDelayMs = startDelay,
+            periodMs = interval,
+            holdMs = hold
+        )
+        repeatRunners[button.id] = runner
+        activeTurboIdsState.value = activeTurboIdsState.value + button.id
+        runner.start()
+    }
+
+    private fun stopTurboLoop(buttonId: String) {
+        repeatRunners.remove(buttonId)?.stop()
         activeTurboIdsState.value = activeTurboIdsState.value - buttonId
-        injector.up(pointerKey)
+    }
+
+    /**
+     * Drift-free per-trigger repeat tap scheduler anchored on [SystemClock.uptimeMillis].
+     * Cancels both pending down and up callbacks on stop, skips missed ticks after stalls,
+     * and guarantees an immediate UP if a virtual tap is currently pressed.
+     */
+    private class RepeatTapRunner(
+        private val handler: Handler,
+        private val injector: TouchInjector,
+        private val pointerKey: Int,
+        private val targetProvider: () -> Pair<Float, Float>,
+        private val startDelayMs: Long,
+        private val periodMs: Long,
+        private val holdMs: Long
+    ) {
+        private var running = false
+        private var isDown = false
+        private var anchorMs = 0L
+        private var tickIndex = 0L
+        private var pendingDown: Runnable? = null
+        private var pendingUp: Runnable? = null
+
+        fun start() {
+            if (running) return
+            running = true
+            anchorMs = SystemClock.uptimeMillis() + startDelayMs
+            tickIndex = 0L
+            scheduleDownAt(anchorMs)
+        }
+
+        fun stop() {
+            running = false
+            pendingDown?.let { handler.removeCallbacks(it) }
+            pendingDown = null
+            pendingUp?.let { handler.removeCallbacks(it) }
+            pendingUp = null
+            if (isDown) {
+                isDown = false
+                injector.up(pointerKey)
+            }
+        }
+
+        private fun scheduleDownAt(targetAtMs: Long) {
+            if (!running) return
+            val task = Runnable {
+                pendingDown = null
+                if (!running) return@Runnable
+                val now = SystemClock.uptimeMillis()
+                val nextTick = nextScheduledRepeatTick(
+                    startMs = anchorMs,
+                    nowMs = now,
+                    periodMs = periodMs,
+                    holdMs = holdMs,
+                    currentTick = tickIndex
+                )
+                if (nextTick != tickIndex) {
+                    tickIndex = nextTick
+                    scheduleDownAt(anchorMs + tickIndex * periodMs)
+                    return@Runnable
+                }
+                val scheduledAt = anchorMs + tickIndex * periodMs
+                val (tx, ty) = targetProvider()
+                isDown = true
+                injector.down(pointerKey, tx, ty)
+                val upAt = scheduledAt + holdMs
+                val upTask = Runnable {
+                    pendingUp = null
+                    if (isDown) {
+                        isDown = false
+                        injector.up(pointerKey)
+                    }
+                    if (running) {
+                        tickIndex += 1L
+                        scheduleDownAt(anchorMs + tickIndex * periodMs)
+                    }
+                }
+                pendingUp = upTask
+                handler.postAtTime(upTask, upAt.coerceAtLeast(SystemClock.uptimeMillis()))
+            }
+            pendingDown = task
+            handler.postAtTime(task, targetAtMs.coerceAtLeast(SystemClock.uptimeMillis()))
+        }
     }
 
     fun showEdit(

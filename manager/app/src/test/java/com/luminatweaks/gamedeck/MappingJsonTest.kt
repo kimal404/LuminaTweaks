@@ -114,4 +114,60 @@ class MappingJsonTest {
         assertEquals(1f, decodeSpeed("-2"), 0f)
         assertEquals(5f, decodeSpeed("99"), 0f)
     }
+
+    @Test
+    fun roundTripKeepsRepeatTapFieldsAndTriggerMode() {
+        val cfg = MappingConfig(
+            enabled = true,
+            buttons = listOf(
+                MapButton(
+                    id = "r1",
+                    x = 0.8f,
+                    y = 0.5f,
+                    size = 0.5f,
+                    targetX = 0.3f,
+                    targetY = 0.4f,
+                    mode = ButtonMode.TURBO,
+                    macroId = null,
+                    repeatStartDelayMs = 150L,
+                    repeatIntervalMs = 80L,
+                    repeatHoldMs = 25L,
+                    repeatRadiusPct = 40,
+                    repeatTriggerMode = RepeatTriggerMode.TOGGLE
+                )
+            ),
+            macros = emptyList()
+        )
+        assertEquals(cfg, MappingJson.decode(MappingJson.encode(cfg)))
+    }
+
+    @Test
+    fun decodeLegacyButtonDefaultsRepeatTriggerModeToHold() {
+        val legacy = """
+            {
+              "enabled": true,
+              "buttons": [
+                {"id": "b-old", "x": 0.5, "y": 0.5, "size": 0.5, "tx": 0.5, "ty": 0.5, "mode": "TURBO", "macro": null}
+              ],
+              "macros": []
+            }
+        """.trimIndent()
+        val btn = MappingJson.decode(legacy).buttons.single()
+        assertEquals(RepeatTriggerMode.HOLD, btn.repeatTriggerMode)
+        assertEquals(DEFAULT_REPEAT_INTERVAL_MS, btn.repeatIntervalMs)
+        assertEquals(DEFAULT_REPEAT_HOLD_MS, btn.repeatHoldMs)
+    }
+
+    @Test
+    fun clampRepeatHoldEnforcesMinimumGap() {
+        assertEquals(20L, clampRepeatHoldMs(holdMs = 50L, intervalMs = 30L))
+        assertEquals(38L, clampRepeatHoldMs(holdMs = 38L, intervalMs = 82L))
+        assertEquals(MIN_REPEAT_HOLD_MS, clampRepeatHoldMs(holdMs = 0L, intervalMs = 82L))
+    }
+
+    @Test
+    fun nextScheduledRepeatTickSkipsMissedTicksWhenStalled() {
+        assertEquals(2L, nextScheduledRepeatTick(startMs = 1000L, nowMs = 1170L, periodMs = 80L, holdMs = 25L, currentTick = 2L))
+        assertEquals(5L, nextScheduledRepeatTick(startMs = 1000L, nowMs = 1350L, periodMs = 80L, holdMs = 25L, currentTick = 2L))
+    }
 }
