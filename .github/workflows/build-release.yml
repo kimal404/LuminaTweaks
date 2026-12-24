@@ -246,16 +246,13 @@ jobs:
             CHAT_ID="${CHANNEL_CHAT_ID}"
           fi
           WORKFLOW_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
-          SAFE_MSG=$(echo "$COMMIT_RAW_MSG" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+          SAFE_MSG=$(printf '%s\n' "$COMMIT_RAW_MSG" | sed -E 's/\[[dD][mM]\]//g; s/  +/ /g; s/^[ \t]+//; s/[ \t]+$//' | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
           TITLE="LuminaTweaks"
           if [ "${{ github.ref_name }}" = "Astaroth" ]; then
             TITLE="LuminaTweaks (Astaroth)"
           fi
           if [ "$BUILD_APK" != "true" ]; then
             TITLE="${TITLE} [Daemon Only]"
-          fi
-          if [ "$TG_TARGET" = "dm" ]; then
-            TITLE="${TITLE} [Test DM]"
           fi
           CAPTION="<b>${TITLE}</b>
           #ci_${RUN_NUM}
