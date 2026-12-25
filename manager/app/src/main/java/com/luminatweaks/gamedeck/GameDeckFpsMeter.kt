@@ -4,6 +4,9 @@ package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,12 +36,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -47,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -59,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +84,8 @@ import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.screen.FloatingFpsConfig
 import com.luminatweaks.util.TempSensorSource
 import com.luminatweaks.util.ThermalSensorReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -98,6 +108,7 @@ internal fun DeckFpsMeterPanel(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val pad = if (compact) 10.dp else 14.dp
     val gap = if (compact) 8.dp else 10.dp
@@ -112,6 +123,27 @@ internal fun DeckFpsMeterPanel(
     var lastSentScale by remember { mutableFloatStateOf(config.scale.coerceIn(scaleRange)) }
     var alphaDraft by remember { mutableFloatStateOf(config.bgAlpha.coerceIn(alphaRange)) }
     var lastSentAlpha by remember { mutableFloatStateOf(config.bgAlpha.coerceIn(alphaRange)) }
+    var lastTempSource by remember {
+        mutableStateOf(
+            if (config.tempSource != TempSensorSource.OFF) config.tempSource else TempSensorSource.BATTERY
+        )
+    }
+    var sensorPickerExpanded by remember { mutableStateOf(false) }
+    val availableSensors = remember { ThermalSensorReader.availableSources() }
+    var sensorReadings by remember { mutableStateOf<Map<TempSensorSource, String>>(emptyMap()) }
+
+    LaunchedEffect(config.tempSource) {
+        if (config.tempSource != TempSensorSource.OFF) {
+            lastTempSource = config.tempSource
+        }
+    }
+    LaunchedEffect(sensorPickerExpanded, config.tempSource) {
+        sensorReadings = withContext(Dispatchers.IO) {
+            availableSensors
+                .filter { it != TempSensorSource.OFF }
+                .associateWith { ThermalSensorReader.readLabel(context, it) }
+        }
+    }
 
     LaunchedEffect(config.scale) {
         val incoming = config.scale.coerceIn(scaleRange)
@@ -244,104 +276,91 @@ internal fun DeckFpsMeterPanel(
                 title = deckLabel("Metrik", "Metrics")
             )
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = deckGroupedShape(0, 1, outerCorner, innerCorner),
-                color = scheme.surfaceContainer
-            ) {
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = deckGroupedShape(0, 2, outerCorner, innerCorner),
+                    color = scheme.surfaceContainer
                 ) {
-                    FpsMetricChip(
-                        label = "FPS",
-                        selected = config.showFps,
-                        onClick = { toggleMetric(config.showFps) { latestConfig.copy(showFps = !latestConfig.showFps) } }
-                    )
-                    FpsMetricChip(
-                        label = "Frametime",
-                        selected = config.showFrametime,
-                        onClick = { toggleMetric(config.showFrametime) { latestConfig.copy(showFrametime = !latestConfig.showFrametime) } }
-                    )
-                    FpsMetricChip(
-                        label = "CPU",
-                        selected = config.showCpuCluster,
-                        onClick = { toggleMetric(config.showCpuCluster) { latestConfig.copy(showCpuCluster = !latestConfig.showCpuCluster) } }
-                    )
-                    FpsMetricChip(
-                        label = deckLabel("Suhu", "Temp"),
-                        selected = config.showTemp,
-                        onClick = {
-                            toggleMetric(config.showTemp) {
-                                val nextSource = if (latestConfig.showTemp) {
-                                    TempSensorSource.OFF
-                                } else {
-                                    TempSensorSource.BATTERY
-                                }
-                                latestConfig.copy(
-                                    showTemp = nextSource != TempSensorSource.OFF,
-                                    tempSource = nextSource
-                                )
-                            }
-                        }
-                    )
-                    FpsMetricChip(
-                        label = "RAM",
-                        selected = config.showRam,
-                        onClick = { toggleMetric(config.showRam) { latestConfig.copy(showRam = !latestConfig.showRam) } }
-                    )
-                    FpsMetricChip(
-                        label = deckLabel("Profil", "Profile"),
-                        selected = config.showProfile,
-                        onClick = { toggleMetric(config.showProfile) { latestConfig.copy(showProfile = !latestConfig.showProfile) } }
-                    )
-                }
-                val tempAvailability = remember {
-                    TempSensorSource.entries.associateWith { ThermalSensorReader.isAvailable(it) }
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = deckLabel("Sensor suhu", "Temperature sensor"),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            platformStyle = fpsNoFontPadding
-                        ),
-                        color = scheme.onSurfaceVariant
-                    )
                     FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        TempSensorSource.entries.forEach { source ->
-                            val available = tempAvailability[source] == true
-                            FpsMetricChip(
-                                label = deckLabel(source.labelId, source.labelEn),
-                                selected = config.tempSource == source,
-                                enabled = available,
-                                onClick = {
-                                    if (source == TempSensorSource.OFF && latestConfig.showTemp && latestConfig.activeModuleCount <= 1) {
-                                        return@FpsMetricChip
+                        FpsMetricChip(
+                            label = "FPS",
+                            selected = config.showFps,
+                            onClick = { toggleMetric(config.showFps) { latestConfig.copy(showFps = !latestConfig.showFps) } }
+                        )
+                        FpsMetricChip(
+                            label = "Frametime",
+                            selected = config.showFrametime,
+                            onClick = { toggleMetric(config.showFrametime) { latestConfig.copy(showFrametime = !latestConfig.showFrametime) } }
+                        )
+                        FpsMetricChip(
+                            label = "CPU",
+                            selected = config.showCpuCluster,
+                            onClick = { toggleMetric(config.showCpuCluster) { latestConfig.copy(showCpuCluster = !latestConfig.showCpuCluster) } }
+                        )
+                        FpsMetricChip(
+                            label = deckLabel("Suhu", "Temp"),
+                            selected = config.showTemp,
+                            onClick = {
+                                toggleMetric(config.showTemp) {
+                                    val nextSource = if (latestConfig.showTemp) {
+                                        TempSensorSource.OFF
+                                    } else {
+                                        lastTempSource.takeIf { it in availableSensors } ?: TempSensorSource.BATTERY
                                     }
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onChange(
-                                        latestConfig.copy(
-                                            showTemp = source != TempSensorSource.OFF,
-                                            tempSource = source
-                                        )
+                                    latestConfig.copy(
+                                        showTemp = nextSource != TempSensorSource.OFF,
+                                        tempSource = nextSource
                                     )
                                 }
-                            )
-                        }
+                            }
+                        )
+                        FpsMetricChip(
+                            label = "RAM",
+                            selected = config.showRam,
+                            onClick = { toggleMetric(config.showRam) { latestConfig.copy(showRam = !latestConfig.showRam) } }
+                        )
+                        FpsMetricChip(
+                            label = deckLabel("Profil", "Profile"),
+                            selected = config.showProfile,
+                            onClick = { toggleMetric(config.showProfile) { latestConfig.copy(showProfile = !latestConfig.showProfile) } }
+                        )
                     }
                 }
+
+                FpsTempSensorCard(
+                    shape = deckGroupedShape(1, 2, outerCorner, innerCorner),
+                    selectedSource = config.tempSource,
+                    availableSources = availableSensors,
+                    readings = sensorReadings,
+                    expanded = sensorPickerExpanded,
+                    onToggleExpand = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        sensorPickerExpanded = !sensorPickerExpanded
+                    },
+                    onSelect = { source ->
+                        if (source == TempSensorSource.OFF && latestConfig.showTemp && latestConfig.activeModuleCount <= 1) {
+                            return@FpsTempSensorCard
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (source != TempSensorSource.OFF) {
+                            lastTempSource = source
+                        }
+                        onChange(
+                            latestConfig.copy(
+                                showTemp = source != TempSensorSource.OFF,
+                                tempSource = source
+                            )
+                        )
+                        sensorPickerExpanded = false
+                    }
+                )
             }
 
             FpsMeterGroupHeader(
@@ -704,5 +723,160 @@ private fun FpsMetricChip(
             maxLines = 1,
             softWrap = false
         )
+    }
+}
+
+@Composable
+private fun FpsTempSensorCard(
+    shape: androidx.compose.ui.graphics.Shape,
+    selectedSource: TempSensorSource,
+    availableSources: List<TempSensorSource>,
+    readings: Map<TempSensorSource, String>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onSelect: (TempSensorSource) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = motion.fastEffectsSpec<Float>(),
+        label = "fpsTempChevron"
+    )
+    val selectedLabel = deckLabel(selectedSource.labelId, selectedSource.labelEn)
+    val selectedReading = readings[selectedSource].orEmpty()
+    val summary = if (selectedSource == TempSensorSource.OFF) {
+        selectedLabel
+    } else if (selectedReading.isNotBlank()) {
+        "$selectedLabel · $selectedReading"
+    } else {
+        selectedLabel
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = scheme.surfaceContainer
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selectedSource != TempSensorSource.OFF) scheme.secondaryContainer
+                            else scheme.surfaceContainerHigh
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Thermostat,
+                        contentDescription = null,
+                        tint = if (selectedSource != TempSensorSource.OFF) scheme.onSecondaryContainer
+                        else scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = deckLabel("Sensor suhu", "Temperature sensor"),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = fpsNoFontPadding
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = fpsNoFontPadding
+                        ),
+                        color = if (selectedSource != TempSensorSource.OFF) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = deckLabel("Pilih sensor suhu", "Choose temperature sensor"),
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = chevronRotation }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(motion.fastEffectsSpec<Float>()) +
+                    expandVertically(motion.defaultSpatialSpec<IntSize>()),
+                exit = fadeOut(motion.fastEffectsSpec<Float>()) +
+                    shrinkVertically(motion.defaultSpatialSpec<IntSize>())
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 12.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    availableSources.forEach { source ->
+                        val active = source == selectedSource
+                        val reading = readings[source].orEmpty()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (active) scheme.secondaryContainer.copy(alpha = 0.45f)
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelect(source) }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = active,
+                                onClick = { onSelect(source) }
+                            )
+                            Text(
+                                text = deckLabel(source.labelId, source.labelEn),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    platformStyle = fpsNoFontPadding
+                                ),
+                                color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (source != TempSensorSource.OFF && reading.isNotBlank()) {
+                                Text(
+                                    text = reading,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                        platformStyle = fpsNoFontPadding
+                                    ),
+                                    color = if (active) scheme.primary else scheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

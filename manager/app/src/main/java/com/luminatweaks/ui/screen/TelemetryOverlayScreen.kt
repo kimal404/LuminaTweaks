@@ -23,6 +23,9 @@ import com.luminatweaks.util.TempSensorSource
 import com.luminatweaks.util.ThermalSensorReader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -59,6 +62,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.ButtonGroupDefaults
@@ -67,6 +72,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -80,6 +86,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -112,7 +119,9 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 
 data class FloatingFpsConfig(
@@ -442,6 +451,26 @@ internal fun TelemetryOverlayScreen(
     )
     var scaleDraft by remember(config.scale) { mutableFloatStateOf(config.scale) }
     var alphaDraft by remember(config.bgAlpha) { mutableFloatStateOf(config.bgAlpha) }
+    var lastTempSource by remember {
+        mutableStateOf(
+            if (config.tempSource != TempSensorSource.OFF) config.tempSource else TempSensorSource.BATTERY
+        )
+    }
+    var sensorPickerExpanded by remember { mutableStateOf(false) }
+    val availableSensors = remember { ThermalSensorReader.availableSources() }
+    var sensorReadings by remember { mutableStateOf<Map<TempSensorSource, String>>(emptyMap()) }
+    LaunchedEffect(config.tempSource) {
+        if (config.tempSource != TempSensorSource.OFF) {
+            lastTempSource = config.tempSource
+        }
+    }
+    LaunchedEffect(sensorPickerExpanded, config.tempSource) {
+        sensorReadings = withContext(Dispatchers.IO) {
+            availableSensors
+                .filter { it != TempSensorSource.OFF }
+                .associateWith { ThermalSensorReader.readLabel(context, it) }
+        }
+    }
     val previewConfig = remember(config, scaleDraft, alphaDraft) {
         config.copy(scale = scaleDraft, bgAlpha = alphaDraft)
     }
@@ -552,7 +581,7 @@ internal fun TelemetryOverlayScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(connectedContainerShape(index = 0, count = 1))
+                            .clip(connectedContainerShape(index = 0, count = 2))
                             .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             .padding(horizontal = 14.dp, vertical = 14.dp)
                     ) {
@@ -589,7 +618,7 @@ internal fun TelemetryOverlayScreen(
                                         val nextSource = if (config.showTemp) {
                                             TempSensorSource.OFF
                                         } else {
-                                            TempSensorSource.BATTERY
+                                            lastTempSource.takeIf { it in availableSensors } ?: TempSensorSource.BATTERY
                                         }
                                         config.copy(
                                             showTemp = nextSource != TempSensorSource.OFF,
@@ -609,45 +638,36 @@ internal fun TelemetryOverlayScreen(
                                 onClick = { toggleMetric(config.showProfile) { config.copy(showProfile = !config.showProfile) } }
                             )
                         }
-                        val tempAvailability = remember {
-                            TempSensorSource.entries.associateWith { ThermalSensorReader.isAvailable(it) }
-                        }
-                        Text(
-                            text = localizedLabel("Sensor suhu", "Temperature sensor"),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            TempSensorSource.entries.forEach { source ->
-                                val available = tempAvailability[source] == true
-                                val active = config.tempSource == source
-                                HudMetricPill(
-                                    label = localizedLabel(source.labelId, source.labelEn),
-                                    selected = active,
-                                    enabled = available,
-                                    onClick = {
-                                        if (source == TempSensorSource.OFF && config.showTemp && config.activeModuleCount <= 1) {
-                                            return@HudMetricPill
-                                        }
-                                        LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
-                                        onConfigChange(
-                                            config.copy(
-                                                showTemp = source != TempSensorSource.OFF,
-                                                tempSource = source
-                                            )
-                                        )
-                                    }
-                                )
-                            }
-                        }
                     }
+
+                    TempSensorSelectorRow(
+                        index = 1,
+                        count = 2,
+                        selectedSource = config.tempSource,
+                        availableSources = availableSensors,
+                        readings = sensorReadings,
+                        expanded = sensorPickerExpanded,
+                        onToggleExpand = {
+                            LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                            sensorPickerExpanded = !sensorPickerExpanded
+                        },
+                        onSelect = { source ->
+                            if (source == TempSensorSource.OFF && config.showTemp && config.activeModuleCount <= 1) {
+                                return@TempSensorSelectorRow
+                            }
+                            LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                            if (source != TempSensorSource.OFF) {
+                                lastTempSource = source
+                            }
+                            onConfigChange(
+                                config.copy(
+                                    showTemp = source != TempSensorSource.OFF,
+                                    tempSource = source
+                                )
+                            )
+                            sensorPickerExpanded = false
+                        }
+                    )
                 }
             }
 
@@ -882,5 +902,157 @@ private fun HudSliderRow(
                 activeTrackColor = scheme.primary
             )
         )
+    }
+}
+
+@Composable
+private fun TempSensorSelectorRow(
+    index: Int,
+    count: Int,
+    selectedSource: TempSensorSource,
+    availableSources: List<TempSensorSource>,
+    readings: Map<TempSensorSource, String>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onSelect: (TempSensorSource) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(180),
+        label = "hudTempChevron"
+    )
+    val selectedLabel = localizedLabel(selectedSource.labelId, selectedSource.labelEn)
+    val selectedReading = readings[selectedSource].orEmpty()
+    val summary = if (selectedSource == TempSensorSource.OFF) {
+        selectedLabel
+    } else if (selectedReading.isNotBlank()) {
+        "$selectedLabel · $selectedReading"
+    } else {
+        selectedLabel
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(connectedContainerShape(index = index, count = count))
+            .background(scheme.surfaceContainerLow)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (selectedSource != TempSensorSource.OFF) scheme.secondaryContainer
+                        else scheme.surfaceContainerHigh
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Thermostat,
+                    contentDescription = null,
+                    tint = if (selectedSource != TempSensorSource.OFF) scheme.onSecondaryContainer
+                    else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = localizedLabel("Sensor suhu", "Temperature sensor"),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = if (selectedSource != TempSensorSource.OFF) scheme.primary else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = localizedLabel("Pilih sensor suhu", "Choose temperature sensor"),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer { rotationZ = chevronRotation }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(150)) + expandVertically(tween(200)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(180))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 14.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                availableSources.forEach { source ->
+                    val active = source == selectedSource
+                    val reading = readings[source].orEmpty()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (active) scheme.secondaryContainer.copy(alpha = 0.45f)
+                                else Color.Transparent
+                            )
+                            .clickable { onSelect(source) }
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = active,
+                            onClick = { onSelect(source) }
+                        )
+                        Text(
+                            text = localizedLabel(source.labelId, source.labelEn),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (source != TempSensorSource.OFF && reading.isNotBlank()) {
+                            Text(
+                                text = reading,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                color = if (active) scheme.primary else scheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

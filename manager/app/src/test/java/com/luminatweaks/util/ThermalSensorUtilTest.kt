@@ -2,6 +2,7 @@ package com.luminatweaks.util
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThermalSensorUtilTest {
@@ -22,16 +23,32 @@ class ThermalSensorUtilTest {
     }
 
     @Test
-    fun classifyThermalZoneTypeMapsCommonAndroidNames() {
+    fun classifyThermalZoneTypeMapsCommonAndroidNamesAndExcludesNoisyZones() {
         assertEquals(TempSensorSource.BATTERY, classifyThermalZoneType("battery"))
         assertEquals(TempSensorSource.BATTERY, classifyThermalZoneType("mtktsbattery"))
         assertEquals(TempSensorSource.GPU, classifyThermalZoneType("gpuss-0-usr"))
         assertEquals(TempSensorSource.GPU, classifyThermalZoneType("mtktsgpu"))
         assertEquals(TempSensorSource.SKIN, classifyThermalZoneType("quiet-therm-adc"))
-        assertEquals(TempSensorSource.SKIN, classifyThermalZoneType("xo_therm"))
+        assertEquals(TempSensorSource.SKIN, classifyThermalZoneType("shell_back"))
         assertEquals(TempSensorSource.CPU, classifyThermalZoneType("cpu-1-0-usr"))
-        assertEquals(TempSensorSource.CPU, classifyThermalZoneType("tsens_tz_sensor0"))
+        assertEquals(TempSensorSource.CPU, classifyThermalZoneType("mtktscpu"))
+        assertEquals(TempSensorSource.CPU, classifyThermalZoneType("mtktsap"))
+
+        assertNull(classifyThermalZoneType("tsens_tz_sensor0"))
+        assertNull(classifyThermalZoneType("pa_therm0"))
+        assertNull(classifyThermalZoneType("xo_therm"))
         assertNull(classifyThermalZoneType("usb_therm"))
+        assertNull(classifyThermalZoneType("modem-skin-usr"))
+        assertNull(classifyThermalZoneType("pmic-therm"))
+    }
+
+    @Test
+    fun thermalZonePriorityRanksSpecificCpuZonesHigher() {
+        val exactCpu = thermalZonePriority("cpuss-0-usr")!!.second
+        val apTherm = thermalZonePriority("mtktsap")!!.second
+        val genericCpu = thermalZonePriority("cpu-misc")!!.second
+        assertTrue(exactCpu > apTherm)
+        assertTrue(apTherm > genericCpu)
     }
 
     @Test

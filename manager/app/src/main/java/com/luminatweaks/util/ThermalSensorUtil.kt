@@ -40,26 +40,63 @@ internal fun normalizeThermalTempC(raw: Int): Float? {
 }
 
 /**
- * Classifies a Linux `/sys/class/thermal/thermal_zoneN/type` string into one of the
- * supported user-facing temperature sensor categories.
+ * Maps a Linux `/sys/class/thermal/thermal_zoneN/type` string to a sensor category and
+ * selection priority (higher wins). Unrelated or ambiguous zones return null.
  */
-internal fun classifyThermalZoneType(rawType: String): TempSensorSource? {
+internal fun thermalZonePriority(rawType: String): Pair<TempSensorSource, Int>? {
     val t = rawType.trim().lowercase(Locale.ROOT)
     if (t.isEmpty()) return null
+
+    if (t.contains("modem") || t.contains("usb") || t.contains("flash") ||
+        t.contains("cam") || t.contains("charger") || t.contains("chg") ||
+        t.contains("wlan") || t.contains("wifi") || t.contains("pmic") ||
+        t.contains("pm8") || t.contains("vbat") || t.contains("pa_therm") ||
+        t.contains("pa-therm") || t.contains("xo_therm") || t.contains("xo-therm") ||
+        t.contains("tsens_tz_sensor")
+    ) {
+        return null
+    }
+
     return when {
-        t.contains("battery") || t.contains("batt") || t.contains("bms") -> TempSensorSource.BATTERY
-        t.contains("gpu") || t.contains("adreno") || t.contains("mali") || t.contains("kgsl") -> TempSensorSource.GPU
-        t.contains("skin") || t.contains("quiet") || t.contains("shell") || t.contains("chassis") ||
-            t.contains("rear") || t.contains("surface") || t.contains("front") ||
-            t.contains("xo-therm") || t.contains("xo_therm") || t.contains("pa_therm") ||
-            t.contains("board") || t.contains("mtktsap") -> TempSensorSource.SKIN
-        t.contains("cpu") || t.contains("cpuss") || t.contains("soc") || t.contains("cluster") ||
-            t.contains("prime") || t.contains("little") || t.contains("big") ||
-            t.contains("tsens_tz_sensor") || t.contains("mtktscpu") || t.contains("ap_therm") ||
-            t.startsWith("ap") && t.contains("therm") -> TempSensorSource.CPU
+        t.contains("mtktsbattery") || t.contains("battery") || t.contains("batt") ->
+            TempSensorSource.BATTERY to 100
+        t.contains("bms") ->
+            TempSensorSource.BATTERY to 70
+
+        t.contains("gpuss") || t.contains("gpu0") || t.contains("gpu-0") ||
+            t.contains("gpu_therm") || t.contains("gpu-therm") || t.contains("mtktsgpu") ->
+            TempSensorSource.GPU to 100
+        t.contains("adreno") || t.contains("mali") || t.contains("kgsl") || t.contains("gpu") ->
+            TempSensorSource.GPU to 75
+
+        t.contains("skin") || t.contains("shell_front") || t.contains("shell_back") ||
+            t.contains("shell_frame") || t.contains("shell") ->
+            TempSensorSource.SKIN to 100
+        t.contains("quiet-therm") || t.contains("quiet_therm") || t.contains("chassis") ||
+            t.contains("surface") || t.contains("rear") || t.contains("front") ->
+            TempSensorSource.SKIN to 85
+        t.contains("board") ->
+            TempSensorSource.SKIN to 50
+
+        t.contains("mtktscpu") || t.contains("cpuss") || t.contains("cpu0") ||
+            t.contains("cpu-0") || t.contains("cpu1") || t.contains("cpu-1") ||
+            t.contains("cpu_therm") || t.contains("cpu-therm") ->
+            TempSensorSource.CPU to 100
+        t.contains("cluster") || t.contains("prime") || t.contains("little") ||
+            t.contains("big") || t.contains("core") ->
+            TempSensorSource.CPU to 85
+        t.contains("mtktsap") || t.contains("ap_therm") || t.contains("ap-therm") ||
+            t.contains("soc_therm") || t.contains("soc-therm") || t.contains("socd") ->
+            TempSensorSource.CPU to 70
+        t.contains("cpu") ->
+            TempSensorSource.CPU to 60
+
         else -> null
     }
 }
+
+internal fun classifyThermalZoneType(rawType: String): TempSensorSource? =
+    thermalZonePriority(rawType)?.first
 
 object ThermalSensorReader {
     private val batterySysfsPaths = listOf(
@@ -74,7 +111,7 @@ object ThermalSensorReader {
         cachedZones?.let { return it }
         synchronized(this) {
             cachedZones?.let { return it }
-            val found = linkedMapOf<TempSensorSource, MutableList<String>>(
+            val candidates = linkedMapOf<TempSensorSource, MutableList<Triple<Int, Int, String>>>(
                 TempSensorSource.BATTERY to mutableListOf(),
                 TempSensorSource.CPU to mutableListOf(),
                 TempSensorSource.GPU to mutableListOf(),
@@ -84,20 +121,23 @@ object ThermalSensorReader {
             val dirs = runCatching {
                 base.listFiles { f -> f.isDirectory && f.name.startsWith("thermal_zone") }
             }.getOrNull().orEmpty()
-                .sortedBy { it.name.removePrefix("thermal_zone").toIntOrNull() ?: Int.MAX_VALUE }
 
             for (dir in dirs) {
+                val zoneIdx = dir.name.removePrefix("thermal_zone").toIntOrNull() ?: Int.MAX_VALUE
                 val typeFile = File(dir, "type")
                 val tempFile = File(dir, "temp")
                 if (!typeFile.canRead() || !tempFile.canRead()) continue
                 val type = runCatching { typeFile.readText() }.getOrNull().orEmpty()
-                val source = classifyThermalZoneType(type) ?: continue
+                val (source, priority) = thermalZonePriority(type) ?: continue
                 val sample = readRawTemp(tempFile) ?: continue
                 if (normalizeThermalTempC(sample) != null) {
-                    found[source]?.add(tempFile.absolutePath)
+                    candidates[source]?.add(Triple(priority, zoneIdx, tempFile.absolutePath))
                 }
             }
-            val result = found.mapValues { it.value.toList() }
+            val result = candidates.mapValues { (_, list) ->
+                list.sortedWith(compareByDescending<Triple<Int, Int, String>> { it.first }.thenBy { it.second })
+                    .map { it.third }
+            }
             cachedZones = result
             return result
         }
@@ -113,6 +153,9 @@ object ThermalSensorReader {
         TempSensorSource.CPU, TempSensorSource.GPU, TempSensorSource.SKIN ->
             discoverZones()[source].orEmpty().isNotEmpty()
     }
+
+    fun availableSources(): List<TempSensorSource> =
+        TempSensorSource.entries.filter { isAvailable(it) }
 
     fun readCelsius(context: Context, source: TempSensorSource): Float? = when (source) {
         TempSensorSource.OFF -> null
