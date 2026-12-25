@@ -509,12 +509,12 @@ fun SettingsScreen(
                         count = 7,
                         icon = Icons.Rounded.Timer,
                         title = settingsLocalizedLabel(
-                            "Grace profil 30 detik",
-                            "30s profile grace"
+                            "Grace Profile",
+                            "Grace Profile"
                         ),
                         subtitle = settingsLocalizedLabel(
-                            "Tahan profil aktif 30 detik saat keluar aplikasi; jika nonaktif langsung kembali ke balance",
-                            "Keep the active profile for 30s after leaving an app; when off, return to balance immediately"
+                            "Tahan profil 30 detik saat keluar aplikasi",
+                            "Keep active profile for 30s after leaving"
                         ),
                         checked = isBackgroundGrace,
                         onCheckedChange = { enabled ->
