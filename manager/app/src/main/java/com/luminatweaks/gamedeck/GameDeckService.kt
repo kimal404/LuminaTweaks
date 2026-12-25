@@ -654,9 +654,19 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
         val quickApps = resolveQuickApps(config)
 
-        val feedCpu = feed?.cpuPercent?.takeIf { it > 0f }
-        val feedGpu = feed?.gpuPercent?.takeIf { it > 0f }
-        val rootLoad = if (collectHeavy && (feedCpu == null || feedGpu == null)) {
+        val feedCpu = feed?.cpuPercent?.takeIf { it >= 0f }
+        val feedGpu = feed?.gpuPercent?.takeIf { it >= 0f }
+        val directCpu = if (collectHeavy && feedCpu == null) {
+            sysfs.cpuPercent()?.roundToInt()?.coerceIn(0, 100)
+        } else {
+            null
+        }
+        val directGpu = if (collectHeavy && feedGpu == null) {
+            sysfs.gpuPercent()?.roundToInt()?.coerceIn(0, 100)
+        } else {
+            null
+        }
+        val rootLoad = if (collectHeavy && feed == null && (directCpu == null || directGpu == null)) {
             sampleRootLoad()
         } else {
             null
@@ -665,6 +675,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             !collectHeavy -> lastCpuPercent
             feedCpu != null -> {
                 lastCpuPercent = feedCpu.roundToInt().coerceIn(0, 100)
+                lastCpuPercent
+            }
+            directCpu != null -> {
+                lastCpuPercent = directCpu
                 lastCpuPercent
             }
             rootLoad != null && rootLoad.first > 0 -> {
@@ -677,6 +691,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             !collectHeavy -> lastGpuPercent
             feedGpu != null -> {
                 lastGpuPercent = feedGpu.roundToInt().coerceIn(0, 100)
+                lastGpuPercent
+            }
+            directGpu != null -> {
+                lastGpuPercent = directGpu
                 lastGpuPercent
             }
             rootLoad != null && rootLoad.second > 0 -> {

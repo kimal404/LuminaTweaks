@@ -18,6 +18,7 @@ package com.luminatweaks.service
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -44,6 +45,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.Process
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
@@ -360,11 +362,20 @@ class FloatingFpsService : Service() {
 
                 val (feed, fgState) = withContext(Dispatchers.IO) {
                     val f = readFeed()
+                    val feedFresh = f != null && now - f.epochMs <= FEED_MAX_AGE_MS
                     val state = if (!cfg.autoGame || !screenAwake) {
                         ForegroundGameState.UNKNOWN
+                    } else if (feedFresh && f != null && !f.packageName.isNullOrBlank()) {
+                        val daemonPkg = f.packageName
+                        cachedFgState = if (isGamePackage(daemonPkg)) {
+                            ForegroundGameState.GAME
+                        } else {
+                            ForegroundGameState.NON_GAME
+                        }
+                        cachedFgState
                     } else if (now - fgCheckStampMs >= 1_000L) {
                         fgCheckStampMs = now
-                        cachedFgState = detectForegroundGameState(now)
+                        cachedFgState = detectForegroundGameState(now, allowRootFallback = !feedFresh)
                         cachedFgState
                     } else {
                         cachedFgState
@@ -426,13 +437,17 @@ class FloatingFpsService : Service() {
                     sensorStampMs = now
                     withContext(Dispatchers.IO) {
                         if (cfg.showCpuLoad) {
-                            val pct = sysfsTelemetry.cpuPercent()?.roundToInt()
-                            cachedCpuLoad = if (pct != null) "$pct%" else "--%"
+                            val pct = (if (fresh) feed?.cpuPercent else null)
+                                ?: (if (fresh) readSystemProperty("sys.lumina.cpu")?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..100f } else null)
+                                ?: sysfsTelemetry.cpuPercent()
+                            cachedCpuLoad = if (pct != null) "${pct.roundToInt().coerceIn(0, 100)}%" else "--%"
                         }
-                        if (cfg.showCpuCluster) cachedCpuCluster = readCpuClusterLabel()
+                        if (cfg.showCpuCluster) cachedCpuCluster = ThermalSensorReader.readCpuClockLabel()
                         if (cfg.showGpuLoad) {
-                            val pct = sysfsTelemetry.gpuPercent()?.roundToInt()
-                            cachedGpuLoad = if (pct != null) "$pct%" else "--%"
+                            val pct = (if (fresh) feed?.gpuPercent else null)
+                                ?: (if (fresh) readSystemProperty("sys.lumina.gpu")?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..100f } else null)
+                                ?: sysfsTelemetry.gpuPercent()
+                            cachedGpuLoad = if (pct != null) "${pct.roundToInt().coerceIn(0, 100)}%" else "--%"
                         }
                         if (cfg.showTemp && cfg.tempSource != TempSensorSource.OFF) {
                             cachedTemp = ThermalSensorReader.readLabel(this@FloatingFpsService, cfg.tempSource)
@@ -521,14 +536,30 @@ class FloatingFpsService : Service() {
         }
     }
 
-    private suspend fun detectForegroundGameState(nowMs: Long): ForegroundGameState {
+    private fun hasUsageStatsAccess(): Boolean = runCatching {
+        val appOps = getSystemService(AppOpsManager::class.java) ?: return@runCatching false
+        @Suppress("DEPRECATION")
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        } else {
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    private suspend fun detectForegroundGameState(
+        nowMs: Long,
+        allowRootFallback: Boolean
+    ): ForegroundGameState {
         if (!usageAccessGranted) {
             usageAccessGranted = true
-            val pkg = packageName
-            RootUtil.runAsRoot(
-                "appops set $pkg GET_USAGE_STATS allow 2>/dev/null || " +
-                    "cmd appops set $pkg GET_USAGE_STATS allow 2>/dev/null"
-            )
+            if (!hasUsageStatsAccess()) {
+                val pkg = packageName
+                RootUtil.runAsRoot(
+                    "appops set $pkg GET_USAGE_STATS allow 2>/dev/null || " +
+                        "cmd appops set $pkg GET_USAGE_STATS allow 2>/dev/null"
+                )
+            }
         }
 
         var sawResumed = false
@@ -567,11 +598,13 @@ class FloatingFpsService : Service() {
             }
         }
 
-        val needRootProbe = lastForegroundPkg == null ||
-            currentPkgPaused ||
-            (!sawResumed && cachedFgState == ForegroundGameState.GAME && nowMs - lastFgRootFallbackMs >= 1_500L)
+        val needRootProbe = allowRootFallback && (
+            lastForegroundPkg == null ||
+                currentPkgPaused ||
+                (!sawResumed && cachedFgState == ForegroundGameState.GAME && nowMs - lastFgRootFallbackMs >= 5_000L)
+            )
 
-        if (needRootProbe && (currentPkgPaused || nowMs - lastFgRootFallbackMs >= 1_500L)) {
+        if (needRootProbe && (currentPkgPaused || nowMs - lastFgRootFallbackMs >= 5_000L)) {
             lastFgRootFallbackMs = nowMs
             val detected = probeForegroundPackageRoot()
             if (!detected.isNullOrBlank()) {
@@ -663,7 +696,9 @@ class FloatingFpsService : Service() {
         val frametimeMs: Float,
         val epochMs: Long,
         val gameActive: Boolean,
-        val packageName: String?
+        val packageName: String?,
+        val cpuPercent: Float? = null,
+        val gpuPercent: Float? = null
     )
 
     private fun readFeed(): Feed? {
@@ -730,8 +765,10 @@ class FloatingFpsService : Service() {
         val frametime = parts.getOrNull(2)?.toFloatOrNull()
             ?: if (fps > 0f) 1000f / fps else 0f
         val gameActive = parts.getOrNull(3)?.let { it == "1" || it.equals("true", true) } ?: false
-        val pkg = parts.getOrNull(4)?.takeIf { it.isNotBlank() && it != "-" }
-        return Feed(fps, frametime, epochMs, gameActive, pkg)
+        val pkg = parts.getOrNull(4)?.substringBefore(':')?.trim()?.takeIf { it.isNotEmpty() && it != "-" }
+        val cpu = parts.getOrNull(5)?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..100f }
+        val gpu = parts.getOrNull(6)?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..100f }
+        return Feed(fps, frametime, epochMs, gameActive, pkg, cpu, gpu)
     }
 
     @Suppress("DEPRECATION")

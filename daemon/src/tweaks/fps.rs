@@ -35,6 +35,7 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 const SLOW_INTERVAL: Duration = Duration::from_millis(1000);
 const IDLE_INTERVAL: Duration = Duration::from_secs(20);
 const LOAD_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
+const TELEMETRY_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const RETRY_SOURCE_AFTER: Duration = Duration::from_secs(10);
 const MAX_CONSECUTIVE_MISSES: u32 = 3;
 const WINDOW_NS: u64 = 500_000_000;
@@ -331,6 +332,325 @@ fn parse_leading_number(text: &str) -> Option<f32> {
     rest[..end].parse::<f32>().ok()
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum ThermalBucket {
+    Battery,
+    Cpu,
+    Gpu,
+    Skin,
+}
+
+fn normalize_thermal_temp_c(raw: i64) -> Option<f32> {
+    if raw == 0 || raw <= -40_000 || raw >= 150_000 {
+        return None;
+    }
+    let abs = raw.unsigned_abs();
+    let c = if abs >= 1_000 {
+        raw as f32 / 1_000.0
+    } else if abs >= 100 {
+        raw as f32 / 10.0
+    } else {
+        raw as f32
+    };
+    if (1.0..=125.0).contains(&c) {
+        Some(c)
+    } else {
+        None
+    }
+}
+
+fn thermal_zone_priority(raw_type: &str) -> Option<(ThermalBucket, u8)> {
+    let t = raw_type.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        return None;
+    }
+    if t.contains("modem")
+        || t.contains("usb")
+        || t.contains("flash")
+        || t.contains("cam")
+        || t.contains("charger")
+        || t.contains("chg")
+        || t.contains("wlan")
+        || t.contains("wifi")
+        || t.contains("pmic")
+        || t.contains("pm8")
+        || t.contains("vbat")
+        || t.contains("pa_therm")
+        || t.contains("pa-therm")
+        || t.contains("xo_therm")
+        || t.contains("xo-therm")
+        || t.contains("tsens_tz_sensor")
+    {
+        return None;
+    }
+
+    if t.contains("mtktsbattery") || t.contains("battery") || t.contains("batt") {
+        Some((ThermalBucket::Battery, 100))
+    } else if t.contains("bms") {
+        Some((ThermalBucket::Battery, 70))
+    } else if t.contains("gpuss")
+        || t.contains("gpu0")
+        || t.contains("gpu-0")
+        || t.contains("gpu_therm")
+        || t.contains("gpu-therm")
+        || t.contains("mtktsgpu")
+    {
+        Some((ThermalBucket::Gpu, 100))
+    } else if t.contains("adreno") || t.contains("mali") || t.contains("kgsl") || t.contains("gpu") {
+        Some((ThermalBucket::Gpu, 75))
+    } else if t.contains("skin")
+        || t.contains("shell_front")
+        || t.contains("shell_back")
+        || t.contains("shell_frame")
+        || t.contains("shell")
+    {
+        Some((ThermalBucket::Skin, 100))
+    } else if t.contains("quiet-therm")
+        || t.contains("quiet_therm")
+        || t.contains("chassis")
+        || t.contains("surface")
+        || t.contains("rear")
+        || t.contains("front")
+    {
+        Some((ThermalBucket::Skin, 85))
+    } else if t.contains("board") {
+        Some((ThermalBucket::Skin, 50))
+    } else if t.contains("mtktscpu")
+        || t.contains("cpuss")
+        || t.contains("cpu0")
+        || t.contains("cpu-0")
+        || t.contains("cpu1")
+        || t.contains("cpu-1")
+        || t.contains("cpu_therm")
+        || t.contains("cpu-therm")
+    {
+        Some((ThermalBucket::Cpu, 100))
+    } else if t.contains("cluster")
+        || t.contains("prime")
+        || t.contains("little")
+        || t.contains("big")
+        || t.contains("core")
+    {
+        Some((ThermalBucket::Cpu, 85))
+    } else if t.contains("mtktsap")
+        || t.contains("ap_therm")
+        || t.contains("ap-therm")
+        || t.contains("soc_therm")
+        || t.contains("soc-therm")
+        || t.contains("socd")
+    {
+        Some((ThermalBucket::Cpu, 70))
+    } else if t.contains("cpu") {
+        Some((ThermalBucket::Cpu, 60))
+    } else {
+        None
+    }
+}
+
+struct TelemetrySampler {
+    cpu_freq_paths: Vec<String>,
+    bat_paths: Vec<String>,
+    cpu_temp_paths: Vec<String>,
+    gpu_temp_paths: Vec<String>,
+    skin_temp_paths: Vec<String>,
+    last_sampled: Option<Instant>,
+}
+
+impl TelemetrySampler {
+    fn new() -> Self {
+        let cpu_freq_paths = discover_cpu_freq_paths();
+        let (bat_paths, cpu_temp_paths, gpu_temp_paths, skin_temp_paths) = discover_thermal_paths();
+        Self {
+            cpu_freq_paths,
+            bat_paths,
+            cpu_temp_paths,
+            gpu_temp_paths,
+            skin_temp_paths,
+            last_sampled: None,
+        }
+    }
+
+    fn sample_and_publish(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force
+            && self
+                .last_sampled
+                .map(|at| now.saturating_duration_since(at) < TELEMETRY_SAMPLE_INTERVAL)
+                .unwrap_or(false)
+        {
+            return;
+        }
+        self.last_sampled = Some(now);
+
+        let peak_mhz = read_peak_cpu_mhz(&self.cpu_freq_paths);
+        let bat = read_first_temp_c(&self.bat_paths);
+        let cpu = read_first_temp_c(&self.cpu_temp_paths);
+        let gpu = read_first_temp_c(&self.gpu_temp_paths);
+        let skin = read_first_temp_c(&self.skin_temp_paths);
+
+        let payload = format_telemetry_payload(epoch_secs(), peak_mhz, bat, cpu, gpu, skin);
+        let _ = crate::core::sysprop::set("sys.lumina.telemetry", &payload);
+    }
+}
+
+fn format_telemetry_payload(
+    ts_secs: u64,
+    peak_mhz: Option<u64>,
+    bat: Option<f32>,
+    cpu: Option<f32>,
+    gpu: Option<f32>,
+    skin: Option<f32>,
+) -> String {
+    let mut out = format!("ts={}", ts_secs);
+    if let Some(mhz) = peak_mhz.filter(|v| *v > 0) {
+        out.push_str(&format!(" clk={}", mhz));
+    }
+    if let Some(t) = bat {
+        out.push_str(&format!(" bat={:.1}", t));
+    }
+    if let Some(t) = cpu {
+        out.push_str(&format!(" cpu={:.1}", t));
+    }
+    if let Some(t) = gpu {
+        out.push_str(&format!(" gpu={:.1}", t));
+    }
+    if let Some(t) = skin {
+        out.push_str(&format!(" skin={:.1}", t));
+    }
+    out
+}
+
+fn discover_cpu_freq_paths() -> Vec<String> {
+    let mut paths = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/devices/system/cpu/cpufreq") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("policy") {
+                continue;
+            }
+            let scaling = entry.path().join("scaling_cur_freq");
+            if scaling.is_file() {
+                paths.push(scaling.to_string_lossy().into_owned());
+            } else {
+                let info = entry.path().join("cpuinfo_cur_freq");
+                if info.is_file() {
+                    paths.push(info.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    if paths.is_empty() {
+        for idx in 0..16 {
+            let scaling = format!("/sys/devices/system/cpu/cpu{}/cpufreq/scaling_cur_freq", idx);
+            if Path::new(&scaling).is_file() {
+                paths.push(scaling);
+            }
+        }
+    }
+    paths
+}
+
+fn discover_thermal_paths() -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+    let mut bat: Vec<(u8, u32, String)> = Vec::new();
+    let mut cpu: Vec<(u8, u32, String)> = Vec::new();
+    let mut gpu: Vec<(u8, u32, String)> = Vec::new();
+    let mut skin: Vec<(u8, u32, String)> = Vec::new();
+
+    for (idx, path) in [
+        "/sys/class/power_supply/battery/temp",
+        "/sys/class/power_supply/bms/temp",
+    ]
+    .iter()
+    .enumerate()
+    {
+        if read_raw_temp(path)
+            .and_then(normalize_thermal_temp_c)
+            .is_some()
+        {
+            bat.push((120, idx as u32, (*path).to_string()));
+        }
+    }
+
+    if let Ok(entries) = fs::read_dir("/sys/class/thermal") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(suffix) = name.strip_prefix("thermal_zone") else {
+                continue;
+            };
+            let zone_idx = suffix.parse::<u32>().unwrap_or(u32::MAX);
+            let type_path = entry.path().join("type");
+            let temp_path = entry.path().join("temp");
+            let Ok(zone_type) = fs::read_to_string(&type_path) else {
+                continue;
+            };
+            let Some((bucket, priority)) = thermal_zone_priority(&zone_type) else {
+                continue;
+            };
+            let temp_str = temp_path.to_string_lossy().into_owned();
+            if read_raw_temp(&temp_str)
+                .and_then(normalize_thermal_temp_c)
+                .is_none()
+            {
+                continue;
+            }
+            match bucket {
+                ThermalBucket::Battery => bat.push((priority, zone_idx, temp_str)),
+                ThermalBucket::Cpu => cpu.push((priority, zone_idx, temp_str)),
+                ThermalBucket::Gpu => gpu.push((priority, zone_idx, temp_str)),
+                ThermalBucket::Skin => skin.push((priority, zone_idx, temp_str)),
+            }
+        }
+    }
+
+    let finalize = |mut list: Vec<(u8, u32, String)>| -> Vec<String> {
+        list.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        list.truncate(4);
+        list.into_iter().map(|(_, _, p)| p).collect()
+    };
+
+    (finalize(bat), finalize(cpu), finalize(gpu), finalize(skin))
+}
+
+fn read_raw_temp(path: &str) -> Option<i64> {
+    fs::read_to_string(path).ok()?.trim().parse::<i64>().ok()
+}
+
+fn read_first_temp_c(paths: &[String]) -> Option<f32> {
+    for path in paths {
+        if let Some(c) = read_raw_temp(path).and_then(normalize_thermal_temp_c) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn read_peak_cpu_mhz(paths: &[String]) -> Option<u64> {
+    let mut peak_khz = 0u64;
+    for path in paths {
+        if let Some(khz) = fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            if khz > peak_khz {
+                peak_khz = khz;
+            }
+        }
+    }
+    if peak_khz > 0 {
+        Some(peak_khz / 1_000)
+    } else {
+        None
+    }
+}
+
+fn publish_telemetry(force: bool) {
+    static TELEMETRY: OnceLock<Mutex<TelemetrySampler>> = OnceLock::new();
+    let sampler = TELEMETRY.get_or_init(|| Mutex::new(TelemetrySampler::new()));
+    if let Ok(mut guard) = sampler.lock() {
+        guard.sample_and_publish(force);
+    }
+}
+
 fn sample_load() -> (f32, f32, bool) {
     static SAMPLER: OnceLock<Mutex<LoadSampler>> = OnceLock::new();
     let sampler = SAMPLER.get_or_init(|| Mutex::new(LoadSampler::new()));
@@ -362,6 +682,7 @@ fn write_status(fps: f32, frametime_ms: f32, game_active: bool, package: Option<
     if load_updated {
         publish_load(cpu, gpu);
     }
+    publish_telemetry(false);
 }
 
 fn publish_load(cpu: f32, gpu: f32) {
@@ -375,6 +696,13 @@ fn write_idle(game_active: bool, package: Option<&str>) {
 
 fn publish_property(frame: &str) -> bool {
     crate::core::sysprop::set("sys.lumina.fps", frame)
+}
+
+fn epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
 }
 
 fn epoch_ms() -> u128 {
@@ -1244,6 +1572,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut fpsgo = FpsgoTracker::new();
     let mut bench = BenchmarkRecorder::new();
     let mut slow = false;
+    publish_telemetry(true);
 
     loop {
         if stopped.lock().map(|s| *s).unwrap_or(true) {
@@ -1344,6 +1673,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
         }
 
         let Some(ref target) = package else {
+            publish_telemetry(false);
             continue;
         };
 

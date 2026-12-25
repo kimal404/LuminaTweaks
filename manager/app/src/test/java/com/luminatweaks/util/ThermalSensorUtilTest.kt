@@ -71,4 +71,24 @@ class ThermalSensorUtilTest {
         assertEquals("GPU", TempSensorSource.GPU.shortLabel)
         assertEquals("SKIN", TempSensorSource.SKIN.shortLabel)
     }
+
+    @Test
+    fun parseDaemonTelemetryParsesFullAndPartialPayloads() {
+        val full = parseDaemonTelemetry("ts=1735152000 clk=3300 bat=38.1 cpu=48.2 gpu=45.1 skin=39.4")!!
+        assertEquals(1735152000L, full.epochSec)
+        assertEquals(3300, full.cpuClockMhz)
+        assertEquals(38.1f, full.temps[TempSensorSource.BATTERY]!!, 0.01f)
+        assertEquals(48.2f, full.temps[TempSensorSource.CPU]!!, 0.01f)
+        assertEquals(45.1f, full.temps[TempSensorSource.GPU]!!, 0.01f)
+        assertEquals(39.4f, full.temps[TempSensorSource.SKIN]!!, 0.01f)
+
+        val partial = parseDaemonTelemetry("ts=1735152005 clk=2800 bat=36.0 cpu=999.0")!!
+        assertEquals(2800, partial.cpuClockMhz)
+        assertEquals(36.0f, partial.temps[TempSensorSource.BATTERY]!!, 0.01f)
+        assertNull(partial.temps[TempSensorSource.CPU])
+        assertNull(partial.temps[TempSensorSource.GPU])
+
+        assertNull(parseDaemonTelemetry(""))
+        assertNull(parseDaemonTelemetry("invalid"))
+    }
 }

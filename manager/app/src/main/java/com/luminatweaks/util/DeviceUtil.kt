@@ -55,18 +55,24 @@ object DeviceUtil {
         return runCmdWithTimeout(arrayOf("su", "-c", "cat $path 2>/dev/null"), 3)
     }
 
+    private val sysPropGetMethod by lazy { resolveSystemPropertiesGet() }
+
+    @SuppressLint("PrivateApi")
+    private fun resolveSystemPropertiesGet() = runCatching {
+        Class.forName("android.os.SystemProperties")
+            .getMethod("get", String::class.java)
+    }.getOrNull()
+
     private fun getSystemProperty(key: String, allowGetpropFallback: Boolean = true): String? {
-        return try {
-            @SuppressLint("PrivateApi")
-            val systemProperties = Class.forName("android.os.SystemProperties")
-            val get = systemProperties.getMethod("get", String::class.java)
-            val result = get.invoke(null, key) as? String
-            if (result.isNullOrBlank()) null else result.trim()
-        } catch (_: Exception) {
-            if (!allowGetpropFallback) return null
-            val value = runCmdWithTimeout(arrayOf("getprop", key), 2)
-            value.takeIf { it.isNotBlank() }
-        }
+        try {
+            val result = sysPropGetMethod?.invoke(null, key) as? String
+            if (result != null) {
+                return if (result.isBlank()) null else result.trim()
+            }
+        } catch (_: Exception) {}
+        if (!allowGetpropFallback) return null
+        val value = runCmdWithTimeout(arrayOf("getprop", key), 2)
+        return value.takeIf { it.isNotBlank() }
     }
 
     /** Reads a system property through reflection only, never spawning a shell. */

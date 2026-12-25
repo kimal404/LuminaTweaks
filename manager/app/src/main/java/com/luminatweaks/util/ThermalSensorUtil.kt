@@ -26,6 +26,44 @@ enum class TempSensorSource(
     }
 }
 
+/**
+ * Compact sensor telemetry published by `luminad` to `sys.lumina.telemetry`:
+ * `ts=<epoch_sec> clk=<mhz> bat=<c> cpu=<c> gpu=<c> skin=<c>`
+ */
+internal data class DaemonTelemetrySnapshot(
+    val epochSec: Long,
+    val cpuClockMhz: Int?,
+    val temps: Map<TempSensorSource, Float>
+)
+
+internal fun parseDaemonTelemetry(raw: String?): DaemonTelemetrySnapshot? {
+    if (raw.isNullOrBlank()) return null
+    var epochSec = 0L
+    var cpuClockMhz: Int? = null
+    val temps = LinkedHashMap<TempSensorSource, Float>(4)
+
+    for (token in raw.trim().split(Regex("\\s+"))) {
+        val eq = token.indexOf('=')
+        if (eq <= 0 || eq >= token.lastIndex) continue
+        val key = token.substring(0, eq).lowercase(Locale.ROOT)
+        val value = token.substring(eq + 1)
+        when (key) {
+            "ts" -> epochSec = value.toLongOrNull() ?: 0L
+            "clk" -> cpuClockMhz = value.toIntOrNull()?.takeIf { it > 0 }
+            "bat" -> value.toFloatOrNull()?.takeIf { it.isFinite() && it in 1f..125f }
+                ?.let { temps[TempSensorSource.BATTERY] = it }
+            "cpu" -> value.toFloatOrNull()?.takeIf { it.isFinite() && it in 1f..125f }
+                ?.let { temps[TempSensorSource.CPU] = it }
+            "gpu" -> value.toFloatOrNull()?.takeIf { it.isFinite() && it in 1f..125f }
+                ?.let { temps[TempSensorSource.GPU] = it }
+            "skin" -> value.toFloatOrNull()?.takeIf { it.isFinite() && it in 1f..125f }
+                ?.let { temps[TempSensorSource.SKIN] = it }
+        }
+    }
+    if (epochSec == 0L && cpuClockMhz == null && temps.isEmpty()) return null
+    return DaemonTelemetrySnapshot(epochSec = epochSec, cpuClockMhz = cpuClockMhz, temps = temps)
+}
+
 /** Formats a daemon profile name into a concise overlay label (e.g. "Perf", "Balanced", "Saver"). */
 internal fun formatOverlayProfileName(raw: String): String {
     val clean = raw.trim()
@@ -113,6 +151,8 @@ internal fun classifyThermalZoneType(rawType: String): TempSensorSource? =
     thermalZonePriority(rawType)?.first
 
 object ThermalSensorReader {
+    private const val TELEMETRY_PROP = "sys.lumina.telemetry"
+    private const val TELEMETRY_FRESH_SEC = 35L
     private val batterySysfsPaths = listOf(
         "/sys/class/power_supply/battery/temp",
         "/sys/class/power_supply/bms/temp"
@@ -120,6 +160,15 @@ object ThermalSensorReader {
 
     @Volatile
     private var cachedZones: Map<TempSensorSource, List<String>>? = null
+
+    internal fun readDaemonSnapshot(): DaemonTelemetrySnapshot? =
+        parseDaemonTelemetry(DeviceUtil.readSystemProperty(TELEMETRY_PROP))
+
+    private fun isFresh(snapshot: DaemonTelemetrySnapshot): Boolean {
+        if (snapshot.epochSec <= 0L) return true
+        val nowSec = System.currentTimeMillis() / 1_000L
+        return abs(nowSec - snapshot.epochSec) <= TELEMETRY_FRESH_SEC
+    }
 
     private fun discoverZones(): Map<TempSensorSource, List<String>> {
         cachedZones?.let { return it }
@@ -164,26 +213,66 @@ object ThermalSensorReader {
 
     fun isAvailable(source: TempSensorSource): Boolean = when (source) {
         TempSensorSource.OFF, TempSensorSource.BATTERY -> true
-        TempSensorSource.CPU, TempSensorSource.GPU, TempSensorSource.SKIN ->
-            discoverZones()[source].orEmpty().isNotEmpty()
+        TempSensorSource.CPU, TempSensorSource.GPU, TempSensorSource.SKIN -> {
+            val daemon = readDaemonSnapshot()
+            if (daemon != null && daemon.temps.containsKey(source)) {
+                true
+            } else {
+                discoverZones()[source].orEmpty().isNotEmpty()
+            }
+        }
     }
 
     fun availableSources(): List<TempSensorSource> =
         TempSensorSource.entries.filter { isAvailable(it) }
 
-    fun readCelsius(context: Context, source: TempSensorSource): Float? = when (source) {
-        TempSensorSource.OFF -> null
-        TempSensorSource.BATTERY -> readBatteryCelsius(context)
-        TempSensorSource.CPU, TempSensorSource.GPU, TempSensorSource.SKIN ->
-            discoverZones()[source].orEmpty().firstNotNullOfOrNull { path ->
-                readRawTemp(File(path))?.let(::normalizeThermalTempC)
-            }
+    fun readCelsius(context: Context, source: TempSensorSource): Float? {
+        if (source == TempSensorSource.OFF) return null
+        val daemon = readDaemonSnapshot()
+        if (daemon != null && isFresh(daemon)) {
+            daemon.temps[source]?.let { return it }
+        }
+        return when (source) {
+            TempSensorSource.OFF -> null
+            TempSensorSource.BATTERY -> readBatteryCelsius(context)
+            TempSensorSource.CPU, TempSensorSource.GPU, TempSensorSource.SKIN ->
+                discoverZones()[source].orEmpty().firstNotNullOfOrNull { path ->
+                    readRawTemp(File(path))?.let(::normalizeThermalTempC)
+                }
+        }
     }
 
     fun readLabel(context: Context, source: TempSensorSource): String {
         if (source == TempSensorSource.OFF) return ""
         val c = readCelsius(context, source) ?: return "--.-°C"
         return String.format(Locale.US, "%.1f°C", c)
+    }
+
+    /** Reads peak CPU frequency label (`3.3GHz`) from daemon telemetry first, then local sysfs. */
+    fun readCpuClockLabel(): String {
+        val daemon = readDaemonSnapshot()
+        if (daemon != null && isFresh(daemon)) {
+            val mhz = daemon.cpuClockMhz
+            if (mhz != null && mhz > 0) {
+                return String.format(Locale.US, "%.1fGHz", mhz / 1_000f)
+            }
+        }
+        return try {
+            val base = File("/sys/devices/system/cpu/cpufreq")
+            val policies = base.listFiles { file ->
+                file.isDirectory && file.name.startsWith("policy")
+            }.orEmpty()
+            val peakKhz = policies.mapNotNull { policyDir ->
+                val raw = runCatching {
+                    File(policyDir, "scaling_cur_freq").takeIf { it.canRead() }?.readText()?.trim()
+                        ?: File(policyDir, "cpuinfo_cur_freq").takeIf { it.canRead() }?.readText()?.trim()
+                }.getOrNull()
+                raw?.toLongOrNull()?.takeIf { it > 0L }
+            }.maxOrNull()
+            if (peakKhz == null) "--GHz" else String.format(Locale.US, "%.1fGHz", peakKhz / 1_000_000f)
+        } catch (_: Exception) {
+            "--GHz"
+        }
     }
 
     private fun readBatteryCelsius(context: Context): Float? {
