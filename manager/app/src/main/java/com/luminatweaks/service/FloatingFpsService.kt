@@ -56,7 +56,9 @@ import com.luminatweaks.MainActivity
 import com.luminatweaks.R
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.data.DaemonManager
+import com.luminatweaks.data.SysfsTelemetry
 import com.luminatweaks.ui.screen.FloatingFpsConfig
+import com.luminatweaks.ui.screen.FpsOverlayLayoutStyle
 import com.luminatweaks.ui.screen.FloatingFpsPrefs
 import com.luminatweaks.ui.theme.OverlayPalette
 import com.luminatweaks.ui.theme.ThemeController
@@ -88,7 +90,10 @@ data class LiveFpsTelemetry(
     val fps: Int = 0,
     val targetHz: Int = 120,
     val frametimeMs: Float = 8.3f,
+    val cpuLoadLabel: String = "--%",
     val cpuClusterLabel: String = "--GHz",
+    val gpuLoadLabel: String = "--%",
+    val gpuTempLabel: String = "--.-°C",
     val tempLabel: String = "37.0°C",
     val ramLabel: String = "--%",
     val profileLabel: String = "Balanced",
@@ -215,7 +220,11 @@ class FloatingFpsService : Service() {
             }
         }
     }
+    private val sysfsTelemetry = SysfsTelemetry()
+    private var cachedCpuLoad = "--%"
     private var cachedCpuCluster = "--GHz"
+    private var cachedGpuLoad = "--%"
+    private var cachedGpuTemp = "--.-°C"
     private var cachedTemp = "37.0°C"
     private var cachedRam = "--%"
     private var cachedProfile = "Balanced"
@@ -418,8 +427,21 @@ class FloatingFpsService : Service() {
                 if (now - sensorStampMs >= 1_000L) {
                     sensorStampMs = now
                     withContext(Dispatchers.IO) {
+                        if (cfg.showCpuLoad) {
+                            val pct = sysfsTelemetry.cpuPercent()?.roundToInt()
+                            cachedCpuLoad = if (pct != null) "$pct%" else "--%"
+                        }
                         if (cfg.showCpuCluster) cachedCpuCluster = readCpuClusterLabel()
-                        if (cfg.showTemp) cachedTemp = ThermalSensorReader.readLabel(this@FloatingFpsService, cfg.tempSource)
+                        if (cfg.showGpuLoad) {
+                            val pct = sysfsTelemetry.gpuPercent()?.roundToInt()
+                            cachedGpuLoad = if (pct != null) "$pct%" else "--%"
+                        }
+                        if (cfg.showGpuTemp) {
+                            cachedGpuTemp = ThermalSensorReader.readLabel(this@FloatingFpsService, TempSensorSource.GPU)
+                        }
+                        if (cfg.showTemp && cfg.tempSource != TempSensorSource.OFF) {
+                            cachedTemp = ThermalSensorReader.readLabel(this@FloatingFpsService, cfg.tempSource)
+                        }
                         if (cfg.showRam) cachedRam = readRamUsageLabel()
                         if (cfg.showProfile) {
                             cachedProfile = readSystemProperty("sys.lumina.profile") ?: "Balanced"
@@ -449,7 +471,10 @@ class FloatingFpsService : Service() {
                     fps = cappedFps,
                     targetHz = maxHz,
                     frametimeMs = cappedFrametime,
+                    cpuLoadLabel = cachedCpuLoad,
                     cpuClusterLabel = cachedCpuCluster,
+                    gpuLoadLabel = cachedGpuLoad,
+                    gpuTempLabel = cachedGpuTemp,
                     tempLabel = cachedTemp,
                     ramLabel = cachedRam,
                     profileLabel = cachedProfile,
@@ -1029,12 +1054,15 @@ private class FpsOverlayView(context: Context) : View(context) {
     private data class PillItem(
         val width: Float,
         val isFps: Boolean = false,
+        val isProfile: Boolean = false,
         val label: String = "",
+        val shortLabel: String = "",
         val value: String = "",
         val showRec: Boolean = false
     )
 
     private data class HudLayout(
+        val style: FpsOverlayLayoutStyle,
         val dp: Float,
         val padOuter: Float,
         val pillGap: Float,
@@ -1042,6 +1070,7 @@ private class FpsOverlayView(context: Context) : View(context) {
         val recDot: Float,
         val innerH: Float,
         val rows: List<List<PillItem>>,
+        val dividerAfterRow0: Boolean,
         val desiredW: Float,
         val desiredH: Float
     )
@@ -1099,7 +1128,7 @@ private class FpsOverlayView(context: Context) : View(context) {
     }
 
     private fun buildSignature(layout: HudLayout): String =
-        "${scale()}|${maxAvailableWidthPx.roundToInt()}|${config.showFps}|${config.showProfile}|" +
+        "${layout.style.key}|${scale()}|${maxAvailableWidthPx.roundToInt()}|${config.showFps}|${config.showProfile}|" +
             "${layout.rows.size}|${ceil(layout.desiredW.toDouble()).toInt()}|" +
             "${ceil(layout.desiredH.toDouble()).toInt()}|${telemetry.isRecording}"
 
@@ -1114,21 +1143,31 @@ private class FpsOverlayView(context: Context) : View(context) {
 
     private data class LabeledMetric(
         val label: String,
+        val shortLabel: String,
         val value: String,
         val template: String
     )
 
     private fun numericItems(): List<LabeledMetric> {
-        val items = ArrayList<LabeledMetric>(3)
+        val items = ArrayList<LabeledMetric>(6)
+        if (config.showCpuLoad) {
+            items.add(LabeledMetric("CPU", "C", telemetry.cpuLoadLabel, "100%"))
+        }
         if (config.showCpuCluster) {
-            items.add(LabeledMetric("CPU", telemetry.cpuClusterLabel, "3.3GHz"))
+            items.add(LabeledMetric("CLK", "Hz", telemetry.cpuClusterLabel, "3.3GHz"))
+        }
+        if (config.showGpuLoad) {
+            items.add(LabeledMetric("GPU", "G", telemetry.gpuLoadLabel, "100%"))
+        }
+        if (config.showGpuTemp) {
+            items.add(LabeledMetric("G°", "G°", telemetry.gpuTempLabel, "45.0°C"))
         }
         if (config.showTemp && config.tempSource != TempSensorSource.OFF) {
             val tag = config.tempSource.shortLabel.ifEmpty { "TEMP" }
-            items.add(LabeledMetric(tag, telemetry.tempLabel, "42.0°C"))
+            items.add(LabeledMetric(tag, tag, telemetry.tempLabel, "42.0°C"))
         }
         if (config.showRam) {
-            items.add(LabeledMetric("RAM", telemetry.ramLabel, "88%"))
+            items.add(LabeledMetric("RAM", "R", telemetry.ramLabel, "88%"))
         }
         return items
     }
@@ -1162,10 +1201,7 @@ private class FpsOverlayView(context: Context) : View(context) {
             }
         }
         if (bestMaxW <= maxContentW) {
-            return listOf(
-                pills.subList(0, bestSplit),
-                pills.subList(bestSplit, pills.size)
-            )
+            return listOf(pills.subList(0, bestSplit), pills.subList(bestSplit, pills.size))
         }
         val wrapped = ArrayList<List<PillItem>>()
         var current = ArrayList<PillItem>()
@@ -1182,9 +1218,7 @@ private class FpsOverlayView(context: Context) : View(context) {
                 currentW += needed
             }
         }
-        if (current.isNotEmpty()) {
-            wrapped.add(current)
-        }
+        if (current.isNotEmpty()) wrapped.add(current)
         return wrapped
     }
 
@@ -1202,47 +1236,67 @@ private class FpsOverlayView(context: Context) : View(context) {
         numItems: List<LabeledMetric>,
         hasProfile: Boolean
     ): HudLayout {
+        val style = config.layoutStyle
         val s = scale()
         val dp = density * s
-        val padOuter = 4f * dp
-        val pillGap = 4f * dp
-        val rowGap = 4f * dp
-        val pillPadH = 7f * dp
         val recDot = 5.5f * dp
+        val labelGap = 3.5f * dp
 
-        val pills = ArrayList<PillItem>(6)
+        val padOuter = when (style) {
+            FpsOverlayLayoutStyle.COMPACT -> 6f * dp
+            FpsOverlayLayoutStyle.STACKED -> 7f * dp
+            FpsOverlayLayoutStyle.PILLS -> 4f * dp
+        }
+        val pillGap = when (style) {
+            FpsOverlayLayoutStyle.COMPACT -> 10f * dp
+            FpsOverlayLayoutStyle.STACKED -> 9f * dp
+            FpsOverlayLayoutStyle.PILLS -> 4f * dp
+        }
+        val rowGap = when (style) {
+            FpsOverlayLayoutStyle.STACKED -> 7f * dp
+            else -> 4f * dp
+        }
+        val pillPadH = when (style) {
+            FpsOverlayLayoutStyle.PILLS -> 7f * dp
+            else -> 1f * dp
+        }
+
         var recAssigned = false
-
-        if (hasFps) {
+        fun makeFps(): PillItem {
             val showRec = telemetry.isRecording && !recAssigned
             if (showRec) recAssigned = true
             val recExtra = if (showRec) recDot + 5f * dp else 0f
             val fpsNumW = max(fpsPaint.measureText("120"), fpsPaint.measureText(fpsLabel()))
             val fpsUnitW = labelPaint.measureText("FPS")
             val w = pillPadH * 2f + recExtra + fpsNumW + 3f * dp + fpsUnitW
-            pills.add(PillItem(width = w, isFps = true, showRec = showRec))
+            return PillItem(width = w, isFps = true, showRec = showRec)
         }
 
-        val labelGap = 3.5f * dp
-        numItems.forEach { metric ->
+        fun makeMetric(m: LabeledMetric): PillItem {
             val showRec = telemetry.isRecording && !recAssigned
             if (showRec) recAssigned = true
             val recExtra = if (showRec) recDot + 5f * dp else 0f
-            val lblW = labelPaint.measureText(metric.label)
-            val valW = max(extraPaint.measureText(metric.template), extraPaint.measureText(metric.value))
-            val w = pillPadH * 2f + recExtra + lblW + labelGap + valW
-            pills.add(PillItem(width = w, label = metric.label, value = metric.value, showRec = showRec))
+            val useTag = if (style == FpsOverlayLayoutStyle.COMPACT) m.shortLabel else m.label
+            val lblW = if (useTag.isNotEmpty()) labelPaint.measureText(useTag) + labelGap else 0f
+            val valW = max(extraPaint.measureText(m.template), extraPaint.measureText(m.value))
+            val w = pillPadH * 2f + recExtra + lblW + valW
+            return PillItem(width = w, label = m.label, shortLabel = m.shortLabel, value = m.value, showRec = showRec)
         }
 
-        if (hasProfile) {
+        fun makeProfile(): PillItem {
             val showRec = telemetry.isRecording && !recAssigned
             if (showRec) recAssigned = true
             val recExtra = if (showRec) recDot + 5f * dp else 0f
             val profVal = formatOverlayProfileName(telemetry.profileLabel)
-            val lblW = labelPaint.measureText("Profile")
+            val lbl = when (style) {
+                FpsOverlayLayoutStyle.PILLS -> "Profile"
+                else -> ""
+            }
+            val extraPad = if (style == FpsOverlayLayoutStyle.STACKED) 12f * dp else 0f
+            val lblW = if (lbl.isNotEmpty()) labelPaint.measureText(lbl) + labelGap else 0f
             val valW = max(extraPaint.measureText("Perf"), extraPaint.measureText(profVal))
-            val w = pillPadH * 2f + recExtra + lblW + labelGap + valW
-            pills.add(PillItem(width = w, label = "Profile", value = profVal, showRec = showRec))
+            val w = pillPadH * 2f + extraPad + recExtra + lblW + valW
+            return PillItem(width = w, isProfile = true, label = lbl, value = profVal, showRec = showRec)
         }
 
         val maxContentW = if (maxAvailableWidthPx > padOuter * 2f) {
@@ -1250,22 +1304,38 @@ private class FpsOverlayView(context: Context) : View(context) {
         } else {
             0f
         }
-        val rows = buildRows(pills, maxContentW, pillGap)
-        val innerH = max(24f * dp, max(textHeight(fpsPaint), textHeight(extraPaint)) + 8f * dp)
-        val contentW = if (rows.isNotEmpty()) {
-            rows.maxOf { rowWidth(it, pillGap) }
-        } else {
-            44f * dp
-        }
-        val contentH = if (rows.isNotEmpty()) {
-            rows.size * innerH + (rows.size - 1) * rowGap
-        } else {
-            innerH
-        }
-        val desiredW = padOuter * 2f + contentW
-        val desiredH = padOuter * 2f + contentH
 
+        val rows: List<List<PillItem>>
+        val dividerAfterRow0: Boolean
+        if (style == FpsOverlayLayoutStyle.STACKED) {
+            val topRow = ArrayList<PillItem>(2)
+            if (hasFps) topRow.add(makeFps())
+            if (hasProfile) topRow.add(makeProfile())
+            val detailPills = numItems.map(::makeMetric)
+            val detailRows = buildRows(detailPills, maxContentW, pillGap)
+            rows = buildList {
+                if (topRow.isNotEmpty()) add(topRow)
+                addAll(detailRows)
+            }
+            dividerAfterRow0 = topRow.isNotEmpty() && detailRows.isNotEmpty()
+        } else {
+            val pills = ArrayList<PillItem>(8)
+            if (hasFps) pills.add(makeFps())
+            numItems.forEach { pills.add(makeMetric(it)) }
+            if (hasProfile) pills.add(makeProfile())
+            rows = buildRows(pills, maxContentW, pillGap)
+            dividerAfterRow0 = false
+        }
+
+        val innerH = when (style) {
+            FpsOverlayLayoutStyle.COMPACT -> max(18f * dp, max(textHeight(fpsPaint), textHeight(extraPaint)) + 3f * dp)
+            FpsOverlayLayoutStyle.STACKED -> max(20f * dp, max(textHeight(fpsPaint), textHeight(extraPaint)) + 4f * dp)
+            FpsOverlayLayoutStyle.PILLS -> max(24f * dp, max(textHeight(fpsPaint), textHeight(extraPaint)) + 8f * dp)
+        }
+        val contentW = if (rows.isNotEmpty()) rows.maxOf { rowWidth(it, pillGap) } else 44f * dp
+        val contentH = if (rows.isNotEmpty()) rows.size * innerH + (rows.size - 1) * rowGap else innerH
         return HudLayout(
+            style = style,
             dp = dp,
             padOuter = padOuter,
             pillGap = pillGap,
@@ -1273,8 +1343,9 @@ private class FpsOverlayView(context: Context) : View(context) {
             recDot = recDot,
             innerH = innerH,
             rows = rows,
-            desiredW = desiredW,
-            desiredH = desiredH
+            dividerAfterRow0 = dividerAfterRow0,
+            desiredW = padOuter * 2f + contentW,
+            desiredH = padOuter * 2f + contentH
         )
     }
 
@@ -1287,7 +1358,6 @@ private class FpsOverlayView(context: Context) : View(context) {
         } else {
             1f
         }
-
         val measuredW = ceil((layout.desiredW * fitScale).toDouble()).toInt().coerceAtLeast(1)
         val measuredH = ceil((layout.desiredH * fitScale).toDouble()).toInt().coerceAtLeast(1)
         setMeasuredDimension(
@@ -1312,7 +1382,6 @@ private class FpsOverlayView(context: Context) : View(context) {
 
         val w = if (needsScale) layout.desiredW else viewW
         val h = if (needsScale) layout.desiredH else viewH
-
         val savedCount = if (needsScale) {
             val count = canvas.save()
             val tx = ((viewW - w * fitScale) / 2f).coerceAtLeast(0f)
@@ -1330,7 +1399,10 @@ private class FpsOverlayView(context: Context) : View(context) {
         val padOuter = layout.padOuter
         val innerH = layout.innerH
         val innerR = innerH / 2f
-        val radius = if (layout.rows.size <= 1) h / 2f else minOf(h / 2f, innerR + padOuter)
+        val radius = when (layout.style) {
+            FpsOverlayLayoutStyle.STACKED -> 12f * dp
+            else -> if (layout.rows.size <= 1) h / 2f else minOf(h / 2f, innerR + padOuter)
+        }
 
         val surfaceColor = blendColor(palette.background, palette.primary, 0.06f)
         backgroundPaint.color = surfaceColor
@@ -1351,22 +1423,39 @@ private class FpsOverlayView(context: Context) : View(context) {
             borderPaint
         )
 
-        itemPillPaint.color = blendColor(palette.background, palette.primary, 0.17f)
-        itemPillPaint.alpha = (pillAlpha * 255f).roundToInt().coerceIn(0, 255)
-
         val recDot = layout.recDot
+        val labelGap = 3.5f * dp
         var cursorY = padOuter
 
-        layout.rows.forEach { row ->
+        layout.rows.forEachIndexed { rowIdx, row ->
             val rw = rowWidth(row, layout.pillGap)
             var cursorX = padOuter + (w - padOuter * 2f - rw) / 2f
             val cy = cursorY + innerH / 2f
 
             row.forEachIndexed { idx, pill ->
-                if (idx > 0) cursorX += layout.pillGap
+                if (idx > 0) {
+                    if (layout.style == FpsOverlayLayoutStyle.COMPACT) {
+                        val dotX = cursorX + layout.pillGap / 2f
+                        labelPaint.color = palette.onSurface
+                        labelPaint.alpha = 115
+                        canvas.drawCircle(dotX, cy, 1.3f * dp, labelPaint)
+                    }
+                    cursorX += layout.pillGap
+                }
                 val recExtra = if (pill.showRec) recDot + 5f * dp else 0f
-                rect.set(cursorX, cursorY, cursorX + pill.width, cursorY + innerH)
-                canvas.drawRoundRect(rect, innerR, innerR, itemPillPaint)
+
+                if (layout.style == FpsOverlayLayoutStyle.PILLS) {
+                    val tintRatio = if (pill.isProfile) 0.28f else 0.17f
+                    itemPillPaint.color = blendColor(palette.background, palette.primary, tintRatio)
+                    itemPillPaint.alpha = (pillAlpha * 255f).roundToInt().coerceIn(0, 255)
+                    rect.set(cursorX, cursorY, cursorX + pill.width, cursorY + innerH)
+                    canvas.drawRoundRect(rect, innerR, innerR, itemPillPaint)
+                } else if (layout.style == FpsOverlayLayoutStyle.STACKED && pill.isProfile) {
+                    itemPillPaint.color = blendColor(palette.background, palette.primary, 0.28f)
+                    itemPillPaint.alpha = (pillAlpha * 255f).roundToInt().coerceIn(0, 255)
+                    rect.set(cursorX, cursorY, cursorX + pill.width, cursorY + innerH)
+                    canvas.drawRoundRect(rect, innerR, innerR, itemPillPaint)
+                }
 
                 if (pill.isFps) {
                     val numText = fpsLabel()
@@ -1378,26 +1467,26 @@ private class FpsOverlayView(context: Context) : View(context) {
                         canvas.drawCircle(x + recDot / 2f, cy, recDot / 2f, recDotPaint)
                         x += recDot + 5f * dp
                     }
-                    fpsPaint.color = palette.onSurface
+                    fpsPaint.color = if (layout.style == FpsOverlayLayoutStyle.COMPACT) palette.primary else palette.onSurface
                     drawCentered(canvas, numText, fpsPaint, x, cy)
                     x += numW + 3f * dp
                     labelPaint.color = palette.onSurface
                     labelPaint.alpha = 180
                     drawCentered(canvas, "FPS", labelPaint, x, cy)
                 } else {
-                    val labelGap = 3.5f * dp
-                    val lblW = if (pill.label.isNotEmpty()) labelPaint.measureText(pill.label) else 0f
+                    val useTag = if (layout.style == FpsOverlayLayoutStyle.COMPACT) pill.shortLabel else pill.label
+                    val lblW = if (useTag.isNotEmpty()) labelPaint.measureText(useTag) else 0f
                     val valW = extraPaint.measureText(pill.value)
-                    val contentW = recExtra + (if (pill.label.isNotEmpty()) lblW + labelGap else 0f) + valW
+                    val contentW = recExtra + (if (useTag.isNotEmpty()) lblW + labelGap else 0f) + valW
                     var x = cursorX + (pill.width - contentW) / 2f
                     if (pill.showRec) {
                         canvas.drawCircle(x + recDot / 2f, cy, recDot / 2f, recDotPaint)
                         x += recDot + 5f * dp
                     }
-                    if (pill.label.isNotEmpty()) {
+                    if (useTag.isNotEmpty()) {
                         labelPaint.color = palette.onSurface
                         labelPaint.alpha = 180
-                        drawCentered(canvas, pill.label, labelPaint, x, cy)
+                        drawCentered(canvas, useTag, labelPaint, x, cy)
                         x += lblW + labelGap
                     }
                     extraPaint.color = palette.onSurface
@@ -1405,6 +1494,14 @@ private class FpsOverlayView(context: Context) : View(context) {
                 }
 
                 cursorX += pill.width
+            }
+
+            if (rowIdx == 0 && layout.dividerAfterRow0) {
+                val divY = cursorY + innerH + layout.rowGap / 2f
+                borderPaint.strokeWidth = 0.75f * dp
+                borderPaint.color = palette.onSurface
+                borderPaint.alpha = 32
+                canvas.drawLine(padOuter + 4f * dp, divY, w - padOuter - 4f * dp, divY, borderPaint)
             }
             cursorY += innerH + layout.rowGap
         }
