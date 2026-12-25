@@ -1039,7 +1039,9 @@ private fun CoreBarContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            StatChip(Icons.Rounded.Thermostat, state.tempLabel, Modifier.weight(1f), alert = isHot)
+            if (state.tempLabel.isNotBlank()) {
+                StatChip(Icons.Rounded.Thermostat, state.tempLabel, Modifier.weight(1f), alert = isHot)
+            }
             StatChip(
                 if (state.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
                 "${state.batteryPercent}%",
@@ -1174,12 +1176,14 @@ private fun CoreStatsSideColumn(
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                StatChip(
-                    icon = Icons.Rounded.Thermostat,
-                    value = state.tempLabel,
-                    alert = isHot,
-                    modifier = Modifier.weight(1f)
-                )
+                if (state.tempLabel.isNotBlank()) {
+                    StatChip(
+                        icon = Icons.Rounded.Thermostat,
+                        value = state.tempLabel,
+                        alert = isHot,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 StatChip(
                     icon = if (state.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
                     value = "${state.batteryPercent}%",

@@ -70,6 +70,8 @@ import com.luminatweaks.ui.screen.FloatingFpsConfig
 import com.luminatweaks.ui.screen.FloatingFpsPrefs
 import com.luminatweaks.ui.theme.LuminaTheme
 import com.luminatweaks.util.DeviceUtil
+import com.luminatweaks.util.TempSensorSource
+import com.luminatweaks.util.ThermalSensorReader
 import com.luminatweaks.util.RootUtil
 import java.util.Locale
 import kotlin.math.abs
@@ -772,7 +774,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             targetHz = hz,
             cpuPercent = cpu,
             gpuPercent = gpu,
-            tempLabel = DeviceUtil.getBatteryTemperature(this),
+            tempLabel = run {
+                val src = FloatingFpsPrefs.load(this).tempSource
+                if (src == TempSensorSource.OFF) "" else ThermalSensorReader.readLabel(this, src)
+            },
             batteryPercent = battery,
             isCharging = isCharging,
             isBatterySaver = isBatterySaver,

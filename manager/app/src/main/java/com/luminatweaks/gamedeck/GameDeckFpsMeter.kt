@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.screen.FloatingFpsConfig
+import com.luminatweaks.util.TempSensorSource
+import com.luminatweaks.util.ThermalSensorReader
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -189,6 +191,7 @@ internal fun DeckFpsMeterPanel(
                                     showFrametime = true,
                                     showCpuCluster = false,
                                     showTemp = false,
+                                    tempSource = TempSensorSource.OFF,
                                     showRam = false,
                                     showProfile = false,
                                     scale = 1.0f,
@@ -271,7 +274,19 @@ internal fun DeckFpsMeterPanel(
                     FpsMetricChip(
                         label = deckLabel("Suhu", "Temp"),
                         selected = config.showTemp,
-                        onClick = { toggleMetric(config.showTemp) { latestConfig.copy(showTemp = !latestConfig.showTemp) } }
+                        onClick = {
+                            toggleMetric(config.showTemp) {
+                                val nextSource = if (latestConfig.showTemp) {
+                                    TempSensorSource.OFF
+                                } else {
+                                    TempSensorSource.BATTERY
+                                }
+                                latestConfig.copy(
+                                    showTemp = nextSource != TempSensorSource.OFF,
+                                    tempSource = nextSource
+                                )
+                            }
+                        }
                     )
                     FpsMetricChip(
                         label = "RAM",
@@ -283,6 +298,49 @@ internal fun DeckFpsMeterPanel(
                         selected = config.showProfile,
                         onClick = { toggleMetric(config.showProfile) { latestConfig.copy(showProfile = !latestConfig.showProfile) } }
                     )
+                }
+                val tempAvailability = remember {
+                    TempSensorSource.entries.associateWith { ThermalSensorReader.isAvailable(it) }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = deckLabel("Sensor suhu", "Temperature sensor"),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            platformStyle = fpsNoFontPadding
+                        ),
+                        color = scheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TempSensorSource.entries.forEach { source ->
+                            val available = tempAvailability[source] == true
+                            FpsMetricChip(
+                                label = deckLabel(source.labelId, source.labelEn),
+                                selected = config.tempSource == source,
+                                enabled = available,
+                                onClick = {
+                                    if (source == TempSensorSource.OFF && latestConfig.showTemp && latestConfig.activeModuleCount <= 1) {
+                                        return@FpsMetricChip
+                                    }
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onChange(
+                                        latestConfig.copy(
+                                            showTemp = source != TempSensorSource.OFF,
+                                            tempSource = source
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -583,6 +641,7 @@ private fun FpsMeterPreviewBadge(
 private fun FpsMetricChip(
     label: String,
     selected: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -604,11 +663,12 @@ private fun FpsMetricChip(
             .then(pressScale(src, 0.94f))
             .clip(CircleShape)
             .background(bg)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
             .semantics {
                 role = Role.Checkbox
                 toggleableState = if (selected) ToggleableState.On else ToggleableState.Off
             }
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = src, indication = null, onClick = onClick)
             .padding(
                 start = if (selected) 10.dp else 14.dp,
                 end = 14.dp,

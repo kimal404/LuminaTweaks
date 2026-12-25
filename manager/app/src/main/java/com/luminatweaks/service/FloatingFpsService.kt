@@ -62,6 +62,8 @@ import com.luminatweaks.ui.theme.OverlayPalette
 import com.luminatweaks.ui.theme.ThemeController
 import com.luminatweaks.ui.theme.overlayPalette
 import com.luminatweaks.util.DeviceUtil
+import com.luminatweaks.util.TempSensorSource
+import com.luminatweaks.util.ThermalSensorReader
 import com.luminatweaks.util.RootUtil
 import java.io.File
 import java.util.Locale
@@ -416,7 +418,7 @@ class FloatingFpsService : Service() {
                     sensorStampMs = now
                     withContext(Dispatchers.IO) {
                         if (cfg.showCpuCluster) cachedCpuCluster = readCpuClusterLabel()
-                        if (cfg.showTemp) cachedTemp = readBatteryTempAndPowerLabel()
+                        if (cfg.showTemp) cachedTemp = ThermalSensorReader.readLabel(this@FloatingFpsService, cfg.tempSource)
                         if (cfg.showRam) cachedRam = readRamUsageLabel()
                         if (cfg.showProfile) {
                             cachedProfile = readSystemProperty("sys.lumina.profile") ?: "Balanced"
@@ -681,7 +683,7 @@ class FloatingFpsService : Service() {
     }
 
     private fun readBatteryTempAndPowerLabel(): String {
-        return DeviceUtil.getBatteryTemperature(this)
+        return ThermalSensorReader.readLabel(this, TempSensorSource.BATTERY)
     }
 
     private fun readRamUsageLabel(): String {

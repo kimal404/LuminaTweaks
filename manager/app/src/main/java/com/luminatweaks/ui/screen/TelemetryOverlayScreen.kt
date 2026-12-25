@@ -19,6 +19,8 @@
 package com.luminatweaks.ui.screen
 
 import android.content.Context
+import com.luminatweaks.util.TempSensorSource
+import com.luminatweaks.util.ThermalSensorReader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -120,6 +122,7 @@ data class FloatingFpsConfig(
     val showFrametime: Boolean = true,
     val showCpuCluster: Boolean = false,
     val showTemp: Boolean = false,
+    val tempSource: TempSensorSource = TempSensorSource.OFF,
     val showRam: Boolean = false,
     val showProfile: Boolean = false,
     val scale: Float = 1.0f,
@@ -142,13 +145,23 @@ object FloatingFpsPrefs {
 
     fun load(context: Context): FloatingFpsConfig {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val rawShowTemp = sp.getBoolean("show_temp", false)
+        val rawSource = sp.getString("temp_source", null)
+        val tempSource = if (rawSource != null) {
+            TempSensorSource.fromKey(rawSource)
+        } else if (rawShowTemp) {
+            TempSensorSource.BATTERY
+        } else {
+            TempSensorSource.OFF
+        }
         return FloatingFpsConfig(
             enabled = sp.getBoolean("enabled", false),
             autoGame = sp.getBoolean("auto_game", true),
             showFps = sp.getBoolean("show_fps", true),
             showFrametime = sp.getBoolean("show_frametime", true),
             showCpuCluster = sp.getBoolean("show_cpu_cluster", false),
-            showTemp = sp.getBoolean("show_temp", false),
+            showTemp = tempSource != TempSensorSource.OFF,
+            tempSource = tempSource,
             showRam = sp.getBoolean("show_ram", false),
             showProfile = sp.getBoolean("show_profile", false),
             scale = sp.getFloat("scale", 1.0f).coerceIn(0.8f, 1.3f),
@@ -164,7 +177,8 @@ object FloatingFpsPrefs {
             .putBoolean("show_fps", config.showFps)
             .putBoolean("show_frametime", config.showFrametime)
             .putBoolean("show_cpu_cluster", config.showCpuCluster)
-            .putBoolean("show_temp", config.showTemp)
+            .putBoolean("show_temp", config.tempSource != TempSensorSource.OFF)
+            .putString("temp_source", config.tempSource.key)
             .putBoolean("show_ram", config.showRam)
             .putBoolean("show_profile", config.showProfile)
             .putFloat("scale", config.scale)
@@ -570,7 +584,19 @@ internal fun TelemetryOverlayScreen(
                             HudMetricPill(
                                 label = localizedLabel("Suhu", "Temp"),
                                 selected = config.showTemp,
-                                onClick = { toggleMetric(config.showTemp) { config.copy(showTemp = !config.showTemp) } }
+                                onClick = {
+                                    toggleMetric(config.showTemp) {
+                                        val nextSource = if (config.showTemp) {
+                                            TempSensorSource.OFF
+                                        } else {
+                                            TempSensorSource.BATTERY
+                                        }
+                                        config.copy(
+                                            showTemp = nextSource != TempSensorSource.OFF,
+                                            tempSource = nextSource
+                                        )
+                                    }
+                                }
                             )
                             HudMetricPill(
                                 label = "RAM",
@@ -582,6 +608,44 @@ internal fun TelemetryOverlayScreen(
                                 selected = config.showProfile,
                                 onClick = { toggleMetric(config.showProfile) { config.copy(showProfile = !config.showProfile) } }
                             )
+                        }
+                        val tempAvailability = remember {
+                            TempSensorSource.entries.associateWith { ThermalSensorReader.isAvailable(it) }
+                        }
+                        Text(
+                            text = localizedLabel("Sensor suhu", "Temperature sensor"),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TempSensorSource.entries.forEach { source ->
+                                val available = tempAvailability[source] == true
+                                val active = config.tempSource == source
+                                HudMetricPill(
+                                    label = localizedLabel(source.labelId, source.labelEn),
+                                    selected = active,
+                                    enabled = available,
+                                    onClick = {
+                                        if (source == TempSensorSource.OFF && config.showTemp && config.activeModuleCount <= 1) {
+                                            return@HudMetricPill
+                                        }
+                                        LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                                        onConfigChange(
+                                            config.copy(
+                                                showTemp = source != TempSensorSource.OFF,
+                                                tempSource = source
+                                            )
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -682,6 +746,7 @@ internal fun TelemetryOverlayScreen(
 private fun HudMetricPill(
     label: String,
     selected: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -709,7 +774,9 @@ private fun HudMetricPill(
             .clip(CircleShape)
             .background(containerColor)
             .border(1.dp, borderColor, CircleShape)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
             .clickable(
+                enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
