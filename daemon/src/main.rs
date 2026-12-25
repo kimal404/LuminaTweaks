@@ -23,8 +23,8 @@ mod tweaks;
 
 use binder::client as binder_client;
 use core::detector::{
-    get_app_config, get_focused_package, is_app_enabled, is_auto_dnd_enabled, is_lite_mode_active,
-    is_low_power_active, is_master_enabled,
+    get_app_config, get_focused_package, is_app_enabled, is_auto_dnd_enabled,
+    is_background_grace_enabled, is_lite_mode_active, is_low_power_active, is_master_enabled,
 };
 use core::ipc::{IpcServer, ProfileOverrideRequest, SharedState};
 use core::{capability, detector, notify, perf, watcher};
@@ -78,7 +78,7 @@ const LEGACY_PROFILE_FILE_PATH: &str = "/data/local/tmp/lumina.profile";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 const SCREEN_OFF_RELEASE_GRACE: Duration = Duration::from_secs(10);
-const BACKGROUND_GRACE_DURATION: Duration = Duration::from_secs(15);
+const BACKGROUND_GRACE_DURATION: Duration = Duration::from_secs(30);
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 const CGROUP_SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const TASK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -1244,6 +1244,17 @@ fn main() {
                             } else {
                                 Some(saved_pkg.clone())
                             }
+                        } else if !is_background_grace_enabled() {
+                            log!(
+                                "[SYSTEM] Left foreground ({}) -> {} BALANCED (grace off)",
+                                focused.as_deref().unwrap_or("-"),
+                                saved_pkg
+                            );
+                            runtime.active_target_pkg = None;
+                            runtime.active_target_pid = 0;
+                            runtime.target_game_pid = 0;
+                            runtime.left_foreground_at = None;
+                            None
                         } else {
                             let just_left = runtime.left_foreground_at.is_none();
                             let since = *runtime.left_foreground_at.get_or_insert_with(Instant::now);

@@ -115,6 +115,9 @@ object ConfigRepository {
     var cachedStartupNotifEnabled: Boolean = true
 
     @Volatile
+    var cachedBackgroundGraceEnabled: Boolean = false
+
+    @Volatile
     private var cachedAngleStatus: AngleStatus? = null
 
     private fun runSuCmd(cmd: String, timeoutSeconds: Long = 6): String {
@@ -177,6 +180,9 @@ object ConfigRepository {
         }
         if (!json.has("profile_notifications")) {
             json.put("profile_notifications", true)
+        }
+        if (!json.has("background_grace")) {
+            json.put("background_grace", false)
         }
         json.put("startup_notifications", true)
     }
@@ -260,6 +266,7 @@ object ConfigRepository {
         globalJson?.let {
             cachedToastEnabled = it.optBoolean("toast_notifications", true)
             cachedProfileNotifEnabled = it.optBoolean("profile_notifications", true)
+            cachedBackgroundGraceEnabled = it.optBoolean("background_grace", false)
         }
         cachedStartupNotifEnabled = true
 
@@ -433,6 +440,36 @@ object ConfigRepository {
             updateGlobalConfigInternal { it.put("profile_notifications", enabled) }
             val propVal = if (enabled) "1" else "0"
             runSuCmd("setprop persist.lumina.profilenotif $propVal", 4)
+        }
+        DaemonManager.reloadConfig()
+    }
+
+    suspend fun getBackgroundGraceEnabled(): Boolean = withContext(Dispatchers.IO) {
+        val content = runSuCmd("cat $GLOBAL_CONFIG_PATH 2>/dev/null", 4)
+        val fromJson = if (content.isNotBlank()) {
+            try {
+                val json = JSONObject(content)
+                if (json.has("background_grace")) json.optBoolean("background_grace", false) else null
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        val resolved = fromJson ?: run {
+            val prop = runSuCmd("getprop persist.lumina.bggrace", 3).trim()
+            prop == "1" || prop.equals("true", ignoreCase = true)
+        }
+        cachedBackgroundGraceEnabled = resolved
+        resolved
+    }
+
+    suspend fun setBackgroundGraceEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+        cachedBackgroundGraceEnabled = enabled
+        fileMutex.withLock {
+            updateGlobalConfigInternal { it.put("background_grace", enabled) }
+            val propVal = if (enabled) "1" else "0"
+            runSuCmd("setprop persist.lumina.bggrace $propVal", 4)
         }
         DaemonManager.reloadConfig()
     }
@@ -1044,8 +1081,10 @@ object ConfigRepository {
                     val dndProp = if (merged.optBoolean("auto_dnd", false)) "1" else "0"
                     val toastProp = if (merged.optBoolean("toast_notifications", true)) "1" else "0"
                     val profNotifProp = if (merged.optBoolean("profile_notifications", true)) "1" else "0"
+                    val bgGraceProp = if (merged.optBoolean("background_grace", false)) "1" else "0"
                     cachedToastEnabled = merged.optBoolean("toast_notifications", true)
                     cachedProfileNotifEnabled = merged.optBoolean("profile_notifications", true)
+                    cachedBackgroundGraceEnabled = merged.optBoolean("background_grace", false)
 
                     runSuCmd(
                         "setprop persist.lumina.litemode $liteProp && " +
@@ -1053,6 +1092,7 @@ object ConfigRepository {
                             "setprop persist.lumina.autodnd $dndProp && " +
                             "setprop persist.lumina.toast $toastProp && " +
                             "setprop persist.lumina.profilenotif $profNotifProp && " +
+                            "setprop persist.lumina.bggrace $bgGraceProp && " +
                             "setprop persist.lumina.startupnotif 1",
                         5
                     )

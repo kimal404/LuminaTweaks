@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -132,12 +133,14 @@ import kotlinx.coroutines.withContext
 
 private const val KEY_CACHED_TOAST_NOTIF = "cached_toast_notifications"
 private const val KEY_CACHED_PROFILE_NOTIF = "cached_profile_notifications"
+private const val KEY_CACHED_BACKGROUND_GRACE = "cached_background_grace"
 
 private object SettingsUiCache {
     @Volatile var wallpaperBitmap: ImageBitmap? = null
     @Volatile var lastWallpaperFetchMs: Long = 0L
     @Volatile var toastNotifications: Boolean? = null
     @Volatile var profileNotifications: Boolean? = null
+    @Volatile var backgroundGrace: Boolean? = null
 }
 
 internal suspend fun preloadSettingsScreenState(context: Context) {
@@ -145,6 +148,7 @@ internal suspend fun preloadSettingsScreenState(context: Context) {
         val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         val toast = runCatching { ConfigRepository.getToastNotifications() }.getOrNull()
         val profile = runCatching { ConfigRepository.getProfileNotifications() }.getOrNull()
+        val bgGrace = runCatching { ConfigRepository.getBackgroundGraceEnabled() }.getOrNull()
         if (toast != null) {
             SettingsUiCache.toastNotifications = toast
             prefs.edit().putBoolean(KEY_CACHED_TOAST_NOTIF, toast).apply()
@@ -152,6 +156,10 @@ internal suspend fun preloadSettingsScreenState(context: Context) {
         if (profile != null) {
             SettingsUiCache.profileNotifications = profile
             prefs.edit().putBoolean(KEY_CACHED_PROFILE_NOTIF, profile).apply()
+        }
+        if (bgGrace != null) {
+            SettingsUiCache.backgroundGrace = bgGrace
+            prefs.edit().putBoolean(KEY_CACHED_BACKGROUND_GRACE, bgGrace).apply()
         }
         if (SettingsUiCache.wallpaperBitmap == null) {
             val bmp = loadSystemWallpaperBitmap(context)
@@ -224,8 +232,15 @@ fun SettingsScreen(
                 ?: settingsPrefs.getBoolean(KEY_CACHED_PROFILE_NOTIF, true)
         )
     }
+    var isBackgroundGrace by remember {
+        mutableStateOf(
+            SettingsUiCache.backgroundGrace
+                ?: settingsPrefs.getBoolean(KEY_CACHED_BACKGROUND_GRACE, false)
+        )
+    }
     var toastTouchedByUser by remember { mutableStateOf(false) }
     var profileTouchedByUser by remember { mutableStateOf(false) }
+    var graceTouchedByUser by remember { mutableStateOf(false) }
     var isUninstalling by remember { mutableStateOf(false) }
     var uninstallOriginPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     val uninstallOrigin = rememberDialogOrigin()
@@ -248,6 +263,13 @@ fun SettingsScreen(
             isProfileNotifications = fetchedProfile
             SettingsUiCache.profileNotifications = fetchedProfile
             settingsPrefs.edit().putBoolean(KEY_CACHED_PROFILE_NOTIF, fetchedProfile).apply()
+        }
+
+        val fetchedGrace = ConfigRepository.getBackgroundGraceEnabled()
+        if (!graceTouchedByUser) {
+            isBackgroundGrace = fetchedGrace
+            SettingsUiCache.backgroundGrace = fetchedGrace
+            settingsPrefs.edit().putBoolean(KEY_CACHED_BACKGROUND_GRACE, fetchedGrace).apply()
         }
 
         val now = SystemClock.elapsedRealtime()
@@ -439,7 +461,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SettingsSwitchRow(
                         index = 0,
-                        count = 6,
+                        count = 7,
                         icon = Icons.Rounded.Notifications,
                         title = stringResource(R.string.settings_toast_notifications),
                         subtitle = settingsLocalizedLabel(
@@ -460,7 +482,7 @@ fun SettingsScreen(
 
                     SettingsSwitchRow(
                         index = 1,
-                        count = 6,
+                        count = 7,
                         icon = Icons.Rounded.NotificationsActive,
                         title = settingsLocalizedLabel(
                             "Notifikasi Profil Aktif",
@@ -482,9 +504,33 @@ fun SettingsScreen(
                         }
                     )
 
-                    SettingsActionRow(
+                    SettingsSwitchRow(
                         index = 2,
-                        count = 6,
+                        count = 7,
+                        icon = Icons.Rounded.Timer,
+                        title = settingsLocalizedLabel(
+                            "Grace profil 30 detik",
+                            "30s profile grace"
+                        ),
+                        subtitle = settingsLocalizedLabel(
+                            "Tahan profil aktif 30 detik saat keluar aplikasi; jika nonaktif langsung kembali ke balance",
+                            "Keep the active profile for 30s after leaving an app; when off, return to balance immediately"
+                        ),
+                        checked = isBackgroundGrace,
+                        onCheckedChange = { enabled ->
+                            graceTouchedByUser = true
+                            isBackgroundGrace = enabled
+                            SettingsUiCache.backgroundGrace = enabled
+                            settingsPrefs.edit().putBoolean(KEY_CACHED_BACKGROUND_GRACE, enabled).apply()
+                            coroutineScope.launch {
+                                ConfigRepository.setBackgroundGraceEnabled(enabled)
+                            }
+                        }
+                    )
+
+                    SettingsActionRow(
+                        index = 3,
+                        count = 7,
                         icon = Icons.Rounded.Language,
                         title = stringResource(R.string.settings_language),
                         subtitle = if (currentLanguage == "en") {
@@ -497,8 +543,8 @@ fun SettingsScreen(
                     )
 
                     SettingsActionRow(
-                        index = 3,
-                        count = 6,
+                        index = 4,
+                        count = 7,
                         icon = Icons.Rounded.Security,
                         title = stringResource(R.string.settings_compatibility),
                         subtitle = stringResource(R.string.settings_compatibility_desc),
@@ -506,8 +552,8 @@ fun SettingsScreen(
                     )
 
                     SettingsActionRow(
-                        index = 4,
-                        count = 6,
+                        index = 5,
+                        count = 7,
                         icon = Icons.Rounded.Info,
                         title = stringResource(R.string.settings_about),
                         subtitle = stringResource(
@@ -518,8 +564,8 @@ fun SettingsScreen(
                     )
 
                     SettingsActionRow(
-                        index = 5,
-                        count = 6,
+                        index = 6,
+                        count = 7,
                         icon = Icons.Rounded.DeleteForever,
                         title = stringResource(R.string.settings_module_uninstall_title),
                         subtitle = stringResource(R.string.settings_module_uninstall_desc),

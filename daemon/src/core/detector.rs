@@ -227,6 +227,9 @@ pub fn invalidate_config_cache() {
     if let Ok(mut guard) = CACHED_STARTUP_NOTIF.lock() {
         *guard = None;
     }
+    if let Ok(mut guard) = CACHED_BACKGROUND_GRACE.lock() {
+        *guard = None;
+    }
 }
 
 fn normalize_option(val: &Value) -> Option<String> {
@@ -409,6 +412,7 @@ static CACHED_LITE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 static CACHED_TOAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 static CACHED_PROFILE_NOTIF: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 static CACHED_STARTUP_NOTIF: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+static CACHED_BACKGROUND_GRACE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
 pub fn is_low_power_active() -> bool {
     if let Ok(guard) = CACHED_LOW_POWER.lock() {
@@ -637,6 +641,33 @@ fn read_profile_notif_enabled() -> bool {
         return false;
     }
     true
+}
+
+pub fn is_background_grace_enabled() -> bool {
+    if let Ok(guard) = CACHED_BACKGROUND_GRACE.lock() {
+        if let Some((at, value)) = *guard {
+            if at.elapsed() < CONFIG_CACHE_TTL {
+                return value;
+            }
+        }
+    }
+
+    let value = read_background_grace_enabled();
+    if let Ok(mut guard) = CACHED_BACKGROUND_GRACE.lock() {
+        *guard = Some((Instant::now(), value));
+    }
+    value
+}
+
+fn read_background_grace_enabled() -> bool {
+    if let Some(json) = read_global_json() {
+        if let Some(value) = json.get("background_grace") {
+            return is_truthy(value);
+        }
+    }
+
+    let val = get_system_prop("persist.lumina.bggrace");
+    val == "1" || val.eq_ignore_ascii_case("true")
 }
 
 pub fn is_startup_notif_enabled() -> bool {
