@@ -58,4 +58,17 @@ class ThermalSensorUtilTest {
         assertEquals(TempSensorSource.BATTERY, TempSensorSource.fromKey("unknown"))
         assertEquals(TempSensorSource.BATTERY, TempSensorSource.fromKey(null))
     }
+
+    @Test
+    fun formatOverlayProfileNameAndShortLabels() {
+        assertEquals("Perf", formatOverlayProfileName("performance"))
+        assertEquals("Perf", formatOverlayProfileName("perf"))
+        assertEquals("Balanced", formatOverlayProfileName("balanced"))
+        assertEquals("Balanced", formatOverlayProfileName(""))
+        assertEquals("Saver", formatOverlayProfileName("powersave"))
+        assertEquals("BAT", TempSensorSource.BATTERY.shortLabel)
+        assertEquals("CPU", TempSensorSource.CPU.shortLabel)
+        assertEquals("GPU", TempSensorSource.GPU.shortLabel)
+        assertEquals("SKIN", TempSensorSource.SKIN.shortLabel)
+    }
 }

@@ -11,17 +11,31 @@ import kotlin.math.abs
 enum class TempSensorSource(
     val key: String,
     val labelId: String,
-    val labelEn: String
+    val labelEn: String,
+    val shortLabel: String
 ) {
-    OFF("off", "Mati", "Off"),
-    BATTERY("battery", "Baterai", "Battery"),
-    CPU("cpu", "CPU", "CPU"),
-    GPU("gpu", "GPU", "GPU"),
-    SKIN("skin", "Body", "Skin");
+    OFF("off", "Mati", "Off", ""),
+    BATTERY("battery", "Baterai", "Battery", "BAT"),
+    CPU("cpu", "CPU", "CPU", "CPU"),
+    GPU("gpu", "GPU", "GPU", "GPU"),
+    SKIN("skin", "Body", "Skin", "SKIN");
 
     companion object {
         fun fromKey(key: String?): TempSensorSource =
             entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: BATTERY
+    }
+}
+
+/** Formats a daemon profile name into a concise overlay label (e.g. "Perf", "Balanced", "Saver"). */
+internal fun formatOverlayProfileName(raw: String): String {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return "Balanced"
+    return when (clean.lowercase(Locale.ROOT)) {
+        "performance", "perf" -> "Perf"
+        "balanced", "balance" -> "Balanced"
+        "powersave", "power_save", "battery", "saver", "eco" -> "Saver"
+        "gaming", "game" -> "Game"
+        else -> clean.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
     }
 }
 

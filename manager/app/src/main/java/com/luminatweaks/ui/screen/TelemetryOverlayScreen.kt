@@ -21,6 +21,7 @@ package com.luminatweaks.ui.screen
 import android.content.Context
 import com.luminatweaks.util.TempSensorSource
 import com.luminatweaks.util.ThermalSensorReader
+import com.luminatweaks.util.formatOverlayProfileName
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,7 +63,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -77,6 +82,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -96,6 +103,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -128,7 +136,6 @@ data class FloatingFpsConfig(
     val enabled: Boolean = false,
     val autoGame: Boolean = true,
     val showFps: Boolean = true,
-    val showFrametime: Boolean = true,
     val showCpuCluster: Boolean = false,
     val showTemp: Boolean = false,
     val tempSource: TempSensorSource = TempSensorSource.OFF,
@@ -141,7 +148,6 @@ data class FloatingFpsConfig(
     val activeModuleCount: Int
         get() = listOf(
             showFps,
-            showFrametime,
             showCpuCluster,
             showTemp,
             showRam,
@@ -163,16 +169,21 @@ object FloatingFpsPrefs {
         } else {
             TempSensorSource.OFF
         }
+        val rawShowFps = sp.getBoolean("show_fps", true)
+        val rawShowCpu = sp.getBoolean("show_cpu_cluster", false)
+        val rawShowTempActive = tempSource != TempSensorSource.OFF
+        val rawShowRam = sp.getBoolean("show_ram", false)
+        val rawShowProfile = sp.getBoolean("show_profile", false)
+        val ensureFps = rawShowFps || !(rawShowCpu || rawShowTempActive || rawShowRam || rawShowProfile)
         return FloatingFpsConfig(
             enabled = sp.getBoolean("enabled", false),
             autoGame = sp.getBoolean("auto_game", true),
-            showFps = sp.getBoolean("show_fps", true),
-            showFrametime = sp.getBoolean("show_frametime", true),
-            showCpuCluster = sp.getBoolean("show_cpu_cluster", false),
-            showTemp = tempSource != TempSensorSource.OFF,
+            showFps = ensureFps,
+            showCpuCluster = rawShowCpu,
+            showTemp = rawShowTempActive,
             tempSource = tempSource,
-            showRam = sp.getBoolean("show_ram", false),
-            showProfile = sp.getBoolean("show_profile", false),
+            showRam = rawShowRam,
+            showProfile = rawShowProfile,
             scale = sp.getFloat("scale", 1.0f).coerceIn(0.8f, 1.3f),
             bgAlpha = sp.getFloat("bg_alpha", 0.88f).coerceIn(0.25f, 1.0f),
             intervalMs = sp.getInt("interval_ms", 150).takeIf { it in listOf(150, 250, 500, 1000) } ?: 150
@@ -184,7 +195,6 @@ object FloatingFpsPrefs {
             .putBoolean("enabled", config.enabled)
             .putBoolean("auto_game", config.autoGame)
             .putBoolean("show_fps", config.showFps)
-            .putBoolean("show_frametime", config.showFrametime)
             .putBoolean("show_cpu_cluster", config.showCpuCluster)
             .putBoolean("show_temp", config.tempSource != TempSensorSource.OFF)
             .putString("temp_source", config.tempSource.key)
@@ -214,7 +224,7 @@ private data class SimulatedFpsTelemetry(
     val fps: Int = 120,
     val targetHz: Int = 120,
     val frametimeMs: Float = 8.3f,
-    val cpuClusterLabel: String = "3.2GHz",
+    val cpuClusterLabel: String = "3.3GHz",
     val tempLabel: String = "38.1°C",
     val ramLabel: String = "54%",
     val profileLabel: String = "Balanced"
@@ -340,6 +350,7 @@ private fun UniformPillRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FpsOverlayPreviewBadge(
     config: FloatingFpsConfig,
@@ -351,34 +362,35 @@ private fun FpsOverlayPreviewBadge(
     val pillFg = scheme.onSecondaryContainer
 
     val items = remember(config, telemetry) {
-        buildList {
-            if (config.showFrametime) add(String.format(Locale.US, "%.1fms", telemetry.frametimeMs))
-            if (config.showCpuCluster) add(telemetry.cpuClusterLabel)
-            if (config.showTemp) add(telemetry.tempLabel)
-            if (config.showRam) add(telemetry.ramLabel)
-            if (config.showProfile) add(telemetry.profileLabel)
+        buildList<Pair<String, String>> {
+            if (config.showCpuCluster) add("CPU" to telemetry.cpuClusterLabel)
+            if (config.showTemp && config.tempSource != TempSensorSource.OFF) {
+                add(config.tempSource.shortLabel.ifEmpty { "TEMP" } to telemetry.tempLabel)
+            }
+            if (config.showRam) add("RAM" to telemetry.ramLabel)
+            if (config.showProfile) add("Profile" to formatOverlayProfileName(telemetry.profileLabel))
         }
     }
 
     Surface(
-        shape = CircleShape,
+        shape = RoundedCornerShape(16.dp),
         color = scheme.surfaceContainerHigh.copy(alpha = outerAlpha),
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.60f)),
         shadowElevation = 2.dp
     ) {
-        UniformPillRow(
-            spacing = 4.dp,
-            pillHeight = 24.dp,
-            minPillWidth = 60.dp,
-            modifier = Modifier.padding(4.dp)
+        FlowRow(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (config.showFps) {
                 Row(
                     modifier = Modifier
+                        .height(24.dp)
                         .clip(CircleShape)
                         .background(pillBg)
                         .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -393,7 +405,6 @@ private fun FpsOverlayPreviewBadge(
                         maxLines = 1,
                         softWrap = false
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = "FPS",
                         fontSize = 8.5.sp,
@@ -408,18 +419,31 @@ private fun FpsOverlayPreviewBadge(
                 }
             }
 
-            items.forEach { itemText ->
-                Box(
+            items.forEach { (label, value) ->
+                Row(
                     modifier = Modifier
+                        .height(24.dp)
                         .clip(CircleShape)
                         .background(pillBg)
                         .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = itemText,
-                        fontSize = 11.5.sp,
+                        text = label,
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        color = pillFg.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = value,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
                         color = pillFg,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFeatureSettings = "tnum",
@@ -575,74 +599,43 @@ internal fun TelemetryOverlayScreen(
             }
 
             item(key = "group_metrics") {
-                ConnectedSectionGroup(
-                    title = localizedLabel("Metrik", "Metrics")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(connectedContainerShape(index = 0, count = 2))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            .padding(horizontal = 14.dp, vertical = 14.dp)
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val toggleMetric: (Boolean, () -> FloatingFpsConfig) -> Unit = { current, updater ->
-                                if (!current || config.activeModuleCount > 1) {
-                                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
-                                    onConfigChange(updater())
-                                }
-                            }
-                            HudMetricPill(
-                                label = "FPS",
-                                selected = config.showFps,
-                                onClick = { toggleMetric(config.showFps) { config.copy(showFps = !config.showFps) } }
-                            )
-                            HudMetricPill(
-                                label = "Frametime",
-                                selected = config.showFrametime,
-                                onClick = { toggleMetric(config.showFrametime) { config.copy(showFrametime = !config.showFrametime) } }
-                            )
-                            HudMetricPill(
-                                label = "CPU",
-                                selected = config.showCpuCluster,
-                                onClick = { toggleMetric(config.showCpuCluster) { config.copy(showCpuCluster = !config.showCpuCluster) } }
-                            )
-                            HudMetricPill(
-                                label = localizedLabel("Suhu", "Temp"),
-                                selected = config.showTemp,
-                                onClick = {
-                                    toggleMetric(config.showTemp) {
-                                        val nextSource = if (config.showTemp) {
-                                            TempSensorSource.OFF
-                                        } else {
-                                            lastTempSource.takeIf { it in availableSensors } ?: TempSensorSource.BATTERY
-                                        }
-                                        config.copy(
-                                            showTemp = nextSource != TempSensorSource.OFF,
-                                            tempSource = nextSource
-                                        )
-                                    }
-                                }
-                            )
-                            HudMetricPill(
-                                label = "RAM",
-                                selected = config.showRam,
-                                onClick = { toggleMetric(config.showRam) { config.copy(showRam = !config.showRam) } }
-                            )
-                            HudMetricPill(
-                                label = localizedLabel("Profil", "Profile"),
-                                selected = config.showProfile,
-                                onClick = { toggleMetric(config.showProfile) { config.copy(showProfile = !config.showProfile) } }
-                            )
-                        }
+                val toggleMetric: (Boolean, () -> FloatingFpsConfig) -> Unit = { current, updater ->
+                    if (!current || config.activeModuleCount > 1) {
+                        LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                        onConfigChange(updater())
                     }
-
-                    TempSensorSelectorRow(
+                }
+                ConnectedSectionGroup(
+                    title = localizedLabel("Metrik overlay", "Overlay metrics")
+                ) {
+                    HudMetricSwitchRow(
+                        index = 0,
+                        count = 5,
+                        icon = Icons.Rounded.Speed,
+                        title = "FPS",
+                        subtitle = localizedLabel("Frame rate per detik", "Frames per second"),
+                        previewValue = "${telemetry.fps} FPS",
+                        checked = config.showFps,
+                        onCheckedChange = {
+                            toggleMetric(config.showFps) { config.copy(showFps = !config.showFps) }
+                        }
+                    )
+                    HudMetricSwitchRow(
                         index = 1,
-                        count = 2,
+                        count = 5,
+                        icon = Icons.Rounded.Memory,
+                        title = "CPU",
+                        subtitle = localizedLabel("Frekuensi clock tertinggi", "Peak CPU clock frequency"),
+                        previewValue = telemetry.cpuClusterLabel,
+                        checked = config.showCpuCluster,
+                        onCheckedChange = {
+                            toggleMetric(config.showCpuCluster) { config.copy(showCpuCluster = !config.showCpuCluster) }
+                        }
+                    )
+                    TempSensorSelectorRow(
+                        index = 2,
+                        count = 5,
+                        checked = config.showTemp && config.tempSource != TempSensorSource.OFF,
                         selectedSource = config.tempSource,
                         availableSources = availableSensors,
                         readings = sensorReadings,
@@ -650,6 +643,19 @@ internal fun TelemetryOverlayScreen(
                         onToggleExpand = {
                             LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
                             sensorPickerExpanded = !sensorPickerExpanded
+                        },
+                        onToggleEnabled = { enabled ->
+                            toggleMetric(config.showTemp) {
+                                val nextSource = if (!enabled) {
+                                    TempSensorSource.OFF
+                                } else {
+                                    lastTempSource.takeIf { it in availableSensors } ?: TempSensorSource.BATTERY
+                                }
+                                config.copy(
+                                    showTemp = nextSource != TempSensorSource.OFF,
+                                    tempSource = nextSource
+                                )
+                            }
                         },
                         onSelect = { source ->
                             if (source == TempSensorSource.OFF && config.showTemp && config.activeModuleCount <= 1) {
@@ -666,6 +672,30 @@ internal fun TelemetryOverlayScreen(
                                 )
                             )
                             sensorPickerExpanded = false
+                        }
+                    )
+                    HudMetricSwitchRow(
+                        index = 3,
+                        count = 5,
+                        icon = Icons.Rounded.DeveloperBoard,
+                        title = "RAM",
+                        subtitle = localizedLabel("Pemakaian memori aktif", "Active memory usage"),
+                        previewValue = telemetry.ramLabel,
+                        checked = config.showRam,
+                        onCheckedChange = {
+                            toggleMetric(config.showRam) { config.copy(showRam = !config.showRam) }
+                        }
+                    )
+                    HudMetricSwitchRow(
+                        index = 4,
+                        count = 5,
+                        icon = Icons.Rounded.Bolt,
+                        title = localizedLabel("Profil", "Profile"),
+                        subtitle = localizedLabel("Mode performa aktif", "Active performance mode"),
+                        previewValue = formatOverlayProfileName(telemetry.profileLabel),
+                        checked = config.showProfile,
+                        onCheckedChange = {
+                            toggleMetric(config.showProfile) { config.copy(showProfile = !config.showProfile) }
                         }
                     )
                 }
@@ -763,76 +793,112 @@ internal fun TelemetryOverlayScreen(
 }
 
 @Composable
-private fun HudMetricPill(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean = true,
-    onClick: () -> Unit
+private fun HudMetricSwitchRow(
+    index: Int,
+    count: Int,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    previewValue: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+    val iconBg by animateColorAsState(
+        targetValue = if (checked) scheme.secondaryContainer else scheme.surfaceContainerHigh,
         animationSpec = tween(180),
-        label = "hudMetricPillBg"
+        label = "hudRowIconBg"
     )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+    val iconTint by animateColorAsState(
+        targetValue = if (checked) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
         animationSpec = tween(180),
-        label = "hudMetricPillFg"
+        label = "hudRowIconTint"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) Color.Transparent else scheme.outlineVariant.copy(alpha = 0.6f),
-        animationSpec = tween(180),
-        label = "hudMetricPillBorder"
-    )
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleMod = pressScale(interactionSource, 0.95f)
 
     Row(
         modifier = Modifier
-            .then(pressScaleMod)
-            .clip(CircleShape)
-            .background(containerColor)
-            .border(1.dp, borderColor, CircleShape)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(
-                start = if (selected) 10.dp else 14.dp,
-                end = 14.dp,
-                top = 8.dp,
-                bottom = 8.dp
-            ),
-        verticalAlignment = Alignment.CenterVertically
+            .fillMaxWidth()
+            .clip(connectedContainerShape(index = index, count = count))
+            .background(scheme.surfaceContainerLow)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        AnimatedVisibility(
-            visible = selected,
-            enter = fadeIn(tween(150)) + expandHorizontally(tween(180)),
-            exit = fadeOut(tween(120)) + shrinkHorizontally(tween(150))
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp)
+            )
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = contentColor,
-            maxLines = 1,
-            softWrap = false
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (checked) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(scheme.primaryContainer)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = previewValue,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            thumbContent = {
+                Icon(
+                    imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                    contentDescription = null,
+                    tint = if (checked) scheme.primary else scheme.surfaceContainerHighest,
+                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                )
+            }
         )
     }
 }
@@ -909,14 +975,26 @@ private fun HudSliderRow(
 private fun TempSensorSelectorRow(
     index: Int,
     count: Int,
+    checked: Boolean,
     selectedSource: TempSensorSource,
     availableSources: List<TempSensorSource>,
     readings: Map<TempSensorSource, String>,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
     onSelect: (TempSensorSource) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val iconBg by animateColorAsState(
+        targetValue = if (checked) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = tween(180),
+        label = "hudTempIconBg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (checked) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "hudTempIconTint"
+    )
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(180),
@@ -924,8 +1002,8 @@ private fun TempSensorSelectorRow(
     )
     val selectedLabel = localizedLabel(selectedSource.labelId, selectedSource.labelEn)
     val selectedReading = readings[selectedSource].orEmpty()
-    val summary = if (selectedSource == TempSensorSource.OFF) {
-        selectedLabel
+    val summary = if (!checked) {
+        localizedLabel("Ketuk untuk memilih sensor", "Tap to choose sensor")
     } else if (selectedReading.isNotBlank()) {
         "$selectedLabel · $selectedReading"
     } else {
@@ -950,17 +1028,13 @@ private fun TempSensorSelectorRow(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (selectedSource != TempSensorSource.OFF) scheme.secondaryContainer
-                        else scheme.surfaceContainerHigh
-                    ),
+                    .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Thermostat,
                     contentDescription = null,
-                    tint = if (selectedSource != TempSensorSource.OFF) scheme.onSecondaryContainer
-                    else scheme.onSurfaceVariant,
+                    tint = iconTint,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -968,34 +1042,51 @@ private fun TempSensorSelectorRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = localizedLabel("Sensor suhu", "Temperature sensor"),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = localizedLabel("Suhu", "Temperature"),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = localizedLabel("Pilih sensor suhu", "Choose temperature sensor"),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = chevronRotation }
+                    )
+                }
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = if (selectedSource != TempSensorSource.OFF) scheme.primary else scheme.onSurfaceVariant,
+                    color = if (checked) scheme.primary else scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.ExpandMore,
-                contentDescription = localizedLabel("Pilih sensor suhu", "Choose temperature sensor"),
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(22.dp)
-                    .graphicsLayer { rotationZ = chevronRotation }
+            Switch(
+                checked = checked,
+                onCheckedChange = onToggleEnabled,
+                thumbContent = {
+                    Icon(
+                        imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = if (checked) scheme.primary else scheme.surfaceContainerHighest,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                }
             )
         }
 

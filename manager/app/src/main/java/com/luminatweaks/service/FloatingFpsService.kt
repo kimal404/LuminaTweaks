@@ -64,6 +64,7 @@ import com.luminatweaks.ui.theme.overlayPalette
 import com.luminatweaks.util.DeviceUtil
 import com.luminatweaks.util.TempSensorSource
 import com.luminatweaks.util.ThermalSensorReader
+import com.luminatweaks.util.formatOverlayProfileName
 import com.luminatweaks.util.RootUtil
 import java.io.File
 import java.util.Locale
@@ -1028,7 +1029,8 @@ private class FpsOverlayView(context: Context) : View(context) {
     private data class PillItem(
         val width: Float,
         val isFps: Boolean = false,
-        val text: String = "",
+        val label: String = "",
+        val value: String = "",
         val showRec: Boolean = false
     )
 
@@ -1075,9 +1077,9 @@ private class FpsOverlayView(context: Context) : View(context) {
         val layout = computeLayout(config.showFps, numItems, config.showProfile)
         val sig = buildSignature(layout)
         contentDescription = buildList {
-            if (config.showFps) add("FPS ${fpsLabel()}")
-            addAll(numItems.map { it.first })
-            if (config.showProfile) add(telemetry.profileLabel)
+            if (config.showFps) add("${fpsLabel()} FPS")
+            addAll(numItems.map { "${it.label} ${it.value}" })
+            if (config.showProfile) add("Profile ${formatOverlayProfileName(telemetry.profileLabel)}")
         }.joinToString(", ")
         if (relayout || sig != lastLayoutSignature) {
             lastLayoutSignature = sig
@@ -1110,20 +1112,23 @@ private class FpsOverlayView(context: Context) : View(context) {
 
     private fun scale(): Float = config.scale.coerceIn(0.8f, 1.3f)
 
-    private fun numericItems(): List<Pair<String, String>> {
-        val items = ArrayList<Pair<String, String>>(4)
-        if (config.showFrametime) {
-            val msText = if (telemetry.fps > 0) String.format(Locale.US, "%.1fms", telemetry.frametimeMs) else "--ms"
-            items.add(msText to "16.7ms")
-        }
+    private data class LabeledMetric(
+        val label: String,
+        val value: String,
+        val template: String
+    )
+
+    private fun numericItems(): List<LabeledMetric> {
+        val items = ArrayList<LabeledMetric>(3)
         if (config.showCpuCluster) {
-            items.add(telemetry.cpuClusterLabel to "3.2GHz")
+            items.add(LabeledMetric("CPU", telemetry.cpuClusterLabel, "3.3GHz"))
         }
-        if (config.showTemp) {
-            items.add(telemetry.tempLabel to "42.0°C")
+        if (config.showTemp && config.tempSource != TempSensorSource.OFF) {
+            val tag = config.tempSource.shortLabel.ifEmpty { "TEMP" }
+            items.add(LabeledMetric(tag, telemetry.tempLabel, "42.0°C"))
         }
         if (config.showRam) {
-            items.add(telemetry.ramLabel to "88%")
+            items.add(LabeledMetric("RAM", telemetry.ramLabel, "88%"))
         }
         return items
     }
@@ -1194,7 +1199,7 @@ private class FpsOverlayView(context: Context) : View(context) {
 
     private fun computeLayout(
         hasFps: Boolean,
-        numItems: List<Pair<String, String>>,
+        numItems: List<LabeledMetric>,
         hasProfile: Boolean
     ): HudLayout {
         val s = scale()
@@ -1218,21 +1223,26 @@ private class FpsOverlayView(context: Context) : View(context) {
             pills.add(PillItem(width = w, isFps = true, showRec = showRec))
         }
 
-        numItems.forEach { (itemText, template) ->
+        val labelGap = 3.5f * dp
+        numItems.forEach { metric ->
             val showRec = telemetry.isRecording && !recAssigned
             if (showRec) recAssigned = true
             val recExtra = if (showRec) recDot + 5f * dp else 0f
-            val itemTextW = max(extraPaint.measureText(template), extraPaint.measureText(itemText))
-            val w = pillPadH * 2f + recExtra + itemTextW
-            pills.add(PillItem(width = w, text = itemText, showRec = showRec))
+            val lblW = labelPaint.measureText(metric.label)
+            val valW = max(extraPaint.measureText(metric.template), extraPaint.measureText(metric.value))
+            val w = pillPadH * 2f + recExtra + lblW + labelGap + valW
+            pills.add(PillItem(width = w, label = metric.label, value = metric.value, showRec = showRec))
         }
 
         if (hasProfile) {
             val showRec = telemetry.isRecording && !recAssigned
             if (showRec) recAssigned = true
             val recExtra = if (showRec) recDot + 5f * dp else 0f
-            val w = pillPadH * 2f + recExtra + extraPaint.measureText(telemetry.profileLabel)
-            pills.add(PillItem(width = w, text = telemetry.profileLabel, showRec = showRec))
+            val profVal = formatOverlayProfileName(telemetry.profileLabel)
+            val lblW = labelPaint.measureText("Profile")
+            val valW = max(extraPaint.measureText("Perf"), extraPaint.measureText(profVal))
+            val w = pillPadH * 2f + recExtra + lblW + labelGap + valW
+            pills.add(PillItem(width = w, label = "Profile", value = profVal, showRec = showRec))
         }
 
         val maxContentW = if (maxAvailableWidthPx > padOuter * 2f) {
@@ -1375,14 +1385,23 @@ private class FpsOverlayView(context: Context) : View(context) {
                     labelPaint.alpha = 180
                     drawCentered(canvas, "FPS", labelPaint, x, cy)
                 } else {
-                    extraPaint.color = palette.onSurface
-                    val contentW = recExtra + extraPaint.measureText(pill.text)
+                    val labelGap = 3.5f * dp
+                    val lblW = if (pill.label.isNotEmpty()) labelPaint.measureText(pill.label) else 0f
+                    val valW = extraPaint.measureText(pill.value)
+                    val contentW = recExtra + (if (pill.label.isNotEmpty()) lblW + labelGap else 0f) + valW
                     var x = cursorX + (pill.width - contentW) / 2f
                     if (pill.showRec) {
                         canvas.drawCircle(x + recDot / 2f, cy, recDot / 2f, recDotPaint)
                         x += recDot + 5f * dp
                     }
-                    drawCentered(canvas, pill.text, extraPaint, x, cy)
+                    if (pill.label.isNotEmpty()) {
+                        labelPaint.color = palette.onSurface
+                        labelPaint.alpha = 180
+                        drawCentered(canvas, pill.label, labelPaint, x, cy)
+                        x += lblW + labelGap
+                    }
+                    extraPaint.color = palette.onSurface
+                    drawCentered(canvas, pill.value, extraPaint, x, cy)
                 }
 
                 cursorX += pill.width
