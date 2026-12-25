@@ -1,8 +1,7 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
 
 package com.luminatweaks.gamedeck
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,12 +9,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -23,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeveloperBoard
-import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Memory
@@ -51,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -67,10 +64,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.screen.FloatingFpsConfig
-import com.luminatweaks.ui.screen.FpsHeroMetricTile
 import com.luminatweaks.ui.screen.FpsLayoutStyleGallery
 import com.luminatweaks.ui.screen.FpsMetricBentoTile
+import com.luminatweaks.ui.screen.FpsOverlayLayoutStyle
 import com.luminatweaks.ui.screen.FpsOverlayStyledPreview
+import com.luminatweaks.ui.screen.FpsPreviewScaledHost
 import com.luminatweaks.ui.screen.FpsQuickActionPill
 import com.luminatweaks.ui.screen.TempSensorPickerCard
 import com.luminatweaks.util.TempSensorSource
@@ -114,22 +112,14 @@ internal fun DeckFpsMeterPanel(
     var lastSentScale by remember { mutableFloatStateOf(config.scale.coerceIn(scaleRange)) }
     var alphaDraft by remember { mutableFloatStateOf(config.bgAlpha.coerceIn(alphaRange)) }
     var lastSentAlpha by remember { mutableFloatStateOf(config.bgAlpha.coerceIn(alphaRange)) }
-    var lastTempSource by remember {
-        mutableStateOf(
-            if (config.tempSource != TempSensorSource.OFF) config.tempSource else TempSensorSource.BATTERY
-        )
-    }
     var sensorPickerExpanded by remember { mutableStateOf(false) }
     val availableSensors = remember { ThermalSensorReader.availableSources() }
-    val gpuTempAvailable = remember { ThermalSensorReader.isAvailable(TempSensorSource.GPU) }
-    var sensorReadings by remember { mutableStateOf<Map<TempSensorSource, String>>(emptyMap()) }
-
-    LaunchedEffect(config.tempSource) {
-        if (config.tempSource != TempSensorSource.OFF) {
-            lastTempSource = config.tempSource
-        }
+    var sensorReadings by remember {
+        val initial: Map<TempSensorSource, String> = emptyMap()
+        mutableStateOf(initial)
     }
-    LaunchedEffect(sensorPickerExpanded, config.tempSource, config.showGpuTemp) {
+
+    LaunchedEffect(sensorPickerExpanded, config.tempSource) {
         sensorReadings = withContext(Dispatchers.IO) {
             availableSensors
                 .filter { it != TempSensorSource.OFF }
@@ -156,8 +146,11 @@ internal fun DeckFpsMeterPanel(
         config.copy(scale = scaleDraft, bgAlpha = alphaDraft)
     }
 
+    val activeCount = config.activeModuleCount
+    val canRestore = config != config.restoredDefaults()
+
     val toggleMetric: (Boolean, () -> FloatingFpsConfig) -> Unit = { current, updater ->
-        if (!current || config.activeModuleCount > 1) {
+        if (!current || activeCount > 1) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onChange(updater())
         }
@@ -186,11 +179,10 @@ internal fun DeckFpsMeterPanel(
     val displayGpuLoad = if (state.gpuPercent > 0) "${state.gpuPercent}%" else "58%"
     val rawProfile = if (state.profileAutoMode) state.profile else state.profileOverride
     val displayProfile = formatOverlayProfileName(rawProfile)
-    val liveGpuTemp = sensorReadings[TempSensorSource.GPU].takeIf { !it.isNullOrBlank() } ?: "45.1°C"
     val liveSelectedTemp = sensorReadings[config.tempSource].takeIf { !it.isNullOrBlank() }
         ?: state.tempLabel.takeIf { it.isNotBlank() && it != "--" }
         ?: "38.1°C"
-    val dotColor = scheme.outlineVariant.copy(alpha = 0.35f)
+    val dotColor = scheme.outlineVariant.copy(alpha = 0.28f)
     val resetDesc = deckLabel("Pulihkan pengaturan default", "Restore default settings")
 
     Column(
@@ -206,14 +198,19 @@ internal fun DeckFpsMeterPanel(
                 Row(
                     modifier = Modifier
                         .height(30.dp)
-                        .then(pressScale(resetSrc, 0.94f))
+                        .graphicsLayer { alpha = if (canRestore) 1f else 0.45f }
+                        .then(pressScale(resetSrc, 0.94f, canRestore))
                         .clip(CircleShape)
-                        .background(scheme.errorContainer)
+                        .background(scheme.surfaceContainerHigh)
                         .semantics {
                             role = Role.Button
                             contentDescription = resetDesc
                         }
-                        .clickable(interactionSource = resetSrc, indication = null) {
+                        .clickable(
+                            enabled = canRestore,
+                            interactionSource = resetSrc,
+                            indication = null
+                        ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             scaleDraft = 1.0f
                             lastSentScale = 1.0f
@@ -229,7 +226,7 @@ internal fun DeckFpsMeterPanel(
                     Icon(
                         imageVector = Icons.Rounded.RestartAlt,
                         contentDescription = null,
-                        tint = scheme.onErrorContainer,
+                        tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
@@ -238,7 +235,7 @@ internal fun DeckFpsMeterPanel(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = fpsNoFontPadding
                         ),
-                        color = scheme.onErrorContainer,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
@@ -252,7 +249,6 @@ internal fun DeckFpsMeterPanel(
                 .deckFadingScroll(),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            // 1. Hero viewport + fused quick toggles
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(outerCorner),
@@ -265,19 +261,12 @@ internal fun DeckFpsMeterPanel(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(if (compact) 86.dp else 100.dp)
+                            .heightIn(min = if (compact) 86.dp else 98.dp)
                             .clip(RoundedCornerShape((outerCorner - 6.dp).coerceAtLeast(12.dp)))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        scheme.surfaceContainerLow,
-                                        scheme.primaryContainer.copy(alpha = if (config.enabled) 0.24f else 0.08f)
-                                    )
-                                )
-                            )
+                            .background(scheme.surfaceContainerLow)
                             .clipToBounds()
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
+                        Canvas(modifier = Modifier.matchParentSize()) {
                             val step = 14.dp.toPx()
                             val radius = 1.dp.toPx()
                             var y = step / 2f
@@ -300,7 +289,7 @@ internal fun DeckFpsMeterPanel(
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.85f))
+                                    .background(scheme.surfaceContainerHigh)
                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -312,9 +301,13 @@ internal fun DeckFpsMeterPanel(
                                         .background(if (config.enabled) scheme.primary else scheme.onSurfaceVariant)
                                 )
                                 Text(
-                                    text = if (config.enabled) "LIVE" else "STANDBY",
+                                    text = if (config.enabled) {
+                                        deckLabel("Aktif", "Live")
+                                    } else {
+                                        deckLabel("Siaga", "Standby")
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         platformStyle = fpsNoFontPadding
                                     ),
                                     color = if (config.enabled) scheme.primary else scheme.onSurfaceVariant
@@ -323,7 +316,7 @@ internal fun DeckFpsMeterPanel(
                             Text(
                                 text = deckLabel(config.layoutStyle.labelId, config.layoutStyle.labelEn),
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     platformStyle = fpsNoFontPadding
                                 ),
                                 color = scheme.onSurfaceVariant
@@ -332,23 +325,30 @@ internal fun DeckFpsMeterPanel(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .padding(top = 16.dp, start = 8.dp, end = 8.dp)
-                                .graphicsLayer {
-                                    scaleX = previewConfig.scale
-                                    scaleY = previewConfig.scale
-                                }
+                                .fillMaxWidth()
+                                .padding(
+                                    top = 28.dp,
+                                    bottom = 12.dp,
+                                    start = 8.dp,
+                                    end = 8.dp
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            FpsOverlayStyledPreview(
-                                config = previewConfig,
-                                fpsValue = displayFps,
-                                cpuLoadLabel = displayCpuLoad,
-                                cpuClockLabel = "3.3GHz",
-                                gpuLoadLabel = displayGpuLoad,
-                                gpuTempLabel = liveGpuTemp,
-                                tempLabel = liveSelectedTemp,
-                                ramLabel = "54%",
-                                profileLabel = displayProfile
-                            )
+                            FpsPreviewScaledHost(
+                                scale = previewConfig.scale,
+                                singleLine = previewConfig.layoutStyle == FpsOverlayLayoutStyle.COMPACT
+                            ) {
+                                FpsOverlayStyledPreview(
+                                    config = previewConfig,
+                                    fpsValue = displayFps,
+                                    cpuLoadLabel = displayCpuLoad,
+                                    cpuClockLabel = "3.3GHz",
+                                    gpuLoadLabel = displayGpuLoad,
+                                    tempLabel = liveSelectedTemp,
+                                    ramLabel = "54%",
+                                    profileLabel = displayProfile
+                                )
+                            }
                         }
                     }
 
@@ -359,7 +359,7 @@ internal fun DeckFpsMeterPanel(
                         FpsQuickActionPill(
                             icon = Icons.Rounded.Visibility,
                             title = deckLabel("Overlay", "Overlay"),
-                            subtitle = if (config.enabled) deckLabel("Aktif", "Active") else deckLabel("Mati", "Off"),
+                            subtitle = if (config.enabled) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
                             active = config.enabled,
                             accent = true,
                             compact = true,
@@ -371,8 +371,8 @@ internal fun DeckFpsMeterPanel(
                         )
                         FpsQuickActionPill(
                             icon = Icons.Rounded.SportsEsports,
-                            title = deckLabel("Game saja", "Games only"),
-                            subtitle = if (config.autoGame) deckLabel("Otomatis", "Auto") else deckLabel("Semua", "Always"),
+                            title = deckLabel("Hanya di game", "Games only"),
+                            subtitle = if (config.autoGame) deckLabel("Otomatis", "Auto") else deckLabel("Semua layar", "All screens"),
                             active = config.autoGame,
                             accent = false,
                             compact = true,
@@ -386,7 +386,6 @@ internal fun DeckFpsMeterPanel(
                 }
             }
 
-            // 2. Layout Style visual gallery
             FpsMeterGroupHeader(
                 icon = Icons.Rounded.ViewQuilt,
                 title = deckLabel("Gaya layout", "Layout style")
@@ -400,29 +399,42 @@ internal fun DeckFpsMeterPanel(
                 }
             )
 
-            // 3. Bento Metrics Grid
             FpsMeterGroupHeader(
                 icon = Icons.Rounded.Insights,
                 title = deckLabel("Metrik overlay", "Overlay metrics"),
-                trailing = "${config.activeModuleCount} " + deckLabel("aktif", "on")
+                trailing = "$activeCount " + deckLabel("aktif", "active")
             )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FpsHeroMetricTile(
-                    icon = Icons.Rounded.Speed,
-                    title = "FPS",
-                    subtitle = deckLabel("Frame rate layar real-time", "Real-time frame rate"),
-                    valueText = "$displayFps FPS",
-                    checked = config.showFps,
-                    compact = true,
-                    onClick = { toggleMetric(config.showFps) { latestConfig.copy(showFps = !latestConfig.showFps) } }
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FpsMetricBentoTile(
+                        icon = Icons.Rounded.Speed,
+                        title = "FPS",
+                        valueText = "$displayFps FPS",
+                        checked = config.showFps,
+                        compact = true,
+                        onClick = { toggleMetric(config.showFps) { latestConfig.copy(showFps = !latestConfig.showFps) } },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FpsMetricBentoTile(
+                        icon = Icons.Rounded.DeveloperBoard,
+                        title = "RAM",
+                        valueText = "54%",
+                        checked = config.showRam,
+                        compact = true,
+                        onClick = { toggleMetric(config.showRam) { latestConfig.copy(showRam = !latestConfig.showRam) } },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FpsMetricBentoTile(
                         icon = Icons.Rounded.Memory,
-                        title = deckLabel("Load CPU", "CPU Load"),
+                        title = deckLabel("Load CPU", "CPU load"),
                         valueText = displayCpuLoad,
                         checked = config.showCpuLoad,
                         compact = true,
@@ -431,7 +443,7 @@ internal fun DeckFpsMeterPanel(
                     )
                     FpsMetricBentoTile(
                         icon = Icons.Rounded.Bolt,
-                        title = deckLabel("Clock CPU", "CPU Clock"),
+                        title = deckLabel("Clock CPU", "CPU clock"),
                         valueText = "3.3GHz",
                         checked = config.showCpuCluster,
                         compact = true,
@@ -445,35 +457,11 @@ internal fun DeckFpsMeterPanel(
                 ) {
                     FpsMetricBentoTile(
                         icon = Icons.Rounded.GraphicEq,
-                        title = deckLabel("Load GPU", "GPU Load"),
+                        title = deckLabel("Load GPU", "GPU load"),
                         valueText = displayGpuLoad,
                         checked = config.showGpuLoad,
                         compact = true,
                         onClick = { toggleMetric(config.showGpuLoad) { latestConfig.copy(showGpuLoad = !latestConfig.showGpuLoad) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FpsMetricBentoTile(
-                        icon = Icons.Rounded.DeviceThermostat,
-                        title = deckLabel("Suhu GPU", "GPU Temp"),
-                        valueText = if (gpuTempAvailable) liveGpuTemp else "N/A",
-                        checked = config.showGpuTemp && gpuTempAvailable,
-                        enabled = gpuTempAvailable,
-                        compact = true,
-                        onClick = { toggleMetric(config.showGpuTemp) { latestConfig.copy(showGpuTemp = !latestConfig.showGpuTemp) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FpsMetricBentoTile(
-                        icon = Icons.Rounded.DeveloperBoard,
-                        title = "RAM",
-                        valueText = "54%",
-                        checked = config.showRam,
-                        compact = true,
-                        onClick = { toggleMetric(config.showRam) { latestConfig.copy(showRam = !latestConfig.showRam) } },
                         modifier = Modifier.weight(1f)
                     )
                     FpsMetricBentoTile(
@@ -501,9 +489,6 @@ internal fun DeckFpsMeterPanel(
                             return@TempSensorPickerCard
                         }
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (source != TempSensorSource.OFF) {
-                            lastTempSource = source
-                        }
                         onChange(
                             latestConfig.copy(
                                 showTemp = source != TempSensorSource.OFF,
@@ -515,7 +500,6 @@ internal fun DeckFpsMeterPanel(
                 )
             }
 
-            // 4. Appearance sliders
             FpsMeterGroupHeader(
                 icon = Icons.Rounded.Tune,
                 title = deckLabel("Tampilan", "Appearance")
