@@ -33,7 +33,8 @@ data class MapButton(
     val repeatIntervalMs: Long = 82L,
     val repeatHoldMs: Long = 38L,
     val repeatRadiusPct: Int = 0,
-    val repeatTriggerMode: RepeatTriggerMode = DEFAULT_REPEAT_TRIGGER_MODE
+    val repeatTriggerMode: RepeatTriggerMode = DEFAULT_REPEAT_TRIGGER_MODE,
+    val name: String? = null
 )
 
 data class MacroStep(
@@ -139,6 +140,7 @@ object MappingJson {
                     put("repeatHold", clampRepeatHoldMs(b.repeatHoldMs, b.repeatIntervalMs))
                     put("repeatRadius", b.repeatRadiusPct.coerceIn(0, 100))
                     put("repeatTriggerMode", b.repeatTriggerMode.name)
+                    put("name", b.name?.takeIf { it.isNotBlank() }?.take(40) ?: JSONObject.NULL)
                 })
             }
         })
@@ -194,7 +196,8 @@ object MappingJson {
                         repeatRadiusPct = o.optInt("repeatRadius", DEFAULT_REPEAT_RADIUS_PCT).coerceIn(0, 100),
                         repeatTriggerMode = runCatching {
                             RepeatTriggerMode.valueOf(o.optString("repeatTriggerMode", DEFAULT_REPEAT_TRIGGER_MODE.name))
-                        }.getOrDefault(DEFAULT_REPEAT_TRIGGER_MODE)
+                        }.getOrDefault(DEFAULT_REPEAT_TRIGGER_MODE),
+                        name = if (o.isNull("name")) null else o.optString("name").trim().take(40).takeIf { it.isNotBlank() }
                     )
                 }
             }.orEmpty()
@@ -338,6 +341,7 @@ object MappingPresetCodec {
                         put("repeatHold", clampRepeatHoldMs(b.repeatHoldMs, b.repeatIntervalMs))
                         put("repeatRadius", b.repeatRadiusPct.coerceIn(0, 100))
                         put("repeatTriggerMode", b.repeatTriggerMode.name)
+                        put("name", b.name?.takeIf { it.isNotBlank() }?.take(MAX_NAME_LEN) ?: JSONObject.NULL)
                     })
                 }
             })
@@ -432,7 +436,8 @@ object MappingPresetCodec {
                     repeatRadiusPct = o.optInt("repeatRadius", DEFAULT_REPEAT_RADIUS_PCT).coerceIn(0, 100),
                     repeatTriggerMode = runCatching {
                         RepeatTriggerMode.valueOf(o.optString("repeatTriggerMode", DEFAULT_REPEAT_TRIGGER_MODE.name))
-                    }.getOrDefault(DEFAULT_REPEAT_TRIGGER_MODE)
+                    }.getOrDefault(DEFAULT_REPEAT_TRIGGER_MODE),
+                    name = if (o.isNull("name")) null else o.optString("name").trim().take(MAX_NAME_LEN).takeIf { it.isNotBlank() }
                 )
             }
         }.orEmpty()

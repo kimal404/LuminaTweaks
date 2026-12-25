@@ -158,6 +158,9 @@ class GameDeckRecordService : Service() {
     @Volatile
     private var paused = false
 
+    @Volatile
+    private var destroyed = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -199,7 +202,7 @@ class GameDeckRecordService : Service() {
         }
 
         try {
-            val notification = buildNotification("Menyiapkan rekaman...")
+            val notification = buildNotification(deckText(this, "Menyiapkan rekaman...", "Preparing recording..."))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 var fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                 if (effectiveAudio != ScreenRecordAudioMode.OFF && hasAudioPerm) {
@@ -312,17 +315,22 @@ class GameDeckRecordService : Service() {
         bitrateBps: Int,
         outputFile: File
     ): Pair<MediaRecorder, Int> {
-        return try {
-            createPreparedRecorder(width, height, preferredFps, bitrateBps, outputFile) to preferredFps
-        } catch (e: Exception) {
-            if (preferredFps > 60) {
-                Log.w(TAG, "MediaRecorder prepare failed at ${preferredFps}fps, falling back to 60fps", e)
+        val candidates = buildList {
+            add(preferredFps)
+            if (preferredFps > 90) add(90)
+            if (preferredFps > 60) add(60)
+        }
+        var lastError: Exception? = null
+        for (fps in candidates) {
+            try {
+                return createPreparedRecorder(width, height, fps, bitrateBps, outputFile) to fps
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "MediaRecorder prepare failed at ${fps}fps", e)
                 runCatching { outputFile.delete() }
-                createPreparedRecorder(width, height, 60, bitrateBps, outputFile) to 60
-            } else {
-                throw e
             }
         }
+        throw lastError ?: IllegalStateException("MediaRecorder prepare failed")
     }
 
     private fun createPreparedRecorder(
@@ -487,8 +495,12 @@ class GameDeckRecordService : Service() {
                     emitNotice(deckText(this@GameDeckRecordService, "Rekaman gagal disimpan", "Failed to save recording"), "error")
                 }
                 withContext(Dispatchers.Main) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    if (!destroyed) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    } else {
+                        serviceScope.cancel()
+                    }
                 }
             }
         }
@@ -724,13 +736,14 @@ class GameDeckRecordService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         timerJob?.cancel()
         if (recordingActive && !stopping.get()) {
             stopAndSaveRecording()
         } else if (!_sessionState.value.isSaving) {
             cleanupTempFiles()
+            serviceScope.cancel()
         }
-        serviceScope.cancel()
         super.onDestroy()
     }
 }

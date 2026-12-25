@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.luminatweaks.gamedeck
 
 import android.content.ComponentName
@@ -15,12 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -74,13 +71,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.luminatweaks.ui.component.pressScale
 import java.util.Locale
 import kotlin.math.PI
@@ -129,6 +131,8 @@ object DeckMusic {
     private var controller: MediaController? = null
     private var lastArtSrc: Bitmap? = null
     private var lastArtScaled: Bitmap? = null
+    private var pendingActionToken = 0L
+    private var pendingFallback: Runnable? = null
 
     private val callback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = refresh()
@@ -319,6 +323,10 @@ object DeckMusic {
     }
 
     private fun perform(act: Act) {
+        val token = ++pendingActionToken
+        pendingFallback?.let { main.removeCallbacks(it) }
+        pendingFallback = null
+
         val c = controller
         if (c == null) {
             rootDispatch(act)
@@ -336,7 +344,8 @@ object DeckMusic {
             }
         }
         val wait = if (act == Act.NEXT || act == Act.PREV) 800L else 500L
-        main.postDelayed({
+        val step1 = Runnable {
+            if (token != pendingActionToken) return@Runnable
             if (worked(act, before)) {
                 say("${act.cmd}: transport ok")
             } else {
@@ -345,18 +354,26 @@ object DeckMusic {
                     c.dispatchMediaButtonEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, act.key, 0))
                     c.dispatchMediaButtonEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, act.key, 0))
                 }
-                main.postDelayed({
+                val step2 = Runnable {
+                    if (token != pendingActionToken) return@Runnable
                     if (worked(act, before)) {
                         say("${act.cmd}: tombol media ok")
                     } else {
                         rootDispatch(act)
-                        main.postDelayed({
+                        val step3 = Runnable {
+                            if (token != pendingActionToken) return@Runnable
                             say(if (worked(act, before)) "${act.cmd}: root ok" else "${act.cmd}: gagal semua")
-                        }, wait)
+                        }
+                        pendingFallback = step3
+                        main.postDelayed(step3, wait)
                     }
-                }, wait)
+                }
+                pendingFallback = step2
+                main.postDelayed(step2, wait)
             }
-        }, wait)
+        }
+        pendingFallback = step1
+        main.postDelayed(step1, wait)
     }
 
     private fun rootDispatch(act: Act) {
@@ -376,13 +393,6 @@ object DeckMusic {
 
 /* ======================= UI ======================= */
 
-private fun musicTxt(size: TextUnit, weight: FontWeight = FontWeight.SemiBold, tnum: Boolean = false) = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
-
 private fun musicClock(ms: Long): String {
     val t = (ms / 1000).coerceAtLeast(0L)
     return String.format(Locale.US, "%d:%02d", t / 60, t % 60)
@@ -398,14 +408,23 @@ internal fun DeckMusicCard(
     val info by DeckMusic.state.collectAsState()
     LaunchedEffect(Unit) { DeckMusic.start(ctx) }
 
-    val pos by produceState(0L, info.title, info.playing) {
+    var seekTick by remember { mutableStateOf(0) }
+    val pos by produceState(DeckMusic.positionNow(), info.title, info.playing, info.durationMs, seekTick) {
+        value = DeckMusic.positionNow()
+        if (!info.playing) return@produceState
         while (true) {
-            value = DeckMusic.positionNow()
             delay(400)
+            value = DeckMusic.positionNow()
         }
     }
 
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val noPad = remember { PlatformTextStyle(includeFontPadding = false) }
+    val openAppDesc = deckLabel("Buka aplikasi musik", "Open music app")
+    val prevDesc = deckLabel("Lagu sebelumnya", "Previous track")
+    val playPauseDesc = if (info.playing) deckLabel("Jeda", "Pause") else deckLabel("Putar", "Play")
+    val nextDesc = deckLabel("Lagu berikutnya", "Next track")
     val duration = info.durationMs
     val frac = if (duration > 0L) (pos.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val artSrc = remember { MutableInteractionSource() }
@@ -428,7 +447,14 @@ internal fun DeckMusicCard(
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(scheme.secondaryContainer)
-                        .clickable(interactionSource = artSrc, indication = null) { DeckMusic.openApp(ctx) },
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = openAppDesc
+                        }
+                        .clickable(interactionSource = artSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            DeckMusic.openApp(ctx)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     val art = info.art
@@ -454,33 +480,44 @@ internal fun DeckMusicCard(
                 ) {
                     Text(
                         text = info.title.ifBlank { if (preview) deckLabel("Tidak ada musik", "No music") else "-" },
-                        style = musicTxt(12.sp, FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = noPad
+                        ),
                         color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = info.artist.ifBlank { "-" },
-                        style = musicTxt(10.5.sp, FontWeight.Medium),
+                        style = MaterialTheme.typography.bodySmall.copy(platformStyle = noPad),
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                MusicRoundButton(Icons.Rounded.SkipPrevious, 32, false, playing = false) { DeckMusic.previous() }
+                MusicRoundButton(Icons.Rounded.SkipPrevious, prevDesc, 32, false, playing = false) { DeckMusic.previous() }
                 MusicRoundButton(
                     if (info.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    playPauseDesc,
                     38,
                     true,
                     playing = info.playing
                 ) { DeckMusic.playPause() }
-                MusicRoundButton(Icons.Rounded.SkipNext, 32, false, playing = false) { DeckMusic.next() }
+                MusicRoundButton(Icons.Rounded.SkipNext, nextDesc, 32, false, playing = false) { DeckMusic.next() }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(musicClock(pos), style = musicTxt(9.5.sp, FontWeight.Medium, true), color = scheme.onSurfaceVariant)
+                Text(
+                    musicClock(pos),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = noPad
+                    ),
+                    color = scheme.onSurfaceVariant
+                )
                 MusicWaveBar(
                     frac = frac,
                     playing = info.playing,
@@ -488,9 +525,19 @@ internal fun DeckMusicCard(
                         .weight(1f)
                         .height(24.dp)
                 ) { f ->
-                    if (duration > 0L) DeckMusic.seekTo((f * duration).toLong())
+                    if (duration > 0L) {
+                        DeckMusic.seekTo((f * duration).toLong())
+                        seekTick++
+                    }
                 }
-                Text(musicClock(duration), style = musicTxt(9.5.sp, FontWeight.Medium, true), color = scheme.onSurfaceVariant)
+                Text(
+                    musicClock(duration),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = noPad
+                    ),
+                    color = scheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -499,16 +546,19 @@ internal fun DeckMusicCard(
 @Composable
 private fun MusicRoundButton(
     icon: ImageVector,
+    contentDescription: String,
     sizeDp: Int,
     filled: Boolean,
     playing: Boolean,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val haptic = LocalHapticFeedback.current
     val src = remember { MutableInteractionSource() }
     val corner by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (filled && playing) 12.dp else (sizeDp / 2).dp,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f),
+        animationSpec = motion.fastSpatialSpec<Dp>(),
         label = "musicBtnCorner"
     )
     Box(
@@ -517,7 +567,14 @@ private fun MusicRoundButton(
             .then(pressScale(src, 0.9f))
             .clip(RoundedCornerShape(corner))
             .background(if (filled) scheme.primary else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(interactionSource = src, indication = null, onClick = onClick),
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .clickable(interactionSource = src, indication = null) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -542,17 +599,27 @@ private fun MusicWaveBar(
     val currentDragFrac by rememberUpdatedState(dragFrac)
     val currentSeek by rememberUpdatedState(onSeekFraction)
     val shown = if (dragging) dragFrac else frac
+    val motion = MaterialTheme.motionScheme
     val amp by animateFloatAsState(
         targetValue = if (playing && !dragging) 1f else 0f,
-        animationSpec = tween(300),
+        animationSpec = motion.fastEffectsSpec<Float>(),
         label = "waveAmp"
     )
-    val phase: Float by rememberInfiniteTransition(label = "wave").animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
-        label = "wavePhase"
-    )
+    val phaseState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing, dragging) {
+        if (!playing || dragging) return@LaunchedEffect
+        var lastNs = 0L
+        val twoPi = (2.0 * PI).toFloat()
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { frameNs ->
+                if (lastNs != 0L) {
+                    val dt = ((frameNs - lastNs).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
+                    phaseState.floatValue = (phaseState.floatValue + dt * (twoPi / 1.8f)) % twoPi
+                }
+                lastNs = frameNs
+            }
+        }
+    }
     val fillColor = scheme.primary
     val trackColor = scheme.onSurface.copy(alpha = 0.12f)
 
@@ -590,6 +657,7 @@ private fun MusicWaveBar(
         val wavelength = 22.dp.toPx()
         val endX = (w * shown).coerceIn(0f, w)
         val twoPi = (2 * PI).toFloat()
+        val phase = phaseState.floatValue
 
         drawLine(
             color = trackColor,

@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.luminatweaks.ui.screen.FloatingFpsConfig
 import java.util.Locale
 
-val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "refresh_rate", "music", "charge_hold", "fps_monitor", "sliders")
+val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "refresh_rate", "music", "charge_hold", "fps_monitor", "screen_record", "fps_log", "sliders")
 
 enum class GameDeckSide(val key: String) {
     LEFT("left"),
@@ -58,8 +58,8 @@ data class GameDeckConfig(
     val enabled: Boolean = false,
     val autoGame: Boolean = true,
     val side: GameDeckSide = GameDeckSide.LEFT,
-    val opacity: Float = 0.94f,
-    val blurRadiusDp: Int = 18,
+    val opacity: Float = 0.96f,
+    val blurRadiusDp: Int = 24,
     val quickApps: Set<String> = emptySet(),
     val edgeYOffsetPx: Int = 0,
     val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
@@ -78,8 +78,8 @@ data class GameDeckQuickApp(
 data class GameDeckUiState(
     val expanded: Boolean = false,
     val side: GameDeckSide = GameDeckSide.LEFT,
-    val opacity: Float = 0.94f,
-    val blurRadiusDp: Int = 18,
+    val opacity: Float = 0.96f,
+    val blurRadiusDp: Int = 24,
     val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
     val cornerRadiusDp: Int = 22,
     val density: GameDeckDensity = GameDeckDensity.COMPACT,
@@ -114,6 +114,8 @@ data class GameDeckUiState(
     val showRefreshRateWidget: Boolean = true,
     val showChargeHoldWidget: Boolean = true,
     val showFpsMonitorWidget: Boolean = true,
+    val showScreenRecordWidget: Boolean = true,
+    val showFpsLogWidget: Boolean = true,
     val showKeepScreenOnWidget: Boolean = true,
     val showSlidersWidget: Boolean = true,
     val widgetOrder: List<String> = DEFAULT_DASHBOARD_WIDGET_ORDER,
@@ -130,6 +132,7 @@ data class GameDeckUiState(
     val statusBannerIcon: String = "check_circle",
     val statusBannerKey: Long = 0L,
     val crosshair: CrosshairConfig = CrosshairConfig(),
+    val colorFilter: ColorFilterConfig = ColorFilterConfig(),
     val mapping: MappingConfig = MappingConfig(false, emptyList(), emptyList()),
     val mappingRootReady: Boolean = false,
     val mappingError: String? = null,
@@ -139,6 +142,7 @@ data class GameDeckUiState(
     val isScreenRecording: Boolean = false,
     val isScreenRecordPaused: Boolean = false,
     val isScreenRecordSaving: Boolean = false,
+    val isBenchmarkRecording: Boolean = false,
     val screenRecordElapsedSec: Int = 0,
     val quickApps: List<GameDeckQuickApp> = emptyList()
 )
@@ -152,8 +156,8 @@ object GameDeckPrefs {
             enabled = sp.getBoolean("enabled", false),
             autoGame = sp.getBoolean("auto_game", true),
             side = GameDeckSide.fromKey(sp.getString("side", GameDeckSide.LEFT.key)),
-            opacity = sp.getFloat("opacity", 0.94f).coerceIn(0.45f, 1f),
-            blurRadiusDp = sp.getInt("blur_radius_dp", 18).coerceIn(0, 40),
+            opacity = sp.getFloat("opacity", 0.96f).coerceIn(0.45f, 1f),
+            blurRadiusDp = sp.getInt("blur_radius_dp", 24).coerceIn(0, 40),
             quickApps = sp.getStringSet("quick_apps", emptySet()).orEmpty().toSet(),
             edgeYOffsetPx = sp.getInt("edge_y_offset_px", 0),
             telemetryStyle = GameDeckTelemetryStyle.fromKey(sp.getString("telemetry_style", GameDeckTelemetryStyle.RING.key)),
@@ -197,6 +201,8 @@ object GameDeckPrefs {
         val showRefreshRate: Boolean = true,
         val showChargeHold: Boolean = true,
         val showFpsMonitor: Boolean = true,
+        val showScreenRecord: Boolean = true,
+        val showFpsLog: Boolean = true,
         val showKeepScreenOn: Boolean = true,
         val showSliders: Boolean = true,
         val order: List<String> = DEFAULT_DASHBOARD_WIDGET_ORDER
@@ -211,6 +217,8 @@ object GameDeckPrefs {
             showRefreshRate = sp.getBoolean("widget_refresh_rate", true),
             showChargeHold = sp.getBoolean("widget_charge_hold", true),
             showFpsMonitor = sp.getBoolean("widget_fps_monitor", true),
+            showScreenRecord = sp.getBoolean("widget_screen_record", true),
+            showFpsLog = sp.getBoolean("widget_fps_log", true),
             showKeepScreenOn = sp.getBoolean("widget_keep_screen_on", true),
             showSliders = sp.getBoolean("widget_sliders", true),
             order = normalizeWidgetOrder(sp.getString("widget_order", null))
@@ -226,6 +234,8 @@ object GameDeckPrefs {
             .putBoolean("widget_refresh_rate", widgets.showRefreshRate)
             .putBoolean("widget_charge_hold", widgets.showChargeHold)
             .putBoolean("widget_fps_monitor", widgets.showFpsMonitor)
+            .putBoolean("widget_screen_record", widgets.showScreenRecord)
+            .putBoolean("widget_fps_log", widgets.showFpsLog)
             .putBoolean("widget_keep_screen_on", widgets.showKeepScreenOn)
             .putBoolean("widget_sliders", widgets.showSliders)
             .putString("widget_order", normalizeWidgetOrder(widgets.order.joinToString(",")).joinToString(","))

@@ -10,26 +10,14 @@ import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.PanToolAlt
-import androidx.compose.material.icons.rounded.ScreenLockRotation
-import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,11 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.luminatweaks.util.RootUtil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.sync.Mutex
@@ -57,8 +42,12 @@ data class GameLockConfig(
     val swipeStabilize: Boolean = false
 ) {
     fun sanitized(): GameLockConfig = copy(
+        blockNav = false,
+        blockEdgePanel = false,
+        blockThreeFingerShot = false,
         edgeAntiTouchDp = edgeAntiTouchDp.coerceIn(0, MAX_EDGE_ANTI_TOUCH_DP),
-        touchSensitivity = touchSensitivity?.coerceIn(0, 100)
+        touchSensitivity = null,
+        swipeStabilize = false
     )
 
     companion object {
@@ -391,31 +380,18 @@ internal class GameLockOverlay(
 @Composable
 internal fun DeckGameLockPanel(
     config: GameLockConfig,
-    caps: GameLockCaps,
-    rotationLocked: Boolean,
-    autoBrightnessLocked: Boolean,
-    dndEnabled: Boolean,
     cornerRadiusDp: Int,
     compact: Boolean,
     onConfigChange: (GameLockConfig) -> Unit,
-    onToggleRotationLock: () -> Unit,
-    onToggleAutoBrightnessLock: () -> Unit,
-    onToggleDnd: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val pad = if (compact) 10.dp else 14.dp
     val gap = if (compact) 8.dp else 10.dp
-    val radius = cornerRadiusDp.coerceIn(16, 24).dp
-
-    val lockRows = buildList {
-        add("nav")
-        if (caps.edgePanelKey != null) add("edge")
-        if (caps.threeFingerKey != null) add("three_finger")
-        add("dnd")
-        add("rotation")
-        add("brightness")
+    val radius = cornerRadiusDp.coerceIn(12, 28).dp
+    var edgeVal by remember(config.edgeAntiTouchDp) {
+        mutableFloatStateOf(config.edgeAntiTouchDp.toFloat())
     }
 
     Column(
@@ -436,203 +412,50 @@ internal fun DeckGameLockPanel(
                 .deckFadingScroll(),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            DeckSectionLabel(title = deckLabel("Anti-Gangguan", "Anti-Interference"))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                lockRows.forEachIndexed { idx, rowKey ->
-                    val shape = deckGroupedShape(idx, lockRows.size, radius)
-                    when (rowKey) {
-                        "nav" -> DeckToggleRowCard(
-                            icon = Icons.Rounded.PanToolAlt,
-                            title = deckLabel("Blokir Navigasi", "Block Navigation"),
-                            subtitle = deckLabel("Tahan gestur & tombol bawah", "Absorb bottom & edge touches"),
-                            checked = config.blockNav,
-                            shape = shape,
-                            onCheckedChange = { onConfigChange(config.copy(blockNav = it)) }
-                        )
-                        "edge" -> DeckToggleRowCard(
-                            icon = Icons.AutoMirrored.Rounded.ViewSidebar,
-                            title = deckLabel("Blokir Panel Tepi", "Block Edge Panel"),
-                            subtitle = deckLabel("Nonaktifkan panel tepi sistem", "Disable OEM edge panel"),
-                            checked = config.blockEdgePanel,
-                            shape = shape,
-                            onCheckedChange = { onConfigChange(config.copy(blockEdgePanel = it)) }
-                        )
-                        "three_finger" -> DeckToggleRowCard(
-                            icon = Icons.Rounded.Screenshot,
-                            title = deckLabel("Screenshot 3 Jari", "3-Finger Screenshot"),
-                            subtitle = deckLabel("Cegah tangkap layar tak sengaja", "Prevent accidental captures"),
-                            checked = config.blockThreeFingerShot,
-                            shape = shape,
-                            onCheckedChange = { onConfigChange(config.copy(blockThreeFingerShot = it)) }
-                        )
-                        "dnd" -> DeckToggleRowCard(
-                            icon = Icons.Rounded.DoNotDisturbOn,
-                            title = deckLabel("Jangan Ganggu", "Do Not Disturb"),
-                            subtitle = deckLabel("Bisukan notifikasi saat main", "Silence notifications in game"),
-                            checked = dndEnabled,
-                            shape = shape,
-                            onCheckedChange = { onToggleDnd() }
-                        )
-                        "rotation" -> DeckToggleRowCard(
-                            icon = Icons.Rounded.ScreenLockRotation,
-                            title = deckLabel("Kunci Rotasi", "Rotation Lock"),
-                            subtitle = deckLabel("Pertahankan orientasi layar", "Lock current screen orientation"),
-                            checked = rotationLocked,
-                            shape = shape,
-                            onCheckedChange = { onToggleRotationLock() }
-                        )
-                        "brightness" -> DeckToggleRowCard(
-                            icon = Icons.Rounded.BrightnessAuto,
-                            title = deckLabel("Kunci Kecerahan", "Brightness Lock"),
-                            subtitle = deckLabel("Matikan kecerahan otomatis", "Disable auto brightness"),
-                            checked = autoBrightnessLocked,
-                            shape = shape,
-                            onCheckedChange = { onToggleAutoBrightnessLock() }
-                        )
-                    }
-                }
-            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(radius),
+                color = scheme.surfaceContainer
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = deckLabel(
+                            "Cegah sentuhan tak sengaja di tepi kiri dan kanan layar saat bermain.",
+                            "Prevent accidental touches along the left and right edges while playing."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
 
-            DeckSectionLabel(title = deckLabel("Sentuhan", "Touch Tuning"))
-            val touchRows = buildList {
-                add("anti_touch")
-                if (caps.touchSensitivityNode != null) add("sensitivity")
-                if (caps.swipeStabilizeNode != null) add("swipe")
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                touchRows.forEachIndexed { idx, rowKey ->
-                    val shape = deckGroupedShape(idx, touchRows.size, radius)
-                    when (rowKey) {
-                        "anti_touch" -> {
-                            var edgeVal by remember(config.edgeAntiTouchDp) {
-                                mutableFloatStateOf(config.edgeAntiTouchDp.toFloat())
-                            }
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = shape,
-                                color = scheme.surfaceContainer
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.TouchApp,
-                                            contentDescription = null,
-                                            tint = scheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = deckLabel("Anti-Sentuh Tepi", "Edge Anti-Touch"),
-                                            style = deckText(11.5.sp, FontWeight.Bold),
-                                            color = scheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = scheme.primaryContainer
-                                        ) {
-                                            Text(
-                                                text = if (edgeVal.roundToInt() == 0) {
-                                                    deckLabel("Mati", "Off")
-                                                } else {
-                                                    "${edgeVal.roundToInt()} dp"
-                                                },
-                                                style = deckText(9.5.sp, FontWeight.Bold, tnum = true),
-                                                color = scheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    DeckExpressiveSlider(
-                                        value = edgeVal,
-                                        valueRange = 0f..GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP.toFloat(),
-                                        hapticDetentStep = 4f,
-                                        onValueChange = { raw ->
-                                            val next = raw.roundToInt().coerceIn(0, GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP)
-                                            edgeVal = next.toFloat()
-                                        },
-                                        onValueChangeFinished = {
-                                            val next = edgeVal.roundToInt().coerceIn(0, GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP)
-                                            if (next != config.edgeAntiTouchDp) {
-                                                onConfigChange(config.copy(edgeAntiTouchDp = next))
-                                            }
-                                        }
-                                    )
-                                }
+                    DeckContinuousSlider(
+                        label = deckLabel("Anti-Sentuh Tepi", "Edge Anti-Touch"),
+                        valueText = if (edgeVal.roundToInt() == 0) {
+                            deckLabel("Mati", "Off")
+                        } else {
+                            "${edgeVal.roundToInt()} dp"
+                        },
+                        value = edgeVal,
+                        valueRange = 0f..GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP.toFloat(),
+                        leadingIcon = Icons.Rounded.TouchApp,
+                        onValueChange = { raw ->
+                            edgeVal = raw.roundToInt()
+                                .coerceIn(0, GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP)
+                                .toFloat()
+                        },
+                        onValueChangeFinished = { raw ->
+                            val next = raw.roundToInt()
+                                .coerceIn(0, GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP)
+                            edgeVal = next.toFloat()
+                            if (next != config.edgeAntiTouchDp) {
+                                onConfigChange(config.copy(edgeAntiTouchDp = next))
                             }
                         }
-                        "sensitivity" -> {
-                            var sensVal by remember(config.touchSensitivity) {
-                                mutableFloatStateOf((config.touchSensitivity ?: 50).toFloat())
-                            }
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = shape,
-                                color = scheme.surfaceContainer
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Gesture,
-                                            contentDescription = null,
-                                            tint = scheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = deckLabel("Sensitivitas Sentuh", "Touch Sensitivity"),
-                                            style = deckText(11.5.sp, FontWeight.Bold),
-                                            color = scheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Surface(shape = CircleShape, color = scheme.primaryContainer) {
-                                            Text(
-                                                text = "${sensVal.roundToInt()}%",
-                                                style = deckText(9.5.sp, FontWeight.Bold, tnum = true),
-                                                color = scheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    DeckExpressiveSlider(
-                                        value = sensVal,
-                                        valueRange = 0f..100f,
-                                        hapticDetentStep = 10f,
-                                        onValueChange = { raw ->
-                                            val next = raw.roundToInt().coerceIn(0, 100)
-                                            sensVal = next.toFloat()
-                                        },
-                                        onValueChangeFinished = {
-                                            val next = sensVal.roundToInt().coerceIn(0, 100)
-                                            if (next != config.touchSensitivity) {
-                                                onConfigChange(config.copy(touchSensitivity = next))
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        "swipe" -> DeckToggleRowCard(
-                            icon = Icons.Rounded.Gesture,
-                            title = deckLabel("Stabilisasi Geser", "Swipe Stabilization"),
-                            subtitle = deckLabel("Haluskan respons drag di game", "Smooth touch drag response"),
-                            checked = config.swipeStabilize,
-                            shape = shape,
-                            onCheckedChange = { onConfigChange(config.copy(swipeStabilize = it)) }
-                        )
-                    }
+                    )
                 }
             }
             Spacer(Modifier.size(2.dp))

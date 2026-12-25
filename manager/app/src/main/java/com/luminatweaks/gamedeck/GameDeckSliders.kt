@@ -1,7 +1,15 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -50,23 +58,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-
-private fun sliderTxt(
-    size: androidx.compose.ui.unit.TextUnit,
-    weight: FontWeight = FontWeight.SemiBold,
-    tnum: Boolean = false
-) = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
 
 @Composable
 internal fun DeckSlidersCard(
@@ -208,14 +203,13 @@ private fun ExpressivePillSlider(
     val rawFrac = if (muted) 0f else (localPct / 100f).coerceIn(0f, 1f)
     val animatedFrac by animateFloatAsState(
         targetValue = rawFrac,
-        animationSpec = if (dragging) {
-            spring(dampingRatio = 1f, stiffness = 2400f)
-        } else {
-            spring(dampingRatio = 0.84f, stiffness = 420f)
-        },
+        animationSpec = if (dragging) snap() else tween(180, easing = DeckMotion.EmphasizedDecelerate),
         label = "pillSliderFrac"
     )
     val valueText = if (muted) deckLabel("Mati", "Mute") else "$localPct%"
+    val sliderDesc = "$title $valueText"
+    val iconDesc = deckLabel("Bisukan atau nyalakan suara", "Toggle mute")
+    val badgeDesc = deckLabel("Ubah preset kecerahan", "Cycle brightness preset")
     val barHeight = if (compact) 40.dp else 44.dp
 
     fun updateFromFraction(frac: Float, finished: Boolean) {
@@ -235,6 +229,7 @@ private fun ExpressivePillSlider(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
+            .semantics { contentDescription = sliderDesc }
             .clip(CircleShape)
             .background(trackColor)
             .then(
@@ -316,6 +311,10 @@ private fun ExpressivePillSlider(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .size(width = 40.dp, height = barHeight)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = iconDesc
+                    }
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onIconClick()
@@ -327,6 +326,10 @@ private fun ExpressivePillSlider(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .size(width = 56.dp, height = barHeight)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = badgeDesc
+                    }
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onBadgeClick(localPct)
@@ -357,7 +360,10 @@ private fun PillSliderContentRow(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = title,
-            style = sliderTxt(12.sp, FontWeight.Bold),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -365,7 +371,11 @@ private fun PillSliderContentRow(
         Spacer(modifier = Modifier.weight(1f))
         Text(
             text = valueText,
-            style = sliderTxt(11.5.sp, FontWeight.Bold, tnum = true),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
             color = contentColor,
             maxLines = 1,
             softWrap = false

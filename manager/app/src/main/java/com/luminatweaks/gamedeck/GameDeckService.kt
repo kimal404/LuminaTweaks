@@ -193,6 +193,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var floatingRecordView: ComposeView? = null
     private var floatingRecordParams: WindowManager.LayoutParams? = null
     private var crosshairConfig = CrosshairConfig()
+    private var colorFilterConfig = ColorFilterConfig()
     private var gameLockConfig = GameLockConfig()
     private var gameLockCaps = GameLockCaps()
     private val gameLockOverlay by lazy { GameLockOverlay(this, windowManager) }
@@ -231,7 +232,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             onAddTapTrigger = ::addTapTriggerAndEdit,
             onRecord = ::startMacroRecord,
             onPlayMacro = ::playMacroTest,
-            onImportPreset = ::startPresetImport
+            onImportPreset = ::startPresetImport,
+            onInputFocusChange = ::setMappingInputFocused
         )
     }
     private var screenRecordConfig = ScreenRecordConfig()
@@ -280,6 +282,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var lastGameProbeMs = 0L
     private var lastGameProbeResult = false
     private var statusBannerJob: Job? = null
+    private var floatingHudSyncJob: Job? = null
     private var lastRootLoadMs = 0L
     private var rootPrevTotal = 0L
     private var rootPrevIdle = 0L
@@ -320,12 +323,14 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         activeConfig = GameDeckPrefs.load(this)
         dashboardWidgets = GameDeckPrefs.loadWidgets(this)
         crosshairConfig = CrosshairPrefs.load(this)
+        colorFilterConfig = ColorFilterPrefs.load(this)
         screenRecordConfig = ScreenRecordPrefs.load(this)
         mappingConfig = MappingStore.load(this)
         gameLockConfig = GameLockPrefs.load(this)
         ensureRecordStateObserver()
         uiState.value = uiState.value.copy(
             crosshair = crosshairConfig,
+            colorFilter = colorFilterConfig,
             mapping = mappingConfig,
             screenRecordConfig = screenRecordConfig,
             gameLock = gameLockConfig,
@@ -420,6 +425,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         GameDeckRecordService.stopRecording(this)
         telemetryJob?.cancel()
         transitionJob?.cancel()
+        floatingHudSyncJob?.cancel()
         touchCapture.stop()
         gameLockOverlay.hide()
         CoroutineScope(Dispatchers.IO).launch { GameLockRoot.restoreAll() }
@@ -553,6 +559,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         showRefreshRateWidget = dashboardWidgets.showRefreshRate,
                         showChargeHoldWidget = dashboardWidgets.showChargeHold,
                         showFpsMonitorWidget = dashboardWidgets.showFpsMonitor,
+                        showScreenRecordWidget = dashboardWidgets.showScreenRecord,
+                        showFpsLogWidget = dashboardWidgets.showFpsLog,
                         showKeepScreenOnWidget = dashboardWidgets.showKeepScreenOn,
                         showSlidersWidget = dashboardWidgets.showSliders,
                         widgetOrder = dashboardWidgets.order,
@@ -565,6 +573,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         musicPositionMs = snapshot.musicPositionMs,
                         musicDurationMs = snapshot.musicDurationMs,
                         floatingHud = snapshot.floatingHud,
+                        isBenchmarkRecording = snapshot.isBenchmarkRecording,
                         quickApps = snapshot.quickApps
                     )
                 }
@@ -604,6 +613,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val musicPositionMs: Long,
         val musicDurationMs: Long,
         val floatingHud: FloatingFpsConfig,
+        val isBenchmarkRecording: Boolean,
         val quickApps: List<GameDeckQuickApp>
     )
 
@@ -787,6 +797,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             musicPositionMs = liveMedia.positionMs,
             musicDurationMs = liveMedia.durationMs,
             floatingHud = FloatingFpsPrefs.load(this),
+            isBenchmarkRecording = DeviceUtil.readSystemProperty("sys.lumina.bench")?.startsWith("1") == true,
             quickApps = quickApps
         )
     }
@@ -1146,9 +1157,11 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         onWidgetEditorVisibilityChanged = ::setWidgetEditorOpen,
                         onFloatingHudChange = ::applyFloatingHudConfig,
                         onCrosshairChange = ::updateCrosshairConfig,
+                        onColorFilterChange = ::updateColorFilterConfig,
                         onScreenRecordConfigChange = ::updateScreenRecordConfig,
                         onToggleScreenRecord = ::toggleScreenRecord,
                         onTogglePauseScreenRecord = ::togglePauseScreenRecord,
+                        onToggleBenchmarkRecord = ::toggleBenchmarkRecord,
                         onGameLockChange = ::updateGameLockConfig,
                         mappingActions = mappingActions,
                         onOpenManager = ::openManager,
@@ -1204,6 +1217,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             windowKey = "${activeConfig.side.key}|false"
             handleContainer.post { updateGestureExclusion() }
             syncCrosshairOverlay()
+            ColorFilterRoot.cancelPending()
+            if (colorFilterConfig.enabled && colorFilterConfig.autoRestoreOnExit) {
+                ColorFilterRoot.applySmooth(this, colorFilterConfig, pauseBeforeMs = 200L)
+            }
             syncFloatingRecordOverlay()
             gameLockOverlay.sync(gameLockConfig, enabled = !isExpanded, avoidSide = activeConfig.side)
             val snapshotConfig = gameLockConfig
@@ -1233,6 +1250,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         removeFloatingRecordOverlay()
         gameLockOverlay.hide()
         serviceScope.launch(Dispatchers.IO) { GameLockRoot.restoreAll() }
+        if (colorFilterConfig.autoRestoreOnExit && ColorFilterPrefs.hasSnapshot(this)) {
+            ColorFilterRoot.restoreSmooth(this, pauseMs = colorFilterConfig.transitionDelayMs.toLong())
+        }
         mappingBusy = false
         touchCapture.stop()
         mappingOverlay.hide()
@@ -1284,6 +1304,11 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             isCollapsing = true
             reopenBlockedUntilMs = System.currentTimeMillis() + REOPEN_COOLDOWN_MS
             val wasVisible = uiState.value.expanded
+            if (isMappingInputFocused) {
+                setMappingInputFocused(false)
+            } else if (wasVisible && isAttached && isWindowExpandedState.value) {
+                updateWindowLayout()
+            }
             uiState.value = uiState.value.copy(expanded = false)
             if (!wasVisible || !isAttached || !isWindowExpandedState.value) {
                 finishCollapse()
@@ -1377,6 +1402,22 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         params.windowAnimations = 0
     }
 
+    private var isMappingInputFocused = false
+
+    private fun setMappingInputFocused(focused: Boolean) {
+        if (isMappingInputFocused == focused) return
+        isMappingInputFocused = focused
+        if (!focused) {
+            panelHostView?.let { v ->
+                runCatching {
+                    val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    imm?.hideSoftInputFromWindow(v.windowToken, 0)
+                }
+            }
+        }
+        updateWindowLayout()
+    }
+
     private fun configurePanelLayoutParams(
         params: WindowManager.LayoutParams,
         expandedWindow: Boolean
@@ -1384,7 +1425,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val baseFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        var flags = if (expandedWindow && isAppPickerOpen) {
+        var flags = if (expandedWindow && (isAppPickerOpen || isMappingInputFocused)) {
             baseFlags
         } else {
             baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -1398,7 +1439,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val useWindowBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             expandedWindow &&
             !isWidgetEditorOpen &&
-            activeConfig.blurRadiusDp > 0
+            !isCollapsing &&
+            activeConfig.blurRadiusDp > 0 &&
+            runCatching { (getSystemService(WINDOW_SERVICE) as? WindowManager)?.isCrossWindowBlurEnabled == true }.getOrDefault(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (useWindowBlur) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
@@ -1409,7 +1452,11 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             }
         }
         params.flags = flags
-        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        params.softInputMode = if (expandedWindow && isMappingInputFocused) {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
         params.gravity = Gravity.FILL
         params.x = 0
         params.y = 0
@@ -1943,23 +1990,29 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private fun applyFloatingHudConfig(config: FloatingFpsConfig) {
         FloatingFpsPrefs.save(this, config)
         uiState.value = uiState.value.copy(floatingHud = config)
+        floatingHudSyncJob?.cancel()
         if (!config.enabled) {
             runCatching { stopService(Intent(this, FloatingFpsService::class.java)) }
             return
         }
-        serviceScope.launch {
-            val granted = withContext(Dispatchers.IO) {
-                FloatingFpsService.ensureOverlayPermission(this@GameDeckService)
-            }
-            if (!granted) {
-                val disabled = FloatingFpsPrefs.load(this@GameDeckService).copy(enabled = false)
-                FloatingFpsPrefs.save(this@GameDeckService, disabled)
-                uiState.value = uiState.value.copy(floatingHud = disabled)
-                showStatusBanner(
-                    localizedText("Izin overlay diperlukan", "Overlay permission required"),
-                    icon = "error"
-                )
-                return@launch
+        val canDrawNow = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+        floatingHudSyncJob = serviceScope.launch {
+            if (!canDrawNow) {
+                val granted = withContext(Dispatchers.IO) {
+                    FloatingFpsService.ensureOverlayPermission(this@GameDeckService)
+                }
+                if (!granted) {
+                    val disabled = FloatingFpsPrefs.load(this@GameDeckService).copy(enabled = false)
+                    FloatingFpsPrefs.save(this@GameDeckService, disabled)
+                    uiState.value = uiState.value.copy(floatingHud = disabled)
+                    showStatusBanner(
+                        localizedText("Izin overlay diperlukan", "Overlay permission required"),
+                        icon = "error"
+                    )
+                    return@launch
+                }
+            } else {
+                delay(24L)
             }
             withContext(Dispatchers.Default) {
                 FloatingFpsService.sync(this@GameDeckService, config)
@@ -1977,6 +2030,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             showRefreshRateWidget = widgets.showRefreshRate,
             showChargeHoldWidget = widgets.showChargeHold,
             showFpsMonitorWidget = widgets.showFpsMonitor,
+            showScreenRecordWidget = widgets.showScreenRecord,
+            showFpsLogWidget = widgets.showFpsLog,
             showKeepScreenOnWidget = widgets.showKeepScreenOn,
             showSlidersWidget = widgets.showSliders,
             widgetOrder = widgets.order
@@ -2008,6 +2063,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 showRefreshRate = "refresh_rate" in enabledKeys,
                 showChargeHold = "charge_hold" in enabledKeys,
                 showFpsMonitor = "fps_monitor" in enabledKeys,
+                showScreenRecord = "screen_record" in enabledKeys,
+                showFpsLog = "fps_log" in enabledKeys,
                 showSliders = "sliders" in enabledKeys,
                 order = normalizedOrder
             )
@@ -2023,6 +2080,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             "refresh_rate" -> cur.copy(showRefreshRate = !cur.showRefreshRate)
             "charge_hold" -> cur.copy(showChargeHold = !cur.showChargeHold)
             "fps_monitor" -> cur.copy(showFpsMonitor = !cur.showFpsMonitor)
+            "screen_record" -> cur.copy(showScreenRecord = !cur.showScreenRecord)
+            "fps_log" -> cur.copy(showFpsLog = !cur.showFpsLog)
             "sliders" -> cur.copy(showSliders = !cur.showSliders)
             else -> cur
         }
@@ -2033,6 +2092,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             candidate.showRefreshRate,
             candidate.showChargeHold,
             candidate.showFpsMonitor,
+            candidate.showScreenRecord,
+            candidate.showFpsLog,
             candidate.showSliders
         ).count { it }
         if (activeCount == 0) {
@@ -2049,6 +2110,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             "refresh_rate" -> !cur.showRefreshRate && candidate.showRefreshRate
             "charge_hold" -> !cur.showChargeHold && candidate.showChargeHold
             "fps_monitor" -> !cur.showFpsMonitor && candidate.showFpsMonitor
+            "screen_record" -> !cur.showScreenRecord && candidate.showScreenRecord
+            "fps_log" -> !cur.showFpsLog && candidate.showFpsLog
             "sliders" -> !cur.showSliders && candidate.showSliders
             else -> false
         }
@@ -2060,6 +2123,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 "refresh_rate" -> candidate.showRefreshRate
                 "charge_hold" -> candidate.showChargeHold
                 "fps_monitor" -> candidate.showFpsMonitor
+                "screen_record" -> candidate.showScreenRecord
+                "fps_log" -> candidate.showFpsLog
                 "sliders" -> candidate.showSliders
                 else -> false
             }
@@ -2305,11 +2370,76 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         GameDeckRecordService.togglePause(this)
     }
 
+    private fun toggleBenchmarkRecord() {
+        val wasRecording = uiState.value.isBenchmarkRecording
+        serviceScope.launch {
+            val recording = withContext(Dispatchers.IO) {
+                runCatching { DaemonManager.toggleBenchmark() }.getOrDefault(wasRecording)
+            }
+            uiState.value = uiState.value.copy(isBenchmarkRecording = recording)
+            when {
+                !wasRecording && recording -> showStatusBanner(
+                    localizedText("Rekam FPS dimulai", "FPS recording started"),
+                    icon = "check_circle"
+                )
+                wasRecording && !recording -> showStatusBanner(
+                    localizedText("Rekam FPS dihentikan", "FPS recording stopped"),
+                    icon = "info"
+                )
+                !wasRecording && !recording -> showStatusBanner(
+                    localizedText("Gagal memulai Rekam FPS", "Failed to start FPS recording"),
+                    icon = "error"
+                )
+                else -> showStatusBanner(
+                    localizedText("Gagal menghentikan Rekam FPS", "Failed to stop FPS recording"),
+                    icon = "error"
+                )
+            }
+        }
+    }
+
     private fun updateCrosshairConfig(updated: CrosshairConfig) {
         crosshairConfig = updated
         CrosshairPrefs.save(this, updated)
         uiState.value = uiState.value.copy(crosshair = updated)
         syncCrosshairOverlay()
+    }
+
+    private fun updateColorFilterConfig(updated: ColorFilterConfig) {
+        val prev = colorFilterConfig
+        val safe = updated.sanitized()
+        colorFilterConfig = safe
+        ColorFilterPrefs.save(this, safe)
+        uiState.value = uiState.value.copy(colorFilter = safe)
+        val visualChanged = prev.enabled != safe.enabled ||
+            prev.red != safe.red ||
+            prev.green != safe.green ||
+            prev.blue != safe.blue ||
+            prev.saturation != safe.saturation
+        if (!visualChanged) return
+        val onSfError: (String) -> Unit = {
+            serviceScope.launch(Dispatchers.Main) {
+                showStatusBanner(
+                    localizedText("SurfaceFlinger 1015 ditolak perangkat", "SurfaceFlinger 1015 rejected by device"),
+                    icon = "error"
+                )
+            }
+        }
+        if (!safe.enabled || safe.isIdentity) {
+            ColorFilterRoot.restoreSmooth(
+                context = this,
+                pauseMs = safe.transitionDelayMs.toLong().coerceAtMost(250L),
+                clearOnlyIfSaved = false,
+                onError = onSfError
+            )
+        } else {
+            ColorFilterRoot.applySmooth(
+                context = this,
+                config = safe,
+                pauseBeforeMs = if (!prev.enabled) 120L else 0L,
+                onError = onSfError
+            )
+        }
     }
 
     private fun updateGameLockConfig(updated: GameLockConfig) {
@@ -2362,7 +2492,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private fun syncMappingOverlay() {
         if (mappingBusy) return
         val c = mappingConfig
-        if (!isAttached || isExpanded || !c.enabled || c.buttons.isEmpty() || !touchInjector.isConnected) {
+        if (!isAttached || isExpanded || c.buttons.none { it.enabled } || !touchInjector.isConnected) {
             mappingOverlay.hide()
         } else {
             mappingOverlay.showPlay(c) { buttonId, fx, fy ->

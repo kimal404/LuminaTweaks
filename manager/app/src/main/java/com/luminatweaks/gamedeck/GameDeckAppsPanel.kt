@@ -5,8 +5,6 @@ package com.luminatweaks.gamedeck
 import android.content.pm.ApplicationInfo
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,13 +50,20 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.model.AppItem
 import com.luminatweaks.ui.component.pressScale
@@ -73,7 +78,9 @@ internal fun DeckAppsPickerPanel(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
+    val noPad = remember { PlatformTextStyle(includeFontPadding = false) }
     val selectedPackages = remember(quickApps) { quickApps.map { it.packageName }.toSet() }
     var apps by remember { mutableStateOf<List<AppItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -129,11 +136,10 @@ internal fun DeckAppsPickerPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = deckLabel("Pintasan Aplikasi", "App Shortcuts"),
-                style = TextStyle(
-                    fontSize = 15.sp,
+                text = deckLabel("Pintasan aplikasi", "App shortcuts"),
+                style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    platformStyle = noPad
                 ),
                 color = scheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -151,11 +157,10 @@ internal fun DeckAppsPickerPanel(
             ) {
                 Text(
                     text = "${selectedPackages.size}/$MAX_DECK_QUICK_APPS",
-                    style = TextStyle(
-                        fontSize = 10.sp,
+                    style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        platformStyle = noPad
                     ),
                     color = if (selectedPackages.size >= MAX_DECK_QUICK_APPS) {
                         scheme.onTertiaryContainer
@@ -173,6 +178,7 @@ internal fun DeckAppsPickerPanel(
                     .then(pressScale(closeSource, 0.90f))
                     .clip(CircleShape)
                     .background(scheme.surfaceContainerHigh)
+                    .semantics { role = Role.Button }
                     .clickable(
                         interactionSource = closeSource,
                         indication = null,
@@ -216,7 +222,7 @@ internal fun DeckAppsPickerPanel(
                     if (searchQuery.isEmpty()) {
                         Text(
                             text = deckLabel("Cari aplikasi...", "Search apps..."),
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall.copy(platformStyle = noPad),
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -226,10 +232,10 @@ internal fun DeckAppsPickerPanel(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         singleLine = true,
-                        textStyle = TextStyle(
-                            fontSize = 12.sp,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
                             color = scheme.onSurface,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            platformStyle = noPad
                         ),
                         cursorBrush = SolidColor(scheme.primary),
                         modifier = Modifier.fillMaxWidth()
@@ -243,7 +249,11 @@ internal fun DeckAppsPickerPanel(
                         modifier = Modifier
                             .size(16.dp)
                             .clip(CircleShape)
-                            .clickable { searchQuery = "" }
+                            .semantics { role = Role.Button }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                searchQuery = ""
+                            }
                     )
                 }
             }
@@ -274,7 +284,7 @@ internal fun DeckAppsPickerPanel(
                             } else {
                                 deckLabel("Tidak ada aplikasi tersedia", "No apps available")
                             },
-                            fontSize = 11.5.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
                         )
                     }
@@ -315,21 +325,22 @@ private fun AppPickerGridTile(
     onToggle: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val icon = rememberAppIcon(app.packageName)
     val interactionSource = remember { MutableInteractionSource() }
     val corner by animateDpAsState(
         targetValue = if (checked) 22.dp else 16.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        animationSpec = motion.fastSpatialSpec<Dp>(),
         label = "appPickerTileCorner"
     )
     val bg by animateColorAsState(
         targetValue = if (checked) scheme.primaryContainer else scheme.surfaceContainer,
-        animationSpec = tween(180),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "appPickerTileBg"
     )
     val fg by animateColorAsState(
         targetValue = if (checked) scheme.onPrimaryContainer else scheme.onSurface,
-        animationSpec = tween(180),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "appPickerTileFg"
     )
 
@@ -341,6 +352,10 @@ private fun AppPickerGridTile(
             .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
             .clip(RoundedCornerShape(corner))
             .background(bg)
+            .semantics {
+                role = Role.Checkbox
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -380,8 +395,7 @@ private fun AppPickerGridTile(
                 } else {
                     Text(
                         text = app.name.take(1).uppercase(Locale.ROOT),
-                        style = TextStyle(
-                            fontSize = 12.sp,
+                        style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
@@ -392,9 +406,7 @@ private fun AppPickerGridTile(
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = app.name,
-                style = TextStyle(
-                    fontSize = 9.5.sp,
-                    lineHeight = 11.sp,
+                style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),

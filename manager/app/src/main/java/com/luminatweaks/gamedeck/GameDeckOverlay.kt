@@ -68,7 +68,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
@@ -81,13 +80,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.luminatweaks.ui.component.pressScale
 import com.luminatweaks.ui.screen.FloatingFpsConfig
@@ -249,9 +249,11 @@ fun GameDeckRoot(
     onWidgetEditorVisibilityChanged: (Boolean) -> Unit = {},
     onFloatingHudChange: (FloatingFpsConfig) -> Unit = {},
     onCrosshairChange: (CrosshairConfig) -> Unit = {},
+    onColorFilterChange: (ColorFilterConfig) -> Unit = {},
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
+    onToggleBenchmarkRecord: () -> Unit = {},
     onGameLockChange: (GameLockConfig) -> Unit = {},
     mappingActions: MappingActions = MappingActions.None,
     onOpenManager: () -> Unit,
@@ -330,9 +332,11 @@ fun GameDeckRoot(
             onTakeScreenshot = onTakeScreenshot,
             onOpenManager = onOpenManager,
             onCrosshairChange = onCrosshairChange,
+            onColorFilterChange = onColorFilterChange,
             onScreenRecordConfigChange = onScreenRecordConfigChange,
             onToggleScreenRecord = onToggleScreenRecord,
             onTogglePauseScreenRecord = onTogglePauseScreenRecord,
+            onToggleBenchmarkRecord = onToggleBenchmarkRecord,
             onGameLockChange = onGameLockChange,
             mappingActions = mappingActions
         )
@@ -373,9 +377,11 @@ private fun GameDeckRailStage(
     onTakeScreenshot: () -> Unit = {},
     onOpenManager: () -> Unit = {},
     onCrosshairChange: (CrosshairConfig) -> Unit = {},
+    onColorFilterChange: (ColorFilterConfig) -> Unit = {},
     onScreenRecordConfigChange: (ScreenRecordConfig) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
+    onToggleBenchmarkRecord: () -> Unit = {},
     onGameLockChange: (GameLockConfig) -> Unit = {},
     mappingActions: MappingActions = MappingActions.None
 ) {
@@ -384,8 +390,16 @@ private fun GameDeckRailStage(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val isLeft = state.side == GameDeckSide.LEFT
-    val blurActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && state.blurRadiusDp > 0
-    val safeAlpha = state.opacity.coerceIn(if (blurActive) 0.45f else 0.65f, 1f)
+    val blurCtx = androidx.compose.ui.platform.LocalContext.current
+    val sysBlurOn = androidx.compose.runtime.remember(blurCtx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                (blurCtx.getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager)?.isCrossWindowBlurEnabled == true
+            }.getOrDefault(false)
+        } else false
+    }
+    val blurActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && state.blurRadiusDp > 0 && sysBlurOn
+    val safeAlpha = state.opacity.coerceIn(if (blurActive) 0.45f else 0.92f, 1f)
     val progress = openProgress.value.coerceIn(0f, 1f)
 
     var activeTab by remember { mutableStateOf(DeckTab.MODE) }
@@ -504,7 +518,7 @@ private fun GameDeckRailStage(
         }
 
         val shellBg = scheme.surfaceContainerLow.copy(alpha = safeAlpha)
-        val scrimAlpha = if (widgetsOpen) 0.48f else 0.26f
+        val scrimAlpha = if (widgetsOpen) 0.48f else 0f
 
         Spacer(
             modifier = Modifier
@@ -565,6 +579,7 @@ private fun GameDeckRailStage(
                         DeckSideRail(
                             width = railWidth,
                             height = railHeight,
+                            cornerRadiusDp = state.cornerRadiusDp,
                             backgroundColor = shellBg,
                             activeTab = activeTab,
                             quickApps = state.quickApps,
@@ -613,7 +628,6 @@ private fun GameDeckRailStage(
                             modifier = Modifier
                                 .width(panelWidth)
                                 .height(railHeight)
-                                .shadow(14.dp, panelShape)
                                 .clip(panelShape)
                                 .background(shellBg)
                         ) {
@@ -642,6 +656,8 @@ private fun GameDeckRailStage(
                                         onVolumeChanged = onVolumeChanged,
                                         onToggleMute = onToggleMute,
                                         onToggleScreenRecord = onToggleScreenRecord,
+                                        onTogglePauseScreenRecord = onTogglePauseScreenRecord,
+                                        onToggleBenchmarkRecord = onToggleBenchmarkRecord,
                                         onOpenWidgetEditor = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             lastMainTab = DeckTab.MODE
@@ -659,10 +675,12 @@ private fun GameDeckRailStage(
                                         onTakeScreenshot = onTakeScreenshot,
                                         onOpenManager = onOpenManager,
                                         onCrosshairChange = onCrosshairChange,
+                                        onColorFilterChange = onColorFilterChange,
                                         onScreenRecordConfigChange = onScreenRecordConfigChange,
                                         onToggleScreenRecord = onToggleScreenRecord,
                                         onTogglePauseScreenRecord = onTogglePauseScreenRecord,
                                         onGameLockChange = onGameLockChange,
+                                        onFloatingHudChange = onFloatingHudChange,
                                         mappingActions = mappingActions,
                                         onSubpageChanged = { toolsInSubpage = it }
                                     )
@@ -671,12 +689,12 @@ private fun GameDeckRailStage(
 
                             AnimatedVisibility(
                                 visible = appsOpen,
-                                enter = fadeIn(tween(160)) + slideInVertically(
-                                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                                enter = fadeIn(tween(160, easing = DeckMotion.EmphasizedDecelerate)) + slideInVertically(
+                                    animationSpec = tween(190, easing = DeckMotion.EmphasizedDecelerate),
                                     initialOffsetY = { it / 18 }
                                 ),
-                                exit = fadeOut(tween(110)) + slideOutVertically(
-                                    animationSpec = tween(130, easing = FastOutSlowInEasing),
+                                exit = fadeOut(tween(110, easing = DeckMotion.EmphasizedAccelerate)) + slideOutVertically(
+                                    animationSpec = tween(130, easing = DeckMotion.EmphasizedAccelerate),
                                     targetOffsetY = { -it / 22 }
                                 ),
                                 modifier = Modifier.fillMaxSize()
@@ -743,6 +761,7 @@ private fun GameDeckRailStage(
 private fun DeckSideRail(
     width: Dp,
     height: Dp,
+    cornerRadiusDp: Int,
     backgroundColor: Color,
     activeTab: DeckTab,
     quickApps: List<GameDeckQuickApp>,
@@ -751,14 +770,14 @@ private fun DeckSideRail(
     onQuickAppClick: (String) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val railShape = RoundedCornerShape(32.dp)
+    val motion = MaterialTheme.motionScheme
+    val railShape = RoundedCornerShape((cornerRadiusDp + 6).coerceIn(18, 34).dp)
     val appsActive = activeTab == DeckTab.APPS
 
     Column(
         modifier = Modifier
             .width(width)
             .height(height)
-            .shadow(14.dp, railShape)
             .clip(railShape)
             .background(backgroundColor)
             .then(dismissSwipe)
@@ -794,8 +813,7 @@ private fun DeckSideRail(
 
         Text(
             text = deckLabel("Apps", "Apps"),
-            style = TextStyle(
-                fontSize = 9.5.sp,
+            style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.SemiBold,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -823,22 +841,22 @@ private fun DeckSideRail(
             val addSource = remember { MutableInteractionSource() }
             val addBg by animateColorAsState(
                 targetValue = if (appsActive) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                animationSpec = tween(180),
+                animationSpec = motion.fastEffectsSpec<Color>(),
                 label = "railAddBg"
             )
             val addFg by animateColorAsState(
                 targetValue = if (appsActive) scheme.onPrimaryContainer else scheme.onSurface,
-                animationSpec = tween(180),
+                animationSpec = motion.fastEffectsSpec<Color>(),
                 label = "railAddFg"
             )
             val addCorner by animateDpAsState(
                 targetValue = if (appsActive) 22.dp else 16.dp,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                animationSpec = motion.fastSpatialSpec<Dp>(),
                 label = "railAddCorner"
             )
             val addRotation by animateFloatAsState(
                 targetValue = if (appsActive) 45f else 0f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                animationSpec = motion.fastSpatialSpec<Float>(),
                 label = "railAddRot"
             )
 
@@ -848,6 +866,7 @@ private fun DeckSideRail(
                     .then(pressScale(addSource, 0.92f))
                     .clip(RoundedCornerShape(addCorner))
                     .background(addBg)
+                    .semantics { role = Role.Button }
                     .clickable(
                         interactionSource = addSource,
                         indication = null,
@@ -876,25 +895,26 @@ private fun RailNavItem(
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val interactionSource = remember { MutableInteractionSource() }
     val indicatorWidth by animateDpAsState(
         targetValue = if (selected) 46.dp else 28.dp,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 440f),
+        animationSpec = motion.fastSpatialSpec<Dp>(),
         label = "railIndWidth"
     )
     val indicatorBg by animateColorAsState(
         targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
-        animationSpec = tween(180),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "railIndBg"
     )
     val iconColor by animateColorAsState(
         targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = tween(180),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "railIconFg"
     )
     val labelColor by animateColorAsState(
         targetValue = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-        animationSpec = tween(180),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "railLabelFg"
     )
 
@@ -902,6 +922,7 @@ private fun RailNavItem(
         modifier = Modifier
             .fillMaxWidth()
             .then(pressScale(interactionSource, 0.92f))
+            .semantics { role = Role.Tab }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -933,9 +954,7 @@ private fun RailNavItem(
         }
         Text(
             text = label,
-            style = TextStyle(
-                fontSize = 10.sp,
-                lineHeight = 11.sp,
+            style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -962,6 +981,7 @@ private fun RailQuickAppTile(
             .then(pressScale(interactionSource, 0.90f))
             .clip(RoundedCornerShape(16.dp))
             .background(scheme.surfaceContainerHigh)
+            .semantics { role = Role.Button }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -981,8 +1001,7 @@ private fun RailQuickAppTile(
         } else {
             Text(
                 text = app.label.take(1).uppercase(Locale.ROOT),
-                style = TextStyle(
-                    fontSize = 13.sp,
+                style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Bold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),

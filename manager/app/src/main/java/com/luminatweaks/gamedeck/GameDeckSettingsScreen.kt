@@ -22,7 +22,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -70,7 +69,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -89,15 +87,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.luminaHazeHeader
@@ -166,15 +165,15 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
         targetState = showLuminaSpace,
         transitionSpec = {
             if (targetState) {
-                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } +
-                    fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 8 } +
-                        fadeOut(tween(150)))
+                (slideInHorizontally(tween(240, easing = DeckMotion.EmphasizedDecelerate)) { it / 5 } +
+                    fadeIn(tween(200, easing = DeckMotion.EmphasizedDecelerate))) togetherWith
+                    (slideOutHorizontally(tween(200, easing = DeckMotion.EmphasizedAccelerate)) { -it / 8 } +
+                        fadeOut(tween(140, easing = DeckMotion.EmphasizedAccelerate)))
             } else {
-                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 8 } +
-                    fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
-                        fadeOut(tween(150)))
+                (slideInHorizontally(tween(240, easing = DeckMotion.EmphasizedDecelerate)) { -it / 8 } +
+                    fadeIn(tween(200, easing = DeckMotion.EmphasizedDecelerate))) togetherWith
+                    (slideOutHorizontally(tween(200, easing = DeckMotion.EmphasizedAccelerate)) { it / 5 } +
+                        fadeOut(tween(140, easing = DeckMotion.EmphasizedAccelerate)))
             }
         },
         label = "gameDeckSpaceTransition"
@@ -204,7 +203,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                 )
                             },
                             navigationIcon = {
-                                LuminaBackButton(onBack = onBack, contentDescription = "Kembali")
+                                LuminaBackButton(onBack = onBack, contentDescription = deckLabel("Kembali", "Back"))
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = Color.Transparent,
@@ -250,7 +249,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
 
                     item(key = "appearance_group") {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            DeckSectionLabel(title = "Tampilan")
+                            DeckSectionLabel(title = deckLabel("Tampilan", "Appearance"), modifier = Modifier.padding(start = 8.dp, end = 12.dp, bottom = 6.dp))
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -290,7 +289,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
 
                     item(key = "panel_custom_group") {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            DeckSectionLabel(title = "Kostumisasi Panel")
+                            DeckSectionLabel(title = deckLabel("Kustomisasi panel", "Panel customization"), modifier = Modifier.padding(start = 8.dp, end = 12.dp, bottom = 6.dp))
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -299,7 +298,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     index = 0,
                                     count = 4,
                                     icon = Icons.Rounded.Speed,
-                                    title = "Gaya Telemetri",
+                                    title = deckLabel("Gaya telemetri", "Telemetry style"),
                                     options = listOf(
                                         GameDeckTelemetryStyle.RING to "Ring",
                                         GameDeckTelemetryStyle.BAR to "Bar",
@@ -316,10 +315,10 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     index = 1,
                                     count = 4,
                                     icon = Icons.Rounded.GridView,
-                                    title = "Kepadatan",
+                                    title = deckLabel("Kepadatan", "Density"),
                                     options = listOf(
-                                        GameDeckDensity.COMPACT to "Rapat",
-                                        GameDeckDensity.COMFORTABLE to "Lega"
+                                        GameDeckDensity.COMPACT to deckLabel("Rapat", "Compact"),
+                                        GameDeckDensity.COMFORTABLE to deckLabel("Lega", "Comfortable")
                                     ),
                                     selected = config.density,
                                     onSelect = { d ->
@@ -341,11 +340,11 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     index = 3,
                                     count = 4,
                                     icon = Icons.Rounded.Visibility,
-                                    title = "Gaya Handle",
+                                    title = deckLabel("Gaya handle", "Handle style"),
                                     options = listOf(
                                         GameDeckHandleStyle.PILL to "Pill",
-                                        GameDeckHandleStyle.LINE to "Garis",
-                                        GameDeckHandleStyle.HIDDEN to "Sembunyi"
+                                        GameDeckHandleStyle.LINE to deckLabel("Garis", "Line"),
+                                        GameDeckHandleStyle.HIDDEN to deckLabel("Sembunyi", "Hidden")
                                     ),
                                     selected = config.handleStyle,
                                     onSelect = { hs ->
@@ -369,14 +368,15 @@ private fun GameDeckHeroStage(
     onToggleEnabled: (Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val heroContainer by animateColorAsState(
         targetValue = if (enabled) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        animationSpec = tween(260),
+        animationSpec = motion.defaultEffectsSpec<Color>(),
         label = "deckHeroContainer"
     )
     val heroContent by animateColorAsState(
         targetValue = if (enabled) scheme.onPrimaryContainer else scheme.onSurface,
-        animationSpec = tween(260),
+        animationSpec = motion.defaultEffectsSpec<Color>(),
         label = "deckHeroContent"
     )
     val subContent = if (enabled) {
@@ -432,7 +432,7 @@ private fun GameDeckHeroStage(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Munculkan saat bermain game",
+                text = deckLabel("Munculkan saat bermain game", "Show while playing games"),
                 style = MaterialTheme.typography.bodySmall,
                 color = subContent,
                 maxLines = 1,
@@ -500,7 +500,7 @@ private fun LuminaSpaceEntryCard(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Masuk ke Game Space & pustaka game",
+                text = deckLabel("Masuk ke Game Space & pustaka game", "Open Game Space & game library"),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
@@ -515,18 +515,6 @@ private fun LuminaSpaceEntryCard(
             modifier = Modifier.size(20.dp)
         )
     }
-}
-
-@Composable
-private fun DeckSectionLabel(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
-    )
 }
 
 @Composable
@@ -547,30 +535,6 @@ private fun DeckSquircleIcon(icon: ImageVector) {
     }
 }
 
-private fun deckConnectedShape(
-    index: Int,
-    count: Int,
-    outerRadius: Dp = 26.dp,
-    innerRadius: Dp = 4.dp
-): Shape {
-    return when {
-        count <= 1 -> RoundedCornerShape(outerRadius)
-        index <= 0 -> RoundedCornerShape(
-            topStart = outerRadius,
-            topEnd = outerRadius,
-            bottomStart = innerRadius,
-            bottomEnd = innerRadius
-        )
-        index >= count - 1 -> RoundedCornerShape(
-            topStart = innerRadius,
-            topEnd = innerRadius,
-            bottomStart = outerRadius,
-            bottomEnd = outerRadius
-        )
-        else -> RoundedCornerShape(innerRadius)
-    }
-}
-
 @Composable
 private fun DeckConnectedSideSelectorRow(
     index: Int,
@@ -579,7 +543,7 @@ private fun DeckConnectedSideSelectorRow(
     onSelectSide: (GameDeckSide) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = deckConnectedShape(index = index, count = count)
+    val shape = deckGroupedShape(index = index, count = count, outer = 26.dp, inner = 4.dp)
 
     Row(
         modifier = Modifier
@@ -593,13 +557,17 @@ private fun DeckConnectedSideSelectorRow(
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Posisi Dock Rail",
+                text = deckLabel("Posisi dock rail", "Dock rail position"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = scheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = if (side == GameDeckSide.LEFT) "Tepi layar kiri" else "Tepi layar kanan",
+                text = if (side == GameDeckSide.LEFT) {
+                    deckLabel("Tepi layar kiri", "Left screen edge")
+                } else {
+                    deckLabel("Tepi layar kanan", "Right screen edge")
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant
             )
@@ -613,12 +581,12 @@ private fun DeckConnectedSideSelectorRow(
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             DeckCompactSidePill(
-                label = "Kiri",
+                label = deckLabel("Kiri", "Left"),
                 selected = side == GameDeckSide.LEFT,
                 onClick = { onSelectSide(GameDeckSide.LEFT) }
             )
             DeckCompactSidePill(
-                label = "Kanan",
+                label = deckLabel("Kanan", "Right"),
                 selected = side == GameDeckSide.RIGHT,
                 onClick = { onSelectSide(GameDeckSide.RIGHT) }
             )
@@ -633,14 +601,15 @@ private fun DeckCompactSidePill(
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val bg by animateColorAsState(
         targetValue = if (selected) scheme.primary else Color.Transparent,
-        animationSpec = tween(180),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "compactSidePillBg"
     )
     val fg by animateColorAsState(
         targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-        animationSpec = tween(180),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "compactSidePillFg"
     )
 
@@ -648,6 +617,7 @@ private fun DeckCompactSidePill(
         modifier = Modifier
             .clip(CircleShape)
             .background(bg)
+            .semantics { role = Role.RadioButton }
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
@@ -669,9 +639,9 @@ private fun DeckConnectedOpacityRow(
     onOpacityChange: (Float) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val shape = deckConnectedShape(index = index, count = count)
-    var sliderVal by remember(opacity) { mutableFloatStateOf(opacity.coerceIn(0.45f, 1f)) }
+    val shape = deckGroupedShape(index = index, count = count, outer = 26.dp, inner = 4.dp)
+    var sliderVal by remember { mutableFloatStateOf(opacity.coerceIn(0.45f, 1f)) }
+    LaunchedEffect(opacity) { sliderVal = opacity.coerceIn(0.45f, 1f) }
     val pct = (sliderVal * 100f).roundToInt()
 
     Column(
@@ -689,14 +659,14 @@ private fun DeckConnectedOpacityRow(
             DeckSquircleIcon(icon = Icons.Rounded.Opacity)
             Spacer(modifier = Modifier.width(14.dp))
             Text(
-                text = "Transparansi Panel",
+                text = deckLabel("Transparansi panel", "Panel opacity"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = scheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = "$pct%",
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = scheme.primary
             )
@@ -707,8 +677,10 @@ private fun DeckConnectedOpacityRow(
             valueRange = 0.45f..1f,
             hapticDetentStep = 0.05f,
             onValueChange = { raw ->
-                sliderVal = raw
-                onOpacityChange(raw)
+                sliderVal = raw.coerceIn(0.45f, 1f)
+            },
+            onValueChangeFinished = {
+                onOpacityChange(sliderVal.coerceIn(0.45f, 1f))
             },
             modifier = Modifier.fillMaxWidth()
         )
@@ -724,8 +696,9 @@ private fun DeckConnectedBlurRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val shape = deckConnectedShape(index = index, count = count)
-    var sliderVal by remember(blurRadiusDp) { mutableFloatStateOf(blurRadiusDp.coerceIn(0, 40).toFloat()) }
+    val shape = deckGroupedShape(index = index, count = count, outer = 26.dp, inner = 4.dp)
+    var sliderVal by remember { mutableFloatStateOf(blurRadiusDp.coerceIn(0, 40).toFloat()) }
+    LaunchedEffect(blurRadiusDp) { sliderVal = blurRadiusDp.coerceIn(0, 40).toFloat() }
     val displayed = sliderVal.roundToInt().coerceIn(0, 40)
 
     Column(
@@ -744,21 +717,21 @@ private fun DeckConnectedBlurRow(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Blur Latar Panel",
+                    text = deckLabel("Blur latar panel", "Panel background blur"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (supported) scheme.onSurface else scheme.onSurface.copy(alpha = 0.5f)
                 )
                 if (!supported) {
                     Text(
-                        text = "Perlu Android 12+",
+                        text = deckLabel("Perlu Android 12+", "Requires Android 12+"),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )
                 }
             }
             Text(
-                text = if (!supported) "-" else if (displayed == 0) "Mati" else "$displayed dp",
-                style = MaterialTheme.typography.labelLarge,
+                text = if (!supported) "-" else if (displayed == 0) deckLabel("Mati", "Off") else "$displayed dp",
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = if (supported) scheme.primary else scheme.onSurfaceVariant
             )
@@ -770,9 +743,10 @@ private fun DeckConnectedBlurRow(
             enabled = supported,
             hapticDetentStep = 4f,
             onValueChange = { raw ->
-                val next = raw.roundToInt().coerceIn(0, 40)
-                sliderVal = next.toFloat()
-                onBlurChange(next)
+                sliderVal = raw.roundToInt().coerceIn(0, 40).toFloat()
+            },
+            onValueChangeFinished = {
+                onBlurChange(sliderVal.roundToInt().coerceIn(0, 40))
             },
             modifier = Modifier.fillMaxWidth()
         )
@@ -790,7 +764,7 @@ private fun <T> DeckConnectedOptionChipsRow(
     onSelect: (T) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = deckConnectedShape(index = index, count = count)
+    val shape = deckGroupedShape(index = index, count = count, outer = 26.dp, inner = 4.dp)
 
     Column(
         modifier = Modifier
@@ -823,16 +797,17 @@ private fun <T> DeckConnectedOptionChipsRow(
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
+            val motion = MaterialTheme.motionScheme
             options.forEach { (value, label) ->
                 val isSelected = value == selected
                 val bg by animateColorAsState(
                     targetValue = if (isSelected) scheme.primary else Color.Transparent,
-                    animationSpec = tween(180),
+                    animationSpec = motion.fastEffectsSpec<Color>(),
                     label = "optChipBg"
                 )
                 val fg by animateColorAsState(
                     targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
-                    animationSpec = tween(180),
+                    animationSpec = motion.fastEffectsSpec<Color>(),
                     label = "optChipFg"
                 )
                 Box(
@@ -840,6 +815,7 @@ private fun <T> DeckConnectedOptionChipsRow(
                         .weight(1f)
                         .clip(CircleShape)
                         .background(bg)
+                        .semantics { role = Role.RadioButton }
                         .clickable { if (!isSelected) onSelect(value) }
                         .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center
@@ -866,9 +842,9 @@ private fun DeckConnectedCornerRadiusRow(
     onRadiusChange: (Int) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val shape = deckConnectedShape(index = index, count = count)
-    var sliderVal by remember(radiusDp) { mutableFloatStateOf(radiusDp.coerceIn(14, 30).toFloat()) }
+    val shape = deckGroupedShape(index = index, count = count, outer = 26.dp, inner = 4.dp)
+    var sliderVal by remember { mutableFloatStateOf(radiusDp.coerceIn(14, 30).toFloat()) }
+    LaunchedEffect(radiusDp) { sliderVal = radiusDp.coerceIn(14, 30).toFloat() }
     val displayed = sliderVal.roundToInt().coerceIn(14, 30)
 
     Column(
@@ -886,14 +862,14 @@ private fun DeckConnectedCornerRadiusRow(
             DeckSquircleIcon(icon = Icons.Rounded.Widgets)
             Spacer(modifier = Modifier.width(14.dp))
             Text(
-                text = "Radius Sudut",
+                text = deckLabel("Radius sudut", "Corner radius"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = scheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = "$displayed dp",
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = scheme.primary
             )
@@ -904,9 +880,10 @@ private fun DeckConnectedCornerRadiusRow(
             valueRange = 14f..30f,
             hapticDetentStep = 2f,
             onValueChange = { raw ->
-                val next = raw.roundToInt().coerceIn(14, 30)
-                sliderVal = next.toFloat()
-                onRadiusChange(next)
+                sliderVal = raw.roundToInt().coerceIn(14, 30).toFloat()
+            },
+            onValueChangeFinished = {
+                onRadiusChange(sliderVal.roundToInt().coerceIn(14, 30))
             },
             modifier = Modifier.fillMaxWidth()
         )

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.luminatweaks.gamedeck
 
 import android.content.Intent
@@ -7,9 +9,13 @@ import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -24,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
@@ -42,18 +50,19 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -77,6 +86,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -85,12 +95,17 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luminatweaks.ui.component.pressScale
@@ -112,8 +127,8 @@ private val MODE_OPTIONS = listOf(
     ModeOption("performance", "Performa", "Perf", Icons.Rounded.Bolt)
 )
 
-private val BENTO_KEYS = setOf("refresh_rate", "charge_hold", "fps_monitor")
 private val TEMP_NUMBER_REGEX = Regex("""\d+(?:\.\d+)?""")
+private val mdNoFontPadding = PlatformTextStyle(includeFontPadding = false)
 
 private fun resolveProfileKey(raw: String): String {
     val norm = raw.trim().lowercase(Locale.ROOT)
@@ -129,38 +144,6 @@ private fun resolveRefreshRateModes(state: GameDeckUiState): List<Int> =
         .filter { it >= 30 }
         .distinct()
         .sorted()
-
-private fun groupKeys(keys: List<String>): List<List<String>> {
-    val out = mutableListOf<List<String>>()
-    val buf = mutableListOf<String>()
-    fun flush() {
-        if (buf.isNotEmpty()) {
-            out.add(buf.toList())
-            buf.clear()
-        }
-    }
-    for (k in keys) {
-        if (k in BENTO_KEYS) buf.add(k) else {
-            flush()
-            out.add(listOf(k))
-        }
-    }
-    flush()
-    return out
-}
-
-private fun txt(
-    size: TextUnit,
-    weight: FontWeight = FontWeight.SemiBold,
-    tnum: Boolean = false,
-    spacing: TextUnit = TextUnit.Unspecified
-) = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    letterSpacing = spacing,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
 
 @Composable
 internal fun DeckModePanel(
@@ -179,13 +162,15 @@ internal fun DeckModePanel(
     onBrightnessChanged: (Int, Boolean) -> Unit = { _, _ -> },
     onVolumeChanged: (Int) -> Unit = {},
     onToggleMute: () -> Unit = {},
-    onToggleScreenRecord: () -> Unit = {}
+    onToggleScreenRecord: () -> Unit = {},
+    onTogglePauseScreenRecord: () -> Unit = {},
+    onToggleBenchmarkRecord: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val isCompact = state.density == GameDeckDensity.COMPACT
     val outerPad = if (isCompact) 10.dp else 14.dp
-    val gap = if (isCompact) 7.dp else 11.dp
-    val cardRadius = state.cornerRadiusDp.dp
+    val gap = if (isCompact) 7.dp else 10.dp
+    val cardRadius = state.cornerRadiusDp.coerceIn(12, 28).dp
 
     val order = remember(state.widgetOrder) {
         if (state.widgetOrder.isEmpty()) DEFAULT_DASHBOARD_WIDGET_ORDER else state.widgetOrder
@@ -208,6 +193,8 @@ internal fun DeckModePanel(
         lastBannerIcon = state.statusBannerIcon
     }
 
+    val motion = MaterialTheme.motionScheme
+
     val feedBlocks = remember(
         order,
         state.showTelemetryWidget,
@@ -215,6 +202,8 @@ internal fun DeckModePanel(
         state.showRefreshRateWidget,
         state.showChargeHoldWidget,
         state.showFpsMonitorWidget,
+        state.showScreenRecordWidget,
+        state.showFpsLogWidget,
         state.showMusicWidget,
         state.showSlidersWidget,
         hasMusic,
@@ -225,7 +214,7 @@ internal fun DeckModePanel(
                 when (key) {
                     "sliders" -> state.showSlidersWidget
                     else -> isDeckWidgetEnabled(state, key) && when (key) {
-                        "telemetry", "profile", "charge_hold", "fps_monitor" -> true
+                        "telemetry", "profile", "charge_hold", "fps_monitor", "screen_record", "fps_log" -> true
                         "refresh_rate" -> rrModes.isNotEmpty()
                         "music" -> hasMusic
                         else -> false
@@ -275,8 +264,10 @@ internal fun DeckModePanel(
     ) {
         AnimatedVisibility(
             visible = !state.statusBanner.isNullOrBlank(),
-            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-            exit = fadeOut(tween(140)) + shrinkVertically(tween(160))
+            enter = fadeIn(animationSpec = motion.fastEffectsSpec<Float>()) +
+                expandVertically(animationSpec = motion.defaultSpatialSpec<IntSize>()),
+            exit = fadeOut(animationSpec = motion.fastEffectsSpec<Float>()) +
+                shrinkVertically(animationSpec = motion.defaultSpatialSpec<IntSize>())
         ) {
             StatusBannerPill(
                 message = lastBanner,
@@ -312,7 +303,10 @@ internal fun DeckModePanel(
                                 onToggleChargeHold = onToggleChargeHold,
                                 onToggleFpsMonitor = {
                                     onFloatingHudChange(state.floatingHud.copy(enabled = !state.floatingHud.enabled))
-                                }
+                                },
+                                onToggleScreenRecord = onToggleScreenRecord,
+                                onTogglePauseScreenRecord = onTogglePauseScreenRecord,
+                                onToggleBenchmarkRecord = onToggleBenchmarkRecord
                             )
                         }
                     }
@@ -345,151 +339,24 @@ internal fun DeckModePanel(
                             onToggleChargeHold = onToggleChargeHold,
                             onToggleFpsMonitor = {
                                 onFloatingHudChange(state.floatingHud.copy(enabled = !state.floatingHud.enabled))
-                            }
+                            },
+                            onToggleScreenRecord = onToggleScreenRecord,
+                            onTogglePauseScreenRecord = onTogglePauseScreenRecord,
+                            onToggleBenchmarkRecord = onToggleBenchmarkRecord
                         )
                     }
                 }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.End
             ) {
-                ScreenRecordShortcutPill(
-                    isRecording = state.isScreenRecording,
-                    isPaused = state.isScreenRecordPaused,
-                    isSaving = state.isScreenRecordSaving,
-                    elapsedSec = state.screenRecordElapsedSec,
-                    compact = isCompact,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleScreenRecord()
-                    }
-                )
                 WidgetEditorButton(
                     compact = isCompact,
                     onClick = onOpenWidgetEditor
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ScreenRecordShortcutPill(
-    isRecording: Boolean,
-    isPaused: Boolean,
-    isSaving: Boolean,
-    elapsedSec: Int,
-    compact: Boolean,
-    onClick: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val src = remember { MutableInteractionSource() }
-    val live = isRecording && !isPaused
-    val paused = isRecording && isPaused
-
-    val bg by animateColorAsState(
-        targetValue = when {
-            isSaving -> scheme.secondaryContainer
-            paused -> scheme.tertiaryContainer
-            live -> scheme.errorContainer
-            else -> scheme.surfaceContainerHighest
-        },
-        animationSpec = tween(180),
-        label = "modeRecPillBg"
-    )
-    val fg by animateColorAsState(
-        targetValue = when {
-            isSaving -> scheme.onSecondaryContainer
-            paused -> scheme.onTertiaryContainer
-            live -> scheme.onErrorContainer
-            else -> scheme.onSurface
-        },
-        animationSpec = tween(180),
-        label = "modeRecPillFg"
-    )
-    val iconTint by animateColorAsState(
-        targetValue = when {
-            isSaving -> scheme.onSecondaryContainer
-            paused -> scheme.onTertiaryContainer
-            live -> scheme.error
-            else -> scheme.primary
-        },
-        animationSpec = tween(180),
-        label = "modeRecPillIcon"
-    )
-    val pulseAlpha = if (live) {
-        val pulse by rememberInfiniteTransition(label = "modeRecPulse").animateFloat(
-            initialValue = 1f,
-            targetValue = 0.35f,
-            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-            label = "modeRecPulseAlpha"
-        )
-        pulse
-    } else {
-        1f
-    }
-    val label = when {
-        isSaving -> deckLabel("Menyimpan...", "Saving...")
-        paused -> "${deckLabel("Jeda", "Paused")} · ${formatRecordDuration(elapsedSec)}"
-        live -> formatRecordDuration(elapsedSec)
-        else -> deckLabel("Rekam Layar", "Screen Record")
-    }
-
-    Row(
-        modifier = Modifier
-            .height(if (compact) 32.dp else 34.dp)
-            .then(pressScale(src, 0.94f))
-            .clip(CircleShape)
-            .background(bg)
-            .animateContentSize(animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f))
-            .clickable(
-                enabled = !isSaving,
-                interactionSource = src,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        when {
-            live -> Canvas(modifier = Modifier.size(10.dp)) {
-                drawCircle(color = iconTint.copy(alpha = pulseAlpha))
-            }
-            paused -> Canvas(modifier = Modifier.size(12.dp)) {
-                val barW = size.width * 0.28f
-                val barH = size.height * 0.78f
-                val top = (size.height - barH) / 2f
-                val r = CornerRadius(barW / 2f, barW / 2f)
-                drawRoundRect(
-                    color = iconTint,
-                    topLeft = Offset(size.width * 0.14f, top),
-                    size = Size(barW, barH),
-                    cornerRadius = r
-                )
-                drawRoundRect(
-                    color = iconTint,
-                    topLeft = Offset(size.width * 0.58f, top),
-                    size = Size(barW, barH),
-                    cornerRadius = r
-                )
-            }
-            else -> Icon(
-                imageVector = Icons.Rounded.Videocam,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(15.dp)
-            )
-        }
-        Text(
-            text = label,
-            style = txt(11.5.sp, FontWeight.SemiBold, tnum = isRecording),
-            color = fg,
-            maxLines = 1,
-            softWrap = false
-        )
     }
 }
 
@@ -506,6 +373,7 @@ private fun WidgetEditorButton(
             .then(pressScale(src, 0.92f))
             .clip(CircleShape)
             .background(scheme.surfaceContainerHighest)
+            .semantics { role = Role.Button }
             .clickable(interactionSource = src, indication = null, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -513,13 +381,16 @@ private fun WidgetEditorButton(
     ) {
         Icon(
             imageVector = Icons.Rounded.Widgets,
-            contentDescription = deckLabel("Atur widget", "Edit widgets"),
+            contentDescription = null,
             tint = scheme.primary,
             modifier = Modifier.size(15.dp)
         )
         Text(
             text = deckLabel("Atur widget", "Edit widgets"),
-            style = txt(11.5.sp),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = mdNoFontPadding
+            ),
             color = scheme.onSurface,
             maxLines = 1,
             softWrap = false
@@ -556,7 +427,10 @@ private fun StatusBannerPill(
         )
         Text(
             text = message,
-            style = txt(11.sp, FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = mdNoFontPadding
+            ),
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -570,12 +444,17 @@ private fun ConnectedSegmentRow(
     selectedIndex: Int,
     activeBg: Color,
     height: Dp,
+    outerCorner: Dp,
     modifier: Modifier = Modifier,
     onSelect: (Int) -> Unit,
     segment: @Composable (index: Int, selected: Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val pillRadius = height / 2
+    val innerCorner = (outerCorner * (4f / 26f)).coerceIn(2.dp, 6.dp)
+    val outerIdle = (outerCorner * (14f / 26f)).coerceIn(8.dp, 16.dp)
+
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -587,24 +466,24 @@ private fun ConnectedSegmentRow(
             val startR by animateDpAsState(
                 targetValue = when {
                     selected -> pillRadius
-                    i == 0 -> 14.dp
-                    else -> 5.dp
+                    i == 0 -> outerIdle
+                    else -> innerCorner
                 },
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                animationSpec = motion.fastSpatialSpec<Dp>(),
                 label = "segStartR"
             )
             val endR by animateDpAsState(
                 targetValue = when {
                     selected -> pillRadius
-                    i == count - 1 -> 14.dp
-                    else -> 5.dp
+                    i == count - 1 -> outerIdle
+                    else -> innerCorner
                 },
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                animationSpec = motion.fastSpatialSpec<Dp>(),
                 label = "segEndR"
             )
             val bg by animateColorAsState(
                 targetValue = if (selected) activeBg else scheme.surfaceContainerHigh,
-                animationSpec = tween(180),
+                animationSpec = motion.fastEffectsSpec<Color>(),
                 label = "segBg"
             )
             val shape = RoundedCornerShape(
@@ -620,6 +499,7 @@ private fun ConnectedSegmentRow(
                     .then(pressScale(src, 0.95f))
                     .clip(shape)
                     .background(bg)
+                    .semantics { role = Role.RadioButton }
                     .clickable(interactionSource = src, indication = null) { onSelect(i) }
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center
@@ -728,19 +608,20 @@ private fun formatElapsed(ms: Long): String {
 @Composable
 private fun CoreCard(state: GameDeckUiState, preview: Boolean = false, embedded: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val haptic = LocalHapticFeedback.current
     val isCompact = state.density == GameDeckDensity.COMPACT
-    val cardRadius = state.cornerRadiusDp.dp
+    val cardRadius = state.cornerRadiusDp.coerceIn(12, 28).dp
     val pad = if (isCompact) 10.dp else 14.dp
 
     val cpu by animateFloatAsState(
         targetValue = (state.cpuPercent.coerceIn(0, 100)) / 100f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
+        animationSpec = motion.defaultSpatialSpec<Float>(),
         label = "coreCpu"
     )
     val gpu by animateFloatAsState(
         targetValue = (state.gpuPercent.coerceIn(0, 100)) / 100f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
+        animationSpec = motion.defaultSpatialSpec<Float>(),
         label = "coreGpu"
     )
     val cpuColor = scheme.primary
@@ -852,7 +733,7 @@ private fun CoreRingContent(
     preview: Boolean,
     onToggleGraph: () -> Unit
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val ringSrc = remember { MutableInteractionSource() }
     val dialSize = if (compact) 94.dp else 106.dp
 
@@ -869,6 +750,7 @@ private fun CoreRingContent(
                     if (!preview) {
                         Modifier
                             .then(pressScale(ringSrc, 0.94f))
+                            .semantics { role = Role.Button }
                             .clickable(interactionSource = ringSrc, indication = null, onClick = onToggleGraph)
                     } else {
                         Modifier
@@ -878,7 +760,7 @@ private fun CoreRingContent(
         ) {
             Crossfade(
                 targetState = showGraph,
-                animationSpec = tween(160),
+                animationSpec = motion.fastEffectsSpec<Float>(),
                 label = "coreRingMode"
             ) { graphMode ->
                 if (!graphMode) {
@@ -953,12 +835,13 @@ private fun CoreGaugeContent(
     onToggleGraph: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val gaugeSrc = remember { MutableInteractionSource() }
     val dialSize = if (compact) 94.dp else 106.dp
     val maxHz = maxOf(state.targetHz, 60).toFloat()
     val fpsFrac by animateFloatAsState(
         targetValue = if (state.fps > 0) (state.fps / maxHz).coerceIn(0f, 1f) else cpu,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 320f),
+        animationSpec = motion.defaultSpatialSpec<Float>(),
         label = "speedoFrac"
     )
     val tickColor = scheme.onSurfaceVariant.copy(alpha = 0.35f)
@@ -977,6 +860,7 @@ private fun CoreGaugeContent(
                     if (!preview) {
                         Modifier
                             .then(pressScale(gaugeSrc, 0.94f))
+                            .semantics { role = Role.Button }
                             .clickable(interactionSource = gaugeSrc, indication = null, onClick = onToggleGraph)
                     } else {
                         Modifier
@@ -986,7 +870,7 @@ private fun CoreGaugeContent(
         ) {
             Crossfade(
                 targetState = showGraph,
-                animationSpec = tween(160),
+                animationSpec = motion.fastEffectsSpec<Float>(),
                 label = "coreGaugeMode"
             ) { graphMode ->
                 if (!graphMode) {
@@ -1088,6 +972,7 @@ private fun CoreBarContent(
     onToggleGraph: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val fpsSrc = remember { MutableInteractionSource() }
 
     Column(
@@ -1098,7 +983,7 @@ private fun CoreBarContent(
     ) {
         Crossfade(
             targetState = showGraph,
-            animationSpec = tween(160),
+            animationSpec = motion.fastEffectsSpec<Float>(),
             label = "coreBarMode"
         ) { graphMode ->
             if (!graphMode) {
@@ -1110,12 +995,13 @@ private fun CoreBarContent(
                     Column(
                         modifier = Modifier
                             .width(74.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(scheme.surfaceContainer)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(scheme.surfaceContainerHigh)
                             .then(
                                 if (!preview) {
                                     Modifier
                                         .then(pressScale(fpsSrc, 0.94f))
+                                        .semantics { role = Role.Button }
                                         .clickable(interactionSource = fpsSrc, indication = null, onClick = onToggleGraph)
                                 } else {
                                     Modifier
@@ -1140,7 +1026,8 @@ private fun CoreBarContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(68.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .semantics { role = Role.Button }
                         .clickable(enabled = !preview, onClick = onToggleGraph)
                 ) {
                     FpsSparklineBox(fpsHistory, state.fps, state.targetHz)
@@ -1180,11 +1067,22 @@ private fun HorizontalMetricBar(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = txt(10.5.sp, FontWeight.Bold, spacing = 0.4.sp), color = scheme.onSurfaceVariant)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = mdNoFontPadding
+                ),
+                color = scheme.onSurfaceVariant
+            )
             Spacer(Modifier.weight(1f))
             Text(
                 text = "${percent.coerceIn(0, 100)}%",
-                style = txt(12.sp, FontWeight.ExtraBold, tnum = true),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = mdNoFontPadding
+                ),
                 color = scheme.onSurface,
                 maxLines = 1,
                 softWrap = false
@@ -1219,20 +1117,35 @@ private fun FpsCenterReadout(fps: Int, frametimeMs: Float) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = if (fps > 0) "$fps" else "--",
-            style = txt(23.sp, FontWeight.ExtraBold, tnum = true, spacing = (-1).sp),
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp,
+                fontFeatureSettings = "tnum",
+                platformStyle = mdNoFontPadding
+            ),
             color = scheme.onSurface,
             maxLines = 1,
             softWrap = false
         )
         Text(
             text = "FPS",
-            style = txt(8.5.sp, FontWeight.Bold, spacing = 0.8.sp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 8.5.sp,
+                letterSpacing = 0.8.sp,
+                platformStyle = mdNoFontPadding
+            ),
             color = scheme.onSurfaceVariant
         )
         if (frametimeMs > 0f) {
             Text(
                 text = String.format(Locale.US, "%.1f ms", frametimeMs),
-                style = txt(8.sp, FontWeight.SemiBold, tnum = true),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 8.sp,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = mdNoFontPadding
+                ),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false
@@ -1251,19 +1164,14 @@ private fun CoreStatsSideColumn(
     elapsed: Long?,
     modifier: Modifier = Modifier
 ) {
-    val scheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        LegendRow("CPU", state.cpuPercent, cpuColor)
-        LegendRow("GPU", state.gpuPercent, gpuColor)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(scheme.outlineVariant.copy(alpha = 0.5f))
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            LegendRow("CPU", state.cpuPercent, cpuColor)
+            LegendRow("GPU", state.gpuPercent, gpuColor)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 StatChip(
@@ -1305,14 +1213,14 @@ private fun FpsSparklineBox(
     val scheme = MaterialTheme.colorScheme
     val lineColor = scheme.primary
     val fillStart = scheme.primary.copy(alpha = 0.28f)
-    val guideColor = scheme.outlineVariant.copy(alpha = 0.45f)
+    val guideColor = scheme.outlineVariant.copy(alpha = 0.35f)
     val maxScale = maxOf(targetHz, 60, samples.maxOrNull() ?: 60).toFloat()
     val minFps = samples.minOrNull()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(scheme.surfaceContainer)
+            .background(scheme.surfaceContainerHigh)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1323,14 +1231,23 @@ private fun FpsSparklineBox(
         ) {
             Text(
                 text = if (currentFps > 0) "$currentFps" else "--",
-                style = txt(12.sp, FontWeight.ExtraBold, tnum = true),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = mdNoFontPadding
+                ),
                 color = scheme.onSurface,
                 maxLines = 1,
                 softWrap = false
             )
             Text(
                 text = if (minFps != null) "min $minFps" else "FPS",
-                style = txt(8.5.sp, FontWeight.SemiBold, tnum = true),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 8.5.sp,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = mdNoFontPadding
+                ),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false
@@ -1388,7 +1305,11 @@ private fun FpsSparklineBox(
 
         Text(
             text = "30s · tap",
-            style = txt(8.sp, FontWeight.Medium),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                fontSize = 8.sp,
+                platformStyle = mdNoFontPadding
+            ),
             color = scheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false
@@ -1407,11 +1328,22 @@ private fun LegendRow(label: String, percent: Int, color: Color) {
                 .background(color)
         )
         Spacer(Modifier.width(7.dp))
-        Text(label, style = txt(11.5.sp, FontWeight.Bold, spacing = 0.4.sp), color = scheme.onSurfaceVariant)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                platformStyle = mdNoFontPadding
+            ),
+            color = scheme.onSurfaceVariant
+        )
         Spacer(Modifier.weight(1f))
         Text(
             text = "${percent.coerceIn(0, 100)}%",
-            style = txt(15.sp, FontWeight.ExtraBold, tnum = true),
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                fontFeatureSettings = "tnum",
+                platformStyle = mdNoFontPadding
+            ),
             color = scheme.onSurface,
             maxLines = 1,
             softWrap = false
@@ -1427,19 +1359,20 @@ private fun StatChip(
     alert: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val bg by animateColorAsState(
         targetValue = if (alert) scheme.errorContainer else scheme.surfaceContainerHighest,
-        animationSpec = tween(200),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "statChipBg"
     )
     val iconFg by animateColorAsState(
         targetValue = if (alert) scheme.onErrorContainer else scheme.onSurfaceVariant,
-        animationSpec = tween(200),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "statChipIconFg"
     )
     val textFg by animateColorAsState(
         targetValue = if (alert) scheme.onErrorContainer else scheme.onSurface,
-        animationSpec = tween(200),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "statChipTextFg"
     )
 
@@ -1447,14 +1380,18 @@ private fun StatChip(
         modifier = modifier
             .clip(CircleShape)
             .background(bg)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 5.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Icon(icon, contentDescription = null, tint = iconFg, modifier = Modifier.size(12.dp))
         Text(
             text = value,
-            style = txt(10.sp, FontWeight.Bold, tnum = true),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                platformStyle = mdNoFontPadding
+            ),
             color = textFg,
             maxLines = 1,
             softWrap = false,
@@ -1467,13 +1404,14 @@ private fun StatChip(
 private fun ModeTiles(
     activeKey: String,
     auto: Boolean,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp = 24.dp,
     compact: Boolean = true,
     embedded: Boolean = false,
     onSelect: (String) -> Unit,
     onToggleAuto: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val pad = if (compact) 10.dp else 12.dp
     val btnH = if (compact) 38.dp else 42.dp
 
@@ -1496,7 +1434,10 @@ private fun ModeTiles(
             ) {
                 Text(
                     text = deckLabel("Performa", "Performance"),
-                    style = txt(12.sp, FontWeight.Bold),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = mdNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1510,6 +1451,7 @@ private fun ModeTiles(
                 selectedIndex = MODE_OPTIONS.indexOfFirst { it.key == activeKey },
                 activeBg = if (auto) scheme.secondaryContainer else scheme.primary,
                 height = btnH,
+                outerCorner = cornerRadius,
                 onSelect = { onSelect(MODE_OPTIONS[it].key) }
             ) { i, selected ->
                 val opt = MODE_OPTIONS[i]
@@ -1519,7 +1461,7 @@ private fun ModeTiles(
                         selected -> scheme.onPrimary
                         else -> scheme.onSurfaceVariant
                     },
-                    animationSpec = tween(180),
+                    animationSpec = motion.fastEffectsSpec<Color>(),
                     label = "segFg"
                 )
                 Row(
@@ -1534,7 +1476,10 @@ private fun ModeTiles(
                     )
                     Text(
                         text = deckLabel(opt.labelId, opt.labelEn),
-                        style = txt(11.sp, if (selected) FontWeight.Bold else FontWeight.SemiBold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            platformStyle = mdNoFontPadding
+                        ),
                         color = fg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1548,15 +1493,16 @@ private fun ModeTiles(
 @Composable
 private fun AutoChip(enabled: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val src = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
-        if (enabled) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        tween(180),
+        targetValue = if (enabled) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "autoBg"
     )
     val fg by animateColorAsState(
-        if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-        tween(180),
+        targetValue = if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "autoFg"
     )
     Row(
@@ -1565,14 +1511,56 @@ private fun AutoChip(enabled: Boolean, onClick: () -> Unit) {
             .then(pressScale(src, 0.92f))
             .clip(CircleShape)
             .background(bg)
+            .semantics { role = Role.Switch }
             .clickable(interactionSource = src, indication = null, onClick = onClick)
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
-        Text("Auto", style = txt(10.5.sp, FontWeight.Bold), color = fg, maxLines = 1, softWrap = false)
+        Text(
+            text = "Auto",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                platformStyle = mdNoFontPadding
+            ),
+            color = fg,
+            maxLines = 1,
+            softWrap = false
+        )
     }
+}
+
+private object BenchmarkSessionClock {
+    private var startMs = -1L
+
+    fun elapsedSec(recording: Boolean): Int {
+        if (!recording) {
+            startMs = -1L
+            return 0
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (startMs < 0L) {
+            startMs = now
+        }
+        return ((now - startMs) / 1000L).toInt().coerceAtLeast(0)
+    }
+}
+
+@Composable
+private fun rememberBenchmarkElapsedSec(recording: Boolean): Int {
+    val sec by produceState(initialValue = BenchmarkSessionClock.elapsedSec(recording), key1 = recording) {
+        if (!recording) {
+            BenchmarkSessionClock.elapsedSec(false)
+            value = 0
+            return@produceState
+        }
+        while (true) {
+            value = BenchmarkSessionClock.elapsedSec(true)
+            delay(1000L)
+        }
+    }
+    return sec
 }
 
 @Composable
@@ -1584,65 +1572,460 @@ private fun BentoGroup(
     compact: Boolean,
     onRefreshRateSelected: (Int?) -> Unit,
     onToggleChargeHold: () -> Unit,
-    onToggleFpsMonitor: () -> Unit
+    onToggleFpsMonitor: () -> Unit,
+    onToggleScreenRecord: () -> Unit,
+    onTogglePauseScreenRecord: () -> Unit,
+    onToggleBenchmarkRecord: () -> Unit
 ) {
-    val rows = remember(keys) {
-        val out = mutableListOf<List<String>>()
-        val buf = mutableListOf<String>()
-        for (k in keys) {
-            if (k == "refresh_rate") {
-                if (buf.isNotEmpty()) {
-                    out.add(buf.toList())
-                    buf.clear()
-                }
-                out.add(listOf(k))
-            } else {
-                buf.add(k)
-                if (buf.size == 2) {
-                    out.add(buf.toList())
-                    buf.clear()
-                }
-            }
-        }
-        if (buf.isNotEmpty()) out.add(buf.toList())
-        out
-    }
-
+    val cardShape = RoundedCornerShape(cornerRadius)
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)) {
-        rows.forEach { row ->
-            if (row.singleOrNull() == "refresh_rate") {
-                RefreshTile(
+        keys.forEach { key ->
+            when (key) {
+                "refresh_rate" -> RefreshTile(
                     modes = rrModes,
                     activeHz = state.selectedRrHz ?: state.targetHz,
                     cornerRadius = cornerRadius,
                     compact = compact,
                     onSelect = onRefreshRateSelected
                 )
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { key ->
-                        when (key) {
-                            "charge_hold" -> ToggleTile(
-                                icon = Icons.Rounded.BatteryChargingFull,
-                                title = "ChargeHold",
-                                checked = state.chargeHoldEnabled,
-                                cornerRadius = cornerRadius,
-                                compact = compact,
-                                onClick = onToggleChargeHold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            "fps_monitor" -> ToggleTile(
-                                icon = Icons.Rounded.Insights,
-                                title = "FPS Monitor",
-                                checked = state.floatingHud.enabled,
-                                cornerRadius = cornerRadius,
-                                compact = compact,
-                                onClick = onToggleFpsMonitor,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                "charge_hold" -> ToggleTile(
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    title = "ChargeHold",
+                    description = deckLabel("Tahan pengisian daya saat bermain", "Hold charging while gaming"),
+                    checked = state.chargeHoldEnabled,
+                    shape = cardShape,
+                    compact = compact,
+                    onClick = onToggleChargeHold
+                )
+                "fps_monitor" -> ToggleTile(
+                    icon = Icons.Rounded.Insights,
+                    title = "FPS Monitor",
+                    description = deckLabel("Tampilkan overlay FPS di layar", "Show live FPS overlay on screen"),
+                    checked = state.floatingHud.enabled,
+                    shape = cardShape,
+                    compact = compact,
+                    onClick = onToggleFpsMonitor
+                )
+                "screen_record" -> ScreenRecordCard(
+                    config = state.screenRecordConfig,
+                    isRecording = state.isScreenRecording,
+                    isPaused = state.isScreenRecordPaused,
+                    isSaving = state.isScreenRecordSaving,
+                    elapsedSec = state.screenRecordElapsedSec,
+                    shape = cardShape,
+                    compact = compact,
+                    onToggleRecord = onToggleScreenRecord,
+                    onTogglePause = onTogglePauseScreenRecord
+                )
+                "fps_log" -> RecordFpsCard(
+                    isRecording = state.isBenchmarkRecording,
+                    currentFps = state.fps,
+                    shape = cardShape,
+                    compact = compact,
+                    onToggleRecord = onToggleBenchmarkRecord
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulsingRecDot(
+    color: Color,
+    sizeDp: Dp
+) {
+    val pulse by rememberInfiniteTransition(label = "cardRecPulse").animateFloat(
+        initialValue = 1f,
+        targetValue = 0.30f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "cardRecPulseAlpha"
+    )
+    Canvas(modifier = Modifier.size(sizeDp)) {
+        drawCircle(color = color.copy(alpha = pulse))
+    }
+}
+
+@Composable
+private fun RecordActionPill(
+    label: String,
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val src = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .then(pressScale(src, 0.93f, enabled))
+            .clip(CircleShape)
+            .background(containerColor)
+            .semantics { role = Role.Button }
+            .clickable(
+                enabled = enabled,
+                interactionSource = src,
+                indication = null,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
                 }
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                platformStyle = mdNoFontPadding
+            ),
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun ScreenRecordCard(
+    config: ScreenRecordConfig,
+    isRecording: Boolean,
+    isPaused: Boolean,
+    isSaving: Boolean,
+    elapsedSec: Int,
+    shape: Shape,
+    compact: Boolean,
+    onToggleRecord: () -> Unit,
+    onTogglePause: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val haptic = LocalHapticFeedback.current
+    val live = isRecording && !isPaused
+    val paused = isRecording && isPaused
+    val minHeight = if (compact) 62.dp else 68.dp
+
+    val targetBg = when {
+        isSaving -> scheme.secondaryContainer
+        paused -> scheme.tertiaryContainer
+        live -> scheme.errorContainer
+        else -> scheme.surfaceContainer
+    }
+    val targetFg = when {
+        isSaving -> scheme.onSecondaryContainer
+        paused -> scheme.onTertiaryContainer
+        live -> scheme.onErrorContainer
+        else -> scheme.onSurface
+    }
+    val targetBadgeBg = when {
+        isSaving -> scheme.secondary
+        paused -> scheme.tertiary
+        live -> scheme.error
+        else -> scheme.surfaceContainerHighest
+    }
+    val targetBadgeFg = when {
+        isSaving -> scheme.onSecondary
+        paused -> scheme.onTertiary
+        live -> scheme.onError
+        else -> scheme.primary
+    }
+
+    val bg by animateColorAsState(targetBg, motion.fastEffectsSpec<Color>(), label = "srCardBg")
+    val fg by animateColorAsState(targetFg, motion.fastEffectsSpec<Color>(), label = "srCardFg")
+    val badgeBg by animateColorAsState(targetBadgeBg, motion.fastEffectsSpec<Color>(), label = "srBadgeBg")
+    val badgeFg by animateColorAsState(targetBadgeFg, motion.fastEffectsSpec<Color>(), label = "srBadgeFg")
+
+    val subtitle = when {
+        isSaving -> deckLabel("Menyimpan video...", "Saving video...")
+        paused -> "${deckLabel("Dijeda", "Paused")} · ${formatRecordDuration(elapsedSec)}"
+        live -> formatRecordDuration(elapsedSec)
+        else -> "${config.quality.localizedLabel()} · ${config.fps} FPS"
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = motion.fastSpatialSpec<IntSize>()),
+        shape = shape,
+        color = bg
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minHeight)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 36.dp else 40.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isSaving -> CircularProgressIndicator(
+                        color = badgeFg,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    live -> PulsingRecDot(color = badgeFg, sizeDp = 12.dp)
+                    paused -> Icon(
+                        imageVector = Icons.Rounded.Pause,
+                        contentDescription = null,
+                        tint = badgeFg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = badgeFg,
+                        modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = deckLabel("Rekam layar", "Screen record"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = mdNoFontPadding
+                    ),
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = mdNoFontPadding
+                    ),
+                    color = if (isRecording || isSaving) fg.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            when {
+                isSaving -> Surface(
+                    shape = CircleShape,
+                    color = scheme.secondary.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = deckLabel("Simpan...", "Saving..."),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = mdNoFontPadding
+                        ),
+                        color = scheme.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+                isRecording -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val pauseSrc = remember { MutableInteractionSource() }
+                    val pauseBg = if (paused) {
+                        scheme.tertiary.copy(alpha = 0.22f)
+                    } else {
+                        scheme.error.copy(alpha = 0.16f)
+                    }
+                    val pauseFg = if (paused) scheme.onTertiaryContainer else scheme.onErrorContainer
+                    val pauseDesc = if (paused) {
+                        deckLabel("Lanjutkan rekaman", "Resume recording")
+                    } else {
+                        deckLabel("Jeda rekaman", "Pause recording")
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .then(pressScale(pauseSrc, 0.90f))
+                            .clip(CircleShape)
+                            .background(pauseBg)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = pauseDesc
+                            }
+                            .clickable(
+                                interactionSource = pauseSrc,
+                                indication = null,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTogglePause()
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = null,
+                            tint = pauseFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    RecordActionPill(
+                        label = "Stop",
+                        icon = Icons.Rounded.Stop,
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError,
+                        onClick = onToggleRecord
+                    )
+                }
+                else -> RecordActionPill(
+                    label = deckLabel("Rekam", "Record"),
+                    icon = Icons.Rounded.FiberManualRecord,
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                    onClick = onToggleRecord
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordFpsCard(
+    isRecording: Boolean,
+    currentFps: Int,
+    shape: Shape,
+    compact: Boolean,
+    onToggleRecord: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val elapsedSec = rememberBenchmarkElapsedSec(isRecording)
+    val minHeight = if (compact) 62.dp else 68.dp
+
+    val bg by animateColorAsState(
+        targetValue = if (isRecording) scheme.errorContainer else scheme.surfaceContainer,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fpsRecBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (isRecording) scheme.onErrorContainer else scheme.onSurface,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fpsRecFg"
+    )
+    val badgeBg by animateColorAsState(
+        targetValue = if (isRecording) scheme.error else scheme.surfaceContainerHighest,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fpsRecBadgeBg"
+    )
+    val badgeFg by animateColorAsState(
+        targetValue = if (isRecording) scheme.onError else scheme.primary,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fpsRecBadgeFg"
+    )
+
+    val subtitle = when {
+        isRecording && currentFps > 0 -> "${formatRecordDuration(elapsedSec)} · $currentFps FPS"
+        isRecording -> formatRecordDuration(elapsedSec)
+        else -> deckLabel("Catat performa FPS saat bermain", "Record FPS data while gaming")
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = motion.fastSpatialSpec<IntSize>()),
+        shape = shape,
+        color = bg
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minHeight)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 36.dp else 40.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                val iconAlpha = if (isRecording) {
+                    val pulse by rememberInfiniteTransition(label = "fpsIconPulse").animateFloat(
+                        initialValue = 1f,
+                        targetValue = 0.45f,
+                        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+                        label = "fpsIconPulseAlpha"
+                    )
+                    pulse
+                } else {
+                    1f
+                }
+                Icon(
+                    imageVector = Icons.Rounded.Analytics,
+                    contentDescription = null,
+                    tint = badgeFg.copy(alpha = iconAlpha),
+                    modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = deckLabel("Rekam FPS", "Record FPS"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = mdNoFontPadding
+                    ),
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = mdNoFontPadding
+                    ),
+                    color = if (isRecording) fg.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isRecording) {
+                RecordActionPill(
+                    label = "Stop",
+                    icon = Icons.Rounded.Stop,
+                    containerColor = scheme.error,
+                    contentColor = scheme.onError,
+                    onClick = onToggleRecord
+                )
+            } else {
+                RecordActionPill(
+                    label = deckLabel("Mulai", "Start"),
+                    icon = Icons.Rounded.PlayArrow,
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer,
+                    onClick = onToggleRecord
+                )
             }
         }
     }
@@ -1652,69 +2035,108 @@ private fun BentoGroup(
 private fun ToggleTile(
     icon: ImageVector,
     title: String,
+    description: String,
     checked: Boolean,
-    cornerRadius: Dp = 22.dp,
+    shape: Shape = RoundedCornerShape(24.dp),
     compact: Boolean = true,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val haptic = LocalHapticFeedback.current
     val src = remember { MutableInteractionSource() }
+    val minHeight = if (compact) 62.dp else 68.dp
+
     val bg by animateColorAsState(
-        if (checked) scheme.primaryContainer else scheme.surfaceContainer,
-        tween(180),
+        targetValue = if (checked) scheme.primaryContainer else scheme.surfaceContainer,
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "toggleBg"
     )
     val fg by animateColorAsState(
-        if (checked) scheme.onPrimaryContainer else scheme.onSurface,
-        tween(180),
+        targetValue = if (checked) scheme.onPrimaryContainer else scheme.onSurface,
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "toggleFg"
     )
     val badgeBg by animateColorAsState(
-        if (checked) scheme.primary else scheme.surfaceContainerHighest,
-        tween(180),
+        targetValue = if (checked) scheme.primary else scheme.surfaceContainerHighest,
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "toggleBadgeBg"
     )
     val badgeFg by animateColorAsState(
-        if (checked) scheme.onPrimary else scheme.onSurfaceVariant,
-        tween(180),
+        targetValue = if (checked) scheme.onPrimary else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "toggleBadgeFg"
     )
 
-    Row(
+    Surface(
         modifier = modifier
-            .height(if (compact) 50.dp else 58.dp)
-            .then(pressScale(src, 0.95f))
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(bg)
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)
+            .fillMaxWidth()
+            .then(pressScale(src, 0.98f, enabled)),
+        shape = shape,
+        color = bg
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(if (compact) 32.dp else 36.dp)
-                .clip(CircleShape)
-                .background(badgeBg),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minHeight)
+                .semantics {
+                    role = Role.Switch
+                    toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+                    contentDescription = title
+                }
+                .clickable(
+                    interactionSource = src,
+                    indication = null,
+                    enabled = enabled,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    }
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = badgeFg, modifier = Modifier.size(18.dp))
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = title,
-                style = txt(12.sp, FontWeight.Bold),
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (checked) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
-                style = txt(10.sp, FontWeight.Medium),
-                color = fg.copy(alpha = 0.72f),
-                maxLines = 1
-            )
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 36.dp else 40.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = badgeFg,
+                    modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = mdNoFontPadding
+                    ),
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = mdNoFontPadding
+                    ),
+                    color = if (checked) fg.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1723,12 +2145,13 @@ private fun ToggleTile(
 private fun RefreshTile(
     modes: List<Int>,
     activeHz: Int,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp = 24.dp,
     compact: Boolean = true,
     embedded: Boolean = false,
     onSelect: (Int?) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val pad = if (compact) 10.dp else 12.dp
     val btnH = if (compact) 36.dp else 40.dp
     val showUnit = modes.size <= 3
@@ -1751,8 +2174,11 @@ private fun RefreshTile(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Refresh Rate",
-                    style = txt(12.sp, FontWeight.Bold),
+                    text = "Refresh rate",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = mdNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1764,7 +2190,11 @@ private fun RefreshTile(
                 ) {
                     Text(
                         text = "$activeHz Hz",
-                        style = txt(10.5.sp, FontWeight.Bold, tnum = true),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = mdNoFontPadding
+                        ),
                         color = scheme.onPrimaryContainer,
                         maxLines = 1,
                         softWrap = false,
@@ -1778,19 +2208,20 @@ private fun RefreshTile(
                 selectedIndex = modes.indexOf(activeHz),
                 activeBg = scheme.primary,
                 height = btnH,
+                outerCorner = cornerRadius,
                 onSelect = { onSelect(modes[it]) }
             ) { i, selected ->
                 val fg by animateColorAsState(
-                    if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                    tween(180),
+                    targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                    animationSpec = motion.fastEffectsSpec<Color>(),
                     label = "hzFg"
                 )
                 Text(
                     text = if (showUnit) "${modes[i]} Hz" else "${modes[i]}",
-                    style = txt(
-                        if (showUnit) 12.sp else 11.5.sp,
-                        if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        tnum = true
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = mdNoFontPadding
                     ),
                     color = fg,
                     maxLines = 1,
@@ -1821,7 +2252,7 @@ internal fun DeckProfilePreview(state: GameDeckUiState) {
         ModeTiles(
             activeKey = key,
             auto = state.profileAutoMode,
-            cornerRadius = state.cornerRadiusDp.dp,
+            cornerRadius = state.cornerRadiusDp.coerceIn(12, 28).dp,
             compact = state.density == GameDeckDensity.COMPACT,
             onSelect = {},
             onToggleAuto = {}
@@ -1837,7 +2268,7 @@ internal fun DeckRefreshPreview(state: GameDeckUiState) {
         RefreshTile(
             modes = modes,
             activeHz = state.selectedRrHz ?: state.targetHz,
-            cornerRadius = state.cornerRadiusDp.dp,
+            cornerRadius = state.cornerRadiusDp.coerceIn(12, 28).dp,
             compact = state.density == GameDeckDensity.COMPACT,
             onSelect = {}
         )
@@ -1846,24 +2277,48 @@ internal fun DeckRefreshPreview(state: GameDeckUiState) {
 
 @Composable
 internal fun DeckTogglePreview(key: String, state: GameDeckUiState, modifier: Modifier = Modifier) {
+    val previewShape = RoundedCornerShape(state.cornerRadiusDp.coerceIn(12, 28).dp)
+    val compact = state.density == GameDeckDensity.COMPACT
     PreviewShield {
         when (key) {
             "charge_hold" -> ToggleTile(
                 icon = Icons.Rounded.BatteryChargingFull,
                 title = "ChargeHold",
+                description = deckLabel("Tahan pengisian daya saat bermain", "Hold charging while gaming"),
                 checked = state.chargeHoldEnabled,
-                cornerRadius = state.cornerRadiusDp.dp,
-                compact = state.density == GameDeckDensity.COMPACT,
+                shape = previewShape,
+                compact = compact,
                 onClick = {},
                 modifier = modifier
             )
             "fps_monitor" -> ToggleTile(
                 icon = Icons.Rounded.Insights,
                 title = "FPS Monitor",
+                description = deckLabel("Tampilkan overlay FPS di layar", "Show live FPS overlay on screen"),
                 checked = state.floatingHud.enabled,
-                cornerRadius = state.cornerRadiusDp.dp,
-                compact = state.density == GameDeckDensity.COMPACT,
+                shape = previewShape,
+                compact = compact,
                 onClick = {},
+                modifier = modifier
+            )
+            "screen_record" -> ScreenRecordCard(
+                config = state.screenRecordConfig,
+                isRecording = state.isScreenRecording,
+                isPaused = state.isScreenRecordPaused,
+                isSaving = state.isScreenRecordSaving,
+                elapsedSec = state.screenRecordElapsedSec,
+                shape = previewShape,
+                compact = compact,
+                onToggleRecord = {},
+                onTogglePause = {},
+                modifier = modifier
+            )
+            "fps_log" -> RecordFpsCard(
+                isRecording = state.isBenchmarkRecording,
+                currentFps = state.fps,
+                shape = previewShape,
+                compact = compact,
+                onToggleRecord = {},
                 modifier = modifier
             )
         }

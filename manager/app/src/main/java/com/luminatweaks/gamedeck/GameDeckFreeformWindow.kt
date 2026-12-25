@@ -17,10 +17,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -77,13 +75,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.compositionContext
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
@@ -933,8 +933,7 @@ private fun FreeformFloatingContent(
             } else {
                 Text(
                     text = appLabel.take(1).uppercase(Locale.ROOT),
-                    style = TextStyle(
-                        fontSize = 15.sp,
+                    style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
@@ -992,8 +991,7 @@ private fun FreeformFloatingContent(
                         }
                         Text(
                             text = appLabel,
-                            style = TextStyle(
-                                fontSize = 10.5.sp,
+                            style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                             ),
@@ -1010,7 +1008,7 @@ private fun FreeformFloatingContent(
 
                 HeaderCircleAction(
                     icon = Icons.Rounded.Remove,
-                    contentDescription = "Kecilkan",
+                    contentDescription = deckLabel("Kecilkan", "Minimize"),
                     containerColor = scheme.surfaceContainerHigh,
                     contentColor = scheme.onSurfaceVariant,
                     onClick = {
@@ -1114,8 +1112,7 @@ private fun FreeformFloatingContent(
                             ) {
                                 Text(
                                     text = appLabel.take(1).uppercase(Locale.ROOT),
-                                    style = TextStyle(
-                                        fontSize = 20.sp,
+                                    style = MaterialTheme.typography.titleLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                                     ),
@@ -1196,20 +1193,15 @@ private fun BottomNavigationBarHandle(
     var pullProgress by remember { mutableFloatStateOf(0f) }
     var armedDismiss by remember { mutableStateOf(false) }
 
+    val motion = MaterialTheme.motionScheme
     val animatedProgress by animateFloatAsState(
         targetValue = pullProgress,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = motion.fastSpatialSpec<Float>(),
         label = "navPillProgress"
     )
     val pillWidth by animateDpAsState(
         targetValue = if (armedDismiss) 78.dp else (62f + animatedProgress * 12f).dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = motion.fastSpatialSpec<Dp>(),
         label = "navPillWidth"
     )
     val pillColor by animateColorAsState(
@@ -1218,7 +1210,7 @@ private fun BottomNavigationBarHandle(
             pullProgress > 0.12f -> scheme.primary
             else -> scheme.onSurface.copy(alpha = 0.72f)
         },
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "navPillColor"
     )
 
@@ -1327,6 +1319,7 @@ private fun HeaderCircleAction(
             .then(pressScale(source, 0.88f))
             .clip(CircleShape)
             .background(containerColor)
+            .semantics { role = Role.Button }
             .clickable(
                 interactionSource = source,
                 indication = null,
@@ -1352,10 +1345,11 @@ private fun CornerResizeHandle(
     onDrag: (Float, Float) -> Unit,
     onEnd: () -> Unit
 ) {
+    val motion = MaterialTheme.motionScheme
     var dragging by remember { mutableStateOf(false) }
     val arcColor by animateColorAsState(
         targetValue = if (dragging) activeColor else idleColor,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "cornerArcColor"
     )
 

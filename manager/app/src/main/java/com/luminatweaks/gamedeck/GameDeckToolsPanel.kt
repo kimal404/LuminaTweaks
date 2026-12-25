@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BrightnessAuto
@@ -36,6 +35,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenLockRotation
 import androidx.compose.material.icons.rounded.Shield
@@ -75,15 +76,20 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.screen.FloatingFpsConfig
 
 @Composable
 internal fun Modifier.deckFadingScroll(
@@ -159,6 +165,8 @@ private enum class ToolsSubpage {
     UTILITIES,
     CROSSHAIR,
     SCREEN_RECORD,
+    FPS_METER,
+    COLOR_FILTER,
     MAPPING,
     GAME_LOCK
 }
@@ -170,11 +178,7 @@ private object ToolsExpressiveShapes {
     val Cookie9: RoundedPolygon by lazy { MaterialShapes.Cookie9Sided.normalized() }
 }
 
-private fun toolsText(
-    size: TextUnit,
-    weight: FontWeight = FontWeight.SemiBold,
-    tnum: Boolean = false
-) = deckText(size = size, weight = weight, tnum = tnum)
+private val toolsNoFontPadding = PlatformTextStyle(includeFontPadding = false)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -192,6 +196,8 @@ internal fun DeckToolsPanel(
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
     onGameLockChange: (GameLockConfig) -> Unit = {},
+    onFloatingHudChange: (FloatingFpsConfig) -> Unit = {},
+    onColorFilterChange: (ColorFilterConfig) -> Unit = {},
     mappingActions: MappingActions = MappingActions.None,
     onSubpageChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -237,6 +243,21 @@ internal fun DeckToolsPanel(
                 onTakeScreenshot = onTakeScreenshot,
                 onBack = { subpage = ToolsSubpage.MAIN }
             )
+            ToolsSubpage.FPS_METER -> DeckFpsMeterPanel(
+                state = state,
+                config = state.floatingHud,
+                cornerRadiusDp = state.cornerRadiusDp,
+                compact = isCompact,
+                onChange = onFloatingHudChange,
+                onBack = { subpage = ToolsSubpage.MAIN }
+            )
+            ToolsSubpage.COLOR_FILTER -> DeckColorFilterPanel(
+                config = state.colorFilter,
+                cornerRadiusDp = state.cornerRadiusDp,
+                compact = isCompact,
+                onChange = onColorFilterChange,
+                onBack = { subpage = ToolsSubpage.MAIN }
+            )
             ToolsSubpage.CROSSHAIR -> DeckCrosshairPanel(
                 config = state.crosshair,
                 cornerRadiusDp = state.cornerRadiusDp,
@@ -268,16 +289,9 @@ internal fun DeckToolsPanel(
             )
             ToolsSubpage.GAME_LOCK -> DeckGameLockPanel(
                 config = state.gameLock,
-                caps = state.gameLockCaps,
-                rotationLocked = state.rotationLocked,
-                autoBrightnessLocked = state.autoBrightnessLocked,
-                dndEnabled = state.dndEnabled,
                 cornerRadiusDp = state.cornerRadiusDp,
                 compact = isCompact,
                 onConfigChange = onGameLockChange,
-                onToggleRotationLock = onToggleRotationLock,
-                onToggleAutoBrightnessLock = onToggleAutoBrightnessLock,
-                onToggleDnd = onToggleDnd,
                 onBack = { subpage = ToolsSubpage.MAIN }
             )
             ToolsSubpage.MAIN -> Column(
@@ -295,13 +309,8 @@ internal fun DeckToolsPanel(
                 }
                 val recLive = state.isScreenRecording && !state.isScreenRecordPaused
                 val recPaused = state.isScreenRecording && state.isScreenRecordPaused
-                val lockActiveCount = listOf(
-                    state.gameLock.blockNav,
-                    state.gameLock.blockEdgePanel,
-                    state.gameLock.blockThreeFingerShot,
-                    state.gameLock.edgeAntiTouchDp > 0,
-                    state.gameLock.swipeStabilize
-                ).count { it }
+                val edgeAntiTouchDp = state.gameLock.edgeAntiTouchDp.coerceIn(0, GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP)
+                val edgeAntiTouchOn = edgeAntiTouchDp > 0
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     ToolsUniformFeatureRow(
@@ -314,9 +323,8 @@ internal fun DeckToolsPanel(
                         },
                         pillText = if (activeUtils.isNotEmpty()) "${activeUtils.size} ON" else null,
                         active = activeUtils.isNotEmpty(),
-                        accent = ToolsFeatureAccent.TERTIARY,
                         spinBadge = false,
-                        shape = deckGroupedShape(0, 5, radius, innerRadius),
+                        shape = deckGroupedShape(0, 7, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -340,18 +348,50 @@ internal fun DeckToolsPanel(
                             else -> null
                         },
                         active = state.isScreenRecording || state.isScreenRecordSaving,
-                        accent = when {
-                            recLive -> ToolsFeatureAccent.ERROR
-                            recPaused -> ToolsFeatureAccent.TERTIARY
-                            state.isScreenRecordSaving -> ToolsFeatureAccent.SECONDARY
-                            else -> ToolsFeatureAccent.PRIMARY
-                        },
                         spinBadge = recLive,
-                        shape = deckGroupedShape(1, 5, radius, innerRadius),
+                        shape = deckGroupedShape(1, 7, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             subpage = ToolsSubpage.SCREEN_RECORD
+                        }
+                    )
+
+                    ToolsUniformFeatureRow(
+                        icon = Icons.Rounded.Insights,
+                        title = "FPS Meter",
+                        subtitle = if (state.floatingHud.enabled) {
+                            "${deckLabel("Aktif", "On")} · ${state.floatingHud.activeModuleCount} ${deckLabel("metrik", "metrics")}"
+                        } else {
+                            deckLabel("Overlay FPS & telemetri langsung", "Live FPS & telemetry overlay")
+                        },
+                        pillText = if (state.floatingHud.enabled) "ON" else null,
+                        active = state.floatingHud.enabled,
+                        spinBadge = false,
+                        shape = deckGroupedShape(2, 7, radius, innerRadius),
+                        height = featureHeight,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            subpage = ToolsSubpage.FPS_METER
+                        }
+                    )
+
+                    ToolsUniformFeatureRow(
+                        icon = Icons.Rounded.Palette,
+                        title = deckLabel("Skema warna", "Color filter"),
+                        subtitle = if (state.colorFilter.enabled) {
+                            "${deckLabel("Saturasi", "Saturation")} ${(state.colorFilter.saturation + 5) / 10}%"
+                        } else {
+                            deckLabel("Atur saturasi warna layar", "Adjust display saturation")
+                        },
+                        pillText = if (state.colorFilter.enabled) "ON" else null,
+                        active = state.colorFilter.enabled,
+                        spinBadge = false,
+                        shape = deckGroupedShape(3, 7, radius, innerRadius),
+                        height = featureHeight,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            subpage = ToolsSubpage.COLOR_FILTER
                         }
                     )
 
@@ -365,9 +405,8 @@ internal fun DeckToolsPanel(
                         },
                         pillText = if (state.crosshair.enabled) "ON" else null,
                         active = state.crosshair.enabled,
-                        accent = ToolsFeatureAccent.PRIMARY,
                         spinBadge = false,
-                        shape = deckGroupedShape(2, 5, radius, innerRadius),
+                        shape = deckGroupedShape(4, 7, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -387,9 +426,8 @@ internal fun DeckToolsPanel(
                         },
                         pillText = if (state.mapping.enabled) "ON" else null,
                         active = state.mapping.enabled,
-                        accent = ToolsFeatureAccent.PRIMARY,
                         spinBadge = false,
-                        shape = deckGroupedShape(3, 5, radius, innerRadius),
+                        shape = deckGroupedShape(5, 7, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -400,16 +438,15 @@ internal fun DeckToolsPanel(
                     ToolsUniformFeatureRow(
                         icon = Icons.Rounded.Shield,
                         title = deckLabel("Kunci Game", "Game Lock"),
-                        subtitle = if (lockActiveCount > 0) {
-                            "$lockActiveCount ${deckLabel("proteksi aktif", "locks active")}"
+                        subtitle = if (edgeAntiTouchOn) {
+                            "${deckLabel("Anti-sentuh tepi", "Edge anti-touch")} · ${edgeAntiTouchDp} dp"
                         } else {
-                            deckLabel("Anti-gangguan & tepi sentuh", "Anti-interference & touch")
+                            deckLabel("Anti-sentuh tepi layar", "Screen edge anti-touch")
                         },
-                        pillText = if (lockActiveCount > 0) "ON" else null,
-                        active = lockActiveCount > 0,
-                        accent = ToolsFeatureAccent.SECONDARY,
+                        pillText = if (edgeAntiTouchOn) "${edgeAntiTouchDp}dp" else null,
+                        active = edgeAntiTouchOn,
                         spinBadge = false,
-                        shape = deckGroupedShape(4, 5, radius, innerRadius),
+                        shape = deckGroupedShape(6, 7, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -450,8 +487,7 @@ private fun DeckUtilitiesPanel(
     val pad = if (compact) 10.dp else 14.dp
     val gridGap = if (compact) 7.dp else 9.dp
     val tileHeight = if (compact) 62.dp else 70.dp
-    val tileShape = RoundedCornerShape(cornerRadiusDp.coerceIn(16, 24).dp)
-    val backSrc = remember { MutableInteractionSource() }
+    val tileShape = RoundedCornerShape(cornerRadiusDp.coerceIn(12, 28).dp)
     val scrollState = rememberScrollState()
     val activeCount = listOf(
         state.dndEnabled,
@@ -466,51 +502,26 @@ private fun DeckUtilitiesPanel(
             .padding(pad),
         verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .then(pressScale(backSrc, 0.90f))
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHigh)
-                    .clickable(interactionSource = backSrc, indication = null) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBack()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = deckLabel("Kembali", "Back"),
-                    tint = scheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Text(
-                text = deckLabel("Utilitas", "Utilities"),
-                style = toolsText(13.5.sp, FontWeight.Bold),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            if (activeCount > 0) {
-                Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
-                    Text(
-                        text = "$activeCount ${deckLabel("aktif", "active")}",
-                        style = toolsText(10.sp, FontWeight.Bold, tnum = true),
-                        color = scheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
+        DeckSubpageHeader(
+            title = deckLabel("Utilitas", "Utilities"),
+            onBack = onBack,
+            trailing = {
+                if (activeCount > 0) {
+                    Surface(shape = CircleShape, color = scheme.primaryContainer) {
+                        Text(
+                            text = "$activeCount ${deckLabel("aktif", "active")}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = toolsNoFontPadding
+                            ),
+                            color = scheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
-        }
+        )
 
         Column(
             modifier = Modifier
@@ -528,8 +539,8 @@ private fun DeckUtilitiesPanel(
                     icon = Icons.Rounded.PhotoCamera,
                     title = deckLabel("Screenshot", "Screenshot"),
                     subtitle = deckLabel("Tangkap layar", "Capture screen"),
-                    badgeBg = scheme.secondaryContainer,
-                    badgeFg = scheme.onSecondaryContainer,
+                    badgeBg = scheme.surfaceContainerHighest,
+                    badgeFg = scheme.onSurfaceVariant,
                     shape = tileShape,
                     height = tileHeight,
                     onClick = {
@@ -542,8 +553,8 @@ private fun DeckUtilitiesPanel(
                     icon = Icons.Rounded.CleaningServices,
                     title = deckLabel("Bersih RAM", "Clear RAM"),
                     subtitle = state.ramStatusLabel,
-                    badgeBg = scheme.tertiaryContainer,
-                    badgeFg = scheme.onTertiaryContainer,
+                    badgeBg = scheme.surfaceContainerHighest,
+                    badgeFg = scheme.onSurfaceVariant,
                     shape = tileShape,
                     height = tileHeight,
                     onClick = {
@@ -621,13 +632,6 @@ private fun DeckUtilitiesPanel(
     }
 }
 
-private enum class ToolsFeatureAccent {
-    PRIMARY,
-    SECONDARY,
-    TERTIARY,
-    ERROR
-}
-
 @Composable
 private fun ToolsUniformActionTile(
     icon: ImageVector,
@@ -648,6 +652,7 @@ private fun ToolsUniformActionTile(
             .height(height)
             .then(pressScale(src, 0.96f))
             .clip(shape)
+            .semantics { role = Role.Button }
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         shape = shape,
         color = scheme.surfaceContainer,
@@ -680,14 +685,20 @@ private fun ToolsUniformActionTile(
             ) {
                 Text(
                     text = title,
-                    style = toolsText(12.sp, FontWeight.Bold),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = toolsNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    style = toolsText(10.5.sp, FontWeight.Medium, tnum = true),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = toolsNoFontPadding
+                    ),
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -750,6 +761,10 @@ private fun ToolsUniformToggleTile(
             .height(height)
             .then(pressScale(src, 0.96f))
             .clip(shape)
+            .semantics {
+                role = Role.Switch
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            }
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         shape = shape,
         color = bg,
@@ -789,15 +804,18 @@ private fun ToolsUniformToggleTile(
             ) {
                 Text(
                     text = title,
-                    style = toolsText(12.sp, FontWeight.Bold),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = toolsNoFontPadding
+                    ),
                     color = fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    style = toolsText(10.5.sp, FontWeight.Medium),
-                    color = fg.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.bodySmall.copy(platformStyle = toolsNoFontPadding),
+                    color = if (checked) fg.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -814,7 +832,6 @@ private fun ToolsUniformFeatureRow(
     subtitle: String,
     pillText: String?,
     active: Boolean,
-    accent: ToolsFeatureAccent,
     spinBadge: Boolean,
     shape: Shape,
     height: Dp,
@@ -825,43 +842,18 @@ private fun ToolsUniformFeatureRow(
     val motion = MaterialTheme.motionScheme
     val src = remember { MutableInteractionSource() }
 
-    val targetBg = if (!active) {
-        scheme.surfaceContainer
-    } else when (accent) {
-        ToolsFeatureAccent.ERROR -> scheme.errorContainer
-        ToolsFeatureAccent.TERTIARY -> scheme.tertiaryContainer
-        ToolsFeatureAccent.SECONDARY -> scheme.secondaryContainer
-        ToolsFeatureAccent.PRIMARY -> scheme.primaryContainer
-    }
-    val targetFg = if (!active) {
-        scheme.onSurface
-    } else when (accent) {
-        ToolsFeatureAccent.ERROR -> scheme.onErrorContainer
-        ToolsFeatureAccent.TERTIARY -> scheme.onTertiaryContainer
-        ToolsFeatureAccent.SECONDARY -> scheme.onSecondaryContainer
-        ToolsFeatureAccent.PRIMARY -> scheme.onPrimaryContainer
-    }
-    val targetBadgeBg = if (!active) {
-        scheme.surfaceContainerHighest
-    } else when (accent) {
-        ToolsFeatureAccent.ERROR -> scheme.error
-        ToolsFeatureAccent.TERTIARY -> scheme.tertiary
-        ToolsFeatureAccent.SECONDARY -> scheme.secondary
-        ToolsFeatureAccent.PRIMARY -> scheme.primary
-    }
-    val targetBadgeFg = if (!active) {
-        scheme.onSurfaceVariant
-    } else when (accent) {
-        ToolsFeatureAccent.ERROR -> scheme.onError
-        ToolsFeatureAccent.TERTIARY -> scheme.onTertiary
-        ToolsFeatureAccent.SECONDARY -> scheme.onSecondary
-        ToolsFeatureAccent.PRIMARY -> scheme.onPrimary
-    }
-
-    val bg by animateColorAsState(targetBg, motion.fastEffectsSpec(), label = "featBg")
-    val fg by animateColorAsState(targetFg, motion.fastEffectsSpec(), label = "featFg")
-    val badgeBg by animateColorAsState(targetBadgeBg, motion.fastEffectsSpec(), label = "featBadgeBg")
-    val badgeFg by animateColorAsState(targetBadgeFg, motion.fastEffectsSpec(), label = "featBadgeFg")
+    val bg = scheme.surfaceContainer
+    val fg = scheme.onSurface
+    val badgeBg by animateColorAsState(
+        targetValue = if (active) scheme.primaryContainer else scheme.surfaceContainerHighest,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "featBadgeBg"
+    )
+    val badgeFg by animateColorAsState(
+        targetValue = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "featBadgeFg"
+    )
 
     val morphProgress = remember { Animatable(if (active) 1f else 0f) }
     val spinDeg = remember { mutableFloatStateOf(0f) }
@@ -896,6 +888,7 @@ private fun ToolsUniformFeatureRow(
             .height(height)
             .then(pressScale(src, 0.97f))
             .clip(shape)
+            .semantics { role = Role.Button }
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         shape = shape,
         color = bg,
@@ -938,26 +931,39 @@ private fun ToolsUniformFeatureRow(
             ) {
                 Text(
                     text = title,
-                    style = toolsText(13.5.sp, FontWeight.Bold),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = toolsNoFontPadding
+                    ),
                     color = fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    style = toolsText(11.sp, FontWeight.Medium, tnum = true),
-                    color = fg.copy(alpha = 0.74f),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = toolsNoFontPadding
+                    ),
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             if (pillText != null) {
-                Surface(shape = CircleShape, color = badgeBg) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (active) scheme.primaryContainer else scheme.surfaceContainerHighest
+                ) {
                     Text(
                         text = pillText,
-                        style = toolsText(9.5.sp, FontWeight.ExtraBold),
-                        color = badgeFg,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = toolsNoFontPadding
+                        ),
+                        color = if (active) scheme.onPrimaryContainer else scheme.onSurface,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -967,7 +973,7 @@ private fun ToolsUniformFeatureRow(
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = fg.copy(alpha = 0.65f),
+                tint = scheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -990,6 +996,7 @@ private fun ToolsOpenManagerRow(
             .height(height)
             .then(pressScale(src, 0.97f))
             .clip(shape)
+            .semantics { role = Role.Button }
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         shape = shape,
         color = scheme.surfaceContainerHigh,
@@ -1010,7 +1017,10 @@ private fun ToolsOpenManagerRow(
             )
             Text(
                 text = deckLabel("Buka Lumina Manager", "Open Lumina Manager"),
-                style = toolsText(12.sp, FontWeight.Bold),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = toolsNoFontPadding
+                ),
                 color = scheme.onSurface,
                 maxLines = 1,
                 softWrap = false

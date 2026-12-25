@@ -1,16 +1,19 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package com.luminatweaks.gamedeck
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Paint
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.view.View
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -19,7 +22,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,6 +31,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,7 +42,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -48,17 +50,22 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,14 +90,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.luminatweaks.R
 import com.luminatweaks.ui.component.pressScale
@@ -205,6 +213,8 @@ private val WHEEL_HUE_COLORS = listOf(
     Color(0xFFFF0000)
 )
 
+private val chNoFontPadding = PlatformTextStyle(includeFontPadding = false)
+
 private fun renderCrosshairBitmap(
     context: Context,
     style: CrosshairStyle,
@@ -308,17 +318,6 @@ internal class CrosshairOverlayView(context: Context) : View(context) {
     }
 }
 
-private fun chTxt(
-    size: TextUnit,
-    weight: FontWeight = FontWeight.SemiBold,
-    tnum: Boolean = false
-) = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
-
 @Composable
 internal fun DeckCrosshairPanel(
     config: CrosshairConfig,
@@ -329,12 +328,31 @@ internal fun DeckCrosshairPanel(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val haptic = LocalHapticFeedback.current
     val pad = if (compact) 10.dp else 14.dp
     val gap = if (compact) 8.dp else 10.dp
-    val radius = cornerRadiusDp.dp
-    val backSrc = remember { MutableInteractionSource() }
+    val outerCorner = cornerRadiusDp.coerceIn(12, 28).dp
+    val innerCorner = (outerCorner * (4f / 26f)).coerceIn(2.dp, 6.dp)
     val styleRows = remember { CrosshairStyle.entries.chunked(4) }
+    val resetSrc = remember { MutableInteractionSource() }
+    val latestConfig by rememberUpdatedState(config)
+    var sizeDraft by remember { mutableFloatStateOf(config.sizeDp.toFloat()) }
+    var thicknessDraft by remember { mutableFloatStateOf(config.thicknessDp) }
+    var alphaDraft by remember { mutableFloatStateOf(config.alpha) }
+    var rotationDraft by remember { mutableFloatStateOf(config.rotationDeg.toFloat()) }
+
+    LaunchedEffect(config.sizeDp) { sizeDraft = config.sizeDp.toFloat() }
+    LaunchedEffect(config.thicknessDp) { thicknessDraft = config.thicknessDp }
+    LaunchedEffect(config.alpha) { alphaDraft = config.alpha }
+    LaunchedEffect(config.rotationDeg) { rotationDraft = config.rotationDeg.toFloat() }
+
+    val previewConfig = remember(config, alphaDraft, rotationDraft) {
+        config.copy(
+            alpha = alphaDraft.coerceIn(0.25f, 1f),
+            rotationDeg = rotationDraft.roundToInt().mod(360)
+        )
+    }
 
     Column(
         modifier = modifier
@@ -346,21 +364,42 @@ internal fun DeckCrosshairPanel(
             title = "Crosshair",
             onBack = onBack,
             trailing = {
-                Switch(
-                    checked = config.enabled,
-                    onCheckedChange = { next ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onChange(config.copy(enabled = next))
-                    },
-                    thumbContent = {
-                        Icon(
-                            imageVector = if (config.enabled) Icons.Filled.Check else Icons.Filled.Close,
-                            contentDescription = null,
-                            tint = if (config.enabled) scheme.primary else scheme.surfaceContainerHighest,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
-                )
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .then(pressScale(resetSrc, 0.94f))
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
+                        .clickable(interactionSource = resetSrc, indication = null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onChange(
+                                CrosshairConfig(
+                                    enabled = config.enabled,
+                                    customColors = config.customColors
+                                )
+                            )
+                        }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = deckLabel("Reset crosshair", "Reset crosshair"),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = chNoFontPadding
+                        ),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
             }
         )
 
@@ -371,135 +410,241 @@ internal fun DeckCrosshairPanel(
                 .deckFadingScroll(),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            CrosshairPreviewCard(config = config, radius = radius)
+            CrosshairPreviewCard(
+                config = previewConfig,
+                outerCorner = outerCorner,
+                compact = compact,
+                onToggleEnabled = { next -> onChange(latestConfig.copy(enabled = next)) }
+            )
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(radius),
-                color = scheme.surfaceContainer
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            CrosshairGroupHeader(
+                icon = Icons.Rounded.Palette,
+                title = deckLabel("Tampilan", "Appearance")
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = deckGroupedShape(0, 2, outerCorner, innerCorner),
+                    color = scheme.surfaceContainer
                 ) {
-                    Text("Bentuk", style = chTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
-                    styleRows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            rowItems.forEach { st ->
-                                val selected = config.style == st
-                                val src = remember { MutableInteractionSource() }
-                                val bg by animateColorAsState(
-                                    if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                                    tween(160),
-                                    label = "chStyleBg"
-                                )
-                                val fg by animateColorAsState(
-                                    if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                    tween(160),
-                                    label = "chStyleFg"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .then(pressScale(src, 0.94f))
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(bg)
-                                        .clickable(interactionSource = src, indication = null) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onChange(config.copy(style = st))
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Image(
-                                        painter = painterResource(st.drawableRes),
-                                        contentDescription = st.label,
-                                        contentScale = ContentScale.Fit,
-                                        colorFilter = ColorFilter.tint(fg),
-                                        modifier = Modifier.size(26.dp)
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = deckLabel("Bentuk", "Shape"),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = chNoFontPadding
+                            ),
+                            color = scheme.onSurface
+                        )
+                        styleRows.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowItems.forEach { st ->
+                                    val selected = config.style == st
+                                    val src = remember { MutableInteractionSource() }
+                                    val bg by animateColorAsState(
+                                        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                        animationSpec = motion.fastEffectsSpec<Color>(),
+                                        label = "chStyleBg"
                                     )
+                                    val fg by animateColorAsState(
+                                        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        animationSpec = motion.fastEffectsSpec<Color>(),
+                                        label = "chStyleFg"
+                                    )
+                                    val tileCorner by animateDpAsState(
+                                        targetValue = if (selected) 22.dp else 14.dp,
+                                        animationSpec = motion.fastSpatialSpec<Dp>(),
+                                        label = "chStyleCorner"
+                                    )
+                                    val styleDesc = st.localizedLabel()
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(46.dp)
+                                            .then(pressScale(src, 0.94f))
+                                            .clip(RoundedCornerShape(tileCorner))
+                                            .background(bg)
+                                            .semantics {
+                                                role = Role.RadioButton
+                                                contentDescription = styleDesc
+                                            }
+                                            .clickable(interactionSource = src, indication = null) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onChange(config.copy(style = st))
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            painter = painterResource(st.drawableRes),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Fit,
+                                            colorFilter = ColorFilter.tint(fg),
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
                                 }
-                            }
-                            repeat(4 - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                                repeat(4 - rowItems.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
                 }
+
+                CrosshairColorCard(
+                    colorArgb = config.colorArgb,
+                    customColors = config.customColors,
+                    shape = deckGroupedShape(1, 2, outerCorner, innerCorner),
+                    onSelectColor = { argb -> onChange(config.copy(colorArgb = argb)) },
+                    onAddCustomColor = { argb ->
+                        val updated = (listOf(argb) + config.customColors.filterNot { it == argb })
+                            .filterNot { it in CROSSHAIR_COLOR_PRESETS }
+                            .take(6)
+                        onChange(config.copy(colorArgb = argb, customColors = updated))
+                    }
+                )
             }
 
-            CrosshairColorCard(
-                colorArgb = config.colorArgb,
-                customColors = config.customColors,
-                radius = radius,
-                onSelectColor = { argb -> onChange(config.copy(colorArgb = argb)) },
-                onAddCustomColor = { argb ->
-                    val updated = (listOf(argb) + config.customColors.filterNot { it == argb })
-                        .filterNot { it in CROSSHAIR_COLOR_PRESETS }
-                        .take(6)
-                    onChange(config.copy(colorArgb = argb, customColors = updated))
-                }
+            CrosshairGroupHeader(
+                icon = Icons.Rounded.Tune,
+                title = deckLabel("Penyesuaian", "Tuning")
             )
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(radius),
-                color = scheme.surfaceContainer
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = deckGroupedShape(0, 2, outerCorner, innerCorner),
+                    color = scheme.surfaceContainer
                 ) {
-                    CrosshairSliderItem(
-                        label = deckLabel("Ukuran", "Size"),
-                        valueText = "${config.sizeDp} dp",
-                        value = config.sizeDp.toFloat(),
-                        range = 12f..64f,
-                        onValueChange = { onChange(config.copy(sizeDp = it.roundToInt().coerceIn(12, 64))) }
-                    )
-                    CrosshairSliderItem(
-                        label = "Tebal",
-                        valueText = if (config.thicknessDp <= 0.01f) {
-                            "Asli"
-                        } else {
-                            String.format(Locale.US, "+%.2f dp", config.thicknessDp)
-                        },
-                        value = config.thicknessDp,
-                        range = 0f..3f,
-                        onValueChange = {
-                            val stepped = (it * 4f).roundToInt() / 4f
-                            onChange(config.copy(thicknessDp = stepped.coerceIn(0f, 3f)))
-                        }
-                    )
-                    CrosshairSliderItem(
-                        label = "Opasitas",
-                        valueText = "${(config.alpha * 100f).roundToInt()}%",
-                        value = config.alpha,
-                        range = 0.25f..1f,
-                        onValueChange = { onChange(config.copy(alpha = it.coerceIn(0.25f, 1f))) }
-                    )
-                    CrosshairSliderItem(
-                        label = "Rotasi",
-                        valueText = "${config.rotationDeg}°",
-                        value = config.rotationDeg.toFloat(),
-                        range = 0f..360f,
-                        onValueChange = { onChange(config.copy(rotationDeg = it.roundToInt().mod(360))) }
-                    )
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DeckContinuousSlider(
+                            label = deckLabel("Ukuran", "Size"),
+                            valueText = "${sizeDraft.roundToInt().coerceIn(12, 64)} dp",
+                            value = sizeDraft,
+                            valueRange = 12f..64f,
+                            onValueChange = {
+                                sizeDraft = it.roundToInt().coerceIn(12, 64).toFloat()
+                            },
+                            onValueChangeFinished = { raw ->
+                                val next = raw.roundToInt().coerceIn(12, 64)
+                                sizeDraft = next.toFloat()
+                                if (next != latestConfig.sizeDp) {
+                                    onChange(latestConfig.copy(sizeDp = next))
+                                }
+                            }
+                        )
+                        DeckContinuousSlider(
+                            label = deckLabel("Tebal", "Thickness"),
+                            valueText = if (thicknessDraft <= 0.01f) {
+                                deckLabel("Asli", "Native")
+                            } else {
+                                String.format(Locale.US, "+%.2f dp", thicknessDraft)
+                            },
+                            value = thicknessDraft,
+                            valueRange = 0f..3f,
+                            onValueChange = {
+                                thicknessDraft = ((it * 4f).roundToInt() / 4f).coerceIn(0f, 3f)
+                            },
+                            onValueChangeFinished = { raw ->
+                                val stepped = ((raw * 4f).roundToInt() / 4f).coerceIn(0f, 3f)
+                                thicknessDraft = stepped
+                                if (stepped != latestConfig.thicknessDp) {
+                                    onChange(latestConfig.copy(thicknessDp = stepped))
+                                }
+                            }
+                        )
+                        DeckContinuousSlider(
+                            label = deckLabel("Opasitas", "Opacity"),
+                            valueText = "${(alphaDraft * 100f).roundToInt()}%",
+                            value = alphaDraft,
+                            valueRange = 0.25f..1f,
+                            onValueChange = {
+                                alphaDraft = it.coerceIn(0.25f, 1f)
+                            },
+                            onValueChangeFinished = { raw ->
+                                val next = raw.coerceIn(0.25f, 1f)
+                                alphaDraft = next
+                                if (next != latestConfig.alpha) {
+                                    onChange(latestConfig.copy(alpha = next))
+                                }
+                            }
+                        )
+                        DeckContinuousSlider(
+                            label = deckLabel("Rotasi", "Rotation"),
+                            valueText = "${rotationDraft.roundToInt().mod(360)}°",
+                            value = rotationDraft,
+                            valueRange = 0f..360f,
+                            onValueChange = {
+                                rotationDraft = it.roundToInt().mod(360).toFloat()
+                            },
+                            onValueChangeFinished = { raw ->
+                                val next = raw.roundToInt().mod(360)
+                                rotationDraft = next.toFloat()
+                                if (next != latestConfig.rotationDeg) {
+                                    onChange(latestConfig.copy(rotationDeg = next))
+                                }
+                            }
+                        )
+                    }
                 }
-            }
 
-            CrosshairPositionCard(
-                offsetXDp = config.offsetXDp,
-                offsetYDp = config.offsetYDp,
-                radius = radius,
-                onOffsetChange = { nx, ny ->
-                    onChange(config.copy(offsetXDp = nx.coerceIn(-60, 60), offsetYDp = ny.coerceIn(-60, 60)))
-                }
-            )
+                CrosshairPositionCard(
+                    offsetXDp = config.offsetXDp,
+                    offsetYDp = config.offsetYDp,
+                    shape = deckGroupedShape(1, 2, outerCorner, innerCorner),
+                    onOffsetChange = { nx, ny ->
+                        onChange(
+                            config.copy(
+                                offsetXDp = nx.coerceIn(-60, 60),
+                                offsetYDp = ny.coerceIn(-60, 60)
+                            )
+                        )
+                    }
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun CrosshairGroupHeader(
+    icon: ImageVector,
+    title: String
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 6.dp, top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = scheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = chNoFontPadding
+            ),
+            color = scheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -507,11 +652,12 @@ internal fun DeckCrosshairPanel(
 private fun CrosshairColorCard(
     colorArgb: Int,
     customColors: List<Int>,
-    radius: Dp,
+    shape: androidx.compose.ui.graphics.Shape,
     onSelectColor: (Int) -> Unit,
     onAddCustomColor: (Int) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val haptic = LocalHapticFeedback.current
     var showWheel by remember { mutableStateOf(false) }
     var wheelHue by remember { mutableFloatStateOf(0f) }
@@ -530,7 +676,7 @@ private fun CrosshairColorCard(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(radius),
+        shape = shape,
         color = scheme.surfaceContainer
     ) {
         Column(
@@ -541,7 +687,14 @@ private fun CrosshairColorCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(deckLabel("Warna", "Color"), style = chTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
+                Text(
+                    text = deckLabel("Warna", "Color"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = chNoFontPadding
+                    ),
+                    color = scheme.onSurface
+                )
                 Spacer(Modifier.weight(1f))
                 Row(
                     modifier = Modifier
@@ -556,11 +709,14 @@ private fun CrosshairColorCard(
                             .size(9.dp)
                             .clip(CircleShape)
                             .background(Color(colorArgb))
-                            .border(0.8.dp, scheme.outlineVariant, CircleShape)
                     )
                     Text(
                         text = hexLabel,
-                        style = chTxt(9.5.sp, FontWeight.SemiBold, tnum = true),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = chNoFontPadding
+                        ),
                         color = scheme.onSurfaceVariant
                     )
                 }
@@ -574,22 +730,22 @@ private fun CrosshairColorCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val addBg by animateColorAsState(
-                    if (showWheel) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                    tween(150),
+                    targetValue = if (showWheel) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                    animationSpec = motion.fastEffectsSpec<Color>(),
                     label = "addColorBg"
                 )
                 val addFg by animateColorAsState(
-                    if (showWheel) scheme.onPrimaryContainer else scheme.onSurface,
-                    tween(150),
+                    targetValue = if (showWheel) scheme.onPrimaryContainer else scheme.onSurface,
+                    animationSpec = motion.fastEffectsSpec<Color>(),
                     label = "addColorFg"
                 )
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .then(pressScale(addSrc, 0.90f))
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CircleShape)
                         .background(addBg)
-                        .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = addSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (!showWheel) {
@@ -614,38 +770,50 @@ private fun CrosshairColorCard(
                 allSwatches.forEach { argb ->
                     val selected = colorArgb == argb
                     val src = remember { MutableInteractionSource() }
+                    val swatchHex = remember(argb) {
+                        String.format(Locale.US, "#%06X", argb and 0x00FFFFFF)
+                    }
                     val ringColor by animateColorAsState(
-                        if (selected) scheme.primary else Color.Transparent,
-                        tween(150),
+                        targetValue = if (selected) scheme.primary else Color.Transparent,
+                        animationSpec = motion.fastEffectsSpec<Color>(),
                         label = "swatchRing"
                     )
                     Box(
                         modifier = Modifier
                             .size(34.dp)
                             .then(pressScale(src, 0.92f))
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(2.dp, ringColor, RoundedCornerShape(12.dp))
-                            .padding(3.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(argb))
+                            .clip(CircleShape)
+                            .background(ringColor)
+                            .semantics {
+                                role = Role.RadioButton
+                                contentDescription = swatchHex
+                            }
                             .clickable(interactionSource = src, indication = null) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectColor(argb)
                             }
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) scheme.surfaceContainer else Color.Transparent)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
                     )
                 }
             }
 
             AnimatedVisibility(
                 visible = showWheel,
-                enter = fadeIn(tween(150)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(180))
+                enter = expandVertically(tween(240, easing = DeckMotion.EmphasizedDecelerate)) +
+                    fadeIn(tween(180, easing = DeckMotion.EmphasizedDecelerate)),
+                exit = shrinkVertically(tween(180, easing = DeckMotion.EmphasizedAccelerate)) +
+                    fadeOut(tween(130, easing = DeckMotion.EmphasizedAccelerate))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(scheme.surfaceContainerHigh)
+                        .background(scheme.surfaceContainerLow)
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -661,12 +829,13 @@ private fun CrosshairColorCard(
                         modifier = Modifier.size(144.dp)
                     )
 
-                    CrosshairSliderItem(
+                    DeckContinuousSlider(
                         label = deckLabel("Kecerahan", "Brightness"),
                         valueText = "${(wheelVal * 100f).roundToInt()}%",
                         value = wheelVal,
-                        range = 0.05f..1f,
-                        onValueChange = { wheelVal = it.coerceIn(0.05f, 1f) }
+                        valueRange = 0.05f..1f,
+                        onValueChange = { wheelVal = it.coerceIn(0.05f, 1f) },
+                        onValueChangeFinished = {}
                     )
 
                     Row(
@@ -677,44 +846,56 @@ private fun CrosshairColorCard(
                         Box(
                             modifier = Modifier
                                 .size(26.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(CircleShape)
                                 .background(Color(pickedArgb))
-                                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(8.dp))
                         )
                         Text(
                             text = pickedHex,
-                            style = chTxt(10.5.sp, FontWeight.Bold, tnum = true),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = chNoFontPadding
+                            ),
                             color = scheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
-                        val cancelSrc = remember { MutableInteractionSource() }
-                        val saveSrc = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .then(pressScale(cancelSrc, 0.94f))
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerHighest)
-                                .clickable(interactionSource = cancelSrc, indication = null) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showWheel = false
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        TextButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showWheel = false
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp)
                         ) {
-                            Text(deckLabel("Batal", "Cancel"), style = chTxt(10.5.sp, FontWeight.SemiBold), color = scheme.onSurfaceVariant)
+                            Text(
+                                text = deckLabel("Batal", "Cancel"),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = chNoFontPadding
+                                )
+                            )
                         }
-                        Box(
-                            modifier = Modifier
-                                .then(pressScale(saveSrc, 0.94f))
-                                .clip(CircleShape)
-                                .background(scheme.primary)
-                                .clickable(interactionSource = saveSrc, indication = null) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onAddCustomColor(pickedArgb)
-                                    showWheel = false
-                                }
-                                .padding(horizontal = 13.dp, vertical = 6.dp)
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAddCustomColor(pickedArgb)
+                                showWheel = false
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = scheme.primary,
+                                contentColor = scheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp)
                         ) {
-                            Text(deckLabel("Tambah", "Add"), style = chTxt(10.5.sp, FontWeight.Bold), color = scheme.onPrimary)
+                            Text(
+                                text = deckLabel("Tambah", "Add"),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    platformStyle = chNoFontPadding
+                                )
+                            )
                         }
                     }
                 }
@@ -731,10 +912,8 @@ private fun HsvColorWheel(
     onHueSatChange: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scheme = MaterialTheme.colorScheme
     val latestOnChange by rememberUpdatedState(onHueSatChange)
     val selectedColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, saturation, value)))
-    val borderCol = scheme.outlineVariant.copy(alpha = 0.5f)
 
     Canvas(
         modifier = modifier.pointerInput(Unit) {
@@ -787,12 +966,6 @@ private fun HsvColorWheel(
                 center = center
             )
         }
-        drawCircle(
-            color = borderCol,
-            radius = r,
-            center = center,
-            style = Stroke(width = 1.dp.toPx())
-        )
 
         val rad = hue * PI.toFloat() / 180f
         val tx = cx + cos(rad) * saturation.coerceIn(0f, 1f) * r
@@ -808,7 +981,7 @@ private fun HsvColorWheel(
 private fun CrosshairPositionCard(
     offsetXDp: Int,
     offsetYDp: Int,
-    radius: Dp,
+    shape: androidx.compose.ui.graphics.Shape,
     onOffsetChange: (Int, Int) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -818,7 +991,7 @@ private fun CrosshairPositionCard(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(radius),
+        shape = shape,
         color = scheme.surfaceContainer
     ) {
         Row(
@@ -832,10 +1005,21 @@ private fun CrosshairPositionCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(deckLabel("Posisi", "Position"), style = chTxt(11.5.sp, FontWeight.Bold), color = scheme.onSurface)
+                Text(
+                    text = deckLabel("Posisi", "Position"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = chNoFontPadding
+                    ),
+                    color = scheme.onSurface
+                )
                 Text(
                     text = "X $offsetXDp · Y $offsetYDp",
-                    style = chTxt(10.5.sp, FontWeight.SemiBold, tnum = true),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = chNoFontPadding
+                    ),
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false
@@ -869,17 +1053,18 @@ private fun NudgeButton(
     onStep: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val haptic = LocalHapticFeedback.current
     val latestOnStep by rememberUpdatedState(onStep)
     var pressed by remember { mutableStateOf(false) }
     val bg by animateColorAsState(
         targetValue = if (pressed) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        animationSpec = tween(100),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "nudgeBg"
     )
     val fg by animateColorAsState(
         targetValue = if (pressed) scheme.onPrimaryContainer else scheme.onSurface,
-        animationSpec = tween(100),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "nudgeFg"
     )
 
@@ -888,6 +1073,7 @@ private fun NudgeButton(
             .size(32.dp)
             .clip(CircleShape)
             .background(bg)
+            .semantics { role = Role.Button }
             .pointerInput(repeatable) {
                 coroutineScope {
                     awaitEachGesture {
@@ -927,75 +1113,107 @@ private fun NudgeButton(
 @Composable
 private fun CrosshairPreviewCard(
     config: CrosshairConfig,
-    radius: Dp
+    outerCorner: Dp,
+    compact: Boolean,
+    onToggleEnabled: (Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val ctx = LocalContext.current
     val density = LocalDensity.current.density
-    val guide = scheme.outlineVariant.copy(alpha = 0.30f)
+    val guide = scheme.outlineVariant.copy(alpha = 0.25f)
     val previewSizeDp = config.sizeDp.coerceAtMost(54)
     val previewBmp = remember(config.style, config.colorArgb, previewSizeDp, config.thicknessDp, density) {
         renderCrosshairBitmap(ctx, config.style, config.colorArgb, previewSizeDp, config.thicknessDp, density)
             ?.asImageBitmap()
     }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(74.dp)
-            .clip(RoundedCornerShape(radius))
-            .background(scheme.surfaceContainerHigh),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            drawLine(guide, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1.dp.toPx())
-            drawLine(guide, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1.dp.toPx())
-        }
-        if (previewBmp != null) {
-            Image(
-                bitmap = previewBmp,
-                contentDescription = config.style.label,
-                contentScale = ContentScale.Fit,
-                alpha = config.alpha,
-                modifier = Modifier
-                    .size((previewBmp.width / density).coerceAtMost(68f).dp)
-                    .graphicsLayer { rotationZ = config.rotationDeg.toFloat() }
-            )
-        }
-    }
-}
+    val innerRadius = (outerCorner - 6.dp).coerceAtLeast(12.dp)
+    val toggleDesc = deckLabel("Aktifkan crosshair", "Enable crosshair")
 
-@Composable
-private fun CrosshairSliderItem(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(outerCorner),
+        color = scheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(label, style = chTxt(11.5.sp, FontWeight.SemiBold), color = scheme.onSurface)
-            Spacer(Modifier.weight(1f))
-            Surface(shape = CircleShape, color = scheme.primaryContainer) {
-                Text(
-                    text = valueText,
-                    style = chTxt(10.sp, FontWeight.Bold, tnum = true),
-                    color = scheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = deckLabel("Pratinjau crosshair", "Crosshair preview"),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = chNoFontPadding
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (config.enabled) {
+                            deckLabel("Tampil langsung di game", "Shows live in-game")
+                        } else {
+                            deckLabel("Crosshair nonaktif", "Crosshair off")
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(platformStyle = chNoFontPadding),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = config.enabled,
+                    modifier = Modifier.semantics { contentDescription = toggleDesc },
+                    onCheckedChange = { next ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleEnabled(next)
+                    },
+                    thumbContent = {
+                        Icon(
+                            imageVector = if (config.enabled) Icons.Filled.Check else Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = if (config.enabled) scheme.primary else scheme.surfaceContainerHighest,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
                 )
             }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (compact) 70.dp else 80.dp)
+                    .clip(RoundedCornerShape(innerRadius))
+                    .background(scheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    drawLine(guide, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1.dp.toPx())
+                    drawLine(guide, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1.dp.toPx())
+                }
+                if (previewBmp != null) {
+                    Image(
+                        bitmap = previewBmp,
+                        contentDescription = config.style.localizedLabel(),
+                        contentScale = ContentScale.Fit,
+                        alpha = if (config.enabled) config.alpha else config.alpha * 0.45f,
+                        modifier = Modifier
+                            .size((previewBmp.width / density).coerceAtMost(66f).dp)
+                            .graphicsLayer { rotationZ = config.rotationDeg.toFloat() }
+                    )
+                }
+            }
         }
-        DeckExpressiveSlider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }

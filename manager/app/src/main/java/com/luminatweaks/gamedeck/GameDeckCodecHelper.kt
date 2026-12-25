@@ -15,7 +15,7 @@ internal data class ScreenRecordFpsOption(
 )
 
 internal object GameDeckCodecHelper {
-    val FPS_CHOICES = listOf(30, 60, 90)
+    val FPS_CHOICES = listOf(30, 60, 90, 120)
 
     fun resolveTargetSize(context: Context, maxShortSide: Int?): Pair<Int, Int> {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -69,11 +69,16 @@ internal object GameDeckCodecHelper {
     fun getMaxAvcEncoderFps(width: Int, height: Int): Int {
         return runCatching {
             val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-            val encoderInfo = codecList.codecInfos.firstOrNull { info ->
+            val avcEncoders = codecList.codecInfos.filter { info ->
                 info.isEncoder && info.supportedTypes.any {
                     it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true)
                 }
-            } ?: return 60
+            }
+            val encoderInfo = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                avcEncoders.firstOrNull { it.isHardwareAccelerated }
+            } else {
+                null
+            }) ?: avcEncoders.firstOrNull() ?: return 60
 
             val caps = encoderInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
             val videoCaps = caps.videoCapabilities ?: return 60
@@ -94,7 +99,7 @@ internal object GameDeckCodecHelper {
                 fps > maxHz -> ScreenRecordFpsOption(
                     fps = fps,
                     supported = false,
-                    reason = "Layar ${maxHz}Hz"
+                    reason = deckText(context, "Layar ${maxHz}Hz", "Display ${maxHz}Hz")
                 )
                 fps > maxEncoderFps -> ScreenRecordFpsOption(
                     fps = fps,

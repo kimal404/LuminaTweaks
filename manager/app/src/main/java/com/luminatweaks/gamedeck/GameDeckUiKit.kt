@@ -1,6 +1,6 @@
 package com.luminatweaks.gamedeck
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,10 +9,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,18 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -45,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,7 +45,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -68,7 +58,7 @@ import kotlin.math.round
 internal object DeckMotion {
     val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-    val Standard = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+    val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 }
 
 internal fun deckGroupedShape(
@@ -93,19 +83,6 @@ internal fun deckGroupedShape(
     else -> RoundedCornerShape(inner)
 }
 
-internal fun deckText(
-    size: TextUnit,
-    weight: FontWeight = FontWeight.SemiBold,
-    tnum: Boolean = false,
-    letterSpacing: TextUnit = TextUnit.Unspecified
-): TextStyle = TextStyle(
-    fontSize = size,
-    fontWeight = weight,
-    fontFeatureSettings = if (tnum) "tnum" else null,
-    letterSpacing = letterSpacing,
-    platformStyle = PlatformTextStyle(includeFontPadding = false)
-)
-
 @Composable
 internal fun DeckSubpageHeader(
     title: String,
@@ -128,6 +105,7 @@ internal fun DeckSubpageHeader(
                 .then(pressScale(backSrc, 0.90f))
                 .clip(CircleShape)
                 .background(scheme.surfaceContainerHigh)
+                .semantics { role = Role.Button }
                 .clickable(interactionSource = backSrc, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onBack()
@@ -135,7 +113,7 @@ internal fun DeckSubpageHeader(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = deckLabel("Kembali", "Back"),
                 tint = scheme.onSurface,
                 modifier = Modifier.size(20.dp)
@@ -144,7 +122,10 @@ internal fun DeckSubpageHeader(
 
         Text(
             text = title,
-            style = deckText(13.5.sp, FontWeight.Bold),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
             color = scheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -162,8 +143,11 @@ internal fun DeckSectionLabel(
 ) {
     Text(
         text = title,
-        style = deckText(11.sp, FontWeight.Bold),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelLarge.copy(
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(start = 4.dp)
@@ -311,7 +295,11 @@ internal fun DeckConnectedSelector(
             ) {
                 Text(
                     text = label,
-                    style = deckText(fontSize, if (checked) FontWeight.Bold else FontWeight.SemiBold, tnum = true),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (checked) FontWeight.Bold else FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
@@ -321,97 +309,3 @@ internal fun DeckConnectedSelector(
     }
 }
 
-@Composable
-internal fun DeckToggleRowCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    shape: Shape,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val badgeBg by animateColorAsState(
-        targetValue = if (checked) scheme.primary else scheme.surfaceContainerHigh,
-        label = "deckToggleBadgeBg"
-    )
-    val badgeFg by animateColorAsState(
-        targetValue = if (checked) scheme.onPrimary else scheme.onSurfaceVariant,
-        label = "deckToggleBadgeFg"
-    )
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = scheme.surfaceContainer
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = enabled) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCheckedChange(!checked)
-                }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(badgeBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = badgeFg,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = deckText(11.5.sp, FontWeight.Bold),
-                    color = if (enabled) scheme.onSurface else scheme.onSurface.copy(alpha = 0.5f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = deckText(9.5.sp, FontWeight.Medium),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(Modifier.size(2.dp))
-
-            Switch(
-                checked = checked,
-                enabled = enabled,
-                onCheckedChange = { next ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCheckedChange(next)
-                },
-                thumbContent = {
-                    Icon(
-                        imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
-                        contentDescription = null,
-                        tint = if (checked) scheme.primary else scheme.surfaceContainerHighest,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                }
-            )
-        }
-    }
-}

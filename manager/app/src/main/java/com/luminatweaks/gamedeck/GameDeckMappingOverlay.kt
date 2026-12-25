@@ -47,7 +47,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.Add
@@ -61,6 +61,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Stop
@@ -100,6 +102,10 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.compositionContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -135,6 +141,8 @@ private object OverlayExpressiveShapes {
 }
 
 private enum class EditDrawerMode { NONE, LIST, DETAIL }
+
+private enum class EditAnchor { CHIP, TARGET }
 
 private fun overlayHudTxt(
     size: TextUnit,
@@ -322,7 +330,6 @@ internal class MappingOverlayController(
         hide()
         val recomposer = recomposerProvider() ?: return
         val (screenW, screenH) = screenSize()
-        val slopPx = 8f * density
 
         config.buttons.forEachIndexed { index, button ->
             if (!button.enabled) return@forEachIndexed
@@ -351,73 +358,24 @@ internal class MappingOverlayController(
             positionCentered(params, button.x * screenW, button.y * screenH, chipW, chipH, screenW, screenH)
 
             val host = object : FrameLayout(context) {
-                private var downRawX = 0f
-                private var downRawY = 0f
-                private var startX = 0
-                private var startY = 0
-                private var dragging = false
                 private var holdCommitted = false
-                private var pendingHoldRunnable: Runnable? = null
 
                 override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                     when (ev.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
-                            downRawX = ev.rawX
-                            downRawY = ev.rawY
-                            startX = params.x
-                            startY = params.y
-                            dragging = false
                             holdCommitted = false
                             pressedState.value = true
-
-                            if (config.lockPositions && button.mode != ButtonMode.MACRO) {
+                            if (button.mode != ButtonMode.MACRO) {
                                 holdCommitted = true
                                 startHoldAction(button, pointerKey)
-                            } else if (!config.lockPositions && button.mode != ButtonMode.MACRO &&
-                                !(button.mode == ButtonMode.TURBO && button.repeatTriggerMode == RepeatTriggerMode.TOGGLE)) {
-                                val r = Runnable {
-                                    if (!dragging && pressedState.value) {
-                                        holdCommitted = true
-                                        startHoldAction(button, pointerKey)
-                                    }
-                                }
-                                pendingHoldRunnable = r
-                                handler.postDelayed(r, HOLD_COMMIT_MS)
                             }
                             return true
                         }
-                        MotionEvent.ACTION_MOVE -> {
-                            if (!config.lockPositions && !holdCommitted) {
-                                val dx = ev.rawX - downRawX
-                                val dy = ev.rawY - downRawY
-                                if (!dragging && hypot(dx, dy) > slopPx) {
-                                    dragging = true
-                                    pressedState.value = false
-                                    pendingHoldRunnable?.let { handler.removeCallbacks(it) }
-                                    pendingHoldRunnable = null
-                                }
-                                if (dragging) {
-                                    val (sw, sh) = screenSize()
-                                    params.x = (startX + dx.roundToInt()).coerceIn(0, (sw - chipW).coerceAtLeast(0))
-                                    params.y = (startY + dy.roundToInt()).coerceIn(0, (sh - chipH).coerceAtLeast(0))
-                                    runCatching { windowManager.updateViewLayout(this, params) }
-                                }
-                            }
-                            return true
-                        }
+                        MotionEvent.ACTION_MOVE -> return true
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             pressedState.value = false
-                            pendingHoldRunnable?.let { handler.removeCallbacks(it) }
-                            pendingHoldRunnable = null
                             val canceled = ev.actionMasked == MotionEvent.ACTION_CANCEL
-
-                            if (dragging) {
-                                dragging = false
-                                val (sw, sh) = screenSize()
-                                val cx = ((params.x + chipW / 2f) / sw.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                val cy = ((params.y + chipH / 2f) / sh.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                onPositionChanged(button.id, cx, cy)
-                            } else if (holdCommitted) {
+                            if (holdCommitted) {
                                 holdCommitted = false
                                 stopHoldAction(button, pointerKey)
                             } else if (!canceled) {
@@ -664,6 +622,23 @@ internal class MappingOverlayController(
             val cfg = editConfigState.value
             val dirty = editDirtyState.value
             val listOpen = editDrawerModeState.value == EditDrawerMode.LIST
+            LaunchedEffect(dirty, cfg.buttons.size, listOpen) {
+                val h = editToolbarHost
+                val p = editToolbarParams
+                if (h != null && p != null) {
+                    h.requestLayout()
+                    h.post {
+                        if (h.isAttachedToWindow) {
+                            val (sw, _) = screenSize()
+                            val measured = h.measuredWidth.takeIf { it > 0 } ?: h.width
+                            if (measured > 0) {
+                                p.x = p.x.coerceIn(dp(8), (sw - measured - dp(8)).coerceAtLeast(dp(8)))
+                            }
+                            runCatching { windowManager.updateViewLayout(h, p) }
+                        }
+                    }
+                }
+            }
             MappingEditToolbarPill(
                 buttonCount = cfg.buttons.size,
                 isDirty = dirty,
@@ -701,7 +676,12 @@ internal class MappingOverlayController(
                     syncEditDrawerFocusability()
                 },
                 onSave = {
-                    val committed = editConfigState.value
+                    val raw = editConfigState.value
+                    val committed = raw.copy(
+                        enabled = raw.buttons.any { it.enabled },
+                        lockPositions = true
+                    )
+                    editConfigState.value = committed
                     editBaselineConfig = committed
                     editDirtyState.value = false
                     editOnChange?.invoke(committed)
@@ -747,12 +727,13 @@ internal class MappingOverlayController(
         syncEditDrawerFocusability()
     }
 
-    private fun selectEditButton(buttonId: String) {
+    private fun selectEditButton(buttonId: String, anchor: EditAnchor = EditAnchor.TARGET) {
         val recomposer = recomposerProvider() ?: return
         editSelectedIdState.value = buttonId
         editSelectedMacroIdState.value = null
         editDrawerModeState.value = EditDrawerMode.DETAIL
         editConnectorView?.selectedId = buttonId
+        editConnectorView?.activeAnchor = anchor
         editConnectorView?.invalidate()
         syncEditResizeHandle(recomposer)
         syncEditDrawerWindow(recomposer)
@@ -828,8 +809,14 @@ internal class MappingOverlayController(
                 params = chipParams,
                 winWProvider = { chipParams.width },
                 winHProvider = { chipParams.height },
-                onPressState = { pressedState.value = it },
-                onTap = { selectEditButton(button.id) },
+                onPressState = { down ->
+                    pressedState.value = down
+                    if (down && editSelectedIdState.value == button.id) {
+                        editConnectorView?.activeAnchor = EditAnchor.CHIP
+                        editConnectorView?.invalidate()
+                    }
+                },
+                onTap = { selectEditButton(button.id, EditAnchor.CHIP) },
                 onMove = { fx, fy, commit ->
                     val next = editConfigState.value.copy(
                         buttons = editConfigState.value.buttons.map {
@@ -840,8 +827,12 @@ internal class MappingOverlayController(
                     editDirtyState.value = next != editBaselineConfig
                     editChipWindows.firstOrNull { it.buttonId == button.id }?.buttonState?.value =
                         next.buttons.first { it.id == button.id }
+                    editConnectorView?.activeAnchor = EditAnchor.CHIP
                     editConnectorView?.buttons = next.buttons
                     editConnectorView?.invalidate()
+                    if (editResizeButtonId == button.id) {
+                        repositionResizeHandle(next.buttons.firstOrNull { it.id == button.id })
+                    }
                     if (commit && editSelectedIdState.value == button.id) {
                         syncEditDrawerSide()
                     }
@@ -879,8 +870,14 @@ internal class MappingOverlayController(
                     params = reticleParams,
                     winWProvider = { rSize },
                     winHProvider = { rSize },
-                    onPressState = { reticlePressed.value = it },
-                    onTap = { selectEditButton(button.id) },
+                    onPressState = { down ->
+                        reticlePressed.value = down
+                        if (down && editSelectedIdState.value == button.id) {
+                            editConnectorView?.activeAnchor = EditAnchor.TARGET
+                            editConnectorView?.invalidate()
+                        }
+                    },
+                    onTap = { selectEditButton(button.id, EditAnchor.TARGET) },
                     onMove = { fx, fy, commit ->
                         val next = editConfigState.value.copy(
                             buttons = editConfigState.value.buttons.map {
@@ -889,6 +886,7 @@ internal class MappingOverlayController(
                         )
                         editConfigState.value = next
                         editDirtyState.value = next != editBaselineConfig
+                        editConnectorView?.activeAnchor = EditAnchor.TARGET
                         editConnectorView?.buttons = next.buttons
                         editConnectorView?.invalidate()
                         if (editResizeButtonId == button.id) {
@@ -912,7 +910,7 @@ internal class MappingOverlayController(
     private fun syncEditResizeHandle(recomposer: Recomposer) {
         val selId = editSelectedIdState.value
         val btn = selId?.let { id -> editConfigState.value.buttons.firstOrNull { it.id == id } }
-        if (btn == null || btn.mode != ButtonMode.TURBO) {
+        if (btn == null) {
             removeResizeHandle()
             return
         }
@@ -947,11 +945,9 @@ internal class MappingOverlayController(
 
     private fun computeResizeHandleCenter(btn: MapButton): Pair<Float, Float> {
         val (sw, sh) = screenSize()
-        val maxRPx = REPEAT_MAX_RADIUS_DP * density
-        val radiusPx = (btn.repeatRadiusPct.coerceIn(0, 100) / 100f) * maxRPx
-        val rimPx = maxOf(24f * density, radiusPx)
-        val hx = btn.targetX * sw + DIAG_COS * rimPx
-        val hy = btn.targetY * sh + DIAG_COS * rimPx
+        val rimPx = (triggerChipHeightDp(btn.size) / 2f) * density + 4f * density
+        val hx = btn.x * sw + DIAG_COS * rimPx
+        val hy = btn.y * sh + DIAG_COS * rimPx
         return hx to hy
     }
 
@@ -996,23 +992,20 @@ internal class MappingOverlayController(
                 MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val fx = startCenterX + (ev.rawX - downRawX)
                     val fy = startCenterY + (ev.rawY - downRawY)
-                    val tx = btn.targetX * sw
-                    val ty = btn.targetY * sh
-                    val dist = hypot(fx - tx, fy - ty)
-                    val maxRPx = REPEAT_MAX_RADIUS_DP * density
-                    val pct = if (dist <= 20f * density) {
-                        0
-                    } else {
-                        ((dist / maxRPx) * 100f).roundToInt().coerceIn(1, 100)
-                    }
-                    if (btn.repeatRadiusPct != pct) {
+                    val cx = btn.x * sw
+                    val cy = btn.y * sh
+                    val dist = hypot(fx - cx, fy - cy)
+                    val targetSizeDp = ((dist - 4f * density).coerceAtLeast(0f) * 2f) / density
+                    val nextSize = ((targetSizeDp - 36f) / 60f).coerceIn(0.2f, 1f)
+                    if (kotlin.math.abs(btn.size - nextSize) > 0.005f) {
                         val updated = editConfigState.value.copy(
                             buttons = editConfigState.value.buttons.map {
-                                if (it.id == buttonId) it.copy(repeatRadiusPct = pct) else it
+                                if (it.id == buttonId) it.copy(size = nextSize) else it
                             }
                         )
                         editConfigState.value = updated
                         editDirtyState.value = updated != editBaselineConfig
+                        syncEditChipAppearances(updated)
                         editConnectorView?.buttons = updated.buttons
                         editConnectorView?.invalidate()
                         repositionResizeHandle(updated.buttons.firstOrNull { it.id == buttonId })
@@ -1104,6 +1097,9 @@ internal class MappingOverlayController(
                                     cw.params.x = nx
                                     cw.params.y = ny
                                     runCatching { windowManager.updateViewLayout(cw.view, cw.params) }
+                                }
+                                if (editResizeButtonId == selButton.id) {
+                                    repositionResizeHandle(live)
                                 }
                             }
                         },
@@ -1617,9 +1613,8 @@ internal class MappingOverlayController(
     private fun dp(v: Int): Int = (v * density).roundToInt()
 
     private fun chipDimensionsPx(b: MapButton): Pair<Int, Int> {
-        val hDp = triggerChipHeightDp(b.size)
-        val wDp = (hDp * 1.48f).roundToInt()
-        return dp(wDp) to dp(hDp)
+        val sizeDp = triggerChipHeightDp(b.size)
+        return dp(sizeDp) to dp(sizeDp)
     }
 
     private fun reticlePx(): Int = dp(46)
@@ -1627,8 +1622,10 @@ internal class MappingOverlayController(
     private inner class ConnectorBackdropView(ctx: Context) : View(ctx) {
         var buttons: List<MapButton> = emptyList()
         var selectedId: String? = null
+        var activeAnchor: EditAnchor = EditAnchor.TARGET
 
         private val coordRect = RectF()
+        private val chipCoordRect = RectF()
         private val scrimPaint = Paint().apply {
             color = android.graphics.Color.argb(64, 8, 12, 20)
         }
@@ -1647,7 +1644,13 @@ internal class MappingOverlayController(
         private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1f * density
-            color = android.graphics.Color.argb(135, 255, 255, 255)
+            color = android.graphics.Color.argb(105, 255, 255, 255)
+            pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        }
+        private val activeGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.25f * density
+            color = android.graphics.Color.argb(190, 255, 255, 255)
             pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
         }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1660,12 +1663,62 @@ internal class MappingOverlayController(
         }
         private val coordBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = android.graphics.Color.argb(220, 24, 26, 32)
+            color = android.graphics.Color.argb(232, 24, 26, 32)
+        }
+        private val secondaryCoordBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.argb(180, 24, 26, 32)
         }
         private val coordTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
             textSize = 10f * density
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        private val secondaryCoordTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(220, 255, 255, 255)
+            textSize = 10f * density
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+
+        private fun computeCoordPill(
+            cx: Float,
+            cy: Float,
+            offsetR: Float,
+            w: Float,
+            h: Float,
+            text: String,
+            preferBelow: Boolean,
+            out: RectF
+        ): Float {
+            val textW = coordTextPaint.measureText(text)
+            val padH = 8f * density
+            val pillW = textW + padH * 2f
+            val pillH = 20f * density
+            val minTop = 58f * density
+            val maxTop = (h - pillH - 8f * density).coerceAtLeast(minTop)
+            val aboveTop = cy - offsetR - pillH - 8f * density
+            val belowTop = cy + offsetR + 8f * density
+            val left = (cx - pillW / 2f).coerceIn(
+                8f * density,
+                (w - pillW - 8f * density).coerceAtLeast(8f * density)
+            )
+            val top = when {
+                preferBelow && belowTop <= maxTop -> belowTop.coerceAtLeast(minTop)
+                aboveTop >= minTop -> aboveTop.coerceAtMost(maxTop)
+                else -> belowTop.coerceIn(minTop, maxTop)
+            }
+            out.set(left, top, left + pillW, top + pillH)
+            return left + padH
+        }
+
+        private fun drawCoordPill(canvas: Canvas, rect: RectF, text: String, textX: Float, emphasized: Boolean) {
+            val bg = if (emphasized) coordBgPaint else secondaryCoordBgPaint
+            val tp = if (emphasized) coordTextPaint else secondaryCoordTextPaint
+            val fm = tp.fontMetrics
+            val r = rect.height() / 2f
+            canvas.drawRoundRect(rect, r, r, bg)
+            val textY = rect.top + rect.height() / 2f - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(text, textX, textY, tp)
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -1675,10 +1728,31 @@ internal class MappingOverlayController(
 
             val activeBtn = selectedId?.let { id -> buttons.firstOrNull { it.id == id } }
             if (activeBtn != null) {
-                val gx = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.x else activeBtn.targetX) * w
-                val gy = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.y else activeBtn.targetY) * h
-                canvas.drawLine(0f, gy, w, gy, guidePaint)
-                canvas.drawLine(gx, 0f, gx, h, guidePaint)
+                val sx = activeBtn.x * w
+                val sy = activeBtn.y * h
+                val hasTarget = activeBtn.mode != ButtonMode.MACRO
+                val tx = activeBtn.targetX * w
+                val ty = activeBtn.targetY * h
+
+                val chipActive = !hasTarget || activeAnchor == EditAnchor.CHIP
+                val targetActive = hasTarget && activeAnchor == EditAnchor.TARGET
+
+                if (hasTarget && !targetActive) {
+                    canvas.drawLine(0f, ty, w, ty, guidePaint)
+                    canvas.drawLine(tx, 0f, tx, h, guidePaint)
+                }
+                if (!chipActive) {
+                    canvas.drawLine(0f, sy, w, sy, guidePaint)
+                    canvas.drawLine(sx, 0f, sx, h, guidePaint)
+                }
+                if (hasTarget && targetActive) {
+                    canvas.drawLine(0f, ty, w, ty, activeGuidePaint)
+                    canvas.drawLine(tx, 0f, tx, h, activeGuidePaint)
+                }
+                if (chipActive) {
+                    canvas.drawLine(0f, sy, w, sy, activeGuidePaint)
+                    canvas.drawLine(sx, 0f, sx, h, activeGuidePaint)
+                }
             }
 
             for (b in buttons) {
@@ -1689,34 +1763,46 @@ internal class MappingOverlayController(
                 val tx = b.targetX * w
                 val ty = b.targetY * h
                 canvas.drawLine(sx, sy, tx, ty, if (isSel) activeLinePaint else linePaint)
-                if (b.mode == ButtonMode.TURBO && (b.repeatRadiusPct > 0 || isSel)) {
-                    val rawR = (b.repeatRadiusPct.coerceIn(0, 100) / 100f) * REPEAT_MAX_RADIUS_DP * density
-                    val rPx = if (isSel) maxOf(24f * density, rawR) else rawR
-                    canvas.drawCircle(tx, ty, rPx, radiusFillPaint)
-                }
                 canvas.drawCircle(tx, ty, 3.5f * density, dotPaint)
             }
 
             if (activeBtn != null) {
-                val gx = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.x else activeBtn.targetX) * w
-                val gy = (if (activeBtn.mode == ButtonMode.MACRO) activeBtn.y else activeBtn.targetY) * h
-                val coordText = "X ${gx.roundToInt()} · Y ${gy.roundToInt()}"
-                val textW = coordTextPaint.measureText(coordText)
-                val padH = 7f * density
-                val pillW = textW + padH * 2f
-                val pillH = 20f * density
-                val offsetR = if (activeBtn.mode == ButtonMode.TURBO) {
-                    maxOf(24f * density, (activeBtn.repeatRadiusPct / 100f) * REPEAT_MAX_RADIUS_DP * density)
+                val sx = activeBtn.x * w
+                val sy = activeBtn.y * h
+                val hasTarget = activeBtn.mode != ButtonMode.MACRO
+                val tx = activeBtn.targetX * w
+                val ty = activeBtn.targetY * h
+
+                val chipActive = !hasTarget || activeAnchor == EditAnchor.CHIP
+                val chipOffsetR = (triggerChipHeightDp(activeBtn.size) / 2f) * density + 3f * density
+                val chipText = "X ${sx.roundToInt()} · Y ${sy.roundToInt()}"
+                val chipTextX = computeCoordPill(sx, sy, chipOffsetR, w, h, chipText, preferBelow = false, out = chipCoordRect)
+
+                if (hasTarget) {
+                    val targetOffsetR = if (activeBtn.mode == ButtonMode.TURBO) {
+                        maxOf(24f * density, (activeBtn.repeatRadiusPct / 100f) * REPEAT_MAX_RADIUS_DP * density)
+                    } else {
+                        24f * density
+                    }
+                    val targetText = "X ${tx.roundToInt()} · Y ${ty.roundToInt()}"
+                    val targetTextX = computeCoordPill(tx, ty, targetOffsetR, w, h, targetText, preferBelow = false, out = coordRect)
+
+                    val finalChipTextX = if (RectF.intersects(chipCoordRect, coordRect)) {
+                        computeCoordPill(sx, sy, chipOffsetR, w, h, chipText, preferBelow = true, out = chipCoordRect)
+                    } else {
+                        chipTextX
+                    }
+
+                    if (chipActive) {
+                        drawCoordPill(canvas, coordRect, targetText, targetTextX, emphasized = false)
+                        drawCoordPill(canvas, chipCoordRect, chipText, finalChipTextX, emphasized = true)
+                    } else {
+                        drawCoordPill(canvas, chipCoordRect, chipText, finalChipTextX, emphasized = false)
+                        drawCoordPill(canvas, coordRect, targetText, targetTextX, emphasized = true)
+                    }
                 } else {
-                    26f * density
+                    drawCoordPill(canvas, chipCoordRect, chipText, chipTextX, emphasized = true)
                 }
-                val left = (gx - pillW / 2f).coerceIn(8f * density, (w - pillW - 8f * density).coerceAtLeast(8f * density))
-                val top = (gy - offsetR - pillH - 8f * density).coerceIn(60f * density, (h - pillH - 8f * density).coerceAtLeast(60f * density))
-                coordRect.set(left, top, left + pillW, top + pillH)
-                canvas.drawRoundRect(coordRect, 6f * density, 6f * density, coordBgPaint)
-                val fm = coordTextPaint.fontMetrics
-                val textY = top + pillH / 2f - (fm.ascent + fm.descent) / 2f
-                canvas.drawText(coordText, left + padH, textY, coordTextPaint)
             }
         }
     }
@@ -1740,7 +1826,9 @@ internal fun resolvedTriggerLabel(button: MapButton, number: Int): String =
     button.label?.takeIf { it.isNotBlank() } ?: triggerCodeLabel(button.mode, number)
 
 internal fun triggerChipHeightDp(size: Float): Int =
-    (36 + 20 * size.coerceIn(0.2f, 1f)).roundToInt()
+    (36 + 60 * size.coerceIn(0.2f, 1f)).roundToInt()
+
+private val overlayNoFontPadding = PlatformTextStyle(includeFontPadding = false)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -1757,24 +1845,19 @@ private fun MappingTriggerChipContent(
     val motion = MaterialTheme.motionScheme
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.91f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = motion.fastSpatialSpec<Float>(),
         label = "chipScale"
-    )
-    val corner by animateDpAsState(
-        targetValue = if (running || pressed) 11.dp else 15.dp,
-        animationSpec = motion.fastSpatialSpec(),
-        label = "chipCorner"
     )
     val bg by animateColorAsState(
         targetValue = when {
-            running -> scheme.tertiaryContainer.copy(alpha = 0.94f)
-            pressed -> scheme.primaryContainer.copy(alpha = 0.94f)
-            selected -> scheme.primaryContainer.copy(alpha = 0.94f)
-            editMode -> scheme.secondaryContainer.copy(alpha = 0.90f)
-            else -> scheme.surfaceContainerHigh.copy(alpha = 0.86f)
+            running -> scheme.tertiaryContainer.copy(alpha = 0.95f)
+            pressed -> scheme.primaryContainer.copy(alpha = 0.95f)
+            selected -> scheme.primaryContainer.copy(alpha = 0.95f)
+            editMode -> scheme.secondaryContainer.copy(alpha = 0.92f)
+            else -> scheme.surfaceContainerHigh.copy(alpha = 0.88f)
         },
-        animationSpec = motion.fastEffectsSpec(),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "chipBg"
     )
     val fg by animateColorAsState(
@@ -1784,28 +1867,18 @@ private fun MappingTriggerChipContent(
             editMode -> scheme.onSecondaryContainer
             else -> scheme.onSurface
         },
-        animationSpec = motion.fastEffectsSpec(),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "chipFg"
     )
-    val badgeBg by animateColorAsState(
+    val ringTint by animateColorAsState(
         targetValue = when {
             running -> scheme.tertiary
             pressed || selected -> scheme.primary
-            editMode -> scheme.secondary
-            else -> scheme.primaryContainer
+            mode == ButtonMode.TURBO -> scheme.secondary.copy(alpha = 0.65f)
+            else -> Color.Transparent
         },
-        animationSpec = motion.fastEffectsSpec(),
-        label = "chipBadgeBg"
-    )
-    val badgeFg by animateColorAsState(
-        targetValue = when {
-            running -> scheme.onTertiary
-            pressed || selected -> scheme.onPrimary
-            editMode -> scheme.onSecondary
-            else -> scheme.onPrimaryContainer
-        },
-        animationSpec = motion.fastEffectsSpec(),
-        label = "chipBadgeFg"
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "chipRingTint"
     )
 
     val morphProgress = remember { Animatable(if (running) 1f else 0f) }
@@ -1813,10 +1886,10 @@ private fun MappingTriggerChipContent(
     LaunchedEffect(running, mode) {
         val target = when {
             running -> 1f
-            mode == ButtonMode.TURBO -> 0.65f
+            mode == ButtonMode.TURBO -> 0.55f
             else -> 0f
         }
-        morphProgress.animateTo(target, motion.defaultSpatialSpec())
+        morphProgress.animateTo(target, motion.defaultSpatialSpec<Float>())
     }
     LaunchedEffect(running) {
         if (running) {
@@ -1842,11 +1915,10 @@ private fun MappingTriggerChipContent(
     val morphPath = remember { Path() }
     val morphMatrix = remember { Matrix() }
 
-    val icon = when {
-        running -> Icons.Rounded.Stop
-        mode == ButtonMode.MACRO -> Icons.Rounded.PlayArrow
-        mode == ButtonMode.TURBO -> Icons.Rounded.Bolt
-        else -> Icons.Rounded.AdsClick
+    val subIcon = when (mode) {
+        ButtonMode.MACRO -> Icons.Rounded.PlayArrow
+        ButtonMode.TURBO -> Icons.Rounded.Bolt
+        ButtonMode.TAP -> null
     }
 
     Box(
@@ -1856,54 +1928,82 @@ private fun MappingTriggerChipContent(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = if (editMode) maxOf(opacity.coerceIn(0.2f, 1f), 0.45f) else opacity.coerceIn(0.2f, 1f)
+                alpha = if (editMode) maxOf(opacity.coerceIn(0.2f, 1f), 0.50f) else opacity.coerceIn(0.2f, 1f)
             },
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(corner),
+            shape = CircleShape,
             color = bg,
             contentColor = fg,
             shadowElevation = if (selected) 4.dp else 0.dp
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .drawBehind {
-                            if (size.width <= 0f || size.height <= 0f) return@drawBehind
+                    .drawBehind {
+                        if (running) {
                             morphPath.rewind()
                             val outline = morph.toPath(morphProgress.value.coerceIn(0f, 1f), morphPath)
                             morphMatrix.reset()
                             morphMatrix.scale(size.width, size.height)
                             outline.transform(morphMatrix)
                             rotate(spinDeg.floatValue) {
-                                drawPath(outline, badgeBg)
+                                drawPath(outline, ringTint.copy(alpha = 0.28f))
                             }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
+                        } else if (ringTint.alpha > 0.01f) {
+                            drawCircle(
+                                color = ringTint.copy(alpha = 0.22f),
+                                radius = size.minDimension * 0.44f
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (running) {
                     Icon(
-                        imageVector = icon,
+                        imageVector = Icons.Rounded.Stop,
                         contentDescription = null,
-                        tint = badgeFg,
-                        modifier = Modifier.size(13.dp)
+                        tint = fg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else if (subIcon != null) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = codeLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = overlayNoFontPadding
+                            ),
+                            color = fg,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = subIcon,
+                            contentDescription = null,
+                            tint = fg.copy(alpha = 0.85f),
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = codeLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = overlayNoFontPadding
+                        ),
+                        color = fg,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                Text(
-                    text = codeLabel,
-                    style = overlayHudTxt(11.sp, FontWeight.ExtraBold, tnum = true),
-                    color = fg,
-                    maxLines = 1,
-                    softWrap = false
-                )
             }
         }
     }
@@ -1921,7 +2021,7 @@ private fun MappingTargetReticleContent(
     val motion = MaterialTheme.motionScheme
     val scale by animateFloatAsState(
         targetValue = if (pressed) 1.08f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
+        animationSpec = motion.fastSpatialSpec<Float>(),
         label = "reticleScale"
     )
     val accent = when {
@@ -1930,9 +2030,9 @@ private fun MappingTargetReticleContent(
         else -> scheme.tertiary
     }
     val container = when {
-        selected && repeatMode -> scheme.errorContainer.copy(alpha = 0.72f)
-        selected -> scheme.primaryContainer.copy(alpha = 0.72f)
-        else -> scheme.tertiaryContainer.copy(alpha = 0.68f)
+        selected && repeatMode -> scheme.errorContainer.copy(alpha = 0.42f)
+        selected -> scheme.primaryContainer.copy(alpha = 0.42f)
+        else -> scheme.tertiaryContainer.copy(alpha = 0.40f)
     }
     val badgeFg = when {
         selected && repeatMode -> scheme.onError
@@ -1950,27 +2050,31 @@ private fun MappingTargetReticleContent(
             .drawBehind {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                val r = size.minDimension * 0.36f
-                drawCircle(color = container, radius = r)
-                val arm = size.minDimension * 0.44f
-                val gap = size.minDimension * 0.14f
-                val sw = 1.8.dp.toPx()
-                drawLine(accent, Offset(cx - arm, cy), Offset(cx - gap, cy), sw)
-                drawLine(accent, Offset(cx + gap, cy), Offset(cx + arm, cy), sw)
-                drawLine(accent, Offset(cx, cy - arm), Offset(cx, cy - gap), sw)
-                drawLine(accent, Offset(cx, cy + gap), Offset(cx, cy + arm), sw)
-                drawCircle(color = accent, radius = 2.6.dp.toPx(), center = Offset(cx, cy))
+                val center = Offset(cx, cy)
+                drawCircle(
+                    color = accent,
+                    radius = 10.dp.toPx(),
+                    center = center,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.8.dp.toPx())
+                )
+                drawCircle(color = accent, radius = 4.dp.toPx(), center = center)
+                drawCircle(color = badgeFg, radius = 1.5.dp.toPx(), center = center)
             },
         contentAlignment = Alignment.TopEnd
     ) {
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = CircleShape,
             color = accent,
             contentColor = badgeFg
         ) {
             Text(
                 text = codeLabel,
-                style = overlayHudTxt(8.5.sp, FontWeight.ExtraBold, tnum = true),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 9.sp,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = overlayNoFontPadding
+                ),
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                 maxLines = 1
             )
@@ -1984,8 +2088,8 @@ private fun MappingRadiusResizeHandle() {
     Surface(
         modifier = Modifier.fillMaxSize(),
         shape = CircleShape,
-        color = scheme.error,
-        contentColor = scheme.onError,
+        color = scheme.primary,
+        contentColor = scheme.onPrimary,
         shadowElevation = 4.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -2022,15 +2126,15 @@ private fun MappingEditToolbarPill(
     val lblDone = deckLabel("Selesai", "Done")
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = CircleShape,
         color = scheme.surfaceContainerHigh.copy(alpha = 0.96f),
         contentColor = scheme.onSurface,
         shadowElevation = 6.dp
     ) {
         Row(
-            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 7.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.DragIndicator,
@@ -2039,14 +2143,18 @@ private fun MappingEditToolbarPill(
                 modifier = Modifier.size(18.dp)
             )
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = CircleShape,
                 color = scheme.surfaceContainerHighest
             ) {
                 Text(
                     text = "$buttonCount/$MAX_BUTTONS",
-                    style = overlayHudTxt(10.5.sp, FontWeight.ExtraBold, tnum = true),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = overlayNoFontPadding
+                    ),
                     color = scheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     maxLines = 1
                 )
             }
@@ -2054,8 +2162,9 @@ private fun MappingEditToolbarPill(
                 modifier = Modifier
                     .height(32.dp)
                     .then(pressScale(listSrc, 0.94f))
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(CircleShape)
                     .background(if (listOpen) scheme.primaryContainer else scheme.secondaryContainer)
+                    .semantics { role = Role.Button }
                     .clickable(interactionSource = listSrc, indication = null) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleList()
@@ -2072,7 +2181,10 @@ private fun MappingEditToolbarPill(
                 )
                 Text(
                     text = lblButtons,
-                    style = overlayHudTxt(11.sp, FontWeight.Bold),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = overlayNoFontPadding
+                    ),
                     color = if (listOpen) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
                     maxLines = 1
                 )
@@ -2083,8 +2195,9 @@ private fun MappingEditToolbarPill(
                     modifier = Modifier
                         .height(32.dp)
                         .then(pressScale(discardSrc, 0.94f))
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(scheme.errorContainer.copy(alpha = 0.85f))
+                        .clip(CircleShape)
+                        .background(scheme.errorContainer)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = discardSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDiscard()
@@ -2094,7 +2207,10 @@ private fun MappingEditToolbarPill(
                 ) {
                     Text(
                         text = lblDiscard,
-                        style = overlayHudTxt(11.sp, FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
                         color = scheme.onErrorContainer,
                         maxLines = 1
                     )
@@ -2103,8 +2219,9 @@ private fun MappingEditToolbarPill(
                     modifier = Modifier
                         .height(32.dp)
                         .then(pressScale(saveSrc, 0.94f))
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .background(scheme.primary)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = saveSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSave()
@@ -2121,7 +2238,10 @@ private fun MappingEditToolbarPill(
                     )
                     Text(
                         text = lblSave,
-                        style = overlayHudTxt(11.sp, FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
                         color = scheme.onPrimary,
                         maxLines = 1
                     )
@@ -2131,8 +2251,9 @@ private fun MappingEditToolbarPill(
                     modifier = Modifier
                         .height(32.dp)
                         .then(pressScale(doneSrc, 0.94f))
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .background(scheme.primary)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = doneSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDone()
@@ -2149,7 +2270,10 @@ private fun MappingEditToolbarPill(
                     )
                     Text(
                         text = lblDone,
-                        style = overlayHudTxt(11.sp, FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
                         color = scheme.onPrimary,
                         maxLines = 1
                     )
@@ -2177,7 +2301,7 @@ private fun MappingEditListDrawer(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = scheme.surfaceContainer.copy(alpha = 0.96f),
         contentColor = scheme.onSurface,
         shadowElevation = 8.dp
@@ -2194,8 +2318,11 @@ private fun MappingEditListDrawer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = deckLabel("Kelola Tombol", "Manage Buttons"),
-                    style = deckText(13.5.sp, FontWeight.ExtraBold),
+                    text = deckLabel("Kelola tombol", "Manage buttons"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = overlayNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
@@ -2206,6 +2333,7 @@ private fun MappingEditListDrawer(
                         .then(pressScale(closeSrc, 0.9f))
                         .clip(CircleShape)
                         .background(scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = closeSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onClose()
@@ -2214,7 +2342,7 @@ private fun MappingEditListDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
+                        contentDescription = deckLabel("Tutup", "Close"),
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
@@ -2227,33 +2355,34 @@ private fun MappingEditListDrawer(
                     .fillMaxWidth()
                     .deckFadingEdges(scrollState)
                     .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 buttons.forEachIndexed { idx, btn ->
                     val code = resolvedTriggerLabel(btn, idx + 1)
-                    val title = when (btn.mode) {
-                        ButtonMode.TAP -> deckLabel("Tap", "Tap")
-                        ButtonMode.TURBO -> deckLabel("Repeat Tap", "Repeat Tap")
+                    val title = btn.name?.takeIf { it.isNotBlank() } ?: when (btn.mode) {
+                        ButtonMode.TAP -> "Tap"
+                        ButtonMode.TURBO -> "Repeat tap"
                         ButtonMode.MACRO -> macros.firstOrNull { it.id == btn.macroId }?.name
                             ?: deckLabel("Makro", "Macro")
                     }
                     val subtitle = when (btn.mode) {
                         ButtonMode.TURBO -> "${if (btn.repeatTriggerMode == RepeatTriggerMode.TOGGLE) "Toggle" else deckLabel("Tahan", "Hold")} · ${btn.repeatIntervalMs}ms · ${btn.repeatHoldMs}ms · ${btn.repeatRadiusPct}%"
-                        ButtonMode.TAP -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
-                        ButtonMode.MACRO -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
+                        ButtonMode.TAP, ButtonMode.MACRO -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
                     }
                     val isSel = btn.id == selectedId
                     val rowSrc = remember(btn.id) { MutableInteractionSource() }
+                    val rowShape = deckGroupedShape(idx, buttons.size, 18.dp, 4.dp)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(pressScale(rowSrc, 0.97f))
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(rowShape)
+                            .semantics { role = Role.Button }
                             .clickable(interactionSource = rowSrc, indication = null) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectButton(btn.id)
                             },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = rowShape,
                         color = if (isSel) scheme.primaryContainer else scheme.surfaceContainerHigh
                     ) {
                         Row(
@@ -2266,13 +2395,17 @@ private fun MappingEditListDrawer(
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(CircleShape)
                                     .background(if (isSel) scheme.primary else scheme.secondaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = code,
-                                    style = overlayHudTxt(11.sp, FontWeight.ExtraBold, tnum = true),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFeatureSettings = "tnum",
+                                        platformStyle = overlayNoFontPadding
+                                    ),
                                     color = if (isSel) scheme.onPrimary else scheme.onSecondaryContainer,
                                     maxLines = 1
                                 )
@@ -2283,16 +2416,23 @@ private fun MappingEditListDrawer(
                             ) {
                                 Text(
                                     text = title,
-                                    style = deckText(12.sp, FontWeight.Bold),
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        platformStyle = overlayNoFontPadding
+                                    ),
                                     color = if (isSel) scheme.onPrimaryContainer else scheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = subtitle,
-                                    style = deckText(10.sp, FontWeight.Medium, tnum = true),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFeatureSettings = "tnum",
+                                        platformStyle = overlayNoFontPadding
+                                    ),
                                     color = if (isSel) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Icon(
@@ -2310,9 +2450,11 @@ private fun MappingEditListDrawer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(38.dp)
+                    .graphicsLayer { alpha = if (canAdd) 1f else 0.5f }
                     .then(pressScale(addSrc, 0.96f, canAdd))
                     .clip(CircleShape)
                     .background(if (canAdd) scheme.primary else scheme.surfaceContainerHigh)
+                    .semantics { role = Role.Button }
                     .clickable(interactionSource = addSrc, indication = null, enabled = canAdd) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onAddButton()
@@ -2323,13 +2465,16 @@ private fun MappingEditListDrawer(
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
-                    tint = if (canAdd) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    tint = if (canAdd) scheme.onPrimary else scheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = deckLabel("Tambah Tombol", "Add Button"),
-                    style = deckText(11.5.sp, FontWeight.Bold),
-                    color = if (canAdd) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    text = deckLabel("Tambah tombol", "Add button"),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = overlayNoFontPadding
+                    ),
+                    color = if (canAdd) scheme.onPrimary else scheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }
@@ -2357,7 +2502,7 @@ private fun MacroSettingsSection(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = scheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -2368,9 +2513,12 @@ private fun MacroSettingsSection(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = deckLabel("Nama Makro", "Macro Name"),
-                style = deckText(11.sp, FontWeight.Bold),
-                color = scheme.onSurfaceVariant
+                text = deckLabel("Nama makro", "Macro name"),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    platformStyle = overlayNoFontPadding
+                ),
+                color = scheme.primary
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2388,8 +2536,8 @@ private fun MacroSettingsSection(
                 ) {
                     if (draftName.isEmpty()) {
                         Text(
-                            text = deckLabel("Misal: R1 Jual Item Freeze", "e.g. R1 Swap Freeze"),
-                            style = deckText(11.sp, FontWeight.Normal),
+                            text = deckLabel("Misal: R1 jual item freeze", "e.g. R1 swap freeze"),
+                            style = MaterialTheme.typography.bodySmall.copy(platformStyle = overlayNoFontPadding),
                             color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2399,7 +2547,11 @@ private fun MacroSettingsSection(
                         value = draftName,
                         onValueChange = { if (it.length <= 40) draftName = it },
                         singleLine = true,
-                        textStyle = deckText(11.5.sp, FontWeight.SemiBold).copy(color = scheme.onSurface),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = scheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = overlayNoFontPadding
+                        ),
                         cursorBrush = SolidColor(scheme.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { saveName() }),
@@ -2411,20 +2563,25 @@ private fun MacroSettingsSection(
                 Row(
                     modifier = Modifier
                         .height(34.dp)
+                        .graphicsLayer { alpha = if (canSave) 1f else 0.55f }
                         .then(pressScale(saveSrc, 0.94f, canSave))
                         .clip(CircleShape)
                         .background(if (canSave) scheme.primary else scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = saveSrc, indication = null, enabled = canSave) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             saveName()
                         }
-                        .padding(horizontal = 11.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = deckLabel("OK", "OK"),
-                        style = deckText(11.sp, FontWeight.Bold),
-                        color = if (canSave) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        text = deckLabel("Simpan", "Save"),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
+                        color = if (canSave) scheme.onPrimary else scheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
@@ -2452,6 +2609,7 @@ private fun MacroSettingsSection(
             )
             DeckSteppedSlider(
                 label = deckLabel("Kecepatan", "Speed"),
+                leadingIcon = Icons.Rounded.Speed,
                 valueText = formatSpeed2(draftSpeed),
                 value = draftSpeed,
                 valueRange = 1f..5f,
@@ -2483,7 +2641,7 @@ private fun MappingEditMacroOnlyDrawer(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = scheme.surfaceContainer.copy(alpha = 0.96f),
         contentColor = scheme.onSurface,
         shadowElevation = 8.dp
@@ -2497,7 +2655,7 @@ private fun MappingEditMacroOnlyDrawer(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -2505,6 +2663,7 @@ private fun MappingEditMacroOnlyDrawer(
                         .then(pressScale(backSrc, 0.9f))
                         .clip(CircleShape)
                         .background(scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = backSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onBackToList()
@@ -2512,15 +2671,18 @@ private fun MappingEditMacroOnlyDrawer(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = null,
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = deckLabel("Kembali", "Back"),
                         tint = scheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 Text(
                     text = macro.name,
-                    style = deckText(12.5.sp, FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = overlayNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2550,10 +2712,12 @@ private fun MappingEditMacroOnlyDrawer(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .height(38.dp)
+                        .graphicsLayer { alpha = if (canBind) 1f else 0.5f }
                         .then(pressScale(bindSrc, 0.95f, canBind))
                         .clip(CircleShape)
                         .background(if (canBind) scheme.primary else scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = bindSrc, indication = null, enabled = canBind) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onBindToScreen()
@@ -2564,13 +2728,16 @@ private fun MappingEditMacroOnlyDrawer(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = null,
-                        tint = if (canBind) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        tint = if (canBind) scheme.onPrimary else scheme.onSurfaceVariant,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = deckLabel("Pasang ke Layar", "Add to Screen"),
-                        style = deckText(11.sp, FontWeight.Bold),
-                        color = if (canBind) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        text = deckLabel("Pasang ke layar", "Add to screen"),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
+                        color = if (canBind) scheme.onPrimary else scheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
@@ -2578,10 +2745,11 @@ private fun MappingEditMacroOnlyDrawer(
                 Box(
                     modifier = Modifier
                         .width(40.dp)
-                        .height(36.dp)
+                        .height(38.dp)
                         .then(pressScale(delSrc, 0.92f))
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(scheme.errorContainer.copy(alpha = 0.8f))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.errorContainer)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = delSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDeleteMacro()
@@ -2590,9 +2758,9 @@ private fun MappingEditMacroOnlyDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = null,
-                        tint = scheme.error,
-                        modifier = Modifier.size(17.dp)
+                        contentDescription = deckLabel("Hapus makro", "Delete macro"),
+                        tint = scheme.onErrorContainer,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -2676,15 +2844,16 @@ private fun MappingEditDetailDrawer(
         )
     }
 
-    val titleText = "$displayCode · " + when (button.mode) {
-        ButtonMode.TAP -> deckLabel("Tap", "Tap")
-        ButtonMode.TURBO -> deckLabel("Repeat Tap", "Repeat Tap")
+    val titleText = "$displayCode · " + (button.name?.takeIf { it.isNotBlank() } ?: when (button.mode) {
+        ButtonMode.TAP -> "Tap"
+        ButtonMode.TURBO -> "Repeat tap"
         ButtonMode.MACRO -> boundMacro?.name ?: deckLabel("Makro", "Macro")
-    }
+    })
+    val switchDesc = deckLabel("Aktifkan $displayCode", "Enable $displayCode")
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = scheme.surfaceContainer.copy(alpha = 0.96f),
         contentColor = scheme.onSurface,
         shadowElevation = 8.dp
@@ -2698,7 +2867,7 @@ private fun MappingEditDetailDrawer(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -2706,6 +2875,7 @@ private fun MappingEditDetailDrawer(
                         .then(pressScale(backSrc, 0.9f))
                         .clip(CircleShape)
                         .background(scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = backSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onBackToList()
@@ -2713,15 +2883,18 @@ private fun MappingEditDetailDrawer(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = null,
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = deckLabel("Kembali", "Back"),
                         tint = scheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 Text(
                     text = titleText,
-                    style = deckText(12.5.sp, FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        platformStyle = overlayNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2729,6 +2902,7 @@ private fun MappingEditDetailDrawer(
                 )
                 Switch(
                     checked = button.enabled,
+                    modifier = Modifier.semantics { contentDescription = switchDesc },
                     onCheckedChange = { next ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onUpdateButton(button.copy(enabled = next), false)
@@ -2773,7 +2947,7 @@ private fun MappingEditDetailDrawer(
 
                 if (button.mode == ButtonMode.TURBO) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = scheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -2784,9 +2958,12 @@ private fun MappingEditDetailDrawer(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = deckLabel("Mode Pemicu", "Trigger mode"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.onSurfaceVariant
+                                text = deckLabel("Mode pemicu", "Trigger mode"),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    platformStyle = overlayNoFontPadding
+                                ),
+                                color = scheme.primary
                             )
                             DeckConnectedSelector(
                                 labels = listOf("Toggle", deckLabel("Tahan", "Hold")),
@@ -2804,13 +2981,13 @@ private fun MappingEditDetailDrawer(
                                 fontSize = 11.sp
                             )
                             DeckStepperRow(
-                                label = deckLabel("Jeda Mulai", "Start delay"),
+                                label = deckLabel("Jeda mulai", "Start delay"),
                                 valueText = "${liveStartDelayMs}ms",
                                 canDecrement = liveStartDelayMs > 0L,
                                 canIncrement = liveStartDelayMs < MAX_REPEAT_START_DELAY_MS,
                                 onDecrement = {
                                     val cur = draftStartDelay.roundToInt().toLong().coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
-                                    val next = (cur - 10L).coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+                                    val next = (cur - 1L).coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
                                     if (next == cur) false else {
                                         draftStartDelay = next.toFloat()
                                         true
@@ -2818,7 +2995,7 @@ private fun MappingEditDetailDrawer(
                                 },
                                 onIncrement = {
                                     val cur = draftStartDelay.roundToInt().toLong().coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
-                                    val next = (cur + 10L).coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
+                                    val next = (cur + 1L).coerceIn(0L, MAX_REPEAT_START_DELAY_MS)
                                     if (next == cur) false else {
                                         draftStartDelay = next.toFloat()
                                         true
@@ -2827,13 +3004,13 @@ private fun MappingEditDetailDrawer(
                                 onCommit = commitRepeat
                             )
                             DeckStepperRow(
-                                label = deckLabel("Interval", "Interval"),
+                                label = "Interval",
                                 valueText = "${liveIntervalMs}ms",
                                 canDecrement = liveIntervalMs > MIN_REPEAT_INTERVAL_MS,
                                 canIncrement = liveIntervalMs < MAX_REPEAT_INTERVAL_MS,
                                 onDecrement = {
                                     val cur = draftInterval.roundToInt().toLong().coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
-                                    val next = (cur - 10L).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    val next = (cur - 1L).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
                                     if (next == cur) false else {
                                         draftInterval = next.toFloat()
                                         val nextMaxHold = (next - REPEAT_GAP_MIN_MS).coerceIn(MIN_REPEAT_HOLD_MS, MAX_REPEAT_HOLD_MS)
@@ -2843,7 +3020,7 @@ private fun MappingEditDetailDrawer(
                                 },
                                 onIncrement = {
                                     val cur = draftInterval.roundToInt().toLong().coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
-                                    val next = (cur + 10L).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
+                                    val next = (cur + 1L).coerceIn(MIN_REPEAT_INTERVAL_MS, MAX_REPEAT_INTERVAL_MS)
                                     if (next == cur) false else {
                                         draftInterval = next.toFloat()
                                         true
@@ -2852,7 +3029,7 @@ private fun MappingEditDetailDrawer(
                                 onCommit = commitRepeat
                             )
                             DeckStepperRow(
-                                label = deckLabel("Durasi Sentuh", "Tap duration"),
+                                label = deckLabel("Durasi sentuh", "Tap duration"),
                                 valueText = "${liveHoldMs}ms",
                                 canDecrement = liveHoldMs > MIN_REPEAT_HOLD_MS,
                                 canIncrement = liveHoldMs < maxHoldMs,
@@ -2879,13 +3056,13 @@ private fun MappingEditDetailDrawer(
                                 onCommit = commitRepeat
                             )
                             DeckStepperRow(
-                                label = deckLabel("Area Acak", "Radius"),
+                                label = deckLabel("Area acak", "Radius"),
                                 valueText = "${liveRadiusPct}%",
                                 canDecrement = liveRadiusPct > 0,
                                 canIncrement = liveRadiusPct < 100,
                                 onDecrement = {
                                     val cur = draftRadius.roundToInt().coerceIn(0, 100)
-                                    val next = (cur - 5).coerceIn(0, 100)
+                                    val next = (cur - 1).coerceIn(0, 100)
                                     if (next == cur) false else {
                                         draftRadius = next.toFloat()
                                         true
@@ -2893,7 +3070,7 @@ private fun MappingEditDetailDrawer(
                                 },
                                 onIncrement = {
                                     val cur = draftRadius.roundToInt().coerceIn(0, 100)
-                                    val next = (cur + 5).coerceIn(0, 100)
+                                    val next = (cur + 1).coerceIn(0, 100)
                                     if (next == cur) false else {
                                         draftRadius = next.toFloat()
                                         true
@@ -2943,6 +3120,7 @@ private fun MappingEditDetailDrawer(
 
                 DeckContinuousSlider(
                     label = displayCode,
+                    leadingIcon = Icons.Rounded.OpenInFull,
                     valueText = "${triggerChipHeightDp(draftSize)}dp",
                     value = draftSize,
                     valueRange = 0.2f..1f,
@@ -2957,6 +3135,7 @@ private fun MappingEditDetailDrawer(
 
                 DeckContinuousSlider(
                     label = deckLabel("Opasitas", "Opacity"),
+                    leadingIcon = Icons.Rounded.Opacity,
                     valueText = "${(draftOpacity * 100f).roundToInt()}%",
                     value = draftOpacity,
                     valueRange = 0.2f..1f,
@@ -2978,10 +3157,12 @@ private fun MappingEditDetailDrawer(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .height(38.dp)
+                        .graphicsLayer { alpha = if (canDuplicate) 1f else 0.5f }
                         .then(pressScale(dupSrc, 0.95f, canDuplicate))
                         .clip(CircleShape)
                         .background(if (canDuplicate) scheme.secondaryContainer else scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = dupSrc, indication = null, enabled = canDuplicate) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDuplicate()
@@ -2992,24 +3173,28 @@ private fun MappingEditDetailDrawer(
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = null,
-                        tint = if (canDuplicate) scheme.onSecondaryContainer else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        tint = if (canDuplicate) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = deckLabel("Duplikat", "Duplicate"),
-                        style = deckText(11.sp, FontWeight.Bold),
-                        color = if (canDuplicate) scheme.onSecondaryContainer else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
+                        color = if (canDuplicate) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .width(38.dp)
-                        .height(36.dp)
+                        .width(40.dp)
+                        .height(38.dp)
                         .then(pressScale(resetSrc, 0.92f))
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(scheme.surfaceContainerHigh)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = resetSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onReset()
@@ -3018,19 +3203,20 @@ private fun MappingEditDetailDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.RestartAlt,
-                        contentDescription = deckLabel("Reset", "Reset"),
+                        contentDescription = "Reset",
                         tint = scheme.onSurface,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .width(38.dp)
-                        .height(36.dp)
+                        .width(40.dp)
+                        .height(38.dp)
                         .then(pressScale(delSrc, 0.92f))
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(scheme.errorContainer.copy(alpha = 0.8f))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.errorContainer)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = delSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDelete()
@@ -3039,9 +3225,9 @@ private fun MappingEditDetailDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = null,
-                        tint = scheme.error,
-                        modifier = Modifier.size(17.dp)
+                        contentDescription = deckLabel("Hapus tombol", "Delete button"),
+                        tint = scheme.onErrorContainer,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -3078,7 +3264,7 @@ private fun MappingRecordFloatingPill(
     }
 
     Surface(
-        modifier = Modifier.height(34.dp),
+        modifier = Modifier.height(36.dp),
         shape = CircleShape,
         color = scheme.surfaceContainerHigh.copy(alpha = 0.96f),
         contentColor = scheme.onSurface,
@@ -3099,17 +3285,21 @@ private fun MappingRecordFloatingPill(
             if (!isRecording) {
                 Text(
                     text = deckLabel("Siap", "Ready"),
-                    style = overlayHudTxt(11.sp, FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        platformStyle = overlayNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     softWrap = false
                 )
                 Row(
                     modifier = Modifier
-                        .height(25.dp)
+                        .height(26.dp)
                         .then(pressScale(startSrc, 0.92f))
                         .clip(CircleShape)
                         .background(scheme.primary)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = startSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onStart()
@@ -3126,7 +3316,10 @@ private fun MappingRecordFloatingPill(
                     )
                     Text(
                         text = deckLabel("Mulai", "Start"),
-                        style = overlayHudTxt(10.5.sp, FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
                         color = scheme.onPrimary,
                         maxLines = 1
                     )
@@ -3134,7 +3327,11 @@ private fun MappingRecordFloatingPill(
             } else {
                 Text(
                     text = formatRecordDuration(elapsedSec),
-                    style = overlayHudTxt(11.sp, FontWeight.ExtraBold, tnum = true),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = overlayNoFontPadding
+                    ),
                     color = scheme.onSurface,
                     maxLines = 1,
                     softWrap = false
@@ -3145,7 +3342,11 @@ private fun MappingRecordFloatingPill(
                 ) {
                     Text(
                         text = "$tapCount ${deckLabel("aksi", "acts")}",
-                        style = overlayHudTxt(10.sp, FontWeight.Bold, tnum = true),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = overlayNoFontPadding
+                        ),
                         color = if (tapCount > 0) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -3153,10 +3354,11 @@ private fun MappingRecordFloatingPill(
                 }
                 Row(
                     modifier = Modifier
-                        .height(25.dp)
+                        .height(26.dp)
                         .then(pressScale(saveSrc, 0.92f))
                         .clip(CircleShape)
                         .background(scheme.primary)
+                        .semantics { role = Role.Button }
                         .clickable(interactionSource = saveSrc, indication = null) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSave()
@@ -3173,7 +3375,10 @@ private fun MappingRecordFloatingPill(
                     )
                     Text(
                         text = deckLabel("Simpan", "Save"),
-                        style = overlayHudTxt(10.5.sp, FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = overlayNoFontPadding
+                        ),
                         color = scheme.onPrimary,
                         maxLines = 1
                     )
@@ -3181,10 +3386,11 @@ private fun MappingRecordFloatingPill(
             }
             Box(
                 modifier = Modifier
-                    .size(25.dp)
+                    .size(26.dp)
                     .then(pressScale(cancelSrc, 0.88f))
                     .clip(CircleShape)
                     .background(scheme.surfaceContainerHighest)
+                    .semantics { role = Role.Button }
                     .clickable(interactionSource = cancelSrc, indication = null) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onCancel()

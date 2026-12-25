@@ -1,9 +1,8 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
 
 package com.luminatweaks.gamedeck
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -15,8 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -39,10 +36,12 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -59,7 +58,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -85,29 +83,22 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.luminatweaks.ui.component.pressScale
 import kotlin.math.roundToInt
 
-private val READY_DECK_WIDGET_KEYS = listOf(
-    "telemetry",
-    "profile",
-    "music",
-    "refresh_rate",
-    "charge_hold",
-    "fps_monitor",
-    "sliders"
-)
-
+private val READY_DECK_WIDGET_KEYS = DEFAULT_DASHBOARD_WIDGET_ORDER
 private const val DRAG_LONG_PRESS_MS = 280L
+private val wpNoFontPadding = PlatformTextStyle(includeFontPadding = false)
 
 private val ResetLayoutIcon: ImageVector by lazy {
     ImageVector.Builder(
@@ -162,9 +153,25 @@ internal fun deckWidgetMeta(key: String): DeckWidgetMeta = when (key) {
     "music" -> DeckWidgetMeta("music", "Musik", Icons.Rounded.MusicNote)
     "refresh_rate" -> DeckWidgetMeta("refresh_rate", "Refresh Rate", Icons.Rounded.Speed)
     "charge_hold" -> DeckWidgetMeta("charge_hold", "ChargeHold", Icons.Rounded.BatteryChargingFull)
-    "fps_monitor" -> DeckWidgetMeta("fps_monitor", "FPS Monitor", Icons.Rounded.Analytics)
+    "fps_monitor" -> DeckWidgetMeta("fps_monitor", "FPS Monitor", Icons.Rounded.Insights)
+    "screen_record" -> DeckWidgetMeta("screen_record", "Rekam layar", Icons.Rounded.Videocam)
+    "fps_log" -> DeckWidgetMeta("fps_log", "Rekam FPS", Icons.Rounded.Analytics)
     "sliders" -> DeckWidgetMeta("sliders", "Kecerahan & Volume", Icons.Rounded.Tune)
     else -> DeckWidgetMeta(key, key, Icons.Rounded.Widgets)
+}
+
+@Composable
+private fun deckWidgetLocalizedTitle(key: String): String = when (key) {
+    "telemetry" -> "CPU & GPU"
+    "profile" -> deckLabel("Performa", "Performance")
+    "music" -> deckLabel("Musik", "Music")
+    "refresh_rate" -> "Refresh rate"
+    "charge_hold" -> "ChargeHold"
+    "fps_monitor" -> "FPS Monitor"
+    "screen_record" -> deckLabel("Rekam layar", "Screen record")
+    "fps_log" -> deckLabel("Rekam FPS", "Record FPS")
+    "sliders" -> deckLabel("Kecerahan & Volume", "Brightness & Volume")
+    else -> key
 }
 
 internal fun isDeckWidgetEnabled(state: GameDeckUiState, key: String): Boolean = when (key) {
@@ -174,6 +181,8 @@ internal fun isDeckWidgetEnabled(state: GameDeckUiState, key: String): Boolean =
     "refresh_rate" -> state.showRefreshRateWidget
     "charge_hold" -> state.showChargeHoldWidget
     "fps_monitor" -> state.showFpsMonitorWidget
+    "screen_record" -> state.showScreenRecordWidget
+    "fps_log" -> state.showFpsLogWidget
     "sliders" -> state.showSlidersWidget
     else -> false
 }
@@ -181,46 +190,32 @@ internal fun isDeckWidgetEnabled(state: GameDeckUiState, key: String): Boolean =
 @Composable
 private fun DeckWidgetRealPreview(
     key: String,
-    state: GameDeckUiState,
-    fillWidth: Boolean = false,
-    compactHeight: Dp = 60.dp
+    state: GameDeckUiState
 ) {
-    val compactMod = if (fillWidth) Modifier.fillMaxWidth() else Modifier
     when (key) {
         "telemetry" -> DeckCorePreview(state)
         "profile" -> DeckProfilePreview(state)
         "music" -> DeckMusicPreview(state)
         "refresh_rate" -> DeckRefreshPreview(state)
-        "charge_hold", "fps_monitor" -> DeckTogglePreview(key, state, compactMod)
+        "charge_hold", "fps_monitor", "screen_record", "fps_log" -> DeckTogglePreview(key, state)
         "sliders" -> DeckSlidersPreview(state)
     }
 }
 
-private fun widgetCornerDp(key: String, panelInnerWidth: Dp): Dp = when (key) {
-    "telemetry", "profile", "refresh_rate", "charge_hold", "fps_monitor", "music", "sliders" -> 22.dp
-    else -> 22.dp
-}
+private fun widgetCornerDp(cornerRadiusDp: Int): Dp =
+    cornerRadiusDp.coerceIn(12, 28).dp
 
-private fun widgetShape(key: String, panelInnerWidth: Dp): Shape = when (key) {
-    "telemetry", "profile", "refresh_rate", "charge_hold", "fps_monitor", "music", "sliders" -> RoundedCornerShape(22.dp)
-    else -> RoundedCornerShape(22.dp)
-}
+private fun widgetShape(cornerRadiusDp: Int): Shape =
+    RoundedCornerShape(widgetCornerDp(cornerRadiusDp))
 
-private fun fallbackWidgetHeightDp(key: String, panelInnerWidth: Dp): Dp = when (key) {
+private fun fallbackWidgetHeightDp(key: String): Dp = when (key) {
     "telemetry" -> 132.dp
     "profile" -> 92.dp
     "refresh_rate" -> 88.dp
     "music" -> 88.dp
-    "charge_hold", "fps_monitor" -> 54.dp
+    "charge_hold", "fps_monitor", "screen_record", "fps_log" -> 64.dp
     "sliders" -> 124.dp
     else -> 60.dp
-}
-
-private fun fallbackWidgetWidthDp(key: String): Dp = when (key) {
-    "refresh_rate" -> 84.dp
-    "charge_hold" -> 92.dp
-    "fps_monitor" -> 96.dp
-    else -> 120.dp
 }
 
 private data class DragHitTarget(
@@ -243,32 +238,6 @@ private data class PreviewSequenceItem(
     val key: String,
     val isDropSlot: Boolean
 )
-
-private sealed interface PreviewRow {
-    data class Full(val item: PreviewSequenceItem) : PreviewRow
-    data class CompactGroup(val items: List<PreviewSequenceItem>) : PreviewRow
-}
-
-private fun buildPreviewRows(items: List<PreviewSequenceItem>): List<PreviewRow> {
-    val rows = mutableListOf<PreviewRow>()
-    val compactBuffer = mutableListOf<PreviewSequenceItem>()
-    fun flush() {
-        if (compactBuffer.isNotEmpty()) {
-            rows.add(PreviewRow.CompactGroup(compactBuffer.toList()))
-            compactBuffer.clear()
-        }
-    }
-    for (item in items) {
-        if (item.key in COMPACT_PILL_WIDGET_KEYS) {
-            compactBuffer.add(item)
-        } else {
-            flush()
-            rows.add(PreviewRow.Full(item))
-        }
-    }
-    flush()
-    return rows
-}
 
 private fun orderedPlacedReadyKeys(state: GameDeckUiState): List<String> {
     val base = if (state.widgetOrder.isEmpty()) DEFAULT_DASHBOARD_WIDGET_ORDER else state.widgetOrder
@@ -304,6 +273,8 @@ internal fun DeckWidgetEditorPanel(
         state.showRefreshRateWidget,
         state.showChargeHoldWidget,
         state.showFpsMonitorWidget,
+        state.showScreenRecordWidget,
+        state.showFpsLogWidget,
         state.showSlidersWidget
     ) {
         localPlacedKeys = orderedPlacedReadyKeys(state)
@@ -331,20 +302,14 @@ internal fun DeckWidgetEditorPanel(
     }
 
     val itemGapPx = with(density) { 10.dp.toPx() }
-    val pillGapPx = with(density) { 8.dp.toPx() }
 
     fun itemHeightPxFor(key: String): Float {
         measuredBodySizes[key]?.height?.takeIf { it > 0 }?.let { return it.toFloat() }
-        return with(density) { fallbackWidgetHeightDp(key, panelInnerWidthDp).toPx() }
+        return with(density) { fallbackWidgetHeightDp(key).toPx() }
     }
 
-    fun itemWidthPxFor(key: String): Float {
-        if (key !in COMPACT_PILL_WIDGET_KEYS) {
-            return with(density) { panelInnerWidthDp.toPx() }.coerceAtLeast(1f)
-        }
-        measuredBodySizes[key]?.width?.takeIf { it > 0 }?.let { return it.toFloat() }
-        return with(density) { fallbackWidgetWidthDp(key).toPx() }
-    }
+    fun itemWidthPx(): Float =
+        with(density) { panelInnerWidthDp.toPx() }.coerceAtLeast(1f)
 
     fun isOverPanelRegion(pointerInWindow: Offset): Boolean {
         if (panelZoneRect == Rect.Zero || trayZoneRect == Rect.Zero) return false
@@ -363,46 +328,14 @@ internal fun DeckWidgetEditorPanel(
         val left = if (panelContentRect != Rect.Zero) panelContentRect.left else panelZoneRect.left
         val top = (if (panelContentRect != Rect.Zero) panelContentRect.top else panelZoneRect.top) -
             panelScrollState.value.toFloat()
-        val maxW = with(density) { panelInnerWidthDp.toPx() }.coerceAtLeast(1f)
+        val maxW = itemWidthPx()
         var curY = top
-        val padPx = with(density) { 0.dp.toPx() }
-        val pillHeightPx = with(density) { 60.dp.toPx() }
-        var i = 0
-
-        while (i < seq.size) {
-            val k = seq[i]
-            if (k !in COMPACT_PILL_WIDGET_KEYS) {
-                val h = itemHeightPxFor(k)
-                if (i == safeSlot) {
-                    return Offset(left + maxW / 2f, curY + h / 2f)
-                }
-                curY += h + itemGapPx
-                i++
-            } else {
-                var end = i
-                while (end < seq.size && seq[end] in COMPACT_PILL_WIDGET_KEYS) end++
-                val count = end - i
-                val innerMaxW = (maxW - padPx * 2f).coerceAtLeast(1f)
-                val singleRow = isCompactSingleRow(count, panelInnerWidthDp)
-                val capsuleH = if (singleRow) {
-                    pillHeightPx + padPx * 2f
-                } else {
-                    pillHeightPx * 2f + pillGapPx + padPx * 2f
-                }
-                if (safeSlot in i until end) {
-                    val localIdx = safeSlot - i
-                    if (singleRow) {
-                        val slotW = ((innerMaxW - pillGapPx * (count - 1)) / count).coerceAtLeast(1f)
-                        val cx = left + padPx + localIdx * (slotW + pillGapPx) + slotW / 2f
-                        val cy = curY + padPx + pillHeightPx / 2f
-                        return Offset(cx, cy)
-                    } else {
-                        return Offset(left + maxW / 2f, curY + capsuleH / 2f)
-                    }
-                }
-                curY += capsuleH + itemGapPx
-                i = end
+        for (i in seq.indices) {
+            val h = itemHeightPxFor(seq[i])
+            if (i == safeSlot) {
+                return Offset(left + maxW / 2f, curY + h / 2f)
             }
+            curY += h + itemGapPx
         }
         return Offset(left + maxW / 2f, top + itemHeightPxFor(insertKey) / 2f)
     }
@@ -457,7 +390,7 @@ internal fun DeckWidgetEditorPanel(
 
     fun startDrag(hit: DragHitTarget, downInRoot: Offset, currentInRoot: Offset) {
         val hPx = itemHeightPxFor(hit.key).roundToInt().coerceAtLeast(1)
-        val wPx = itemWidthPxFor(hit.key).roundToInt().coerceAtLeast(1)
+        val wPx = itemWidthPx().roundToInt().coerceAtLeast(1)
         val downInWindow = downInRoot + rootWindowPos
         val currentInWindow = currentInRoot + rootWindowPos
         val fracX = ((downInWindow.x - hit.hitRectInWindow.left) / hit.hitRectInWindow.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -624,7 +557,7 @@ internal fun DeckWidgetEditorPanel(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ColumnSectionHeader(
-                            title = "Posisi Panel",
+                            title = deckLabel("Posisi panel", "Panel layout"),
                             countText = "${localPlacedKeys.size}/${READY_DECK_WIDGET_KEYS.size}",
                             activeAccent = activeDrag?.panelDropIndex != null
                         )
@@ -633,7 +566,6 @@ internal fun DeckWidgetEditorPanel(
                             state = state,
                             placedKeys = localPlacedKeys,
                             activeDrag = activeDrag,
-                            panelInnerWidthDp = panelInnerWidthDp,
                             scrollState = panelScrollState,
                             onZoneMeasured = { panelZoneRect = it },
                             onContentMeasured = { panelContentRect = it },
@@ -652,7 +584,7 @@ internal fun DeckWidgetEditorPanel(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ColumnSectionHeader(
-                            title = "Widget",
+                            title = deckLabel("Widget", "Widgets"),
                             activeAccent = activeDrag?.let { it.fromPanel && it.overTray } == true,
                             isRemoveHighlight = activeDrag?.let { it.fromPanel && it.overTray } == true
                         )
@@ -713,7 +645,7 @@ internal fun DeckWidgetEditorPanel(
         if (drag != null) {
             val previewW = with(density) { drag.previewSizePx.width.toDp() }
             val previewH = with(density) { drag.previewSizePx.height.toDp() }
-            val shape = widgetShape(drag.key, panelInnerWidthDp)
+            val shape = widgetShape(state.cornerRadiusDp)
             Box(
                 modifier = Modifier
                     .offset {
@@ -733,12 +665,7 @@ internal fun DeckWidgetEditorPanel(
                     .shadow(16.dp, shape)
                     .clip(shape)
             ) {
-                DeckWidgetRealPreview(
-                    key = drag.key,
-                    state = state,
-                    fillWidth = drag.key in COMPACT_PILL_WIDGET_KEYS,
-                    compactHeight = 60.dp
-                )
+                DeckWidgetRealPreview(key = drag.key, state = state)
             }
         }
     }
@@ -781,11 +708,10 @@ private fun EditorTopBar(
             }
 
             Text(
-                text = "Atur Widget",
-                style = TextStyle(
-                    fontSize = 14.sp,
+                text = deckLabel("Atur widget", "Edit widgets"),
+                style = MaterialTheme.typography.titleSmall.copy(
                     fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    platformStyle = wpNoFontPadding
                 ),
                 color = scheme.onSurface,
                 maxLines = 1,
@@ -800,6 +726,7 @@ private fun EditorTopBar(
                     .then(pressScale(resetSource, 0.90f))
                     .clip(CircleShape)
                     .background(scheme.surfaceContainerHighest)
+                    .semantics { role = Role.Button }
                     .clickable(
                         interactionSource = resetSource,
                         indication = null,
@@ -821,6 +748,7 @@ private fun EditorTopBar(
                     .then(pressScale(doneSource, 0.92f))
                     .clip(CircleShape)
                     .background(scheme.primary)
+                    .semantics { role = Role.Button }
                     .clickable(
                         interactionSource = doneSource,
                         indication = null,
@@ -832,16 +760,15 @@ private fun EditorTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
-                    contentDescription = "Selesai",
+                    contentDescription = null,
                     tint = scheme.onPrimary,
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
-                    text = "Selesai",
-                    style = TextStyle(
-                        fontSize = 11.sp,
+                    text = deckLabel("Selesai", "Done"),
+                    style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        platformStyle = wpNoFontPadding
                     ),
                     color = scheme.onPrimary,
                     maxLines = 1,
@@ -860,13 +787,14 @@ private fun ColumnSectionHeader(
     isRemoveHighlight: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val textColor by animateColorAsState(
         targetValue = when {
             isRemoveHighlight -> scheme.error
             activeAccent -> scheme.primary
             else -> scheme.onSurface
         },
-        animationSpec = tween(160),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "colHeaderText"
     )
     val badgeBg by animateColorAsState(
@@ -875,7 +803,7 @@ private fun ColumnSectionHeader(
             activeAccent -> scheme.primaryContainer
             else -> scheme.surfaceContainerHigh
         },
-        animationSpec = tween(160),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "colHeaderBadgeBg"
     )
     val badgeFg by animateColorAsState(
@@ -884,7 +812,7 @@ private fun ColumnSectionHeader(
             activeAccent -> scheme.onPrimaryContainer
             else -> scheme.onSurfaceVariant
         },
-        animationSpec = tween(160),
+        animationSpec = motion.fastEffectsSpec<Color>(),
         label = "colHeaderBadgeFg"
     )
 
@@ -897,10 +825,9 @@ private fun ColumnSectionHeader(
     ) {
         Text(
             text = title,
-            style = TextStyle(
-                fontSize = 12.sp,
+            style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = FontWeight.Bold,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                platformStyle = wpNoFontPadding
             ),
             color = textColor,
             maxLines = 1,
@@ -913,11 +840,10 @@ private fun ColumnSectionHeader(
             ) {
                 Text(
                     text = countText,
-                    style = TextStyle(
-                        fontSize = 9.5.sp,
+                    style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        platformStyle = wpNoFontPadding
                     ),
                     color = badgeFg,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -932,7 +858,6 @@ private fun PanelDropPreviewSurface(
     state: GameDeckUiState,
     placedKeys: List<String>,
     activeDrag: ActiveWidgetDrag?,
-    panelInnerWidthDp: Dp,
     scrollState: ScrollState,
     onZoneMeasured: (Rect) -> Unit,
     onContentMeasured: (Rect) -> Unit,
@@ -942,19 +867,18 @@ private fun PanelDropPreviewSurface(
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val shellShape = RoundedCornerShape(30.dp)
+    val shellShape = RoundedCornerShape((state.cornerRadiusDp + 6).coerceIn(18, 34).dp)
     val isDraggingOverPanel = activeDrag?.panelDropIndex != null
 
     val visibleOthers = remember(placedKeys, activeDrag?.key) {
         if (activeDrag != null) placedKeys.filterNot { it == activeDrag.key } else placedKeys
     }
     val dropIndex = activeDrag?.panelDropIndex
-    val dragWidthDp = activeDrag?.let { with(density) { it.previewSizePx.width.toDp() } } ?: 0.dp
     val dragHeightDp = activeDrag?.let { with(density) { it.previewSizePx.height.toDp() } } ?: 0.dp
-    val dragCornerDp = activeDrag?.let { widgetCornerDp(it.key, panelInnerWidthDp) } ?: 24.dp
+    val dragCornerDp = widgetCornerDp(state.cornerRadiusDp)
 
-    val rows = remember(visibleOthers, dropIndex, activeDrag?.key) {
-        val sequence = buildList {
+    val sequence = remember(visibleOthers, dropIndex, activeDrag?.key) {
+        buildList {
             for (slot in 0..visibleOthers.size) {
                 if (dropIndex == slot && activeDrag != null) {
                     add(PreviewSequenceItem(activeDrag.key, isDropSlot = true))
@@ -964,7 +888,6 @@ private fun PanelDropPreviewSurface(
                 }
             }
         }
-        buildPreviewRows(sequence)
     }
 
     Box(
@@ -979,7 +902,6 @@ private fun PanelDropPreviewSurface(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -997,7 +919,7 @@ private fun PanelDropPreviewSurface(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(RoundedCornerShape(widgetCornerDp(state.cornerRadiusDp)))
                             .background(scheme.surfaceContainer),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1012,11 +934,10 @@ private fun PanelDropPreviewSurface(
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
-                                text = "Geser widget ke sini",
-                                style = TextStyle(
-                                    fontSize = 11.5.sp,
+                                text = deckLabel("Geser widget ke sini", "Drag widgets here"),
+                                style = MaterialTheme.typography.bodySmall.copy(
                                     fontWeight = FontWeight.Medium,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    platformStyle = wpNoFontPadding
                                 ),
                                 color = scheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1031,109 +952,26 @@ private fun PanelDropPreviewSurface(
                             .verticalScroll(scrollState, enabled = activeDrag == null),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        rows.forEach { row ->
-                            when (row) {
-                                is PreviewRow.Full -> {
-                                    if (row.item.isDropSlot) {
-                                        DropGuideSlot(
-                                            widgetKey = row.item.key,
-                                            height = dragHeightDp,
-                                            cornerRadius = dragCornerDp,
-                                            tintColor = scheme.primary,
-                                            isRemove = false
-                                        )
-                                    } else {
-                                        val k = row.item.key
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .onGloballyPositioned { coords ->
-                                                    onItemRectMeasured(k, coords.boundsInWindow())
-                                                    onBodySizeMeasured(k, coords.size)
-                                                }
-                                        ) {
-                                            DeckWidgetRealPreview(key = k, state = state)
+                        sequence.forEach { item ->
+                            if (item.isDropSlot) {
+                                DropGuideSlot(
+                                    widgetKey = item.key,
+                                    height = dragHeightDp,
+                                    cornerRadius = dragCornerDp,
+                                    tintColor = scheme.primary,
+                                    isRemove = false
+                                )
+                            } else {
+                                val k = item.key
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onGloballyPositioned { coords ->
+                                            onItemRectMeasured(k, coords.boundsInWindow())
+                                            onBodySizeMeasured(k, coords.size)
                                         }
-                                    }
-                                }
-                                is PreviewRow.CompactGroup -> {
-                                    CompactPillGroupSurface(count = row.items.size) { singleRow ->
-                                        if (singleRow) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(0.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                row.items.forEach { item ->
-                                                    if (item.isDropSlot) {
-                                                        DropGuideSlot(
-                                                            widgetKey = item.key,
-                                                            height = 60.dp,
-                                                            cornerRadius = 26.dp,
-                                                            tintColor = scheme.primary,
-                                                            isRemove = false,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                    } else {
-                                                        val k = item.key
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .onGloballyPositioned { coords ->
-                                                                    onItemRectMeasured(k, coords.boundsInWindow())
-                                                                    onBodySizeMeasured(k, coords.size)
-                                                                }
-                                                        ) {
-                                                            DeckWidgetRealPreview(
-                                                                key = k,
-                                                                state = state,
-                                                                fillWidth = true,
-                                                                compactHeight = 60.dp
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            FlowRow(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(0.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                row.items.forEach { item ->
-                                                    if (item.isDropSlot) {
-                                                        DropGuideSlot(
-                                                            widgetKey = item.key,
-                                                            height = 60.dp,
-                                                            cornerRadius = 26.dp,
-                                                            tintColor = scheme.primary,
-                                                            isRemove = false,
-                                                            modifier = Modifier.width(dragWidthDp)
-                                                        )
-                                                    } else {
-                                                        val k = item.key
-                                                        Box(
-                                                            modifier = Modifier.onGloballyPositioned { coords ->
-                                                                onItemRectMeasured(k, coords.boundsInWindow())
-                                                                onBodySizeMeasured(k, coords.size)
-                                                            }
-                                                        ) {
-                                                            DeckWidgetRealPreview(
-                                                                key = k,
-                                                                state = state,
-                                                                fillWidth = false,
-                                                                compactHeight = 60.dp
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                ) {
+                                    DeckWidgetRealPreview(key = k, state = state)
                                 }
                             }
                         }
@@ -1158,7 +996,7 @@ private fun WidgetTraySurface(
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val shellShape = RoundedCornerShape(30.dp)
+    val shellShape = RoundedCornerShape((state.cornerRadiusDp + 6).coerceIn(18, 34).dp)
     val removingOverTray = activeDrag != null && activeDrag.fromPanel && activeDrag.overTray
 
     val visibleTrayKeys = remember(trayKeys, activeDrag?.key) {
@@ -1167,9 +1005,6 @@ private fun WidgetTraySurface(
         } else {
             trayKeys
         }
-    }
-    val trayRows = remember(visibleTrayKeys) {
-        buildPreviewRows(visibleTrayKeys.map { PreviewSequenceItem(it, isDropSlot = false) })
     }
 
     Box(
@@ -1183,7 +1018,7 @@ private fun WidgetTraySurface(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(widgetCornerDp(state.cornerRadiusDp)))
                     .background(scheme.surfaceContainer),
                 contentAlignment = Alignment.Center
             ) {
@@ -1198,22 +1033,21 @@ private fun WidgetTraySurface(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Semua widget terpasang",
-                        style = TextStyle(
-                            fontSize = 11.5.sp,
+                        text = deckLabel("Semua widget terpasang", "All widgets placed"),
+                        style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            platformStyle = wpNoFontPadding
                         ),
                         color = scheme.onSurface,
                         maxLines = 1,
                         softWrap = false
                     )
                     Text(
-                        text = "Tahan lalu geser item dari panel ke sini untuk melepas",
-                        style = TextStyle(
-                            fontSize = 10.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        text = deckLabel(
+                            "Tahan lalu geser item dari panel ke sini untuk melepas",
+                            "Hold and drag an item here to remove it"
                         ),
+                        style = MaterialTheme.typography.bodySmall.copy(platformStyle = wpNoFontPadding),
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1230,75 +1064,39 @@ private fun WidgetTraySurface(
             ) {
                 if (removingOverTray && activeDrag != null) {
                     val hDp = with(density) { activeDrag.previewSizePx.height.toDp() }
-                    val cDp = widgetCornerDp(activeDrag.key, previewWidthDp)
+                    val cDp = widgetCornerDp(state.cornerRadiusDp)
                     DropGuideSlot(
                         widgetKey = activeDrag.key,
                         height = hDp,
                         cornerRadius = cDp,
                         tintColor = scheme.error,
                         isRemove = true,
-                        modifier = if (activeDrag.key in COMPACT_PILL_WIDGET_KEYS) {
-                            Modifier.width(with(density) { activeDrag.previewSizePx.width.toDp() })
-                        } else {
-                            Modifier
-                                .widthIn(max = previewWidthDp)
-                                .fillMaxWidth()
-                        }
+                        modifier = Modifier
+                            .widthIn(max = previewWidthDp)
+                            .fillMaxWidth()
                     )
                 }
 
-                trayRows.forEach { row ->
-                    when (row) {
-                        is PreviewRow.Full -> {
-                            val key = row.item.key
-                            val meta = remember(key) { deckWidgetMeta(key) }
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(max = previewWidthDp)
-                                    .fillMaxWidth()
-                                    .onGloballyPositioned { coords ->
-                                        onItemRectMeasured(key, coords.boundsInWindow())
-                                    },
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                TrayItemLabel(title = meta.title)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onGloballyPositioned { coords ->
-                                            onBodySizeMeasured(key, coords.size)
-                                        }
-                                ) {
-                                    DeckWidgetRealPreview(key = key, state = state)
+                visibleTrayKeys.forEach { key ->
+                    val title = deckWidgetLocalizedTitle(key)
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = previewWidthDp)
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                onItemRectMeasured(key, coords.boundsInWindow())
+                            },
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        TrayItemLabel(title = title)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { coords ->
+                                    onBodySizeMeasured(key, coords.size)
                                 }
-                            }
-                        }
-                        is PreviewRow.CompactGroup -> {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                row.items.forEach { item ->
-                                    val key = item.key
-                                    val meta = remember(key) { deckWidgetMeta(key) }
-                                    Column(
-                                        modifier = Modifier.onGloballyPositioned { coords ->
-                                            onItemRectMeasured(key, coords.boundsInWindow())
-                                        },
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        TrayItemLabel(title = meta.title)
-                                        Box(
-                                            modifier = Modifier.onGloballyPositioned { coords ->
-                                                onBodySizeMeasured(key, coords.size)
-                                            }
-                                        ) {
-                                            DeckWidgetRealPreview(key = key, state = state)
-                                        }
-                                    }
-                                }
-                            }
+                        ) {
+                            DeckWidgetRealPreview(key = key, state = state)
                         }
                     }
                 }
@@ -1323,10 +1121,9 @@ private fun TrayItemLabel(title: String) {
         )
         Text(
             text = title,
-            style = TextStyle(
-                fontSize = 10.5.sp,
+            style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.SemiBold,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                platformStyle = wpNoFontPadding
             ),
             color = scheme.onSurfaceVariant,
             maxLines = 1,
@@ -1377,14 +1174,14 @@ private fun DropGuideSlot(
     modifier: Modifier = Modifier.fillMaxWidth()
 ) {
     val meta = remember(widgetKey) { deckWidgetMeta(widgetKey) }
+    val title = deckWidgetLocalizedTitle(widgetKey)
     val shape = RoundedCornerShape(cornerRadius)
     val labelText = when {
-        isRemove && widgetKey in COMPACT_PILL_WIDGET_KEYS -> "Lepas"
-        isRemove -> "Lepas ${meta.title}"
+        isRemove -> deckLabel("Lepas $title", "Remove $title")
         widgetKey == "refresh_rate" -> "Hz"
         widgetKey == "charge_hold" -> "Hold"
         widgetKey == "fps_monitor" -> "FPS"
-        else -> meta.title
+        else -> title
     }
 
     Box(
@@ -1436,10 +1233,9 @@ private fun DropGuideSlot(
             )
             Text(
                 text = labelText,
-                style = TextStyle(
-                    fontSize = 11.sp,
+                style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    platformStyle = wpNoFontPadding
                 ),
                 color = tintColor,
                 maxLines = 1,
