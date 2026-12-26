@@ -279,11 +279,24 @@ object DaemonManager {
         ).contains("LUMINA_YES")
     }
 
-    private fun ipcCommand(command: String): String =
-        "(printf '$command\\n' | nc -w 1 -U $IPC_SOCKET_PRIMARY 2>/dev/null || " +
-            "printf '$command\\n' | toybox nc -w 1 -U $IPC_SOCKET_PRIMARY 2>/dev/null || " +
-            "printf '$command\\n' | nc -w 1 -U $IPC_SOCKET_FALLBACK 2>/dev/null || " +
-            "printf '$command\\n' | toybox nc -w 1 -U $IPC_SOCKET_FALLBACK 2>/dev/null)"
+    private fun ipcCommand(command: String): String {
+        val escaped = command.replace("'", "'\\''")
+        return "(printf '%s\\n' '$escaped' | nc -w 1 -U $IPC_SOCKET_PRIMARY 2>/dev/null || " +
+            "printf '%s\\n' '$escaped' | toybox nc -w 1 -U $IPC_SOCKET_PRIMARY 2>/dev/null || " +
+            "printf '%s\\n' '$escaped' | nc -w 1 -U $IPC_SOCKET_FALLBACK 2>/dev/null || " +
+            "printf '%s\\n' '$escaped' | toybox nc -w 1 -U $IPC_SOCKET_FALLBACK 2>/dev/null)"
+    }
+
+    internal suspend fun sendIpc(command: String, timeoutSec: Long = 4): String =
+        withContext(Dispatchers.IO) {
+            runSuCmd(ipcCommand(command), timeoutSec).trim()
+        }
+
+    internal suspend fun readConfigFile(fileName: String, timeoutSec: Long = 4): String =
+        withContext(Dispatchers.IO) {
+            val safe = fileName.trim().replace("'", "")
+            runSuCmd("cat '$CONFIG_DIR/$safe' 2>/dev/null", timeoutSec).trim()
+        }
 
     suspend fun reloadConfig(): Boolean = withContext(Dispatchers.IO) {
         runSuCmd(ipcCommand("RELOAD"), 4).contains("OK")

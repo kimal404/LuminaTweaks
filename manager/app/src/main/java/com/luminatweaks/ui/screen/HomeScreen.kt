@@ -750,6 +750,9 @@ fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
                                 TweaksSubpage.BENCHMARK -> BenchmarkScreen(
                                     onBack = { activeTweaksSubpage = null }
                                 )
+                                TweaksSubpage.FAS -> FasScreen(
+                                    onBack = { activeTweaksSubpage = null }
+                                )
                                 TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
                                     onBack = { activeTweaksSubpage = null }
                                 )

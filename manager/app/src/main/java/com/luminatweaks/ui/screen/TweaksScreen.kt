@@ -90,6 +90,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -206,6 +207,7 @@ enum class TweaksSubpage(val key: String) {
     FLOATING_HUD("tweaks_floating_hud"),
     GAME_BAR("tweaks_game_bar"),
     BENCHMARK("tweaks_benchmark"),
+    FAS("tweaks_fas"),
     HARDWARE("tweaks_hardware"),
     BATTERY("tweaks_battery"),
     UTILITY("tweaks_utility")
@@ -704,6 +706,17 @@ fun TweaksScreen(
             }
         ),
         TweakSearchEntry(
+            id = "lumina_fas",
+            title = "Lumina FAS",
+            subtitle = localizedLabel("Penjadwalan adaptif berbasis frametime", "Frametime-driven adaptive scheduling"),
+            keywords = "fas frame aware scheduling ebpf fps adaptif",
+            icon = Icons.Rounded.AutoGraph,
+            onClick = {
+                closeSearch()
+                openSubpage(TweaksSubpage.FAS)
+            }
+        ),
+        TweakSearchEntry(
             id = "zram_size",
             title = localizedLabel("Ukuran zRAM", "zRAM size"),
             subtitle = zramSizeDisplay,
@@ -1148,7 +1161,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 0,
-                            count = 3,
+                            count = 4,
                             icon = Icons.Rounded.Speed,
                             title = "FPS Meter",
                             subtitle = telemetrySubtitle,
@@ -1163,7 +1176,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 1,
-                            count = 3,
+                            count = 4,
                             icon = Icons.Rounded.SportsEsports,
                             title = "Side Panel",
                             subtitle = gameBarSubtitle,
@@ -1178,7 +1191,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 2,
-                            count = 3,
+                            count = 4,
                             icon = LuminaBenchmarkIcon,
                             title = "Benchmark",
                             subtitle = localizedLabel(
@@ -1186,6 +1199,23 @@ fun TweaksScreen(
                                 "FPS history, thermal chart & session compare"
                             ),
                             onClick = { openSubpage(TweaksSubpage.BENCHMARK) }
+                        )
+
+                        ConnectedTweakActionRow(
+                            modifier = if (onRegisterSubpageBounds != null) {
+                                Modifier.trackSubpageBounds(TweaksSubpage.FAS, onRegisterSubpageBounds)
+                            } else {
+                                Modifier
+                            },
+                            index = 3,
+                            count = 4,
+                            icon = Icons.Rounded.AutoGraph,
+                            title = "Lumina FAS",
+                            subtitle = localizedLabel(
+                                "Mode adaptif eBPF & whitelist game",
+                                "Adaptive eBPF mode & game whitelist"
+                            ),
+                            onClick = { openSubpage(TweaksSubpage.FAS) }
                         )
                     }
                 }
@@ -1490,6 +1520,9 @@ fun TweaksScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.BENCHMARK -> BenchmarkScreen(
+                    onBack = { fallbackSubpage = null }
+                )
+                TweaksSubpage.FAS -> FasScreen(
                     onBack = { fallbackSubpage = null }
                 )
                 TweaksSubpage.HARDWARE -> HardwareDiagnosticScreen(
