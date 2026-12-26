@@ -23,7 +23,7 @@ use crate::fas::ebpf_loader::FasEbpfHandle;
 use crate::fas::sysfs_guard::{discover_clusters, SysfsGuard};
 use crate::fas::types::{
     should_attach_uprobe, AttachDecision, ClusterSpec, CpuBackend, FasConfig, FasDiagnostics,
-    FasStatus, FpsBackend, GameFasOverride, SchedulerMode,
+    FasStatus, FasTuningUpdate, FpsBackend, GameFasOverride, SchedulerMode, MIN_CPU_CEIL,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_FAS_CONFIG_PATH: &str = "/data/adb/.config/lumina/fas.json";
 pub const STALE_FRAME_TIMEOUT_MS: u64 = 2_000;
+pub const ZERO_FRAME_WARN_MS: u64 = 3_000;
 pub const FREEFORM_GRACE_MS: u64 = 5_000;
 pub const DEFAULT_INIT_PERF_INDEX: f64 = 0.45;
 pub const LOADING_PERF_INDEX: f64 = 0.50;
@@ -86,6 +87,8 @@ struct PolicyDecision {
     target_fps: Option<u32>,
     perf_index: f64,
     should_apply_sysfs: bool,
+    zero_frame_warning: bool,
+    note: Option<String>,
 }
 
 pub struct FasEngine {
@@ -104,6 +107,7 @@ pub struct FasEngine {
     active_session_pid: i32,
     fallback_active: bool,
     last_frame_at_ms: Option<u64>,
+    zero_frame_since_ms: Option<u64>,
     freeform_since_ms: Option<u64>,
     last_diag: FasDiagnostics,
 }
@@ -151,6 +155,7 @@ impl FasEngine {
             active_session_pid: 0,
             fallback_active: false,
             last_frame_at_ms: None,
+            zero_frame_since_ms: None,
             freeform_since_ms: None,
             last_diag: diag,
         }
@@ -302,6 +307,38 @@ impl FasEngine {
         self.persist_config();
     }
 
+    pub fn set_tuning(&mut self, update: FasTuningUpdate) {
+        if let Some(temp_mc) = update.core_temp_thresh_mc {
+            if temp_mc == 0 || (55_000..=105_000).contains(&temp_mc) {
+                self.config.core_temp_thresh_mc = temp_mc;
+            }
+        }
+        if let Some(margin) = update.default_margin_fps {
+            if margin.is_finite() {
+                self.config.default_margin_fps = margin.clamp(0.0, 10.0);
+            }
+        }
+        if let Some(poll_ms) = update.poll_interval_ms {
+            self.config.poll_interval_ms = poll_ms.clamp(
+                crate::fas::types::MIN_POLL_INTERVAL_MS,
+                crate::fas::types::MAX_POLL_INTERVAL_MS,
+            );
+        }
+        if let Some(ceil) = update.default_cpu_ceil {
+            if ceil.is_finite() {
+                self.config.default_cpu_ceil = ceil.clamp(MIN_CPU_CEIL, 1.0);
+            }
+        }
+        if let Some(fallback_fps) = update.fallback_target_fps {
+            self.config.fallback_target_fps = if fallback_fps == 0 {
+                0
+            } else {
+                fallback_fps.clamp(24, 165)
+            };
+        }
+        self.persist_config();
+    }
+
     pub fn shutdown(&mut self) {
         self.release_control();
         self.last_diag.status = FasStatus::Disabled;
@@ -316,6 +353,7 @@ impl FasEngine {
         self.thermal_brake.reset();
         self.mapper.reset_hysteresis();
         self.last_frame_at_ms = None;
+        self.zero_frame_since_ms = None;
     }
 
     pub fn release_control(&mut self) {
@@ -350,6 +388,8 @@ impl FasEngine {
             perf_index,
             attach_errors: self.ebpf.attach_errors(),
             dropped_events: self.ebpf.dropped_events(),
+            governor_clobbers: self.sysfs_guard.clobber_count(),
+            zero_frame_warning: false,
             active_package,
             note,
         }
@@ -593,24 +633,45 @@ impl FasEngine {
             }
         }
 
+        let mut zero_frame_warning = false;
+        let mut diag_note = None;
+
         if accepted_count > 0 {
             self.last_frame_at_ms = Some(input.now_ms);
-        } else if let Some(last_ms) = self.last_frame_at_ms {
-            if input.now_ms.saturating_sub(last_ms) > STALE_FRAME_TIMEOUT_MS {
-                let _ = self.sysfs_guard.restore();
-                self.reset_session_math();
-                self.fallback_active = false;
-                let active_status = if batch.fps_backend == FpsBackend::Tracefs {
-                    FasStatus::ActiveFallback
-                } else {
-                    FasStatus::ActiveEbpf
-                };
-                return PolicyDecision {
-                    status: active_status,
-                    target_fps: None,
-                    perf_index: 0.0,
-                    should_apply_sysfs: false,
-                };
+            self.zero_frame_since_ms = None;
+        } else {
+            if matches!(
+                batch.fps_backend,
+                FpsBackend::RingBuf | FpsBackend::Perf
+            ) {
+                let since = *self.zero_frame_since_ms.get_or_insert(input.now_ms);
+                if input.now_ms.saturating_sub(since) >= ZERO_FRAME_WARN_MS {
+                    zero_frame_warning = true;
+                    diag_note = Some(
+                        "eBPF attached with 0 frames received (check target PID/symbol)"
+                            .to_string(),
+                    );
+                }
+            }
+            if let Some(last_ms) = self.last_frame_at_ms {
+                if input.now_ms.saturating_sub(last_ms) > STALE_FRAME_TIMEOUT_MS {
+                    let _ = self.sysfs_guard.restore();
+                    self.reset_session_math();
+                    self.fallback_active = false;
+                    let active_status = if batch.fps_backend == FpsBackend::Tracefs {
+                        FasStatus::ActiveFallback
+                    } else {
+                        FasStatus::ActiveEbpf
+                    };
+                    return PolicyDecision {
+                        status: active_status,
+                        target_fps: None,
+                        perf_index: 0.0,
+                        should_apply_sysfs: false,
+                        zero_frame_warning,
+                        note: diag_note,
+                    };
+                }
             }
         }
 
@@ -621,12 +682,14 @@ impl FasEngine {
         };
 
         if self.loading_guard.is_loading() {
-            self.pid.set_perf_index(LOADING_PERF_INDEX);
+            self.pid.set_perf_index(LOADING_PERF_INDEX.min(self.config.clamped_cpu_ceil()));
             return PolicyDecision {
                 status: FasStatus::PausedLoading,
                 target_fps: None,
-                perf_index: LOADING_PERF_INDEX,
+                perf_index: self.pid.perf_index(),
                 should_apply_sysfs: true,
+                zero_frame_warning: false,
+                note: None,
             };
         }
 
@@ -636,6 +699,8 @@ impl FasEngine {
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
                 should_apply_sysfs: false,
+                zero_frame_warning,
+                note: diag_note,
             };
         }
 
@@ -645,17 +710,29 @@ impl FasEngine {
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
                 should_apply_sysfs: false,
+                zero_frame_warning,
+                note: diag_note,
             };
         };
 
         let gears = self.config.gears_for(&batch.pkg);
-        let Some(matched_gear) = match_target_fps_top_down(avg_fps, gears) else {
+        let matched_gear = match_target_fps_top_down(avg_fps, gears).or_else(|| {
+            let fb = self.config.fallback_target_fps;
+            if fb > 0 {
+                Some(fb)
+            } else {
+                None
+            }
+        });
+        let Some(matched_gear) = matched_gear else {
             let _ = self.sysfs_guard.restore();
             return PolicyDecision {
                 status: base_active_status,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
                 should_apply_sysfs: false,
+                zero_frame_warning,
+                note: diag_note,
             };
         };
 
@@ -667,6 +744,7 @@ impl FasEngine {
             ),
             None => (0.0, 1.0),
         };
+        let effective_ceil = temp_ceil.min(self.config.clamped_cpu_ceil());
         let effective_target_fps = ((matched_gear as f64) + thermal_offset).max(15.0);
         let margin = self.config.margin_for(&batch.pkg);
 
@@ -714,8 +792,8 @@ impl FasEngine {
             }
         }
 
-        if self.pid.perf_index() > temp_ceil {
-            self.pid.set_perf_index(temp_ceil);
+        if self.pid.perf_index() > effective_ceil {
+            self.pid.set_perf_index(effective_ceil);
             self.pid.decay_positive_integral();
         }
 
@@ -724,6 +802,8 @@ impl FasEngine {
             target_fps: Some(matched_gear),
             perf_index: self.pid.perf_index(),
             should_apply_sysfs: true,
+            zero_frame_warning,
+            note: diag_note,
         }
     }
 
@@ -756,8 +836,10 @@ impl FasEngine {
             perf_index: decision.perf_index,
             attach_errors: self.ebpf.attach_errors(),
             dropped_events: self.ebpf.dropped_events(),
+            governor_clobbers: self.sysfs_guard.clobber_count(),
+            zero_frame_warning: decision.zero_frame_warning,
             active_package: Some(batch.pkg),
-            note: None,
+            note: decision.note,
         };
         self.last_diag = diag.clone();
         diag

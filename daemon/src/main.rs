@@ -109,7 +109,6 @@ fn evaluate_background_leave(
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 const CGROUP_SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const TASK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
-const FAS_TICK_INTERVAL: Duration = Duration::from_millis(150);
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(250);
 const PERF_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(3);
 const LITE_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(1);
@@ -965,6 +964,17 @@ fn main() {
                     FasCommand::SetBlacklist(pkg, blocked) => {
                         fas_engine.set_blacklist(&pkg, blocked);
                     }
+                    FasCommand::SetTuning(tuning) => {
+                        log!(
+                            "[FAS] Tuning updated (temp={:?}, margin={:?}, poll={:?}ms, ceil={:?}, fallback={:?})",
+                            tuning.core_temp_thresh_mc,
+                            tuning.default_margin_fps,
+                            tuning.poll_interval_ms,
+                            tuning.default_cpu_ceil,
+                            tuning.fallback_target_fps
+                        );
+                        fas_engine.set_tuning(tuning);
+                    }
                 }
             }
             shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
@@ -1750,7 +1760,8 @@ fn main() {
             }
         }
         if screen_awake && fas_whitelisted_fg.is_some() {
-            wait_timeout = wait_timeout.min(FAS_TICK_INTERVAL);
+            let poll_ms = fas_engine.config().clamped_poll_interval_ms();
+            wait_timeout = wait_timeout.min(Duration::from_millis(poll_ms));
         }
         if let Some(util_wait) = utility_ctrl.next_wake_in(screen_awake) {
             wait_timeout = wait_timeout.min(util_wait);

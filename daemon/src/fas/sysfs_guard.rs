@@ -198,6 +198,7 @@ pub struct SysfsGuard {
     snapshots: BTreeMap<i32, CpuFreqSnapshot>,
     applied_cache: BTreeMap<i32, (u64, u64)>,
     schedutil_set: BTreeMap<i32, bool>,
+    clobber_count: u64,
 }
 
 impl Default for SysfsGuard {
@@ -217,7 +218,12 @@ impl SysfsGuard {
             snapshots: BTreeMap::new(),
             applied_cache: BTreeMap::new(),
             schedutil_set: BTreeMap::new(),
+            clobber_count: 0,
         }
+    }
+
+    pub fn clobber_count(&self) -> u64 {
+        self.clobber_count
     }
 
     pub fn is_active(&self) -> bool {
@@ -306,28 +312,33 @@ impl SysfsGuard {
             let max_path = policy_dir.join("scaling_max_freq");
 
             if snap.supports_schedutil {
-                let gov_ok = self.schedutil_set.get(&target.policy).copied().unwrap_or(false)
-                    && read_trimmed_string(&gov_path).as_deref() == Some("schedutil");
-                if !gov_ok && write_sysfs(&gov_path, "schedutil") {
+                let was_set = self.schedutil_set.get(&target.policy).copied().unwrap_or(false);
+                let gov_matches = read_trimmed_string(&gov_path).as_deref() == Some("schedutil");
+                if was_set && !gov_matches {
+                    self.clobber_count = self.clobber_count.saturating_add(1);
+                }
+                if !(was_set && gov_matches) && write_sysfs(&gov_path, "schedutil") {
                     self.schedutil_set.insert(target.policy, true);
                 }
             }
 
             let lo = target.min_freq_khz.min(target.max_freq_khz);
             let hi = target.max_freq_khz.max(target.min_freq_khz);
-            if self.applied_cache.get(&target.policy).copied() == Some((lo, hi))
-                && read_trimmed_u64(&min_path) == Some(lo)
-                && read_trimmed_u64(&max_path) == Some(hi)
-                && is_locked_readonly(&min_path)
-                && is_locked_readonly(&max_path)
-            {
+            let cached = self.applied_cache.get(&target.policy).copied();
+            let cur_min = read_trimmed_u64(&min_path);
+            let cur_max = read_trimmed_u64(&max_path);
+            let ro_ok = is_locked_readonly(&min_path) && is_locked_readonly(&max_path);
+            if cached == Some((lo, hi)) && cur_min == Some(lo) && cur_max == Some(hi) && ro_ok {
                 continue;
             }
+            if let Some((prev_lo, prev_hi)) = cached {
+                if cur_min != Some(prev_lo) || cur_max != Some(prev_hi) {
+                    self.clobber_count = self.clobber_count.saturating_add(1);
+                }
+            }
 
-            let prev_hi = self
-                .applied_cache
-                .get(&target.policy)
-                .map(|&(_, h)| h)
+            let prev_hi = cached
+                .map(|(_, h)| h)
                 .or(snap.max_freq_khz)
                 .unwrap_or(hi);
 

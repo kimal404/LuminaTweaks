@@ -71,6 +71,7 @@ pub enum FasCommand {
     SetOverride(String, Option<GameFasOverride>),
     SetWhitelist(String, bool),
     SetBlacklist(String, bool),
+    SetTuning(crate::fas::types::FasTuningUpdate),
 }
 
 #[derive(Debug, Deserialize)]
@@ -762,6 +763,17 @@ pub fn handle_fas_ipc_line_wait(
                 ))
             }
             _ => Some("ERR invalid blacklist command\n".to_string()),
+        };
+    }
+
+    if let Some(arg) = strip_cmd_ci(trimmed, "SET_FAS_TUNING", "set_fas_tuning") {
+        return match serde_json::from_str::<crate::fas::types::FasTuningUpdate>(arg) {
+            Ok(update) => Some(submit_fas_cmd(
+                shared_state,
+                FasCommand::SetTuning(update),
+                wait_timeout,
+            )),
+            Err(_) => Some("ERR invalid fas tuning payload\n".to_string()),
         };
     }
 

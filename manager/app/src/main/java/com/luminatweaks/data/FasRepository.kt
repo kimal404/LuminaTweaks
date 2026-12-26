@@ -68,6 +68,8 @@ data class FasDiagnostics(
     val perfIndex: Double = 0.0,
     val attachErrors: Long = 0L,
     val droppedEvents: Long = 0L,
+    val governorClobbers: Long = 0L,
+    val zeroFrameWarning: Boolean = false,
     val activePackage: String? = null,
     val note: String? = null
 )
@@ -92,8 +94,11 @@ data class FasConfig(
     val blacklist: Set<String> = emptySet(),
     val defaultGears: List<Int> = DEFAULT_FAS_GEARS,
     val defaultMarginFps: Double = DEFAULT_FAS_MARGIN,
-    val coreTempThreshMc: Long = 90_000L,
+    val coreTempThreshMc: Long = DEFAULT_FAS_TEMP_THRESH_MC,
     val freqRangeStepsBelow: Int = 1,
+    val pollIntervalMs: Long = DEFAULT_FAS_POLL_MS,
+    val defaultCpuCeil: Double = 1.0,
+    val fallbackTargetFps: Int = 0,
     val overrides: Map<String, FasGameOverride> = emptyMap()
 )
 
@@ -104,7 +109,9 @@ data class FasAppEntry(
 )
 
 val DEFAULT_FAS_GEARS: List<Int> = listOf(30, 60, 90, 120, 144)
-const val DEFAULT_FAS_MARGIN: Double = 2.0
+const val DEFAULT_FAS_MARGIN: Double = 3.0
+const val DEFAULT_FAS_TEMP_THRESH_MC: Long = 78_000L
+const val DEFAULT_FAS_POLL_MS: Long = 150L
 
 object FasRepository {
     private const val FAS_CONFIG_FILE = "fas.json"
@@ -137,6 +144,23 @@ object FasRepository {
         if (clean.isEmpty() || clean.any { it.isWhitespace() }) return false
         val op = if (blocked) "add" else "remove"
         return DaemonManager.sendIpc("SET_FAS_BLACKLIST $op $clean", 4).contains("OK")
+    }
+
+    suspend fun setTuning(
+        coreTempThreshMc: Long? = null,
+        defaultMarginFps: Double? = null,
+        pollIntervalMs: Long? = null,
+        defaultCpuCeil: Double? = null,
+        fallbackTargetFps: Int? = null
+    ): Boolean {
+        val payload = JSONObject().apply {
+            coreTempThreshMc?.let { put("core_temp_thresh_mc", it) }
+            defaultMarginFps?.let { put("default_margin_fps", it.coerceIn(0.0, 10.0)) }
+            pollIntervalMs?.let { put("poll_interval_ms", it.coerceIn(80L, 1_000L)) }
+            defaultCpuCeil?.let { put("default_cpu_ceil", it.coerceIn(0.45, 1.0)) }
+            fallbackTargetFps?.let { put("fallback_target_fps", if (it <= 0) 0 else it.coerceIn(24, 165)) }
+        }.toString()
+        return DaemonManager.sendIpc("SET_FAS_TUNING $payload", 4).contains("OK")
     }
 
     suspend fun setOverride(packageName: String, override: FasGameOverride?): Boolean {
@@ -219,6 +243,8 @@ object FasRepository {
                     perfIndex = diagObj.optDouble("perf_index", 0.0).takeIf { it.isFinite() } ?: 0.0,
                     attachErrors = diagObj.optLong("attach_errors", 0L),
                     droppedEvents = diagObj.optLong("dropped_events", 0L),
+                    governorClobbers = diagObj.optLong("governor_clobbers", 0L),
+                    zeroFrameWarning = diagObj.optBoolean("zero_frame_warning", false),
                     activePackage = activePkg,
                     note = note
                 )
@@ -279,8 +305,13 @@ object FasRepository {
                 defaultGears = defaultGears,
                 defaultMarginFps = root.optDouble("default_margin_fps", DEFAULT_FAS_MARGIN)
                     .takeIf { it.isFinite() } ?: DEFAULT_FAS_MARGIN,
-                coreTempThreshMc = root.optLong("core_temp_thresh_mc", 90_000L),
+                coreTempThreshMc = root.optLong("core_temp_thresh_mc", DEFAULT_FAS_TEMP_THRESH_MC),
                 freqRangeStepsBelow = root.optInt("freq_range_steps_below", 1),
+                pollIntervalMs = root.optLong("poll_interval_ms", DEFAULT_FAS_POLL_MS)
+                    .coerceIn(80L, 1_000L),
+                defaultCpuCeil = root.optDouble("default_cpu_ceil", 1.0)
+                    .takeIf { it.isFinite() }?.coerceIn(0.45, 1.0) ?: 1.0,
+                fallbackTargetFps = root.optInt("fallback_target_fps", 0).coerceAtLeast(0),
                 overrides = overrides
             )
         } catch (_: Exception) {

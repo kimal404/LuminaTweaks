@@ -49,6 +49,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -69,9 +71,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoGraph
@@ -358,6 +362,7 @@ fun FasScreen(onBack: () -> Unit) {
     var activeTab by rememberSaveable { mutableStateOf(FasListTab.WHITELIST) }
     var showRiskDialog by remember { mutableStateOf(false) }
     var showDiagSheet by remember { mutableStateOf(false) }
+    var showTuningSheet by remember { mutableStateOf(false) }
     var pickerTarget by remember { mutableStateOf<FasListTab?>(null) }
     var editingOverridePkg by remember { mutableStateOf<String?>(null) }
 
@@ -675,6 +680,98 @@ fun FasScreen(onBack: () -> Unit) {
                 }
             }
 
+            item(key = "fas_tuning_section") {
+                val tempLabel = if (config.coreTempThreshMc <= 0L) {
+                    localizedLabel("Nonaktif", "Off")
+                } else {
+                    "${config.coreTempThreshMc / 1000L}°C"
+                }
+                val ceilPct = (config.defaultCpuCeil * 100.0).toInt().coerceIn(45, 100)
+                val ceilLabel = when {
+                    ceilPct <= 75 -> "$ceilPct% · ${localizedLabel("Adem", "Cool")}"
+                    ceilPct <= 90 -> "$ceilPct% · ${localizedLabel("Seimbang", "Balanced")}"
+                    else -> "$ceilPct%"
+                }
+                val fallbackLabel = if (config.fallbackTargetFps > 0) {
+                    "${config.fallbackTargetFps} FPS"
+                } else {
+                    localizedLabel("Otomatis", "Auto")
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FasGroupHeader(
+                        icon = Icons.Rounded.Tune,
+                        title = localizedLabel("Kontrol adaptif", "Adaptive tuning"),
+                        trailing = null
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FasStatusRow(
+                            shape = connectedContainerShape(
+                                index = 0,
+                                count = 4,
+                                outerRadius = outerRadius,
+                                innerRadius = innerRadius
+                            ),
+                            icon = Icons.Rounded.WarningAmber,
+                            title = localizedLabel("Target suhu inti", "Core temp limit"),
+                            value = tempLabel,
+                            highlighted = config.coreTempThreshMc in 1L..80_000L,
+                            onClick = {
+                                tick()
+                                showTuningSheet = true
+                            }
+                        )
+                        FasStatusRow(
+                            shape = connectedContainerShape(
+                                index = 1,
+                                count = 4,
+                                outerRadius = outerRadius,
+                                innerRadius = innerRadius
+                            ),
+                            icon = Icons.Rounded.Memory,
+                            title = localizedLabel("Plafon CPU maks", "Max CPU ceiling"),
+                            value = ceilLabel,
+                            highlighted = ceilPct < 100,
+                            onClick = {
+                                tick()
+                                showTuningSheet = true
+                            }
+                        )
+                        FasStatusRow(
+                            shape = connectedContainerShape(
+                                index = 2,
+                                count = 4,
+                                outerRadius = outerRadius,
+                                innerRadius = innerRadius
+                            ),
+                            icon = Icons.Rounded.Speed,
+                            title = localizedLabel("Interval kontrol", "Poll interval"),
+                            value = "${config.pollIntervalMs} ms",
+                            highlighted = false,
+                            onClick = {
+                                tick()
+                                showTuningSheet = true
+                            }
+                        )
+                        FasStatusRow(
+                            shape = connectedContainerShape(
+                                index = 3,
+                                count = 4,
+                                outerRadius = outerRadius,
+                                innerRadius = innerRadius
+                            ),
+                            icon = Icons.Rounded.AutoGraph,
+                            title = localizedLabel("Margin & fallback", "Margin & fallback"),
+                            value = "${config.defaultMarginFps} · $fallbackLabel",
+                            highlighted = false,
+                            onClick = {
+                                tick()
+                                showTuningSheet = true
+                            }
+                        )
+                    }
+                }
+            }
+
             item(key = "fas_lists_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FasGroupHeader(
@@ -849,6 +946,32 @@ fun FasScreen(onBack: () -> Unit) {
             status = effectiveStatus,
             appLabels = appLabels,
             onDismiss = { showDiagSheet = false }
+        )
+    }
+
+    if (showTuningSheet) {
+        FasTuningSheet(
+            config = config,
+            onDismiss = { showTuningSheet = false },
+            onSave = { tempMc, marginFps, pollMs, cpuCeil, fallbackFps ->
+                tick()
+                showTuningSheet = false
+                scope.launch {
+                    busy = true
+                    val ok = FasRepository.setTuning(
+                        coreTempThreshMc = tempMc,
+                        defaultMarginFps = marginFps,
+                        pollIntervalMs = pollMs,
+                        defaultCpuCeil = cpuCeil,
+                        fallbackTargetFps = fallbackFps
+                    )
+                    if (!ok) {
+                        Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
+                    }
+                    refreshAll(includeConfig = true)
+                    busy = false
+                }
+            }
         )
     }
 
@@ -1844,7 +1967,7 @@ private fun FasDiagnosticsSheet(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     FasDiagCell(
-                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 24.dp, bottomEnd = 4.dp),
+                        shape = RoundedCornerShape(4.dp),
                         icon = Icons.Rounded.SportsEsports,
                         appPackage = activePkg,
                         label = localizedLabel("Game aktif", "Active game"),
@@ -1853,11 +1976,41 @@ private fun FasDiagnosticsSheet(
                         modifier = Modifier.weight(1f)
                     )
                     FasDiagCell(
-                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 4.dp, bottomEnd = 24.dp),
+                        shape = RoundedCornerShape(4.dp),
                         icon = Icons.Rounded.Tune,
                         label = localizedLabel("Error / drop", "Errors / drops"),
                         value = "$errCount / $dropCount",
                         isAlert = errCount > 0L || dropCount > 0L,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val clobbers = diag?.governorClobbers ?: 0L
+                    val zeroFrame = diag?.zeroFrameWarning == true
+                    FasDiagCell(
+                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 24.dp, bottomEnd = 4.dp),
+                        icon = Icons.Rounded.Shield,
+                        label = localizedLabel("Clobber sysfs", "Sysfs clobbers"),
+                        value = "$clobbers",
+                        isAlert = clobbers > 0L,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FasDiagCell(
+                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 4.dp, bottomEnd = 24.dp),
+                        icon = Icons.Rounded.AutoGraph,
+                        label = localizedLabel("Frame eBPF", "eBPF frames"),
+                        value = if (zeroFrame) {
+                            localizedLabel("0 frame", "0 frames")
+                        } else if (diag?.fpsBackend == "ringbuf" || diag?.fpsBackend == "perf") {
+                            localizedLabel("Normal", "Healthy")
+                        } else {
+                            "—"
+                        },
+                        highlighted = !zeroFrame && (diag?.fpsBackend == "ringbuf" || diag?.fpsBackend == "perf"),
+                        isAlert = zeroFrame,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -2779,6 +2932,226 @@ private fun FasRiskDialog(
                             Text(localizedLabel("Setuju & aktifkan", "Accept & enable"))
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FasTuningSheet(
+    config: FasConfig,
+    onDismiss: () -> Unit,
+    onSave: (
+        coreTempThreshMc: Long,
+        defaultMarginFps: Double,
+        pollIntervalMs: Long,
+        defaultCpuCeil: Double,
+        fallbackTargetFps: Int
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val hapticConfig = LocalHapticConfig.current
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var tempMc by remember(config.coreTempThreshMc) { mutableStateOf(config.coreTempThreshMc) }
+    var cpuCeilPct by remember(config.defaultCpuCeil) {
+        mutableStateOf((config.defaultCpuCeil * 100.0).toInt().coerceIn(45, 100))
+    }
+    var pollMs by remember(config.pollIntervalMs) { mutableStateOf(config.pollIntervalMs) }
+    var marginFps by remember(config.defaultMarginFps) { mutableStateOf(config.defaultMarginFps) }
+    var fallbackFps by remember(config.fallbackTargetFps) { mutableStateOf(config.fallbackTargetFps) }
+
+    val tempOptions = listOf(68_000L, 72_000L, 75_000L, 78_000L, 82_000L, 85_000L, 90_000L, 0L)
+    val ceilOptions = listOf(60, 70, 80, 85, 90, 100)
+    val pollOptions = listOf(100L, 150L, 200L, 300L, 500L)
+    val marginOptions = listOf(1.0, 2.0, 3.0, 4.0, 5.0)
+    val fallbackOptions = listOf(0, 60, 90, 120)
+
+    fun tick() {
+        LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = scheme.surfaceContainerLow,
+        scrimColor = if (scheme.surfaceContainerLowest == Color.Black) {
+            Color.Black.copy(alpha = 0.5f)
+        } else {
+            scheme.scrim.copy(alpha = 0.32f)
+        },
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 32.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(scheme.onSurfaceVariant.copy(alpha = 0.4f))
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = localizedLabel("Kontrol adaptif FAS", "Adaptive FAS tuning"),
+                    style = MaterialTheme.typography.headlineSmall.copy(platformStyle = fasNoPad),
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = localizedLabel(
+                        "Atur batas suhu, plafon CPU, dan respons kontrol untuk menjaga FPS tetap stabil dan adem.",
+                        "Adjust thermal limits, CPU ceiling, and control cadence to keep FPS smooth and cool."
+                    ),
+                    style = MaterialTheme.typography.bodyMedium.copy(platformStyle = fasNoPad),
+                    color = scheme.onSurfaceVariant
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                FasTuningChipGroup(
+                    title = localizedLabel("Target suhu inti", "Core temp limit"),
+                    options = tempOptions,
+                    selected = tempMc,
+                    labelFor = { v -> if (v <= 0L) localizedLabel("Nonaktif", "Off") else "${v / 1000L}°C" },
+                    onSelect = {
+                        tick()
+                        tempMc = it
+                    }
+                )
+
+                FasTuningChipGroup(
+                    title = localizedLabel("Plafon CPU maksimal", "Max CPU ceiling"),
+                    options = ceilOptions,
+                    selected = cpuCeilPct,
+                    labelFor = { "$it%" },
+                    onSelect = {
+                        tick()
+                        cpuCeilPct = it
+                    }
+                )
+
+                FasTuningChipGroup(
+                    title = localizedLabel("Interval kontrol", "Poll interval"),
+                    options = pollOptions,
+                    selected = pollMs,
+                    labelFor = { "$it ms" },
+                    onSelect = {
+                        tick()
+                        pollMs = it
+                    }
+                )
+
+                FasTuningChipGroup(
+                    title = localizedLabel("Margin FPS", "FPS margin"),
+                    options = marginOptions,
+                    selected = marginFps,
+                    labelFor = { String.format(Locale.US, "%.1f", it) },
+                    onSelect = {
+                        tick()
+                        marginFps = it
+                    }
+                )
+
+                FasTuningChipGroup(
+                    title = localizedLabel("Fallback target FPS", "Fallback target FPS"),
+                    options = fallbackOptions,
+                    selected = fallbackFps,
+                    labelFor = { v -> if (v <= 0) localizedLabel("Otomatis", "Auto") else "$v FPS" },
+                    onSelect = {
+                        tick()
+                        fallbackFps = it
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(localizedLabel("Batal", "Cancel"))
+                }
+                Button(
+                    onClick = {
+                        onSave(
+                            tempMc,
+                            marginFps,
+                            pollMs,
+                            cpuCeilPct / 100.0,
+                            fallbackFps
+                        )
+                    },
+                    shape = CircleShape
+                ) {
+                    Text(localizedLabel("Simpan perubahan", "Save changes"))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> FasTuningChipGroup(
+    title: String,
+    options: List<T>,
+    selected: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge.copy(platformStyle = fasNoPad),
+            color = scheme.primary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { opt ->
+                val isSelected = opt == selected
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onSelect(opt) }
+                ) {
+                    Text(
+                        text = labelFor(opt),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = fasNoPad
+                        ),
+                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
                 }
             }
         }

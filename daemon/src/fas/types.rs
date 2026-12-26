@@ -21,6 +21,19 @@ pub const DEFAULT_FPS_GEARS: [u32; 5] = [30, 60, 90, 120, 144];
 pub const DEFAULT_MARGIN_FPS: f64 = 3.0;
 pub const DEFAULT_CORE_TEMP_THRESH_MC: i64 = 78_000;
 pub const DEFAULT_FREQ_STEPS_BELOW: usize = 1;
+pub const DEFAULT_POLL_INTERVAL_MS: u64 = 150;
+pub const MIN_POLL_INTERVAL_MS: u64 = 80;
+pub const MAX_POLL_INTERVAL_MS: u64 = 1_000;
+pub const DEFAULT_CPU_CEIL: f64 = 1.0;
+pub const MIN_CPU_CEIL: f64 = 0.45;
+
+fn default_poll_interval_ms() -> u64 {
+    DEFAULT_POLL_INTERVAL_MS
+}
+
+fn default_cpu_ceil() -> f64 {
+    DEFAULT_CPU_CEIL
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -129,6 +142,21 @@ impl Default for GameFasOverride {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub struct FasTuningUpdate {
+    #[serde(default)]
+    pub core_temp_thresh_mc: Option<i64>,
+    #[serde(default)]
+    pub default_margin_fps: Option<f64>,
+    #[serde(default)]
+    pub poll_interval_ms: Option<u64>,
+    #[serde(default)]
+    pub default_cpu_ceil: Option<f64>,
+    #[serde(default)]
+    pub fallback_target_fps: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct FasConfig {
@@ -140,6 +168,12 @@ pub struct FasConfig {
     pub default_margin_fps: f64,
     pub core_temp_thresh_mc: i64,
     pub freq_range_steps_below: usize,
+    #[serde(default = "default_poll_interval_ms")]
+    pub poll_interval_ms: u64,
+    #[serde(default = "default_cpu_ceil")]
+    pub default_cpu_ceil: f64,
+    #[serde(default)]
+    pub fallback_target_fps: u32,
     pub overrides: BTreeMap<String, GameFasOverride>,
 }
 
@@ -154,12 +188,28 @@ impl Default for FasConfig {
             default_margin_fps: DEFAULT_MARGIN_FPS,
             core_temp_thresh_mc: DEFAULT_CORE_TEMP_THRESH_MC,
             freq_range_steps_below: DEFAULT_FREQ_STEPS_BELOW,
+            poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
+            default_cpu_ceil: DEFAULT_CPU_CEIL,
+            fallback_target_fps: 0,
             overrides: BTreeMap::new(),
         }
     }
 }
 
 impl FasConfig {
+    pub fn clamped_poll_interval_ms(&self) -> u64 {
+        self.poll_interval_ms
+            .clamp(MIN_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS)
+    }
+
+    pub fn clamped_cpu_ceil(&self) -> f64 {
+        if self.default_cpu_ceil.is_finite() {
+            self.default_cpu_ceil.clamp(MIN_CPU_CEIL, 1.0)
+        } else {
+            DEFAULT_CPU_CEIL
+        }
+    }
+
     pub fn gears_for<'a>(&'a self, pkg: &str) -> &'a [u32] {
         if let Some(ov) = self.overrides.get(pkg) {
             if !ov.target_fps_gears.is_empty() {
@@ -197,6 +247,10 @@ pub struct FasDiagnostics {
     pub perf_index: f64,
     pub attach_errors: u64,
     pub dropped_events: u64,
+    #[serde(default)]
+    pub governor_clobbers: u64,
+    #[serde(default)]
+    pub zero_frame_warning: bool,
     pub active_package: Option<String>,
     pub note: Option<String>,
 }
@@ -211,6 +265,8 @@ impl Default for FasDiagnostics {
             perf_index: 0.0,
             attach_errors: 0,
             dropped_events: 0,
+            governor_clobbers: 0,
+            zero_frame_warning: false,
             active_package: None,
             note: None,
         }
@@ -377,6 +433,8 @@ mod tests {
             perf_index: 0.55,
             attach_errors: 0,
             dropped_events: 0,
+            governor_clobbers: 2,
+            zero_frame_warning: false,
             active_package: Some("com.mobile.legends".to_string()),
             note: None,
         };
@@ -384,5 +442,6 @@ mod tests {
         assert!(d_json.contains("\"active_ebpf\""));
         assert!(d_json.contains("\"ringbuf\""));
         assert!(d_json.contains("\"ebpf_sched\""));
+        assert!(d_json.contains("\"governor_clobbers\":2"));
     }
 }
