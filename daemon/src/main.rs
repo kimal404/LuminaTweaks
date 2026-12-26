@@ -41,7 +41,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tweaks::texture::TextureController;
 use tweaks::utility::UtilityController;
-use tweaks::{benchmark, display, engine, fps, renderer, sched, soc};
+use tweaks::{benchmark, display, engine, fps, renderer, sched, soc, thermal};
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
@@ -881,6 +881,15 @@ fn main() {
                 match cmd {
                     FasCommand::SetMode(mode) => {
                         log!("[FAS] Scheduler mode -> {}", mode.as_str());
+                        if mode == fas::types::SchedulerMode::Fas {
+                            engine::unlock_cpu_limits();
+                            engine::restore_balance();
+                            runtime.current_profile = Some(Profile::Balance);
+                            runtime.current_lite = false;
+                        } else {
+                            // Force EngineRuntime to immediately re-apply active static profile on this tick
+                            runtime.current_profile = None;
+                        }
                         fas_engine.switch_mode(mode);
                     }
                     FasCommand::SetConsent(accepted) => {
@@ -1351,8 +1360,28 @@ fn main() {
             if runtime.sync_profile_override_target() {
                 runtime.clear_profile_override("Target changed");
             }
+            let fas_controls_fg = target
+                .as_deref()
+                .or(focused.as_deref())
+                .map(|pkg| {
+                    fas::types::should_attach_uprobe(pkg, fas_engine.config())
+                        == fas::types::AttachDecision::Attach
+                })
+                .unwrap_or(false);
+            if fas_controls_fg
+                && (runtime.current_profile == Some(Profile::Performance) || runtime.current_lite)
+            {
+                engine::unlock_cpu_limits();
+                engine::restore_balance();
+                runtime.current_profile = Some(Profile::Balance);
+                runtime.current_lite = false;
+            }
             let override_active = runtime.profile_override.is_some();
-            runtime.apply_target(target.as_deref(), &mut binder_client, !override_active);
+            runtime.apply_target(
+                target.as_deref(),
+                &mut binder_client,
+                !override_active && !fas_controls_fg,
+            );
             target
         } else {
             runtime.reset_to_balance(&mut binder_client);
@@ -1367,15 +1396,31 @@ fn main() {
         }
         utility_ctrl.tick(screen_awake, current_target.as_deref());
 
-        let preview_active = screen_awake && shared_state.fps_preview_active();
-        let fps_package = if preview_active {
-            current_target.clone().or_else(|| focused.clone())
-        } else if screen_awake {
-            current_target.clone()
+        let fas_raw_fg = if screen_awake && is_master_enabled() && runtime.left_foreground_at.is_none() {
+            focused.clone().or_else(|| current_target.clone())
         } else {
             None
         };
-        let fps_game_active = screen_awake && current_target.is_some();
+        let fas_whitelisted_fg = fas_raw_fg
+            .as_deref()
+            .filter(|pkg| {
+                fas::types::should_attach_uprobe(pkg, fas_engine.config())
+                    == fas::types::AttachDecision::Attach
+            })
+            .map(str::to_string);
+
+        let preview_active = screen_awake && shared_state.fps_preview_active();
+        let fps_package = if preview_active {
+            current_target
+                .clone()
+                .or_else(|| fas_whitelisted_fg.clone())
+                .or_else(|| focused.clone())
+        } else if screen_awake {
+            current_target.clone().or_else(|| fas_whitelisted_fg.clone())
+        } else {
+            None
+        };
+        let fps_game_active = screen_awake && (current_target.is_some() || fas_whitelisted_fg.is_some());
         let fps_pid = if fps_game_active {
             fps_package
                 .as_deref()
@@ -1397,8 +1442,24 @@ fn main() {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let fas_fg_pkg = if is_master_enabled() && runtime.left_foreground_at.is_none() {
-            fps_package.clone()
+        let fas_pid = if let Some(ref pkg) = fas_raw_fg {
+            if fps_package.as_deref() == Some(pkg.as_str()) && fps_pid > 0 {
+                fps_pid
+            } else if fas_whitelisted_fg.as_deref() == Some(pkg.as_str()) {
+                detector::find_pid_for_pkg(pkg).unwrap_or(0)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let fas_temp_mc = if fas_whitelisted_fg.is_some() {
+            thermal::read_max_core_temp_mc()
+        } else {
+            None
+        };
+        let fas_fallback_ft = if fas_whitelisted_fg.is_some() {
+            fps_monitor.take_fas_fallback_frametime_ns()
         } else {
             None
         };
@@ -1406,10 +1467,10 @@ fn main() {
             now_ms: fas_now_ms,
             screen_awake: screen_awake && is_master_enabled(),
             freeform_visible: false,
-            foreground_package: fas_fg_pkg,
-            foreground_pid: fps_pid,
-            core_temp_mc: None,
-            fallback_frametime_ns: None,
+            foreground_package: fas_raw_fg,
+            foreground_pid: fas_pid,
+            core_temp_mc: fas_temp_mc,
+            fallback_frametime_ns: fas_fallback_ft,
         });
         shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
 
@@ -1465,8 +1526,16 @@ fn main() {
                 CONFIG_FALLBACK_INTERVAL.saturating_sub(runtime.last_config_poll.elapsed()),
             );
         }
-        if screen_awake && fas_engine.is_controlling_sysfs() {
-            wait_timeout = wait_timeout.min(Duration::from_millis(200));
+        if screen_awake
+            && (fas_engine.is_controlling_sysfs()
+                || fas_engine.is_ebpf_attached()
+                || matches!(
+                    fas_engine.diagnostics().status,
+                    fas::types::FasStatus::ActiveEbpf | fas::types::FasStatus::ActiveFallback
+                ))
+        {
+            let poll_ms = if fas_engine.is_controlling_sysfs() { 200 } else { 100 };
+            wait_timeout = wait_timeout.min(Duration::from_millis(poll_ms));
         } else if screen_awake
             && runtime.current_profile == Some(Profile::Performance)
             && !runtime.current_lite

@@ -123,6 +123,16 @@ fn read_u64_list(path: &Path) -> Vec<u64> {
 }
 
 fn write_sysfs(path: &Path, val: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(path) {
+            let mode = meta.permissions().mode() & 0o777;
+            if (mode & 0o200) == 0 {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o644));
+            }
+        }
+    }
     fs::write(path, val).is_ok()
 }
 
@@ -246,14 +256,18 @@ impl SysfsGuard {
             let lo_s = lo.to_string();
             let hi_s = hi.to_string();
 
-            if hi >= prev_hi {
-                let _ = write_sysfs(&max_path, &hi_s);
-                let _ = write_sysfs(&min_path, &lo_s);
+            let ok = if hi >= prev_hi {
+                let ok_max = write_sysfs(&max_path, &hi_s);
+                let ok_min = write_sysfs(&min_path, &lo_s);
+                ok_max && ok_min
             } else {
-                let _ = write_sysfs(&min_path, &lo_s);
-                let _ = write_sysfs(&max_path, &hi_s);
+                let ok_min = write_sysfs(&min_path, &lo_s);
+                let ok_max = write_sysfs(&max_path, &hi_s);
+                ok_min && ok_max
+            };
+            if ok {
+                self.applied_cache.insert(target.policy, (lo, hi));
             }
-            self.applied_cache.insert(target.policy, (lo, hi));
         }
     }
 
@@ -403,6 +417,26 @@ mod tests {
             "3000000"
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unlocks_readonly_0444_nodes_before_applying_and_restoring() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = make_fake_cpu_root("readonly_0444");
+        let max_p0 = root.join("cpufreq/policy0/scaling_max_freq");
+        fs::set_permissions(&max_p0, fs::Permissions::from_mode(0o444)).unwrap();
+
+        let mut guard = SysfsGuard::with_root(root.clone());
+        guard.apply_targets(&[ClusterTarget {
+            policy: 0,
+            min_freq_khz: 300_000,
+            max_freq_khz: 1_000_000,
+        }]);
+        assert_eq!(fs::read_to_string(&max_p0).unwrap().trim(), "1000000");
+
+        assert!(guard.restore());
+        assert_eq!(fs::read_to_string(&max_p0).unwrap().trim(), "1800000");
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -33,6 +33,7 @@ pub const FREEFORM_GRACE_MS: u64 = 5_000;
 pub const DEFAULT_INIT_PERF_INDEX: f64 = 0.55;
 pub const LOADING_PERF_INDEX: f64 = 0.65;
 pub const CEILING_PROBE_FRAMES: u32 = 10;
+pub const PROBE_ARM_DELTA: f64 = 0.008;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +93,7 @@ pub struct FasEngine {
     loading_guard: LoadingGuard,
     pid: PidController,
     validator: CeilingValidator,
+    unprobed_anchor: Option<(f64, f64)>,
     thermal_brake: ThermalBrake,
     mapper: ClusterMapper,
     sysfs_guard: SysfsGuard,
@@ -137,6 +139,7 @@ impl FasEngine {
             loading_guard: LoadingGuard::default(),
             pid: PidController::new(PidParams::default(), DEFAULT_INIT_PERF_INDEX),
             validator: CeilingValidator::new(),
+            unprobed_anchor: None,
             thermal_brake: ThermalBrake::default(),
             mapper: ClusterMapper::new(clusters, DEFAULT_FREQ_HYSTERESIS),
             sysfs_guard,
@@ -189,8 +192,14 @@ impl FasEngine {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(json) = serde_json::to_string_pretty(&self.config) {
-            let _ = fs::write(path, json);
+        let Ok(json) = serde_json::to_string_pretty(&self.config) else {
+            return;
+        };
+        let tmp_path = path.with_extension("json.tmp");
+        if fs::write(&tmp_path, json).is_ok() {
+            if fs::rename(&tmp_path, path).is_err() {
+                let _ = fs::remove_file(&tmp_path);
+            }
         }
     }
 
@@ -257,8 +266,14 @@ impl FasEngine {
         }
         if enabled {
             self.config.whitelist.insert(clean.to_string());
+            if let Some(ov) = self.config.overrides.get_mut(clean) {
+                ov.enabled = true;
+            }
         } else {
             self.config.whitelist.remove(clean);
+            if let Some(ov) = self.config.overrides.get_mut(clean) {
+                ov.enabled = false;
+            }
             if self.active_session_pkg.as_deref() == Some(clean) {
                 self.release_control();
             }
@@ -292,6 +307,7 @@ impl FasEngine {
         self.loading_guard.reset();
         self.pid.reset(DEFAULT_INIT_PERF_INDEX);
         self.validator.reset();
+        self.unprobed_anchor = None;
         self.thermal_brake.reset();
         self.mapper.reset_hysteresis();
         self.last_frame_at_ms = None;
@@ -438,7 +454,6 @@ impl FasEngine {
             ));
         }
 
-        // Session switch detection
         if self.active_session_pkg.as_deref() != Some(pkg.as_str())
             || self.active_session_pid != input.foreground_pid
         {
@@ -449,7 +464,6 @@ impl FasEngine {
             self.active_session_pid = input.foreground_pid;
         }
 
-        // Freeform window 5s grace handling
         if input.freeform_visible {
             let since = *self.freeform_since_ms.get_or_insert(input.now_ms);
             if input.now_ms.saturating_sub(since) >= FREEFORM_GRACE_MS {
@@ -468,11 +482,10 @@ impl FasEngine {
             self.freeform_since_ms = None;
         }
 
-        // Attach eBPF strictly to whitelisted PID (or report honest fallback/unsupported)
         match self.ebpf.attach_pid(input.foreground_pid) {
             Ok(fps_backend) => {
                 let frames_ns = self.ebpf.drain_frames_ns();
-                let cpu_util_max = self.ebpf.sample_cpu_util_max();
+                let cpu_util_max = self.ebpf.sample_cpu_util_max(input.foreground_pid);
                 IngestOutcome::Ready(IngestedBatch {
                     pkg,
                     fps_backend,
@@ -483,12 +496,13 @@ impl FasEngine {
             }
             Err(reason) => {
                 if let Some(ft_ns) = input.fallback_frametime_ns {
+                    let cpu_util_max = self.ebpf.sample_cpu_util_max(input.foreground_pid);
                     IngestOutcome::Ready(IngestedBatch {
                         pkg,
                         fps_backend: FpsBackend::Tracefs,
                         cpu_backend: CpuBackend::Proc,
                         frames_ns: vec![ft_ns],
-                        cpu_util_max: None,
+                        cpu_util_max,
                     })
                 } else {
                     let _ = self.sysfs_guard.restore();
@@ -507,19 +521,39 @@ impl FasEngine {
     }
 
     fn decide(&mut self, input: &FasInput, batch: &IngestedBatch) -> PolicyDecision {
-        let mut accepted_any = false;
+        let mut accepted_count = 0usize;
+        let mut rolled_back_this_tick = false;
+
         for &ft_ns in &batch.frames_ns {
-            if self.buffer.push(ft_ns) {
-                accepted_any = true;
-                let ft_ms = (ft_ns as f64) / 1_000_000.0;
-                self.loading_guard.update(ft_ms);
-                if let Some(rollback_perf) = self.validator.observe_frame(ft_ms, input.now_ms) {
-                    self.pid.set_perf_index(rollback_perf);
+            let was_loading = self.loading_guard.is_loading();
+            let ft_ms = (ft_ns as f64) / 1_000_000.0;
+            if (1_000_000..=500_000_000).contains(&ft_ns) {
+                let now_loading = self.loading_guard.update(ft_ms);
+                if was_loading && !now_loading {
+                    // Purge heavy loading frames so gameplay gear matching starts clean
+                    self.buffer.clear();
+                    self.validator.reset();
+                    self.unprobed_anchor = None;
+                }
+                if !now_loading {
+                    if self.buffer.push(ft_ns) {
+                        accepted_count += 1;
+                        if let Some(rollback_perf) =
+                            self.validator.observe_frame(ft_ms, input.now_ms)
+                        {
+                            self.pid.set_perf_index(rollback_perf);
+                            self.pid.decay_positive_integral();
+                            self.unprobed_anchor = None;
+                            rolled_back_this_tick = true;
+                        }
+                    }
+                } else {
+                    accepted_count += 1;
                 }
             }
         }
 
-        if accepted_any {
+        if accepted_count > 0 {
             self.last_frame_at_ms = Some(input.now_ms);
         } else if let Some(last_ms) = self.last_frame_at_ms {
             if input.now_ms.saturating_sub(last_ms) > STALE_FRAME_TIMEOUT_MS {
@@ -593,29 +627,48 @@ impl FasEngine {
         let effective_target_fps = ((matched_gear as f64) + thermal_offset).max(15.0);
         let margin = self.config.margin_for(&batch.pkg);
 
-        if accepted_any {
-            if let Some(last_ms) = self.buffer.last_frametime_ms() {
+        if accepted_count > 0 && !rolled_back_this_tick {
+            if let Some(batch_ms) = self
+                .buffer
+                .short_avg_frametime_ms(accepted_count)
+                .or_else(|| self.buffer.last_frametime_ms())
+            {
                 let prev_perf = self.pid.perf_index();
+                let can_boost = self.validator.can_boost(input.now_ms);
+                let is_probing = self.validator.is_probing();
+
                 let next_perf =
                     self.pid
-                        .step(last_ms, effective_target_fps, margin, batch.cpu_util_max);
+                        .step(batch_ms, effective_target_fps, margin, batch.cpu_util_max);
 
-                if next_perf > prev_perf + 0.01 {
-                    if !self.validator.can_boost(input.now_ms) {
+                if next_perf > prev_perf {
+                    if !can_boost || is_probing {
+                        // Strictly block any upward creep during active probe or 2s rollback cooldown
                         self.pid.set_perf_index(prev_perf);
-                    } else if !self.validator.is_probing() {
-                        self.validator.begin_probe(
-                            prev_perf,
-                            next_perf,
-                            last_ms,
-                            CEILING_PROBE_FRAMES,
-                        );
+                        self.pid.decay_positive_integral();
+                    } else {
+                        let (anchor_perf, anchor_ms) =
+                            *self.unprobed_anchor.get_or_insert((prev_perf, batch_ms));
+                        if next_perf - anchor_perf >= PROBE_ARM_DELTA {
+                            self.validator.begin_probe(
+                                anchor_perf,
+                                next_perf,
+                                anchor_ms,
+                                CEILING_PROBE_FRAMES,
+                            );
+                            self.unprobed_anchor = None;
+                        }
                     }
+                } else {
+                    self.unprobed_anchor = None;
                 }
             }
-            let _ = self
-                .pid
-                .check_deadlock_rescue(avg_fps, effective_target_fps);
+
+            if self.validator.can_boost(input.now_ms) && !self.validator.is_probing() {
+                let _ = self
+                    .pid
+                    .check_deadlock_rescue(avg_fps, effective_target_fps);
+            }
         }
 
         PolicyDecision {
@@ -855,6 +908,90 @@ mod tests {
     }
 
     #[test]
+    fn blocks_upward_micro_creep_and_deadlock_rescue_during_2s_cooldown() {
+        let (mut engine, root) = make_engine("cooldown_lock", true);
+        let input = FasInput {
+            now_ms: 1000,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(70_000),
+            fallback_frametime_ns: None,
+        };
+        for _ in 0..62 {
+            engine.push_simulated_frame_ns(16_666_667);
+        }
+        let base_diag = engine.tick(&input);
+        assert_eq!(base_diag.target_fps, Some(60));
+
+        // Very low CPU util (0.01 -> micro steps < 0.01 per frame) + GPU bottleneck (24ms frames)
+        engine.ebpf.set_simulated_cpu_util(Some(0.01));
+        let mut t = 1050u64;
+        let mut saw_rollback = false;
+        let mut prev_p = base_diag.perf_index;
+        let mut rollback_perf = prev_p;
+        for _ in 0..30 {
+            t += 20;
+            engine.push_simulated_frame_ns(24_000_000);
+            let mut step_in = input.clone();
+            step_in.now_ms = t;
+            let d = engine.tick(&step_in);
+            if d.perf_index < prev_p - 1e-4 {
+                saw_rollback = true;
+                rollback_perf = d.perf_index;
+                break;
+            }
+            prev_p = d.perf_index;
+        }
+        assert!(saw_rollback, "expected CeilingValidator rollback under micro-step GPU bottleneck");
+
+        // Force perf_index down to floor to also verify deadlock rescue cannot fire mid-cooldown
+        let floor = engine.pid.params().perf_floor;
+        engine.pid.set_perf_index(floor);
+        for _ in 0..15 {
+            t += 100; // stays within 2000ms cooldown window
+            engine.push_simulated_frame_ns(26_000_000);
+            let mut step_in = input.clone();
+            step_in.now_ms = t;
+            let d = engine.tick(&step_in);
+            assert!(
+                d.perf_index <= floor + 1e-6 && d.perf_index <= rollback_perf + 1e-6,
+                "perf_index crept or rescued during cooldown: {}",
+                d.perf_index
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn exiting_loading_screen_purges_heavy_frames_preventing_false_30fps_downshift() {
+        let (mut engine, root) = make_engine("loading_purge", true);
+        let mut input = FasInput {
+            now_ms: 1000,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(70_000),
+            fallback_frametime_ns: None,
+        };
+        for _ in 0..15 {
+            engine.push_simulated_frame_ns(200_000_000);
+        }
+        assert_eq!(engine.tick(&input).status, FasStatus::PausedLoading);
+
+        input.now_ms = 2000;
+        for _ in 0..64 {
+            engine.push_simulated_frame_ns(16_666_667);
+        }
+        let after = engine.tick(&input);
+        assert_eq!(after.status, FasStatus::ActiveEbpf);
+        assert_eq!(after.target_fps, Some(60));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn non_whitelisted_blacklisted_and_unsupported_kernel_report_honest_status() {
         let (mut engine, root) = make_engine("policy", true);
 
@@ -886,6 +1023,23 @@ mod tests {
         assert_eq!(d_black.status, FasStatus::Blacklisted);
         assert!(!engine.is_ebpf_attached());
 
+        // Set override then remove from whitelist -> must skip attach
+        engine.set_override(
+            "com.miHoYo.GenshinImpact".to_string(),
+            Some(GameFasOverride::default()),
+        );
+        engine.set_whitelist("com.miHoYo.GenshinImpact", false);
+        let d_removed = engine.tick(&FasInput {
+            now_ms: 1400,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: None,
+            fallback_frametime_ns: None,
+        });
+        assert_eq!(d_removed.status, FasStatus::WaitingGame);
+
         let _ = fs::remove_dir_all(&root);
 
         let (mut unsupported_engine, root2) = make_engine("unsupported", false);
@@ -900,6 +1054,19 @@ mod tests {
         });
         assert_eq!(d_unsup.status, FasStatus::KernelUnsupported);
         assert!(!unsupported_engine.is_controlling_sysfs());
+
+        // When passive fallback frametime is supplied on unsupported kernel -> ActiveFallback (Tracefs)
+        let d_fallback = unsupported_engine.tick(&FasInput {
+            now_ms: 1050,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(72_000),
+            fallback_frametime_ns: Some(16_666_667),
+        });
+        assert_eq!(d_fallback.status, FasStatus::ActiveFallback);
+        assert_eq!(d_fallback.fps_backend, FpsBackend::Tracefs);
         let _ = fs::remove_dir_all(&root2);
     }
 }

@@ -252,17 +252,15 @@ pub fn should_attach_uprobe(pkg: &str, cfg: &FasConfig) -> AttachDecision {
     if cfg.blacklist.contains(clean) {
         return AttachDecision::SkipBlacklisted;
     }
+    if !cfg.whitelist.contains(clean) {
+        return AttachDecision::SkipNotWhitelisted;
+    }
     if let Some(ov) = cfg.overrides.get(clean) {
         if !ov.enabled {
             return AttachDecision::SkipNotWhitelisted;
         }
-        return AttachDecision::Attach;
     }
-    if cfg.whitelist.contains(clean) {
-        AttachDecision::Attach
-    } else {
-        AttachDecision::SkipNotWhitelisted
-    }
+    AttachDecision::Attach
 }
 
 #[cfg(test)]
@@ -327,6 +325,23 @@ mod tests {
         assert_eq!(
             should_attach_uprobe("com.mobile.legends", &cfg),
             AttachDecision::Attach
+        );
+    }
+
+    #[test]
+    fn removed_from_whitelist_skips_even_if_override_entry_remains_enabled() {
+        let mut cfg = sample_config();
+        cfg.overrides.insert(
+            "com.mobile.legends".to_string(),
+            GameFasOverride {
+                enabled: true,
+                ..Default::default()
+            },
+        );
+        cfg.whitelist.remove("com.mobile.legends");
+        assert_eq!(
+            should_attach_uprobe("com.mobile.legends", &cfg),
+            AttachDecision::SkipNotWhitelisted
         );
     }
 

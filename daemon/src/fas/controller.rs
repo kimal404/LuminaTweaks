@@ -105,6 +105,16 @@ impl PidController {
         self.floor_stall_ticks = 0;
     }
 
+    pub fn decay_positive_integral(&mut self) {
+        if self.integral > 0.0 {
+            self.integral *= 0.5;
+            if self.integral < 1e-4 {
+                self.integral = 0.0;
+            }
+        }
+        self.floor_stall_ticks = 0;
+    }
+
     pub fn step(
         &mut self,
         frametime_ms: f64,

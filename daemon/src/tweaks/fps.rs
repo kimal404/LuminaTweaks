@@ -1540,6 +1540,10 @@ impl FpsMonitor {
         let _ = self.tx.send(Request::Bench(cmd));
     }
 
+    pub fn take_fas_fallback_frametime_ns(&self) -> Option<u64> {
+        take_fas_fallback_frame_ns()
+    }
+
     pub fn stop(&self) {
         if let Ok(mut stopped) = self.stopped.lock() {
             *stopped = true;
@@ -1551,6 +1555,35 @@ impl FpsMonitor {
             }
         }
     }
+}
+
+fn fas_fallback_slot() -> &'static Mutex<std::collections::VecDeque<u64>> {
+    static SLOT: std::sync::OnceLock<Mutex<std::collections::VecDeque<u64>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(std::collections::VecDeque::with_capacity(32)))
+}
+
+fn push_fas_fallback_frame_ms(ft_ms: f32) {
+    if !ft_ms.is_finite() || ft_ms < 1.0 || ft_ms > 500.0 {
+        return;
+    }
+    let ns = (ft_ms as f64 * 1_000_000.0) as u64;
+    if let Ok(mut q) = fas_fallback_slot().lock() {
+        if q.len() >= 32 {
+            q.pop_front();
+        }
+        q.push_back(ns);
+    }
+}
+
+fn clear_fas_fallback_frames() {
+    if let Ok(mut q) = fas_fallback_slot().lock() {
+        q.clear();
+    }
+}
+
+pub fn take_fas_fallback_frame_ns() -> Option<u64> {
+    fas_fallback_slot().lock().ok().and_then(|mut q| q.pop_front())
 }
 
 fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
@@ -1633,6 +1666,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         fpsgo.reset();
                         active_source = None;
                         slow = false;
+                        clear_fas_fallback_frames();
                         write_idle(false, None);
                         continue;
                     }
@@ -1706,6 +1740,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     if fps >= 1.0 {
                         for &ft in raw_frametimes {
                             bench.push_raw_frame(ft);
+                            push_fas_fallback_frame_ms(ft);
                         }
                     }
                     Some((fps, frametime_ms, true))
@@ -1742,6 +1777,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         bench.push_trace_tick(fps, frametime, src_name);
                     } else {
                         bench.push_fallback_tick(fps, frametime, src_name);
+                        push_fas_fallback_frame_ms(frametime);
                     }
                 } else {
                     bench.heartbeat();

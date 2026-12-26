@@ -248,6 +248,51 @@ pub fn apply_kernel_governor() -> usize {
     applied
 }
 
+pub fn read_max_core_temp_mc() -> Option<i64> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<(Option<Instant>, Option<i64>)>> =
+        std::sync::OnceLock::new();
+    let slot = CACHE.get_or_init(|| std::sync::Mutex::new((None, None)));
+    if let Ok(guard) = slot.lock() {
+        if let (Some(at), cached) = *guard {
+            if at.elapsed() < SAMPLE_INTERVAL {
+                return cached;
+            }
+        }
+    }
+
+    let mut max_mc: Option<i64> = None;
+    if let Ok(entries) = fs::read_dir(THERMAL_DIR) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let Ok(kind) = fs::read_to_string(dir.join("type")) else {
+                continue;
+            };
+            let lower = kind.trim().to_ascii_lowercase();
+            let is_core = lower.contains("cpu")
+                || lower.contains("soc")
+                || lower.contains("tsens")
+                || lower.contains("big")
+                || lower.contains("prime")
+                || lower.contains("ap_ntc");
+            if !is_core {
+                continue;
+            }
+            let Some(c) = read_celsius(&dir.join("temp")) else {
+                continue;
+            };
+            if (10.0..=130.0).contains(&c) {
+                let mc = (c * 1000.0) as i64;
+                max_mc = Some(max_mc.map_or(mc, |prev| prev.max(mc)));
+            }
+        }
+    }
+
+    if let Ok(mut guard) = slot.lock() {
+        *guard = (Some(Instant::now()), max_mc);
+    }
+    max_mc
+}
+
 #[cfg(test)]
 mod tests {
     use super::{classify_battery, classify_headroom, ThermalPressure};
