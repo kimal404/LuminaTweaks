@@ -883,6 +883,7 @@ fn main() {
             match request {
                 ProfileOverrideRequest::Set(name) => {
                     if let Some((profile, lite)) = decode_profile_override(&name) {
+                        fas_engine.release_control();
                         runtime.apply_profile_override(
                             profile,
                             lite,
@@ -903,19 +904,36 @@ fn main() {
             fps_monitor.bench_command(bench_req);
         }
 
-        let fas_cmds = shared_state.take_fas_requests();
+        let (fas_cmds, fas_seq) = shared_state.take_fas_requests_with_seq();
         if !fas_cmds.is_empty() {
             for cmd in fas_cmds {
                 match cmd {
                     FasCommand::SetMode(mode) => {
                         log!("[FAS] Scheduler mode -> {}", mode.as_str());
                         if mode == fas::types::SchedulerMode::Fas {
-                            engine::unlock_cpu_limits();
-                            engine::restore_balance();
-                            runtime.current_profile = Some(Profile::Balance);
-                            runtime.current_lite = false;
-                        } else {
-                            // Force EngineRuntime to immediately re-apply active static profile on this tick
+                            let fg_would_attach = fas_engine.config().risk_accepted
+                                && runtime.profile_override.is_none()
+                                && runtime
+                                    .active_target_pkg
+                                    .as_deref()
+                                    .map(|pkg| {
+                                        let mut tmp_cfg = fas_engine.config().clone();
+                                        tmp_cfg.mode = fas::types::SchedulerMode::Fas;
+                                        fas::types::should_attach_uprobe(pkg, &tmp_cfg)
+                                            == fas::types::AttachDecision::Attach
+                                    })
+                                    .unwrap_or(false);
+                            if fg_would_attach
+                                && (runtime.current_profile == Some(Profile::Performance)
+                                    || runtime.current_lite)
+                            {
+                                fas_engine.reset_sysfs_state();
+                                engine::unlock_cpu_limits();
+                                engine::restore_balance();
+                                runtime.current_profile = Some(Profile::Balance);
+                                runtime.current_lite = false;
+                            }
+                        } else if runtime.profile_override.is_none() {
                             runtime.current_profile = None;
                         }
                         fas_engine.switch_mode(mode);
@@ -936,6 +954,7 @@ fn main() {
                 }
             }
             shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
+            shared_state.mark_fas_applied(fas_seq);
         }
 
         let loop_started = Instant::now();
@@ -1395,23 +1414,25 @@ fn main() {
             if runtime.sync_profile_override_target() {
                 runtime.clear_profile_override("Target changed");
             }
-            let fas_controls_fg = target
-                .as_deref()
-                .or(focused.as_deref())
-                .map(|pkg| {
-                    fas::types::should_attach_uprobe(pkg, fas_engine.config())
-                        == fas::types::AttachDecision::Attach
-                })
-                .unwrap_or(false);
+            let override_active = runtime.profile_override.is_some();
+            let fas_controls_fg = !override_active
+                && target
+                    .as_deref()
+                    .or(focused.as_deref())
+                    .map(|pkg| {
+                        fas::types::should_attach_uprobe(pkg, fas_engine.config())
+                            == fas::types::AttachDecision::Attach
+                    })
+                    .unwrap_or(false);
             if fas_controls_fg
                 && (runtime.current_profile == Some(Profile::Performance) || runtime.current_lite)
             {
+                fas_engine.reset_sysfs_state();
                 engine::unlock_cpu_limits();
                 engine::restore_balance();
                 runtime.current_profile = Some(Profile::Balance);
                 runtime.current_lite = false;
             }
-            let override_active = runtime.profile_override.is_some();
             runtime.apply_target(
                 target.as_deref(),
                 &mut binder_client,
@@ -1431,7 +1452,11 @@ fn main() {
         }
         utility_ctrl.tick(screen_awake, current_target.as_deref());
 
-        let fas_raw_fg = if screen_awake && is_master_enabled() && runtime.left_foreground_at.is_none() {
+        let fas_raw_fg = if screen_awake
+            && is_master_enabled()
+            && runtime.left_foreground_at.is_none()
+            && runtime.profile_override.is_none()
+        {
             focused.clone().or_else(|| current_target.clone())
         } else {
             None
@@ -1493,10 +1518,10 @@ fn main() {
         } else {
             None
         };
-        let fas_fallback_ft = if fas_whitelisted_fg.is_some() {
-            fps_monitor.take_fas_fallback_frametime_ns()
+        let fas_fallback_fts = if fas_whitelisted_fg.is_some() {
+            fps_monitor.take_fas_fallback_frametimes_ns()
         } else {
-            None
+            Vec::new()
         };
         let fas_diag = fas_engine.tick(&fas::engine::FasInput {
             now_ms: fas_now_ms,
@@ -1505,7 +1530,7 @@ fn main() {
             foreground_package: fas_raw_fg,
             foreground_pid: fas_pid,
             core_temp_mc: fas_temp_mc,
-            fallback_frametime_ns: fas_fallback_ft,
+            fallback_frametimes_ns: fas_fallback_fts,
         });
         let fas_log_key = (
             fas_diag.status,

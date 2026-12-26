@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package com.luminatweaks.ui.screen
 
@@ -6,6 +6,26 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.util.Locale
+import com.luminatweaks.data.FasSnapshot
+import com.luminatweaks.data.FasSchedulerMode
+import com.luminatweaks.data.FasRepository
+import com.luminatweaks.data.FasGameOverride
+import com.luminatweaks.data.FasConfig
+import com.luminatweaks.data.DEFAULT_FAS_GEARS
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -157,15 +177,84 @@ fun AppProfileScreen(
             val packageManager = remember { context.packageManager }
             val isFloating = LocalFloatingNavBar.current
 
+            val scope = rememberCoroutineScope()
             var rrModes by remember { mutableStateOf<List<DisplayRrMode>>(emptyList()) }
+            var fasConfig by remember { mutableStateOf(FasConfig()) }
+            var fasSnapshot by remember { mutableStateOf<FasSnapshot?>(null) }
+            var fasBusy by remember { mutableStateOf(false) }
 
             var showLiteModeSheet by remember { mutableStateOf(false) }
             var showRefreshRateSheet by remember { mutableStateOf(false) }
             var showDndSheet by remember { mutableStateOf(false) }
             var showChargeHoldSheet by remember { mutableStateOf(false) }
+            var showFasRiskDialog by remember { mutableStateOf(false) }
+            var showFasOverrideDialog by remember { mutableStateOf(false) }
 
-            LaunchedEffect(Unit) {
+            val fasErrMsg = localizedLabel("Daemon tidak merespons", "Daemon did not respond")
+
+            suspend fun refreshFas() {
+                fasSnapshot = runCatching { FasRepository.getStatus() }.getOrNull()
+                fasConfig = runCatching { FasRepository.getConfig() }.getOrDefault(fasConfig)
+            }
+
+            LaunchedEffect(app.packageName) {
                 rrModes = ConfigRepository.getRefreshRateModes()
+                refreshFas()
+            }
+
+            val isFasBlacklisted = app.packageName in fasConfig.blacklist
+            val isFasConsentOk = fasSnapshot?.riskAccepted ?: fasConfig.riskAccepted
+            val isFasGlobalModeOn = (fasSnapshot?.mode ?: fasConfig.mode) == FasSchedulerMode.FAS
+            val isFasWhitelisted = app.packageName in fasConfig.whitelist &&
+                (fasConfig.overrides[app.packageName]?.enabled != false)
+            val isFasActive = !isFasBlacklisted && isFasWhitelisted && isFasGlobalModeOn && isFasConsentOk
+            val currentFasOverride = fasConfig.overrides[app.packageName] ?: FasGameOverride(
+                enabled = true,
+                targetFpsGears = fasConfig.defaultGears,
+                marginFps = fasConfig.defaultMarginFps
+            )
+            val fasOverrideSubtitle = remember(currentFasOverride) {
+                val gears = currentFasOverride.targetFpsGears.joinToString("/")
+                val margin = String.format(Locale.US, "%.1f", currentFasOverride.marginFps)
+                "$gears FPS · Margin $margin"
+            }
+
+            fun enableFasForApp(acceptConsentFirst: Boolean) {
+                scope.launch {
+                    fasBusy = true
+                    val okConsent = if (acceptConsentFirst) {
+                        FasRepository.setRiskAccepted(true)
+                    } else {
+                        true
+                    }
+                    val okMode = if (okConsent && !isFasGlobalModeOn) {
+                        FasRepository.setMode(FasSchedulerMode.FAS)
+                    } else {
+                        okConsent
+                    }
+                    val okWl = if (okMode) {
+                        FasRepository.setWhitelist(app.packageName, true)
+                    } else {
+                        false
+                    }
+                    if (!okConsent || !okMode || !okWl) {
+                        Toast.makeText(context, fasErrMsg, Toast.LENGTH_SHORT).show()
+                    }
+                    refreshFas()
+                    fasBusy = false
+                }
+            }
+
+            fun disableFasForApp() {
+                scope.launch {
+                    fasBusy = true
+                    val ok = FasRepository.setWhitelist(app.packageName, false)
+                    if (!ok) {
+                        Toast.makeText(context, fasErrMsg, Toast.LENGTH_SHORT).show()
+                    }
+                    refreshFas()
+                    fasBusy = false
+                }
             }
 
             val triStateOptions = remember {
@@ -423,13 +512,65 @@ fun AppProfileScreen(
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 ProfileSectionHeader(title = stringResource(R.string.profile_section_performance))
+                                val perfCount = if (isFasActive) 3 else 2
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    ProfileActionRow(
+                                    ProfileSwitchRow(
                                         index = 0,
-                                        count = 1,
+                                        count = perfCount,
+                                        icon = Icons.Rounded.AutoGraph,
+                                        title = "Lumina FAS",
+                                        subtitle = when {
+                                            isFasBlacklisted -> localizedLabel(
+                                                "Diblokir blacklist anti-tamper",
+                                                "Blocked by anti-tamper blacklist"
+                                            )
+                                            isFasActive -> localizedLabel(
+                                                "Aktif · penjadwalan adaptif eBPF",
+                                                "Active · adaptive eBPF scheduling"
+                                            )
+                                            else -> localizedLabel(
+                                                "Gunakan profil adaptif berbasis frametime",
+                                                "Use frametime-driven adaptive profile"
+                                            )
+                                        },
+                                        checked = isFasActive,
+                                        enabled = !isFasBlacklisted && !fasBusy,
+                                        onCheckedChange = { next ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (next) {
+                                                if (!isFasConsentOk) {
+                                                    showFasRiskDialog = true
+                                                } else {
+                                                    enableFasForApp(acceptConsentFirst = false)
+                                                }
+                                            } else {
+                                                disableFasForApp()
+                                            }
+                                        }
+                                    )
+                                    if (isFasActive) {
+                                        ProfileActionRow(
+                                            index = 1,
+                                            count = perfCount,
+                                            icon = Icons.Rounded.Tune,
+                                            title = localizedLabel("Target & Margin FPS", "Target & Margin FPS"),
+                                            subtitle = fasOverrideSubtitle,
+                                            highlightSubtitle = true,
+                                            enabled = !fasBusy,
+                                            onClick = { showFasOverrideDialog = true }
+                                        )
+                                    }
+                                    ProfileActionRow(
+                                        index = if (isFasActive) 2 else 1,
+                                        count = perfCount,
                                         icon = Icons.Rounded.BatterySaver,
                                         title = stringResource(R.string.profile_lite_mode),
-                                        subtitle = OptionItem.fromValue(profile.liteMode).getLabel(),
+                                        subtitle = if (isFasActive) {
+                                            localizedLabel("Diatur oleh FAS", "Managed by FAS")
+                                        } else {
+                                            OptionItem.fromValue(profile.liteMode).getLabel()
+                                        },
+                                        enabled = !isFasActive,
                                         onClick = { showLiteModeSheet = true }
                                     )
                                 }
@@ -549,6 +690,38 @@ fun AppProfileScreen(
                 },
                 onDismiss = { showChargeHoldSheet = false }
             )
+
+            if (showFasRiskDialog) {
+                ProfileFasRiskDialog(
+                    onDismiss = { showFasRiskDialog = false },
+                    onConfirm = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showFasRiskDialog = false
+                        enableFasForApp(acceptConsentFirst = true)
+                    }
+                )
+            }
+
+            if (showFasOverrideDialog) {
+                ProfileFasOverrideDialog(
+                    title = app.name,
+                    initial = currentFasOverride,
+                    onDismiss = { showFasOverrideDialog = false },
+                    onSave = { updated ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showFasOverrideDialog = false
+                        scope.launch {
+                            fasBusy = true
+                            val ok = FasRepository.setOverride(app.packageName, updated)
+                            if (!ok) {
+                                Toast.makeText(context, fasErrMsg, Toast.LENGTH_SHORT).show()
+                            }
+                            refreshFas()
+                            fasBusy = false
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -608,6 +781,7 @@ private fun ProfileSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val outerRadius = LocalCornerRadius.current
@@ -619,7 +793,7 @@ private fun ProfileSwitchRow(
         innerRadius = innerRadius
     )
     val interactionSource = remember { MutableInteractionSource() }
-    val pressScaleModifier = pressScale(interactionSource, 0.985f)
+    val pressScaleModifier = pressScale(interactionSource, 0.985f, enabled)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -628,13 +802,15 @@ private fun ProfileSwitchRow(
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null
+                indication = null,
+                enabled = enabled
             ) { onCheckedChange(!checked) }
+            .alpha(if (enabled) 1f else 0.55f)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ProfileSquircleIcon(icon = icon)
+        ProfileSquircleIcon(icon = icon, enabled = enabled)
 
         Column(
             modifier = Modifier.weight(1f),
@@ -661,6 +837,7 @@ private fun ProfileSwitchRow(
 
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             interactionSource = interactionSource,
             thumbContent = {
@@ -943,4 +1120,220 @@ fun ProfileSectionTitle(
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 6.dp)
     )
+}
+
+
+@Composable
+private fun ProfileFasRiskDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = scheme.surfaceContainerLowest == Color.Black
+    val scrim = if (isAmoled) Color.Black.copy(alpha = 0.5f) else scheme.scrim.copy(alpha = 0.32f)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scrim)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(min = 280.dp, max = 380.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                color = scheme.surfaceContainerHigh
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(scheme.errorContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = scheme.onErrorContainer,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Text(
+                        text = localizedLabel("Aktifkan Lumina FAS?", "Enable Lumina FAS?"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = scheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = localizedLabel(
+                            "FAS memasang uprobe eBPF untuk membaca frametime. Anti-cheat tertentu dapat mendeteksi hook tersebut. Gunakan blacklist untuk aplikasi sensitif.",
+                            "FAS attaches an eBPF uprobe to read frametimes. Some anti-cheat systems may detect it. Add sensitive apps to the blacklist."
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(localizedLabel("Batal", "Cancel"))
+                        }
+                        Button(
+                            onClick = onConfirm,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = scheme.error,
+                                contentColor = scheme.onError
+                            )
+                        ) {
+                            Text(localizedLabel("Setuju & aktifkan", "Accept & enable"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileFasOverrideDialog(
+    title: String,
+    initial: FasGameOverride,
+    onDismiss: () -> Unit,
+    onSave: (FasGameOverride) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = scheme.surfaceContainerLowest == Color.Black
+    val scrim = if (isAmoled) Color.Black.copy(alpha = 0.5f) else scheme.scrim.copy(alpha = 0.32f)
+    var gears by remember { mutableStateOf(initial.targetFpsGears.toSet()) }
+    var margin by remember { mutableStateOf(initial.marginFps) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scrim)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(min = 320.dp, max = 400.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                color = scheme.surfaceContainerHigh
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = localizedLabel("Target FPS", "Target FPS"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DEFAULT_FAS_GEARS.forEach { gear ->
+                            val selected = gear in gears
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    gears = if (selected && gears.size > 1) {
+                                        gears - gear
+                                    } else {
+                                        gears + gear
+                                    }
+                                },
+                                label = { Text("$gear") }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = localizedLabel("Margin FPS", "FPS margin"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(0.5, 1.0, 2.0, 3.0, 4.0).forEach { opt ->
+                            FilterChip(
+                                selected = kotlin.math.abs(margin - opt) < 0.01,
+                                onClick = { margin = opt },
+                                label = { Text(String.format(Locale.US, "%.1f", opt)) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(localizedLabel("Batal", "Cancel"))
+                        }
+                        Button(
+                            onClick = {
+                                onSave(
+                                    FasGameOverride(
+                                        enabled = true,
+                                        targetFpsGears = gears.toList().sorted().ifEmpty { DEFAULT_FAS_GEARS },
+                                        marginFps = margin.coerceIn(0.0, 10.0)
+                                    )
+                                )
+                            }
+                        ) {
+                            Text(localizedLabel("Simpan", "Save"))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

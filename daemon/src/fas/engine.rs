@@ -63,7 +63,7 @@ pub struct FasInput {
     pub foreground_package: Option<String>,
     pub foreground_pid: i32,
     pub core_temp_mc: Option<i64>,
-    pub fallback_frametime_ns: Option<u64>,
+    pub fallback_frametimes_ns: Vec<u64>,
 }
 
 struct IngestedBatch {
@@ -100,6 +100,7 @@ pub struct FasEngine {
     ebpf: FasEbpfHandle,
     active_session_pkg: Option<String>,
     active_session_pid: i32,
+    fallback_active: bool,
     last_frame_at_ms: Option<u64>,
     freeform_since_ms: Option<u64>,
     last_diag: FasDiagnostics,
@@ -146,6 +147,7 @@ impl FasEngine {
             ebpf,
             active_session_pkg: None,
             active_session_pid: 0,
+            fallback_active: false,
             last_frame_at_ms: None,
             freeform_since_ms: None,
             last_diag: diag,
@@ -204,6 +206,7 @@ impl FasEngine {
     }
 
     pub fn switch_mode(&mut self, mode: SchedulerMode) {
+        self.ebpf.clear_attach_backoff();
         self.release_control();
         self.config.mode = mode;
         self.last_diag.status = if mode == SchedulerMode::Fas && self.config.risk_accepted {
@@ -313,13 +316,19 @@ impl FasEngine {
         self.last_frame_at_ms = None;
     }
 
-    fn release_control(&mut self) {
+    pub fn release_control(&mut self) {
         self.ebpf.detach();
         let _ = self.sysfs_guard.restore();
         self.reset_session_math();
+        self.fallback_active = false;
         self.active_session_pkg = None;
         self.active_session_pid = 0;
         self.freeform_since_ms = None;
+    }
+
+    pub fn reset_sysfs_state(&mut self) {
+        self.sysfs_guard.clear_snapshot();
+        self.mapper.reset_hysteresis();
     }
 
     fn make_diag(
@@ -484,6 +493,7 @@ impl FasEngine {
 
         match self.ebpf.attach_pid(input.foreground_pid) {
             Ok(fps_backend) => {
+                self.fallback_active = false;
                 let frames_ns = self.ebpf.drain_frames_ns();
                 let cpu_util_max = self.ebpf.sample_cpu_util_max(input.foreground_pid);
                 IngestOutcome::Ready(IngestedBatch {
@@ -495,15 +505,43 @@ impl FasEngine {
                 })
             }
             Err(reason) => {
-                if let Some(ft_ns) = input.fallback_frametime_ns {
+                if !input.fallback_frametimes_ns.is_empty() {
+                    self.fallback_active = true;
                     let cpu_util_max = self.ebpf.sample_cpu_util_max(input.foreground_pid);
                     IngestOutcome::Ready(IngestedBatch {
                         pkg,
                         fps_backend: FpsBackend::Tracefs,
                         cpu_backend: CpuBackend::Proc,
-                        frames_ns: vec![ft_ns],
+                        frames_ns: input.fallback_frametimes_ns.clone(),
                         cpu_util_max,
                     })
+                } else if self.fallback_active {
+                    let timed_out = self
+                        .last_frame_at_ms
+                        .map(|last| input.now_ms.saturating_sub(last) > STALE_FRAME_TIMEOUT_MS)
+                        .unwrap_or(true);
+                    if timed_out {
+                        self.fallback_active = false;
+                        let _ = self.sysfs_guard.restore();
+                        self.reset_session_math();
+                        IngestOutcome::EarlyExit(self.make_diag(
+                            FasStatus::KernelUnsupported,
+                            FpsBackend::None,
+                            None,
+                            0.0,
+                            Some(pkg),
+                            Some(reason),
+                        ))
+                    } else {
+                        let cpu_util_max = self.ebpf.sample_cpu_util_max(input.foreground_pid);
+                        IngestOutcome::Ready(IngestedBatch {
+                            pkg,
+                            fps_backend: FpsBackend::Tracefs,
+                            cpu_backend: CpuBackend::Proc,
+                            frames_ns: Vec::new(),
+                            cpu_util_max,
+                        })
+                    }
                 } else {
                     let _ = self.sysfs_guard.restore();
                     self.reset_session_math();
@@ -559,6 +597,7 @@ impl FasEngine {
             if input.now_ms.saturating_sub(last_ms) > STALE_FRAME_TIMEOUT_MS {
                 let _ = self.sysfs_guard.restore();
                 self.reset_session_math();
+                self.fallback_active = false;
                 let active_status = if batch.fps_backend == FpsBackend::Tracefs {
                     FasStatus::ActiveFallback
                 } else {
@@ -803,7 +842,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(diag.status, FasStatus::ActiveEbpf);
         assert_eq!(diag.fps_backend, FpsBackend::RingBuf);
@@ -845,7 +884,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         };
         let d1 = engine.tick(&input);
         assert_eq!(d1.status, FasStatus::ActiveEbpf);
@@ -877,7 +916,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         };
         assert_eq!(engine.tick(&input).status, FasStatus::ActiveEbpf);
 
@@ -917,7 +956,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         };
         for _ in 0..62 {
             engine.push_simulated_frame_ns(16_666_667);
@@ -974,7 +1013,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         };
         for _ in 0..15 {
             engine.push_simulated_frame_ns(200_000_000);
@@ -1002,7 +1041,7 @@ mod tests {
             foreground_package: Some("com.whatsapp".to_string()),
             foreground_pid: 1111,
             core_temp_mc: None,
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_unlisted.status, FasStatus::WaitingGame);
         assert!(!engine.is_ebpf_attached());
@@ -1018,7 +1057,7 @@ mod tests {
             foreground_package: Some("id.co.bank.app".to_string()),
             foreground_pid: 2222,
             core_temp_mc: None,
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_black.status, FasStatus::Blacklisted);
         assert!(!engine.is_ebpf_attached());
@@ -1036,7 +1075,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: None,
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_removed.status, FasStatus::WaitingGame);
 
@@ -1050,7 +1089,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: None,
-            fallback_frametime_ns: None,
+            fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_unsup.status, FasStatus::KernelUnsupported);
         assert!(!unsupported_engine.is_controlling_sysfs());
@@ -1063,7 +1102,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(72_000),
-            fallback_frametime_ns: Some(16_666_667),
+            fallback_frametimes_ns: vec![16_666_667],
         });
         assert_eq!(d_fallback.status, FasStatus::ActiveFallback);
         assert_eq!(d_fallback.fps_backend, FpsBackend::Tracefs);

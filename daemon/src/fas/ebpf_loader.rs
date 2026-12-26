@@ -33,9 +33,12 @@ pub const QUEUE_BUFFER_CANDIDATES: &[&str] = &[
 ];
 
 pub const DEFAULT_LIBGUI_PATH: &str = "/system/lib64/libgui.so";
+pub const BPF_TS_MAP_ENTRIES: u32 = 256;
 pub const BPF_RING_SLOTS: u64 = 64;
-pub const BPF_RING_BASE_INDEX: u32 = 4;
-pub const BPF_STATE_MAP_ENTRIES: u32 = 68; // [0]=target_tgid, [1]=last_ts_ns, [2]=write_seq, [3]=reserved, [4..68]=deltas
+pub const BPF_RING_BASE_INDEX: u32 = 2;
+pub const BPF_STATE_MAP_ENTRIES: u32 = 66;
+pub const ATTACH_RETRY_COOLDOWN_MS: u64 = 15_000;
+const MAX_TARGET_TIDS: usize = 512;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,93 +61,99 @@ impl BpfInsn {
     }
 }
 
-/// Builds a self-contained, verifier-clean `BPF_PROG_TYPE_KPROBE` program (attached to `libgui.so`
-/// `queueBuffer` uprobe) that filters by `target_tgid` in `map_fd[0]`, computes monotonic frame
-/// intervals (`1..=500 ms`), increments `write_seq` in `map_fd[2]`, and writes `delta_ns` into
-/// `map_fd[4 + (seq & 63)]`.
-pub fn build_uprobe_kprobe_insns(map_fd: i32) -> Vec<BpfInsn> {
-    let mut insns = Vec::with_capacity(44);
-    let mut exit_jumps = Vec::with_capacity(8);
+pub fn build_uprobe_kprobe_insns(
+    target_pid: i32,
+    ts_map_fd: i32,
+    ring_map_fd: i32,
+) -> Vec<BpfInsn> {
+    let mut insns = Vec::with_capacity(64);
+    let mut exit_jumps = Vec::with_capacity(10);
 
     let push_ld_map_fd = |out: &mut Vec<BpfInsn>, dst: u8, fd: i32| {
-        out.push(BpfInsn::new(0x18, dst, 1, 0, fd)); // BPF_LD | BPF_DW | BPF_IMM, BPF_PSEUDO_MAP_FD=1
+        out.push(BpfInsn::new(0x18, dst, 1, 0, fd));
         out.push(BpfInsn::new(0x00, 0, 0, 0, 0));
     };
 
-    // 1. r7 = bpf_get_current_pid_tgid() >> 32
-    insns.push(BpfInsn::new(0x85, 0, 0, 0, 14)); // call bpf_get_current_pid_tgid
-    insns.push(BpfInsn::new(0xbf, 7, 0, 0, 0)); // r7 = r0
-    insns.push(BpfInsn::new(0x77, 7, 0, 0, 32)); // r7 >>= 32
-
-    // 2. Lookup slot[0] (target_tgid)
-    insns.push(BpfInsn::new(0x62, 10, 0, -4, 0)); // *(u32 *)(r10 - 4) = 0
-    push_ld_map_fd(&mut insns, 1, map_fd);
-    insns.push(BpfInsn::new(0xbf, 2, 10, 0, 0)); // r2 = r10
-    insns.push(BpfInsn::new(0x07, 2, 0, 0, -4)); // r2 += -4
-    insns.push(BpfInsn::new(0x85, 0, 0, 0, 1)); // call bpf_map_lookup_elem
+    insns.push(BpfInsn::new(0x85, 0, 0, 0, 14));
+    insns.push(BpfInsn::new(0xbf, 6, 0, 0, 0));
+    insns.push(BpfInsn::new(0xbf, 1, 6, 0, 0));
+    insns.push(BpfInsn::new(0x77, 1, 0, 0, 32));
     exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x15, 0, 0, 0, 0)); // if r0 == 0 goto exit
-    insns.push(BpfInsn::new(0x79, 1, 0, 0, 0)); // r1 = *(u64 *)(r0 + 0)
+    insns.push(BpfInsn::new(0x55, 1, 0, 0, target_pid));
+
+    insns.push(BpfInsn::new(0xbc, 7, 6, 0, 0));
+    insns.push(BpfInsn::new(0x63, 10, 7, -4, 0));
+
+    insns.push(BpfInsn::new(0x85, 0, 0, 0, 5));
+    insns.push(BpfInsn::new(0xbf, 8, 0, 0, 0));
+
+    push_ld_map_fd(&mut insns, 1, ts_map_fd);
+    insns.push(BpfInsn::new(0xbf, 2, 10, 0, 0));
+    insns.push(BpfInsn::new(0x07, 2, 0, 0, -4));
+    insns.push(BpfInsn::new(0x85, 0, 0, 0, 1));
+    let insert_jmp = insns.len();
+    insns.push(BpfInsn::new(0x15, 0, 0, 0, 0));
+    insns.push(BpfInsn::new(0x79, 9, 0, 0, 0));
+    insns.push(BpfInsn::new(0x7b, 0, 8, 0, 0));
+    let compute_jmp = insns.len();
+    insns.push(BpfInsn::new(0x05, 0, 0, 0, 0));
+
+    let insert_idx = insns.len();
+    insns.push(BpfInsn::new(0x7b, 10, 8, -16, 0));
+    push_ld_map_fd(&mut insns, 1, ts_map_fd);
+    insns.push(BpfInsn::new(0xbf, 2, 10, 0, 0));
+    insns.push(BpfInsn::new(0x07, 2, 0, 0, -4));
+    insns.push(BpfInsn::new(0xbf, 3, 10, 0, 0));
+    insns.push(BpfInsn::new(0x07, 3, 0, 0, -16));
+    insns.push(BpfInsn::new(0xb7, 4, 0, 0, 0));
+    insns.push(BpfInsn::new(0x85, 0, 0, 0, 2));
     exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x5d, 1, 7, 0, 0)); // if r1 != r7 goto exit
+    insns.push(BpfInsn::new(0x05, 0, 0, 0, 0));
 
-    // 3. r8 = bpf_ktime_get_ns()
-    insns.push(BpfInsn::new(0x85, 0, 0, 0, 5)); // call bpf_ktime_get_ns
-    insns.push(BpfInsn::new(0xbf, 8, 0, 0, 0)); // r8 = r0
+    let compute_idx = insns.len();
+    exit_jumps.push(insns.len());
+    insns.push(BpfInsn::new(0x15, 9, 0, 0, 0));
+    exit_jumps.push(insns.len());
+    insns.push(BpfInsn::new(0x3d, 9, 8, 0, 0));
+    insns.push(BpfInsn::new(0x1f, 8, 9, 0, 0));
+    insns.push(BpfInsn::new(0xb7, 1, 0, 0, 999_999));
+    exit_jumps.push(insns.len());
+    insns.push(BpfInsn::new(0x3d, 1, 8, 0, 0));
+    exit_jumps.push(insns.len());
+    insns.push(BpfInsn::new(0x25, 8, 0, 0, 500_000_000));
 
-    // 4. Lookup slot[1] (last_ts_ns), read prev into r9, store r8 in-place
-    insns.push(BpfInsn::new(0x62, 10, 0, -4, 1)); // *(u32 *)(r10 - 4) = 1
-    push_ld_map_fd(&mut insns, 1, map_fd);
+    insns.push(BpfInsn::new(0x62, 10, 0, -4, 0));
+    push_ld_map_fd(&mut insns, 1, ring_map_fd);
     insns.push(BpfInsn::new(0xbf, 2, 10, 0, 0));
     insns.push(BpfInsn::new(0x07, 2, 0, 0, -4));
     insns.push(BpfInsn::new(0x85, 0, 0, 0, 1));
     exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x15, 0, 0, 0, 0)); // if r0 == 0 goto exit
-    insns.push(BpfInsn::new(0x79, 9, 0, 0, 0)); // r9 = *(u64 *)(r0 + 0)
-    insns.push(BpfInsn::new(0x7b, 0, 8, 0, 0)); // *(u64 *)(r0 + 0) = r8
+    insns.push(BpfInsn::new(0x15, 0, 0, 0, 0));
+    insns.push(BpfInsn::new(0x79, 6, 0, 0, 0));
+    insns.push(BpfInsn::new(0xbf, 1, 6, 0, 0));
+    insns.push(BpfInsn::new(0x07, 1, 0, 0, 1));
+    insns.push(BpfInsn::new(0x7b, 0, 1, 0, 0));
+    insns.push(BpfInsn::new(0x57, 6, 0, 0, (BPF_RING_SLOTS - 1) as i32));
+    insns.push(BpfInsn::new(0x07, 6, 0, 0, BPF_RING_BASE_INDEX as i32));
 
-    // 5. Compute delta = r8 - r9 and filter [1_000_000, 500_000_000] ns
-    exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x15, 9, 0, 0, 0)); // if r9 == 0 goto exit
-    exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x3d, 9, 8, 0, 0)); // if r9 >= r8 goto exit
-    insns.push(BpfInsn::new(0x1f, 8, 9, 0, 0)); // r8 -= r9
-    insns.push(BpfInsn::new(0xb7, 1, 0, 0, 999_999)); // r1 = 999_999
-    exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x3d, 1, 8, 0, 0)); // if 999_999 >= r8 goto exit
-    exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x25, 8, 0, 0, 500_000_000)); // if r8 > 500_000_000 goto exit
+    insns.push(BpfInsn::new(0x67, 7, 0, 0, 32));
+    insns.push(BpfInsn::new(0x4f, 8, 7, 0, 0));
 
-    // 6. Lookup slot[2] (write_seq), increment in-place, compute ring slot = 4 + (seq & 63)
-    insns.push(BpfInsn::new(0x62, 10, 0, -4, 2)); // *(u32 *)(r10 - 4) = 2
-    push_ld_map_fd(&mut insns, 1, map_fd);
+    insns.push(BpfInsn::new(0x63, 10, 6, -4, 0));
+    push_ld_map_fd(&mut insns, 1, ring_map_fd);
     insns.push(BpfInsn::new(0xbf, 2, 10, 0, 0));
     insns.push(BpfInsn::new(0x07, 2, 0, 0, -4));
     insns.push(BpfInsn::new(0x85, 0, 0, 0, 1));
     exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x15, 0, 0, 0, 0)); // if r0 == 0 goto exit
-    insns.push(BpfInsn::new(0x79, 6, 0, 0, 0)); // r6 = *(u64 *)(r0 + 0)
-    insns.push(BpfInsn::new(0xbf, 1, 6, 0, 0)); // r1 = r6
-    insns.push(BpfInsn::new(0x07, 1, 0, 0, 1)); // r1 += 1
-    insns.push(BpfInsn::new(0x7b, 0, 1, 0, 0)); // *(u64 *)(r0 + 0) = r1
-    insns.push(BpfInsn::new(0x57, 6, 0, 0, 63)); // r6 &= 63
-    insns.push(BpfInsn::new(0x07, 6, 0, 0, BPF_RING_BASE_INDEX as i32)); // r6 += 4
+    insns.push(BpfInsn::new(0x15, 0, 0, 0, 0));
+    insns.push(BpfInsn::new(0x7b, 0, 8, 0, 0));
 
-    // 7. Lookup slot[r6] and store delta_ns (r8)
-    insns.push(BpfInsn::new(0x63, 10, 6, -4, 0)); // *(u32 *)(r10 - 4) = r6
-    push_ld_map_fd(&mut insns, 1, map_fd);
-    insns.push(BpfInsn::new(0xbf, 2, 10, 0, 0));
-    insns.push(BpfInsn::new(0x07, 2, 0, 0, -4));
-    insns.push(BpfInsn::new(0x85, 0, 0, 0, 1));
-    exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x15, 0, 0, 0, 0)); // if r0 == 0 goto exit
-    insns.push(BpfInsn::new(0x7b, 0, 8, 0, 0)); // *(u64 *)(r0 + 0) = r8
-
-    // exit:
     let exit_idx = insns.len();
-    insns.push(BpfInsn::new(0xb7, 0, 0, 0, 0)); // r0 = 0
-    insns.push(BpfInsn::new(0x95, 0, 0, 0, 0)); // exit
+    insns.push(BpfInsn::new(0xb7, 0, 0, 0, 0));
+    insns.push(BpfInsn::new(0x95, 0, 0, 0, 0));
 
+    insns[insert_jmp].off = (insert_idx as isize - insert_jmp as isize - 1) as i16;
+    insns[compute_jmp].off = (compute_idx as isize - compute_jmp as isize - 1) as i16;
     for jmp_idx in exit_jumps {
         insns[jmp_idx].off = (exit_idx as isize - jmp_idx as isize - 1) as i16;
     }
@@ -244,14 +253,17 @@ mod kernel_uprobe {
 
     const BPF_MAP_CREATE: libc::c_int = 0;
     const BPF_MAP_LOOKUP_ELEM: libc::c_int = 1;
-    const BPF_MAP_UPDATE_ELEM: libc::c_int = 2;
     const BPF_PROG_LOAD: libc::c_int = 5;
 
+    const BPF_MAP_TYPE_HASH: u32 = 1;
     const BPF_MAP_TYPE_ARRAY: u32 = 2;
+    const BPF_MAP_TYPE_PERCPU_ARRAY: u32 = 6;
+    const BPF_MAP_TYPE_LRU_HASH: u32 = 9;
     const BPF_MAP_TYPE_RINGBUF: u32 = 27;
     const BPF_PROG_TYPE_KPROBE: u32 = 2;
 
     const PERF_TYPE_TRACEPOINT: u32 = 2;
+    const PERF_ATTR_FLAG_INHERIT: u64 = 1 << 1;
     const PERF_FLAG_FD_CLOEXEC: libc::c_ulong = 1 << 3;
     const PERF_EVENT_IOC_ENABLE: libc::c_ulong = 0x0000_2400;
     const PERF_EVENT_IOC_SET_BPF: libc::c_ulong = 0x4004_2408;
@@ -292,7 +304,7 @@ mod kernel_uprobe {
     }
 
     #[repr(C)]
-    #[derive(Default)]
+    #[derive(Default, Clone, Copy)]
     struct PerfEventAttr {
         type_: u32,
         size: u32,
@@ -370,50 +382,63 @@ mod kernel_uprobe {
         (true, rb_ok)
     }
 
+    fn create_map(map_type: u32, key_size: u32, value_size: u32, max_entries: u32) -> i32 {
+        let attr = BpfAttrMapCreate {
+            map_type,
+            key_size,
+            value_size,
+            max_entries,
+            map_flags: 0,
+            inner_map_fd: 0,
+            numa_node: 0,
+            map_name: [0; 16],
+        };
+        unsafe {
+            libc::syscall(
+                SYS_BPF,
+                BPF_MAP_CREATE,
+                &attr as *const BpfAttrMapCreate,
+                std::mem::size_of::<BpfAttrMapCreate>(),
+            ) as i32
+        }
+    }
+
     #[derive(Debug)]
     pub struct LiveUprobeSession {
-        map_fd: i32,
+        ts_map_fd: i32,
+        ring_map_fd: i32,
         prog_fd: i32,
         perf_fds: Vec<i32>,
-        tracefs_uprobe_event: Option<(String, String)>, // (uprobe_events_path, event_name)
-        last_seq: u64,
+        tracefs_uprobe_event: Option<(String, String)>,
+        possible_cpus: usize,
+        last_seq_per_cpu: Vec<u64>,
+        tid_counts: HashMap<u32, u64>,
+        dominant_tid: Option<u32>,
     }
 
     impl LiveUprobeSession {
         pub fn attach(libgui_path: &str, file_offset: u64, target_pid: i32) -> Result<Self, String> {
-            let map_attr = BpfAttrMapCreate {
-                map_type: BPF_MAP_TYPE_ARRAY,
-                key_size: 4,
-                value_size: 8,
-                max_entries: BPF_STATE_MAP_ENTRIES,
-                map_flags: 0,
-                inner_map_fd: 0,
-                numa_node: 0,
-                map_name: [0; 16],
-            };
-            let map_fd = unsafe {
-                libc::syscall(
-                    SYS_BPF,
-                    BPF_MAP_CREATE,
-                    &map_attr as *const BpfAttrMapCreate,
-                    std::mem::size_of::<BpfAttrMapCreate>(),
-                )
-            } as i32;
-            if map_fd < 0 {
+            let mut ts_map_fd = create_map(BPF_MAP_TYPE_LRU_HASH, 4, 8, BPF_TS_MAP_ENTRIES);
+            if ts_map_fd < 0 {
+                ts_map_fd = create_map(BPF_MAP_TYPE_HASH, 4, 8, BPF_TS_MAP_ENTRIES);
+            }
+            if ts_map_fd < 0 {
                 return Err(format!(
-                    "BPF_MAP_CREATE failed: {}",
+                    "BPF_MAP_CREATE (ts_map) failed: {}",
                     std::io::Error::last_os_error()
                 ));
             }
 
-            if let Err(e) = bpf_array_write_u64(map_fd, 0, target_pid as u64) {
+            let ring_map_fd = create_map(BPF_MAP_TYPE_PERCPU_ARRAY, 4, 8, BPF_STATE_MAP_ENTRIES);
+            if ring_map_fd < 0 {
+                let err = std::io::Error::last_os_error();
                 unsafe {
-                    libc::close(map_fd);
+                    libc::close(ts_map_fd);
                 }
-                return Err(e);
+                return Err(format!("BPF_MAP_CREATE (ring_map) failed: {err}"));
             }
 
-            let insns = build_uprobe_kprobe_insns(map_fd);
+            let insns = build_uprobe_kprobe_insns(target_pid, ts_map_fd, ring_map_fd);
             let license = b"Dual BSD/GPL\0";
             let mut log_buf = vec![0u8; 4096];
             let prog_attr = BpfAttrProgLoad {
@@ -441,7 +466,8 @@ mod kernel_uprobe {
                 let end = log_buf.iter().position(|&b| b == 0).unwrap_or(log_buf.len());
                 let verifier_msg = String::from_utf8_lossy(&log_buf[..end]).trim().to_string();
                 unsafe {
-                    libc::close(map_fd);
+                    libc::close(ring_map_fd);
+                    libc::close(ts_map_fd);
                 }
                 return Err(if verifier_msg.is_empty() {
                     format!("BPF_PROG_LOAD failed: {errno}")
@@ -450,18 +476,24 @@ mod kernel_uprobe {
                 });
             }
 
+            let possible_cpus = possible_cpu_count();
             match attach_uprobe_fds(libgui_path, file_offset, prog_fd, target_pid) {
                 Ok((perf_fds, tracefs_uprobe_event)) => Ok(Self {
-                    map_fd,
+                    ts_map_fd,
+                    ring_map_fd,
                     prog_fd,
                     perf_fds,
                     tracefs_uprobe_event,
-                    last_seq: 0,
+                    possible_cpus,
+                    last_seq_per_cpu: vec![0u64; possible_cpus],
+                    tid_counts: HashMap::new(),
+                    dominant_tid: None,
                 }),
                 Err(err) => {
                     unsafe {
                         libc::close(prog_fd);
-                        libc::close(map_fd);
+                        libc::close(ring_map_fd);
+                        libc::close(ts_map_fd);
                     }
                     Err(err)
                 }
@@ -469,32 +501,79 @@ mod kernel_uprobe {
         }
 
         pub fn drain_frames(&mut self) -> (Vec<u64>, u64) {
-            let Some(write_seq) = bpf_array_read_u64(self.map_fd, 2) else {
-                return (Vec::new(), 0);
-            };
-            if write_seq <= self.last_seq {
+            let mut seqs = vec![0u64; self.possible_cpus];
+            if !bpf_percpu_array_read_u64(self.ring_map_fd, 0, &mut seqs) {
                 return (Vec::new(), 0);
             }
-            let unread = write_seq - self.last_seq;
-            let mut dropped = 0u64;
-            let start_seq = if unread > BPF_RING_SLOTS {
-                dropped = unread - BPF_RING_SLOTS;
-                write_seq - BPF_RING_SLOTS
-            } else {
-                self.last_seq
-            };
 
-            let mut out = Vec::with_capacity((write_seq - start_seq) as usize);
-            for seq in start_seq..write_seq {
-                let slot = BPF_RING_BASE_INDEX + ((seq & (BPF_RING_SLOTS - 1)) as u32);
-                if let Some(delta_ns) = bpf_array_read_u64(self.map_fd, slot) {
-                    if delta_ns > 0 {
-                        out.push(delta_ns);
+            let mut dropped = 0u64;
+            let mut raw_batch: Vec<(u32, u64)> = Vec::new();
+            let mut slot_cache: HashMap<u32, Vec<u64>> = HashMap::new();
+
+            for cpu in 0..self.possible_cpus {
+                let write_seq = seqs[cpu];
+                let last_seq = self.last_seq_per_cpu[cpu];
+                if write_seq <= last_seq {
+                    continue;
+                }
+                let unread = write_seq - last_seq;
+                let start_seq = if unread > BPF_RING_SLOTS {
+                    dropped = dropped.saturating_add(unread - BPF_RING_SLOTS);
+                    write_seq - BPF_RING_SLOTS
+                } else {
+                    last_seq
+                };
+
+                for seq in start_seq..write_seq {
+                    let slot = BPF_RING_BASE_INDEX + ((seq & (BPF_RING_SLOTS - 1)) as u32);
+                    let vals = slot_cache.entry(slot).or_insert_with(|| {
+                        let mut buf = vec![0u64; self.possible_cpus];
+                        let _ = bpf_percpu_array_read_u64(self.ring_map_fd, slot, &mut buf);
+                        buf
+                    });
+                    let packed = vals[cpu];
+                    let tid = (packed >> 32) as u32;
+                    let delta_ns = packed & 0xFFFF_FFFF;
+                    if tid != 0 && (1_000_000..=500_000_000).contains(&delta_ns) {
+                        *self.tid_counts.entry(tid).or_insert(0) += 1;
+                        raw_batch.push((tid, delta_ns));
                     }
                 }
+                self.last_seq_per_cpu[cpu] = write_seq;
             }
-            self.last_seq = write_seq;
-            (out, dropped)
+
+            if raw_batch.is_empty() {
+                return (Vec::new(), dropped);
+            }
+
+            let mut best_tid = self.dominant_tid;
+            let mut best_count = best_tid
+                .and_then(|t| self.tid_counts.get(&t).copied())
+                .unwrap_or(0);
+            for (&tid, &count) in &self.tid_counts {
+                if count > best_count {
+                    best_count = count;
+                    best_tid = Some(tid);
+                }
+            }
+            self.dominant_tid = best_tid;
+
+            let total_seen: u64 = self.tid_counts.values().copied().sum();
+            if total_seen >= 120 {
+                for count in self.tid_counts.values_mut() {
+                    *count /= 2;
+                }
+                self.tid_counts.retain(|_, v| *v > 0);
+            }
+
+            let Some(chosen_tid) = best_tid else {
+                return (Vec::new(), dropped);
+            };
+            let frames = raw_batch
+                .into_iter()
+                .filter_map(|(tid, delta_ns)| (tid == chosen_tid).then_some(delta_ns))
+                .collect();
+            (frames, dropped)
         }
     }
 
@@ -512,7 +591,9 @@ mod kernel_uprobe {
                 let _ = fs::OpenOptions::new()
                     .append(true)
                     .open(events_path)
-                    .and_then(|mut f| std::io::Write::write_all(&mut f, format!("-:{ev_name}\n").as_bytes()));
+                    .and_then(|mut f| {
+                        std::io::Write::write_all(&mut f, format!("-:uprobes/{ev_name}\n").as_bytes())
+                    });
             }
             if self.prog_fd >= 0 {
                 unsafe {
@@ -520,13 +601,50 @@ mod kernel_uprobe {
                 }
                 self.prog_fd = -1;
             }
-            if self.map_fd >= 0 {
+            if self.ring_map_fd >= 0 {
                 unsafe {
-                    libc::close(self.map_fd);
+                    libc::close(self.ring_map_fd);
                 }
-                self.map_fd = -1;
+                self.ring_map_fd = -1;
+            }
+            if self.ts_map_fd >= 0 {
+                unsafe {
+                    libc::close(self.ts_map_fd);
+                }
+                self.ts_map_fd = -1;
             }
         }
+    }
+
+    fn parse_cpu_list_max_plus_one(raw: &str) -> Option<usize> {
+        let mut max_cpu: Option<usize> = None;
+        for part in raw.trim().split(',') {
+            let p = part.trim();
+            if p.is_empty() {
+                continue;
+            }
+            if let Some((_, hi)) = p.split_once('-') {
+                if let Ok(h) = hi.trim().parse::<usize>() {
+                    max_cpu = Some(max_cpu.map_or(h, |m| m.max(h)));
+                }
+            } else if let Ok(c) = p.parse::<usize>() {
+                max_cpu = Some(max_cpu.map_or(c, |m| m.max(c)));
+            }
+        }
+        max_cpu.map(|m| m + 1)
+    }
+
+    fn possible_cpu_count() -> usize {
+        if let Ok(raw) = fs::read_to_string("/sys/devices/system/cpu/possible") {
+            if let Some(count) = parse_cpu_list_max_plus_one(&raw) {
+                return count.max(1);
+            }
+        }
+        let conf = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) };
+        if conf > 0 {
+            return conf as usize;
+        }
+        online_cpus().len().max(1)
     }
 
     fn online_cpus() -> Vec<i32> {
@@ -550,6 +668,24 @@ mod kernel_uprobe {
         vec![0]
     }
 
+    fn process_tids(tgid: i32) -> Vec<i32> {
+        let mut tids = Vec::new();
+        if let Ok(entries) = fs::read_dir(format!("/proc/{tgid}/task")) {
+            for entry in entries.flatten() {
+                if let Ok(tid) = entry.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) {
+                    if tid > 0 {
+                        tids.push(tid);
+                    }
+                }
+            }
+        }
+        if tids.is_empty() && tgid > 0 {
+            tids.push(tgid);
+        }
+        tids.sort_unstable();
+        tids
+    }
+
     fn attach_uprobe_fds(
         libgui_path: &str,
         file_offset: u64,
@@ -558,7 +694,6 @@ mod kernel_uprobe {
     ) -> Result<(Vec<i32>, Option<(String, String)>), String> {
         let cpus = online_cpus();
 
-        // 1. Try modern dynamic PMU uprobe (/sys/bus/event_source/devices/uprobe/type)
         if let Ok(raw_type) = fs::read_to_string("/sys/bus/event_source/devices/uprobe/type") {
             if let Ok(pmu_type) = raw_type.trim().parse::<u32>() {
                 if let Ok(c_path) = CString::new(libgui_path) {
@@ -567,20 +702,25 @@ mod kernel_uprobe {
                     attr.size = std::mem::size_of::<PerfEventAttr>() as u32;
                     attr.config1 = c_path.as_ptr() as u64;
                     attr.config2 = file_offset;
-                    if let Ok(fds) = open_and_bind_perf_fds(&attr, &cpus, prog_fd) {
+                    if let Ok(fds) = open_and_bind_target_or_system(&attr, target_pid, &cpus, prog_fd) {
                         return Ok((fds, None));
                     }
                 }
             }
         }
 
-        // 2. Fallback to tracefs uprobe_events
         for trace_root in ["/sys/kernel/tracing", "/sys/kernel/debug/tracing"] {
             let events_file = format!("{trace_root}/uprobe_events");
             if !Path::new(&events_file).exists() {
                 continue;
             }
             let ev_name = format!("lumina_fas_qb_{target_pid}");
+            let del_cmd = format!("-:uprobes/{ev_name}\n");
+            let _ = fs::OpenOptions::new()
+                .append(true)
+                .open(&events_file)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, del_cmd.as_bytes()));
+
             let reg_cmd = format!("p:uprobes/{ev_name} {libgui_path}:0x{file_offset:x}\n");
             let wrote = fs::OpenOptions::new()
                 .append(true)
@@ -598,17 +738,93 @@ mod kernel_uprobe {
                 attr.type_ = PERF_TYPE_TRACEPOINT;
                 attr.size = std::mem::size_of::<PerfEventAttr>() as u32;
                 attr.config = id;
-                if let Ok(fds) = open_and_bind_perf_fds(&attr, &cpus, prog_fd) {
+                if let Ok(fds) = open_and_bind_target_or_system(&attr, target_pid, &cpus, prog_fd) {
                     return Ok((fds, Some((events_file, ev_name))));
                 }
             }
             let _ = fs::OpenOptions::new()
                 .append(true)
                 .open(&events_file)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, format!("-:{ev_name}\n").as_bytes()));
+                .and_then(|mut f| std::io::Write::write_all(&mut f, del_cmd.as_bytes()));
         }
 
         Err("failed to attach uprobe via PMU and tracefs uprobe_events".to_string())
+    }
+
+    fn open_and_bind_target_or_system(
+        base_attr: &PerfEventAttr,
+        target_pid: i32,
+        cpus: &[i32],
+        prog_fd: i32,
+    ) -> Result<Vec<i32>, String> {
+        let tids = process_tids(target_pid);
+        if !tids.is_empty() && tids.len() <= MAX_TARGET_TIDS {
+            let mut inherit_attr = *base_attr;
+            inherit_attr.flags |= PERF_ATTR_FLAG_INHERIT;
+            if let Ok(fds) = open_and_bind_tids(&inherit_attr, &tids, prog_fd) {
+                if !fds.is_empty() {
+                    return Ok(fds);
+                }
+            }
+            let plain_attr = *base_attr;
+            if let Ok(fds) = open_and_bind_tids(&plain_attr, &tids, prog_fd) {
+                if !fds.is_empty() {
+                    return Ok(fds);
+                }
+            }
+        }
+        open_and_bind_perf_fds(base_attr, cpus, prog_fd)
+    }
+
+    fn open_and_bind_tids(
+        attr: &PerfEventAttr,
+        tids: &[i32],
+        prog_fd: i32,
+    ) -> Result<Vec<i32>, String> {
+        let mut fds = Vec::with_capacity(tids.len());
+        for &tid in tids {
+            let pfd = unsafe {
+                libc::syscall(
+                    SYS_PERF_EVENT_OPEN,
+                    attr as *const PerfEventAttr,
+                    tid,
+                    -1i32,
+                    -1i32,
+                    PERF_FLAG_FD_CLOEXEC,
+                )
+            } as i32;
+            if pfd < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ESRCH) {
+                    continue;
+                }
+                for fd in fds {
+                    unsafe {
+                        libc::close(fd);
+                    }
+                }
+                return Err(format!("perf_event_open failed on tid {tid}: {err}"));
+            }
+            let rc_set = unsafe { libc::ioctl(pfd, PERF_EVENT_IOC_SET_BPF as _, prog_fd) };
+            let rc_en = unsafe { libc::ioctl(pfd, PERF_EVENT_IOC_ENABLE as _, 0) };
+            if rc_set < 0 || rc_en < 0 {
+                let err = std::io::Error::last_os_error();
+                unsafe {
+                    libc::close(pfd);
+                }
+                if err.raw_os_error() == Some(libc::ESRCH) {
+                    continue;
+                }
+                for fd in fds {
+                    unsafe {
+                        libc::close(fd);
+                    }
+                }
+                return Err(format!("PERF_EVENT_IOC_SET_BPF/ENABLE failed on tid {tid}: {err}"));
+            }
+            fds.push(pfd);
+        }
+        Ok(fds)
     }
 
     fn open_and_bind_perf_fds(
@@ -656,13 +872,12 @@ mod kernel_uprobe {
         Ok(fds)
     }
 
-    fn bpf_array_read_u64(map_fd: i32, key: u32) -> Option<u64> {
-        let mut val: u64 = 0;
+    fn bpf_percpu_array_read_u64(map_fd: i32, key: u32, out: &mut [u64]) -> bool {
         let attr = BpfAttrMapElem {
             map_fd: map_fd as u32,
             _pad: 0,
             key: &key as *const u32 as u64,
-            value: &mut val as *mut u64 as u64,
+            value: out.as_mut_ptr() as u64,
             flags: 0,
         };
         let rc = unsafe {
@@ -673,33 +888,7 @@ mod kernel_uprobe {
                 std::mem::size_of::<BpfAttrMapElem>(),
             )
         };
-        (rc == 0).then_some(val)
-    }
-
-    fn bpf_array_write_u64(map_fd: i32, key: u32, val: u64) -> Result<(), String> {
-        let attr = BpfAttrMapElem {
-            map_fd: map_fd as u32,
-            _pad: 0,
-            key: &key as *const u32 as u64,
-            value: &val as *const u64 as u64,
-            flags: 0,
-        };
-        let rc = unsafe {
-            libc::syscall(
-                SYS_BPF,
-                BPF_MAP_UPDATE_ELEM,
-                &attr as *const BpfAttrMapElem,
-                std::mem::size_of::<BpfAttrMapElem>(),
-            )
-        };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(format!(
-                "BPF_MAP_UPDATE_ELEM failed: {}",
-                std::io::Error::last_os_error()
-            ))
-        }
+        rc == 0
     }
 }
 
@@ -1005,6 +1194,7 @@ pub struct FasEbpfHandle {
     pending_frames_ns: VecDeque<u64>,
     simulated_cpu_util: Option<f64>,
     proc_cpu: ProcCpuSampler,
+    failed_attach_backoff: Option<(i32, Instant, String)>,
     #[cfg(target_arch = "aarch64")]
     live_session: Option<kernel_uprobe::LiveUprobeSession>,
 }
@@ -1026,6 +1216,7 @@ impl FasEbpfHandle {
             pending_frames_ns: VecDeque::new(),
             simulated_cpu_util: None,
             proc_cpu: ProcCpuSampler::default(),
+            failed_attach_backoff: None,
             #[cfg(target_arch = "aarch64")]
             live_session: None,
         }
@@ -1050,9 +1241,14 @@ impl FasEbpfHandle {
             pending_frames_ns: VecDeque::new(),
             simulated_cpu_util: None,
             proc_cpu: ProcCpuSampler::default(),
+            failed_attach_backoff: None,
             #[cfg(target_arch = "aarch64")]
             live_session: None,
         }
+    }
+
+    pub fn clear_attach_backoff(&mut self) {
+        self.failed_attach_backoff = None;
     }
 
     pub fn support(&self) -> &EbpfSupport {
@@ -1098,14 +1294,25 @@ impl FasEbpfHandle {
         if self.attached_pid.is_some() {
             self.detach();
         }
+        if let Some((failed_pid, retry_at, ref reason)) = self.failed_attach_backoff {
+            if failed_pid == pid && Instant::now() < retry_at {
+                return Err(reason.clone());
+            }
+        }
 
         if !self.support.supported {
-            self.attach_errors += 1;
-            return Err(self
+            let reason = self
                 .support
                 .reason
                 .clone()
-                .unwrap_or_else(|| "kernel eBPF unsupported".to_string()));
+                .unwrap_or_else(|| "kernel eBPF unsupported".to_string());
+            self.attach_errors += 1;
+            self.failed_attach_backoff = Some((
+                pid,
+                Instant::now() + std::time::Duration::from_millis(ATTACH_RETRY_COOLDOWN_MS),
+                reason.clone(),
+            ));
+            return Err(reason);
         }
 
         if self.simulated_mode {
@@ -1114,6 +1321,7 @@ impl FasEbpfHandle {
             } else {
                 FpsBackend::Perf
             };
+            self.failed_attach_backoff = None;
             self.attached_pid = Some(pid);
             self.fps_backend = backend;
             return Ok(backend);
@@ -1121,27 +1329,62 @@ impl FasEbpfHandle {
 
         #[cfg(target_arch = "aarch64")]
         {
-            let elf_bytes = fs::read(DEFAULT_LIBGUI_PATH).map_err(|e| {
-                self.attach_errors += 1;
-                format!("failed to read {DEFAULT_LIBGUI_PATH}: {e}")
-            })?;
-            let (sym, offset) = resolve_libgui_uprobe_offset(&elf_bytes).map_err(|e| {
-                self.attach_errors += 1;
-                e
-            })?;
+            let offset = match (self.resolved_symbol, self.resolved_offset) {
+                (Some(_), Some(off)) => off,
+                _ => {
+                    let elf_bytes = match fs::read(DEFAULT_LIBGUI_PATH) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            let msg = format!("failed to read {DEFAULT_LIBGUI_PATH}: {e}");
+                            self.attach_errors += 1;
+                            self.failed_attach_backoff = Some((
+                                pid,
+                                Instant::now()
+                                    + std::time::Duration::from_millis(ATTACH_RETRY_COOLDOWN_MS),
+                                msg.clone(),
+                            ));
+                            return Err(msg);
+                        }
+                    };
+                    match resolve_libgui_uprobe_offset(&elf_bytes) {
+                        Ok((sym, off)) => {
+                            self.resolved_symbol = Some(sym);
+                            self.resolved_offset = Some(off);
+                            off
+                        }
+                        Err(e) => {
+                            self.attach_errors += 1;
+                            self.failed_attach_backoff = Some((
+                                pid,
+                                Instant::now()
+                                    + std::time::Duration::from_millis(ATTACH_RETRY_COOLDOWN_MS),
+                                e.clone(),
+                            ));
+                            return Err(e);
+                        }
+                    }
+                }
+            };
             let session =
-                kernel_uprobe::LiveUprobeSession::attach(DEFAULT_LIBGUI_PATH, offset, pid)
-                    .map_err(|e| {
+                match kernel_uprobe::LiveUprobeSession::attach(DEFAULT_LIBGUI_PATH, offset, pid) {
+                    Ok(sess) => sess,
+                    Err(e) => {
                         self.attach_errors += 1;
-                        e
-                    })?;
+                        self.failed_attach_backoff = Some((
+                            pid,
+                            Instant::now()
+                                + std::time::Duration::from_millis(ATTACH_RETRY_COOLDOWN_MS),
+                            e.clone(),
+                        ));
+                        return Err(e);
+                    }
+                };
             let chosen_backend = if self.support.ringbuf_ok {
                 FpsBackend::RingBuf
             } else {
                 FpsBackend::Perf
             };
-            self.resolved_symbol = Some(sym);
-            self.resolved_offset = Some(offset);
+            self.failed_attach_backoff = None;
             self.attached_pid = Some(pid);
             self.fps_backend = chosen_backend;
             self.live_session = Some(session);
@@ -1150,8 +1393,14 @@ impl FasEbpfHandle {
 
         #[cfg(not(target_arch = "aarch64"))]
         {
+            let msg = "live kernel uprobe requires aarch64 Android target".to_string();
             self.attach_errors += 1;
-            Err("live kernel uprobe requires aarch64 Android target".to_string())
+            self.failed_attach_backoff = Some((
+                pid,
+                Instant::now() + std::time::Duration::from_millis(ATTACH_RETRY_COOLDOWN_MS),
+                msg.clone(),
+            ));
+            Err(msg)
         }
     }
 
@@ -1265,25 +1514,32 @@ mod tests {
 
     #[test]
     fn uprobe_bytecode_generator_resolves_all_exit_jumps_and_map_fds() {
-        let insns = build_uprobe_kprobe_insns(42);
-        assert!(insns.len() >= 30);
+        let insns = build_uprobe_kprobe_insns(4242, 10, 11);
+        assert!(insns.len() >= 45);
         let exit_mov_idx = insns.len() - 2;
         assert_eq!(insns[exit_mov_idx], BpfInsn::new(0xb7, 0, 0, 0, 0));
         assert_eq!(insns[insns.len() - 1], BpfInsn::new(0x95, 0, 0, 0, 0));
 
-        let mut map_loads = 0;
+        let mut ts_loads = 0;
+        let mut ring_loads = 0;
         for (i, insn) in insns.iter().enumerate() {
             if insn.code == 0x18 {
-                assert_eq!(insn.regs >> 4, 1); // BPF_PSEUDO_MAP_FD
-                assert_eq!(insn.imm, 42);
-                map_loads += 1;
+                assert_eq!(insn.regs >> 4, 1);
+                if insn.imm == 10 {
+                    ts_loads += 1;
+                } else if insn.imm == 11 {
+                    ring_loads += 1;
+                } else {
+                    panic!("unexpected map fd: {}", insn.imm);
+                }
             }
-            if matches!(insn.code, 0x15 | 0x5d | 0x3d | 0x25) {
+            if matches!(insn.code, 0x05 | 0x15 | 0x55 | 0x5d | 0x3d | 0x25) {
                 let target = (i as isize) + 1 + (insn.off as isize);
-                assert_eq!(target as usize, exit_mov_idx);
+                assert!(target > i as isize && (target as usize) < insns.len());
             }
         }
-        assert_eq!(map_loads, 4);
+        assert_eq!(ts_loads, 2);
+        assert_eq!(ring_loads, 2);
     }
 
     #[test]

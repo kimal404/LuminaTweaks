@@ -145,6 +145,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -166,6 +167,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.luminatweaks.R
 import com.luminatweaks.data.ConfigRepository
+import com.luminatweaks.data.FasRepository
+import com.luminatweaks.data.FasSchedulerMode
+import com.luminatweaks.data.FasSnapshot
+import com.luminatweaks.data.FasStatus
 import com.luminatweaks.data.DisplayRrMode
 import com.luminatweaks.gamedeck.GameDeckPrefs
 import com.luminatweaks.gamedeck.GameDeckSettingsScreen
@@ -194,6 +199,8 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -336,6 +343,7 @@ fun TweaksScreen(
 
     var fpsConfig by remember { mutableStateOf(FloatingFpsPrefs.load(context)) }
     var gameBarEnabled by remember { mutableStateOf(GameDeckPrefs.load(context).enabled) }
+    var fasSnapshot by remember { mutableStateOf<FasSnapshot?>(null) }
     val updateFpsConfig: (FloatingFpsConfig) -> Unit = { updated ->
         val wasEnabled = fpsConfig.enabled
         fpsConfig = updated
@@ -447,6 +455,7 @@ fun TweaksScreen(
         if (fallbackSubpage == null) {
             gameBarEnabled = GameDeckPrefs.load(context).enabled
             fpsConfig = FloatingFpsPrefs.load(context)
+            fasSnapshot = runCatching { FasRepository.getStatus() }.getOrNull()
         }
     }
 
@@ -1053,6 +1062,18 @@ fun TweaksScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item(key = "fas_hero_spotlight") {
+                    FasTweaksHeroCard(
+                        modifier = if (onRegisterSubpageBounds != null) {
+                            Modifier.trackSubpageBounds(TweaksSubpage.FAS, onRegisterSubpageBounds)
+                        } else {
+                            Modifier
+                        },
+                        snapshot = fasSnapshot,
+                        onClick = { openSubpage(TweaksSubpage.FAS) }
+                    )
+                }
+
                 item(key = "performance_group") {
                     ConnectedSectionGroup(
                         title = localizedLabel("Performa", "Performance")
@@ -1161,7 +1182,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 0,
-                            count = 4,
+                            count = 3,
                             icon = Icons.Rounded.Speed,
                             title = "FPS Meter",
                             subtitle = telemetrySubtitle,
@@ -1176,7 +1197,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 1,
-                            count = 4,
+                            count = 3,
                             icon = Icons.Rounded.SportsEsports,
                             title = "Side Panel",
                             subtitle = gameBarSubtitle,
@@ -1191,7 +1212,7 @@ fun TweaksScreen(
                                 Modifier
                             },
                             index = 2,
-                            count = 4,
+                            count = 3,
                             icon = LuminaBenchmarkIcon,
                             title = "Benchmark",
                             subtitle = localizedLabel(
@@ -1199,23 +1220,6 @@ fun TweaksScreen(
                                 "FPS history, thermal chart & session compare"
                             ),
                             onClick = { openSubpage(TweaksSubpage.BENCHMARK) }
-                        )
-
-                        ConnectedTweakActionRow(
-                            modifier = if (onRegisterSubpageBounds != null) {
-                                Modifier.trackSubpageBounds(TweaksSubpage.FAS, onRegisterSubpageBounds)
-                            } else {
-                                Modifier
-                            },
-                            index = 3,
-                            count = 4,
-                            icon = Icons.Rounded.AutoGraph,
-                            title = "Lumina FAS",
-                            subtitle = localizedLabel(
-                                "Mode adaptif eBPF & whitelist game",
-                                "Adaptive eBPF mode & game whitelist"
-                            ),
-                            onClick = { openSubpage(TweaksSubpage.FAS) }
                         )
                     }
                 }
@@ -3480,6 +3484,149 @@ private fun TweakRestoreConfirmDialog(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FasTweaksHeroCard(
+    snapshot: FasSnapshot?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val src = remember { MutableInteractionSource() }
+    val status = snapshot?.status ?: FasStatus.DISABLED
+    val mode = snapshot?.mode ?: FasSchedulerMode.STATIC
+    val isLive = status == FasStatus.ACTIVE_EBPF || status == FasStatus.ACTIVE_FALLBACK
+    val isEnabled = mode == FasSchedulerMode.FAS
+    val badgeText = when {
+        isLive -> "LIVE"
+        isEnabled -> localizedLabel("Aktif", "Active")
+        else -> null
+    }
+    val subtitleText = when {
+        status == FasStatus.ACTIVE_EBPF -> localizedLabel(
+            "Penjadwalan adaptif eBPF berjalan",
+            "Adaptive eBPF scheduling running"
+        )
+        status == FasStatus.ACTIVE_FALLBACK -> localizedLabel(
+            "Berjalan dalam mode fallback",
+            "Running in fallback mode"
+        )
+        isEnabled -> localizedLabel(
+            "Penjadwalan adaptif eBPF aktif",
+            "Adaptive eBPF scheduling enabled"
+        )
+        else -> localizedLabel(
+            "Penjadwalan adaptif berbasis frametime",
+            "Frametime-driven adaptive scheduling"
+        )
+    }
+    val cardShape = RoundedCornerShape(LocalCornerRadius.current)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(pressScale(src, 0.985f))
+            .clip(cardShape)
+            .clickable(
+                interactionSource = src,
+                indication = null
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        shape = cardShape,
+        color = scheme.primaryContainer,
+        contentColor = scheme.onPrimaryContainer
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(scheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoGraph,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Lumina FAS",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (badgeText != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isLive) scheme.primary else scheme.onPrimaryContainer.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    ),
+                                    color = if (isLive) scheme.onPrimary else scheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = scheme.onPrimaryContainer.copy(alpha = 0.80f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(scheme.onPrimaryContainer.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

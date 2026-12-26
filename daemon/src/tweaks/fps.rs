@@ -1544,6 +1544,10 @@ impl FpsMonitor {
         take_fas_fallback_frame_ns()
     }
 
+    pub fn take_fas_fallback_frametimes_ns(&self) -> Vec<u64> {
+        take_fas_fallback_frames_ns()
+    }
+
     pub fn stop(&self) {
         if let Ok(mut stopped) = self.stopped.lock() {
             *stopped = true;
@@ -1560,7 +1564,7 @@ impl FpsMonitor {
 fn fas_fallback_slot() -> &'static Mutex<std::collections::VecDeque<u64>> {
     static SLOT: std::sync::OnceLock<Mutex<std::collections::VecDeque<u64>>> =
         std::sync::OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(std::collections::VecDeque::with_capacity(32)))
+    SLOT.get_or_init(|| Mutex::new(std::collections::VecDeque::with_capacity(128)))
 }
 
 fn push_fas_fallback_frame_ms(ft_ms: f32) {
@@ -1569,7 +1573,7 @@ fn push_fas_fallback_frame_ms(ft_ms: f32) {
     }
     let ns = (ft_ms as f64 * 1_000_000.0) as u64;
     if let Ok(mut q) = fas_fallback_slot().lock() {
-        if q.len() >= 32 {
+        if q.len() >= 128 {
             q.pop_front();
         }
         q.push_back(ns);
@@ -1584,6 +1588,13 @@ fn clear_fas_fallback_frames() {
 
 pub fn take_fas_fallback_frame_ns() -> Option<u64> {
     fas_fallback_slot().lock().ok().and_then(|mut q| q.pop_front())
+}
+
+pub fn take_fas_fallback_frames_ns() -> Vec<u64> {
+    fas_fallback_slot()
+        .lock()
+        .map(|mut q| q.drain(..).collect())
+        .unwrap_or_default()
 }
 
 fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
@@ -1648,6 +1659,7 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     active_source = None;
                     unavailable_at = None;
                     slow = false;
+                    clear_fas_fallback_frames();
                 } else if next_pid != pid {
                     fpsgo.reset();
                 }

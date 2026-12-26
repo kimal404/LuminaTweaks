@@ -16,35 +16,54 @@
 
 @file:OptIn(
     ExperimentalMaterial3Api::class,
-    ExperimentalMaterial3ExpressiveApi::class,
-    ExperimentalLayoutApi::class
+    ExperimentalMaterial3ExpressiveApi::class
 )
 
 package com.luminatweaks.ui.screen
 
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.os.Build
+import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -57,6 +76,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
@@ -68,59 +89,77 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.data.DEFAULT_FAS_GEARS
-import com.luminatweaks.data.DEFAULT_FAS_MARGIN
 import com.luminatweaks.data.FasAppEntry
 import com.luminatweaks.data.FasConfig
+import com.luminatweaks.data.FasDiagnostics
 import com.luminatweaks.data.FasGameOverride
 import com.luminatweaks.data.FasRepository
 import com.luminatweaks.data.FasSchedulerMode
 import com.luminatweaks.data.FasSnapshot
 import com.luminatweaks.data.FasStatus
 import com.luminatweaks.ui.component.LuminaBackButton
+import com.luminatweaks.ui.component.OdometerNumber
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import com.luminatweaks.ui.theme.LocalHapticConfig
 import com.luminatweaks.ui.theme.LuminaHapticEngine
@@ -128,13 +167,171 @@ import com.luminatweaks.ui.theme.LuminaHapticPulse
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-private enum class FasPickerTarget {
+private enum class FasListTab {
     WHITELIST,
     BLACKLIST
+}
+
+private enum class FasPickerFilter {
+    GAMES,
+    APPS,
+    ALL
+}
+
+private val fasNoPad = PlatformTextStyle(includeFontPadding = false)
+private val FAS_MARGIN_OPTIONS = listOf(0.5, 1.0, 2.0, 3.0, 4.0)
+
+private object FasAppIconCache {
+    private val cache = LruCache<String, ImageBitmap>(160)
+
+    fun get(packageName: String): ImageBitmap? = synchronized(cache) { cache.get(packageName) }
+
+    suspend fun load(pm: PackageManager, packageName: String, sizePx: Int): ImageBitmap? =
+        withContext(Dispatchers.IO) {
+            get(packageName)?.let { return@withContext it }
+            runCatching {
+                val drawable = pm.getApplicationIcon(packageName)
+                val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                val canvas = AndroidCanvas(bitmap)
+                drawable.setBounds(0, 0, sizePx, sizePx)
+                drawable.draw(canvas)
+                val img = bitmap.asImageBitmap()
+                synchronized(cache) { cache.put(packageName, img) }
+                img
+            }.getOrNull()
+        }
+}
+
+@Composable
+private fun FasAppIcon(
+    packageName: String,
+    contentDescription: String?,
+    fallbackIcon: ImageVector,
+    size: Dp = 44.dp,
+    cornerRadius: Dp = 14.dp,
+    showShieldBadge: Boolean = false
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val pm = remember(context) { context.packageManager }
+    val density = LocalDensity.current
+    val sizePx = remember(size, density) { with(density) { size.roundToPx().coerceAtLeast(32) } }
+
+    var iconBitmap by remember(packageName) { mutableStateOf(FasAppIconCache.get(packageName)) }
+
+    LaunchedEffect(packageName, sizePx) {
+        if (iconBitmap == null) {
+            iconBitmap = FasAppIconCache.load(pm, packageName, sizePx)
+        }
+    }
+
+    Box(modifier = Modifier.size(size)) {
+        Crossfade(
+            targetState = iconBitmap,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "fasAppIcon"
+        ) { bmp ->
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = contentDescription,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(cornerRadius))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(cornerRadius))
+                        .background(scheme.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = fallbackIcon,
+                        contentDescription = contentDescription,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(size * 0.48f)
+                    )
+                }
+            }
+        }
+
+        if (showShieldBadge) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerLow)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(scheme.tertiaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = scheme.onTertiaryContainer,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FasGroupHeader(
+    icon: ImageVector,
+    title: String,
+    trailing: String? = null
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = scheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = fasNoPad
+            ),
+            color = scheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailing.isNullOrBlank()) {
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = fasNoPad
+                ),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
 }
 
 @Composable
@@ -144,23 +341,36 @@ fun FasScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val hapticConfig = LocalHapticConfig.current
     val isFloating = LocalFloatingNavBar.current
+    val outerRadius = LocalCornerRadius.current
+    val innerRadius = if (outerRadius <= 4.dp) outerRadius else 4.dp
 
     var snapshot by remember { mutableStateOf<FasSnapshot?>(null) }
     var config by remember { mutableStateOf(FasConfig()) }
-    var installedApps by remember { mutableStateOf<List<FasAppEntry>>(emptyList()) }
+    var installedApps by remember { mutableStateOf(emptyList<FasAppEntry>()) }
+    var gamePackages by remember { mutableStateOf(emptySet<String>()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
+    var refreshSpinTarget by remember { mutableFloatStateOf(0f) }
 
+    var activeTab by rememberSaveable { mutableStateOf(FasListTab.WHITELIST) }
     var showRiskDialog by remember { mutableStateOf(false) }
-    var pickerTarget by remember { mutableStateOf<FasPickerTarget?>(null) }
+    var showDiagSheet by remember { mutableStateOf(false) }
+    var pickerTarget by remember { mutableStateOf<FasListTab?>(null) }
     var editingOverridePkg by remember { mutableStateOf<String?>(null) }
 
     val daemonErrMsg = localizedLabel("Daemon tidak merespons", "Daemon did not respond")
     val appLabels = remember(installedApps) {
         installedApps.associateBy({ it.packageName }, { it.label })
     }
+
+    val refreshRotation by animateFloatAsState(
+        targetValue = refreshSpinTarget,
+        animationSpec = motion.defaultSpatialSpec<Float>(),
+        label = "fasRefreshSpin"
+    )
 
     fun tick() {
         LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
@@ -178,6 +388,22 @@ fun FasScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         refreshAll(includeConfig = true)
         installedApps = FasRepository.loadInstalledApps(context)
+        gamePackages = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val detected = HashSet<String>(ConfigRepository.defaultGames)
+            runCatching {
+                pm.getInstalledApplications(0).forEach { info ->
+                    val isGame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        info.category == ApplicationInfo.CATEGORY_GAME
+                    } else {
+                        @Suppress("DEPRECATION")
+                        (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+                    }
+                    if (isGame) detected.add(info.packageName)
+                }
+            }
+            detected
+        }
         while (isActive) {
             delay(2000L)
             snapshot = FasRepository.getStatus()
@@ -185,12 +411,36 @@ fun FasScreen(onBack: () -> Unit) {
     }
 
     val effectiveMode = snapshot?.mode ?: config.mode
+    val fasEnabled = effectiveMode == FasSchedulerMode.FAS
     val effectiveConsent = snapshot?.riskAccepted ?: config.riskAccepted
     val effectiveStatus = snapshot?.status ?: FasStatus.DISABLED
     val diag = snapshot?.diag
+    val daemonOnline = snapshot != null
+    val wlSorted = remember(config.whitelist) { config.whitelist.sorted() }
+    val blSorted = remember(config.blacklist) { config.blacklist.sorted() }
+
+    fun toggleFas(nextEnabled: Boolean) {
+        if (busy || loading || !daemonOnline) return
+        tick()
+        if (nextEnabled && !effectiveConsent) {
+            showRiskDialog = true
+            return
+        }
+        scope.launch {
+            busy = true
+            val targetMode = if (nextEnabled) FasSchedulerMode.FAS else FasSchedulerMode.STATIC
+            val ok = FasRepository.setMode(targetMode)
+            if (!ok) {
+                Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
+            }
+            refreshAll(includeConfig = true)
+            busy = false
+        }
+    }
 
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = if (isFloating) 112.dp + navInset else 28.dp + navInset
+    val bottomPadding = if (isFloating) 136.dp + navInset else 96.dp + navInset
+    val fabBottomPadding = if (isFloating) 16.dp + navInset else 16.dp + navInset
     val listState = rememberLazyListState()
     val hazeState = remember { HazeState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -208,7 +458,12 @@ fun FasScreen(onBack: () -> Unit) {
                 )
             ) {
                 LargeFlexibleTopAppBar(
-                    navigationIcon = { LuminaBackButton(onBack = onBack) },
+                    navigationIcon = {
+                        LuminaBackButton(
+                            onBack = onBack,
+                            contentDescription = localizedLabel("Kembali", "Go back")
+                        )
+                    },
                     title = {
                         Text(
                             text = "Lumina FAS",
@@ -222,12 +477,15 @@ fun FasScreen(onBack: () -> Unit) {
                             enabled = !busy,
                             onClick = {
                                 tick()
+                                refreshSpinTarget += 360f
                                 scope.launch { refreshAll(includeConfig = true) }
                             }
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = localizedLabel("Muat ulang", "Refresh")
+                                contentDescription = localizedLabel("Muat ulang status", "Refresh status"),
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.graphicsLayer { rotationZ = refreshRotation }
                             )
                         }
                     },
@@ -239,6 +497,35 @@ fun FasScreen(onBack: () -> Unit) {
                     windowInsets = TopAppBarDefaults.windowInsets
                 )
             }
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    if (!busy) {
+                        tick()
+                        pickerTarget = activeTab
+                    }
+                },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null
+                    )
+                },
+                text = {
+                    Text(
+                        text = if (activeTab == FasListTab.WHITELIST) {
+                            localizedLabel("Tambah game", "Add game")
+                        } else {
+                            localizedLabel("Tambah aplikasi", "Add app")
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                containerColor = scheme.primary,
+                contentColor = scheme.onPrimary,
+                modifier = Modifier.padding(bottom = fabBottomPadding)
+            )
         }
     ) { innerPadding ->
         LazyColumn(
@@ -247,217 +534,140 @@ fun FasScreen(onBack: () -> Unit) {
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 6.dp,
+                top = innerPadding.calculateTopPadding() + 4.dp,
                 bottom = bottomPadding,
                 start = 16.dp,
                 end = 16.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "fas_hero") {
+            item(key = "fas_hero_card") {
                 FasHeroCard(
-                    daemonOnline = snapshot != null || !loading,
+                    daemonOnline = daemonOnline,
                     loading = loading,
-                    mode = effectiveMode,
+                    enabled = fasEnabled,
+                    busy = busy,
                     status = effectiveStatus,
-                    fpsBackend = diag?.fpsBackend ?: "none",
-                    cpuBackend = diag?.cpuBackend ?: "none",
-                    targetFps = diag?.targetFps,
-                    perfIndex = diag?.perfIndex ?: 0.0,
-                    note = diag?.note
+                    diag = diag,
+                    activeAppLabel = diag?.activePackage?.let { appLabels[it] ?: it },
+                    whitelistCount = wlSorted.size,
+                    outerRadius = outerRadius,
+                    onToggleEnabled = ::toggleFas
                 )
             }
 
-            item(key = "fas_mode") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    FasGroupHeader(
-                        icon = Icons.Rounded.Tune,
-                        title = localizedLabel("Mode penjadwalan", "Scheduling mode")
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = fasSegmentedShape(0, if (effectiveMode == FasSchedulerMode.FAS) 2 else 1),
-                            color = scheme.surfaceContainerHigh
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            if (!loading && daemonOnline && fasEnabled && !effectiveConsent) {
+                item(key = "fas_consent_notice") {
+                    val consentShape = RoundedCornerShape(outerRadius)
+                    val consentSrc = remember { MutableInteractionSource() }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(pressScale(consentSrc, 0.985f, !busy))
+                            .clip(consentShape)
+                            .semantics { role = Role.Button }
+                            .clickable(
+                                enabled = !busy,
+                                interactionSource = consentSrc,
+                                indication = null
                             ) {
-                                FasModePill(
-                                    label = localizedLabel("Profil biasa", "Standard"),
-                                    selected = effectiveMode == FasSchedulerMode.STATIC,
-                                    enabled = !busy,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        if (effectiveMode == FasSchedulerMode.STATIC) return@FasModePill
-                                        tick()
-                                        scope.launch {
-                                            busy = true
-                                            val ok = FasRepository.setMode(FasSchedulerMode.STATIC)
-                                            if (!ok) {
-                                                Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
-                                            }
-                                            refreshAll(includeConfig = true)
-                                            busy = false
-                                        }
-                                    }
-                                )
-                                FasModePill(
-                                    label = "FAS",
-                                    selected = effectiveMode == FasSchedulerMode.FAS,
-                                    enabled = !busy,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        if (effectiveMode == FasSchedulerMode.FAS) return@FasModePill
-                                        tick()
-                                        if (!effectiveConsent) {
-                                            showRiskDialog = true
-                                        } else {
-                                            scope.launch {
-                                                busy = true
-                                                val ok = FasRepository.setMode(FasSchedulerMode.FAS)
-                                                if (!ok) {
-                                                    Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
-                                                }
-                                                refreshAll(includeConfig = true)
-                                                busy = false
-                                            }
-                                        }
-                                    }
+                                tick()
+                                showRiskDialog = true
+                            },
+                        shape = consentShape,
+                        color = scheme.errorContainer,
+                        contentColor = scheme.onErrorContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.onErrorContainer.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                        }
-
-                        if (effectiveMode == FasSchedulerMode.FAS) {
-                            FasInfoRow(
-                                shape = fasSegmentedShape(1, 2),
-                                icon = Icons.Rounded.WarningAmber,
-                                title = localizedLabel("Risiko anti-cheat", "Anti-cheat risk"),
-                                value = if (effectiveConsent) {
-                                    localizedLabel("Disetujui", "Accepted")
-                                } else {
-                                    localizedLabel("Belum disetujui", "Pending")
-                                },
-                                highlight = !effectiveConsent
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = localizedLabel("Persetujuan anti-cheat", "Anti-cheat consent"),
+                                    style = MaterialTheme.typography.titleSmall.copy(platformStyle = fasNoPad),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = localizedLabel(
+                                        "Ketuk untuk menyetujui risiko uprobe eBPF",
+                                        "Tap to accept eBPF uprobe risk"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
+                                    color = scheme.onErrorContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
             }
 
-            if (effectiveMode == FasSchedulerMode.FAS) {
-                item(key = "fas_diag") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+            if (!loading && daemonOnline) {
+                item(key = "fas_engine_status_group") {
+                    val errTotal = (diag?.attachErrors ?: 0L) + (diag?.droppedEvents ?: 0L)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FasGroupHeader(
-                            icon = Icons.Rounded.AutoGraph,
-                            title = localizedLabel("Diagnostik", "Diagnostics")
+                            icon = Icons.Rounded.Memory,
+                            title = localizedLabel("Status", "Status"),
+                            trailing = if (errTotal > 0L) {
+                                localizedLabel("$errTotal error", "$errTotal errors")
+                            } else {
+                                null
+                            }
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            FasInfoRow(
-                                shape = fasSegmentedShape(0, 4),
+                            FasStatusRow(
+                                shape = connectedContainerShape(
+                                    index = 0,
+                                    count = 2,
+                                    outerRadius = outerRadius,
+                                    innerRadius = innerRadius
+                                ),
                                 icon = Icons.Rounded.Speed,
-                                title = localizedLabel("Sensor frame", "Frame source"),
-                                value = formatFpsBackend(diag?.fpsBackend)
-                            )
-                            FasInfoRow(
-                                shape = fasSegmentedShape(1, 4),
-                                icon = Icons.Rounded.Memory,
-                                title = localizedLabel("Sensor CPU", "CPU source"),
-                                value = formatCpuBackend(diag?.cpuBackend)
-                            )
-                            FasInfoRow(
-                                shape = fasSegmentedShape(2, 4),
-                                icon = Icons.Rounded.SportsEsports,
-                                title = localizedLabel("Game aktif", "Active game"),
-                                value = diag?.activePackage?.let { appLabels[it] ?: it } ?: "-"
-                            )
-                            FasInfoRow(
-                                shape = fasSegmentedShape(3, 4),
-                                icon = Icons.Rounded.Tune,
-                                title = localizedLabel("Error / drop", "Errors / drops"),
-                                value = "${diag?.attachErrors ?: 0} / ${diag?.droppedEvents ?: 0}"
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "fas_whitelist_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SportsEsports,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = localizedLabel("Whitelist game", "Game whitelist"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilledTonalButton(
-                        enabled = !busy,
-                        onClick = {
-                            tick()
-                            pickerTarget = FasPickerTarget.WHITELIST
-                        },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(localizedLabel("Tambah", "Add"), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-
-            val wlSorted = config.whitelist.sorted()
-            if (wlSorted.isEmpty()) {
-                item(key = "fas_wl_empty") {
-                    FasEmptyCard(
-                        icon = Icons.Rounded.SportsEsports,
-                        title = localizedLabel("Belum ada game", "No games yet"),
-                        body = localizedLabel(
-                            "Tambahkan game agar probe FAS hanya aktif pada game pilihanmu.",
-                            "Add games so FAS probes only attach to selected titles."
-                        )
-                    )
-                }
-            } else {
-                item(key = "fas_wl_list") {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        wlSorted.forEachIndexed { idx, pkg ->
-                            val ov = config.overrides[pkg]
-                            val gears = (ov?.targetFpsGears ?: config.defaultGears).joinToString("/")
-                            val margin = String.format(Locale.US, "%.1f", ov?.marginFps ?: config.defaultMarginFps)
-                            FasPackageRow(
-                                shape = fasSegmentedShape(idx, wlSorted.size),
-                                title = appLabels[pkg] ?: pkg,
-                                subtitle = "$gears FPS · Margin $margin",
+                                title = localizedLabel("Sumber frame", "Frame source"),
+                                value = formatFpsBackend(diag?.fpsBackend),
+                                highlighted = diag?.fpsBackend != null && diag.fpsBackend != "none",
                                 onClick = {
                                     tick()
-                                    editingOverridePkg = pkg
-                                },
-                                onRemove = {
+                                    showDiagSheet = true
+                                }
+                            )
+                            FasStatusRow(
+                                shape = connectedContainerShape(
+                                    index = 1,
+                                    count = 2,
+                                    outerRadius = outerRadius,
+                                    innerRadius = innerRadius
+                                ),
+                                icon = Icons.Rounded.Memory,
+                                title = localizedLabel("Sumber CPU", "CPU source"),
+                                value = formatCpuBackend(diag?.cpuBackend),
+                                highlighted = diag?.cpuBackend != null && diag.cpuBackend != "none",
+                                onClick = {
                                     tick()
-                                    scope.launch {
-                                        busy = true
-                                        val ok = FasRepository.setWhitelist(pkg, false)
-                                        if (!ok) {
-                                            Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
-                                        }
-                                        refreshAll(includeConfig = true)
-                                        busy = false
-                                    }
+                                    showDiagSheet = true
                                 }
                             )
                         }
@@ -465,80 +675,181 @@ fun FasScreen(onBack: () -> Unit) {
                 }
             }
 
-            item(key = "fas_blacklist_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = localizedLabel("Blacklist anti-tamper", "Anti-tamper blacklist"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilledTonalButton(
-                        enabled = !busy,
-                        onClick = {
-                            tick()
-                            pickerTarget = FasPickerTarget.BLACKLIST
+            item(key = "fas_lists_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FasGroupHeader(
+                        icon = if (activeTab == FasListTab.WHITELIST) {
+                            Icons.Rounded.SportsEsports
+                        } else {
+                            Icons.Rounded.Shield
                         },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(localizedLabel("Tambah", "Add"), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-
-            val blSorted = config.blacklist.sorted()
-            if (blSorted.isEmpty()) {
-                item(key = "fas_bl_empty") {
-                    FasEmptyCard(
-                        icon = Icons.Rounded.Shield,
-                        title = localizedLabel("Blacklist kosong", "Blacklist is empty"),
-                        body = localizedLabel(
-                            "Aplikasi di sini tidak akan pernah disentuh probe eBPF.",
-                            "Apps listed here are strictly excluded from eBPF probes."
-                        )
+                        title = localizedLabel("Daftar aplikasi", "App lists"),
+                        trailing = if (activeTab == FasListTab.WHITELIST) {
+                            "${wlSorted.size}"
+                        } else {
+                            "${blSorted.size}"
+                        }
                     )
-                }
-            } else {
-                item(key = "fas_bl_list") {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        blSorted.forEachIndexed { idx, pkg ->
-                            FasPackageRow(
-                                shape = fasSegmentedShape(idx, blSorted.size),
-                                title = appLabels[pkg] ?: pkg,
-                                subtitle = pkg,
-                                onClick = null,
-                                onRemove = {
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHigh)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FasTabSegment(
+                            label = localizedLabel("Whitelist", "Whitelist"),
+                            count = wlSorted.size,
+                            selected = activeTab == FasListTab.WHITELIST,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (activeTab != FasListTab.WHITELIST) {
                                     tick()
-                                    scope.launch {
-                                        busy = true
-                                        val ok = FasRepository.setBlacklist(pkg, false)
-                                        if (!ok) {
-                                            Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
+                                    activeTab = FasListTab.WHITELIST
+                                }
+                            }
+                        )
+                        FasTabSegment(
+                            label = localizedLabel("Blacklist", "Blacklist"),
+                            count = blSorted.size,
+                            selected = activeTab == FasListTab.BLACKLIST,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (activeTab != FasListTab.BLACKLIST) {
+                                    tick()
+                                    activeTab = FasListTab.BLACKLIST
+                                }
+                            }
+                        )
+                    }
+
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = {
+                            val toBlacklist = targetState == FasListTab.BLACKLIST
+                            val enter = slideInHorizontally(motion.defaultSpatialSpec()) {
+                                if (toBlacklist) it / 8 else -it / 8
+                            } + fadeIn(motion.fastEffectsSpec())
+                            val exit = slideOutHorizontally(motion.fastSpatialSpec()) {
+                                if (toBlacklist) -it / 8 else it / 8
+                            } + fadeOut(motion.fastEffectsSpec())
+                            enter togetherWith exit
+                        },
+                        label = "fasTabContent"
+                    ) { tab ->
+                        when (tab) {
+                            FasListTab.WHITELIST -> {
+                                if (wlSorted.isEmpty()) {
+                                    FasEmptyCard(
+                                        icon = Icons.Rounded.SportsEsports,
+                                        title = localizedLabel("Whitelist kosong", "Whitelist is empty"),
+                                        body = localizedLabel(
+                                            "Tambahkan game agar frekuensi CPU disesuaikan otomatis saat bermain.",
+                                            "Add games so CPU clocks adapt automatically while playing."
+                                        ),
+                                        shape = RoundedCornerShape(outerRadius)
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        wlSorted.forEachIndexed { idx, pkg ->
+                                            val ov = config.overrides[pkg]
+                                            val gears = ov?.targetFpsGears?.takeIf { it.isNotEmpty() } ?: config.defaultGears
+                                            val margin = ov?.marginFps ?: config.defaultMarginFps
+                                            val isRunningNow = !loading && daemonOnline &&
+                                                diag?.activePackage == pkg &&
+                                                (effectiveStatus == FasStatus.ACTIVE_EBPF || effectiveStatus == FasStatus.ACTIVE_FALLBACK)
+
+                                            FasWhitelistGameRow(
+                                                shape = connectedContainerShape(
+                                                    index = idx,
+                                                    count = wlSorted.size,
+                                                    outerRadius = outerRadius,
+                                                    innerRadius = innerRadius
+                                                ),
+                                                packageName = pkg,
+                                                title = appLabels[pkg] ?: pkg,
+                                                gears = gears,
+                                                marginFps = margin,
+                                                isLive = isRunningNow,
+                                                onTune = {
+                                                    tick()
+                                                    editingOverridePkg = pkg
+                                                },
+                                                onRemove = {
+                                                    tick()
+                                                    scope.launch {
+                                                        busy = true
+                                                        val ok = FasRepository.setWhitelist(pkg, false)
+                                                        if (!ok) {
+                                                            Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        refreshAll(includeConfig = true)
+                                                        busy = false
+                                                    }
+                                                }
+                                            )
                                         }
-                                        refreshAll(includeConfig = true)
-                                        busy = false
                                     }
                                 }
-                            )
+                            }
+
+                            FasListTab.BLACKLIST -> {
+                                if (blSorted.isEmpty()) {
+                                    FasEmptyCard(
+                                        icon = Icons.Rounded.Shield,
+                                        title = localizedLabel("Blacklist kosong", "Blacklist is empty"),
+                                        body = localizedLabel(
+                                            "Tambahkan aplikasi perbankan atau game sensitif agar tidak disentuh eBPF.",
+                                            "Add banking apps or sensitive games to keep them excluded from eBPF."
+                                        ),
+                                        shape = RoundedCornerShape(outerRadius)
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        blSorted.forEachIndexed { idx, pkg ->
+                                            FasBlacklistRow(
+                                                shape = connectedContainerShape(
+                                                    index = idx,
+                                                    count = blSorted.size,
+                                                    outerRadius = outerRadius,
+                                                    innerRadius = innerRadius
+                                                ),
+                                                packageName = pkg,
+                                                title = appLabels[pkg] ?: pkg,
+                                                onRemove = {
+                                                    tick()
+                                                    scope.launch {
+                                                        busy = true
+                                                        val ok = FasRepository.setBlacklist(pkg, false)
+                                                        if (!ok) {
+                                                            Toast.makeText(context, daemonErrMsg, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        refreshAll(includeConfig = true)
+                                                        busy = false
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showDiagSheet) {
+        FasDiagnosticsSheet(
+            diag = diag,
+            status = effectiveStatus,
+            appLabels = appLabels,
+            onDismiss = { showDiagSheet = false }
+        )
     }
 
     if (showRiskDialog) {
@@ -562,20 +873,20 @@ fun FasScreen(onBack: () -> Unit) {
     }
 
     pickerTarget?.let { target ->
-        val selectedSet = if (target == FasPickerTarget.WHITELIST) config.whitelist else config.blacklist
-        FasAppPickerDialog(
-            title = if (target == FasPickerTarget.WHITELIST) {
-                localizedLabel("Pilih game whitelist", "Select whitelisted games")
-            } else {
-                localizedLabel("Pilih aplikasi blacklist", "Select blacklisted apps")
-            },
+        val selectedSet = if (target == FasListTab.WHITELIST) config.whitelist else config.blacklist
+        FasAppPickerSheet(
+            target = target,
             apps = installedApps,
+            gamePackages = gamePackages,
             selected = selectedSet,
+            outerRadius = outerRadius,
+            innerRadius = innerRadius,
+            onTick = ::tick,
             onDismiss = { pickerTarget = null },
             onToggle = { pkg, checked ->
                 tick()
                 scope.launch {
-                    val ok = if (target == FasPickerTarget.WHITELIST) {
+                    val ok = if (target == FasListTab.WHITELIST) {
                         FasRepository.setWhitelist(pkg, checked)
                     } else {
                         FasRepository.setBlacklist(pkg, checked)
@@ -595,9 +906,11 @@ fun FasScreen(onBack: () -> Unit) {
             targetFpsGears = config.defaultGears,
             marginFps = config.defaultMarginFps
         )
-        FasOverrideDialog(
+        FasOverrideSheet(
+            packageName = pkg,
             title = appLabels[pkg] ?: pkg,
             initial = existing,
+            onTick = ::tick,
             onDismiss = { editingOverridePkg = null },
             onSave = { updated ->
                 tick()
@@ -616,302 +929,707 @@ fun FasScreen(onBack: () -> Unit) {
     }
 }
 
-private fun fasSegmentedShape(index: Int, count: Int): Shape {
-    val outer = 26.dp
-    val inner = 4.dp
-    return when {
-        count <= 1 -> RoundedCornerShape(outer)
-        index == 0 -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
-        index == count - 1 -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
-        else -> RoundedCornerShape(inner)
-    }
-}
-
-@Composable
-private fun FasGroupHeader(icon: ImageVector, title: String) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = scheme.primary,
-            modifier = Modifier.size(18.dp)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = scheme.primary
-        )
-    }
-}
-
 @Composable
 private fun FasHeroCard(
     daemonOnline: Boolean,
     loading: Boolean,
-    mode: FasSchedulerMode,
-    status: FasStatus,
-    fpsBackend: String,
-    cpuBackend: String,
-    targetFps: Int?,
-    perfIndex: Double,
-    note: String?
-) {
-    val scheme = MaterialTheme.colorScheme
-    val (bg, fg) = when {
-        !daemonOnline -> scheme.errorContainer to scheme.onErrorContainer
-        status == FasStatus.ACTIVE_EBPF -> scheme.primaryContainer to scheme.onPrimaryContainer
-        status == FasStatus.ACTIVE_FALLBACK -> scheme.secondaryContainer to scheme.onSecondaryContainer
-        status == FasStatus.KERNEL_UNSUPPORTED || status == FasStatus.BLACKLISTED ->
-            scheme.errorContainer to scheme.onErrorContainer
-        status == FasStatus.PAUSED_LOADING || status == FasStatus.PAUSED_FREEFORM ->
-            scheme.tertiaryContainer to scheme.onTertiaryContainer
-        else -> scheme.surfaceContainerHigh to scheme.onSurface
-    }
-
-    val statusTitle = when {
-        loading -> localizedLabel("Memeriksa daemon...", "Checking daemon...")
-        !daemonOnline -> localizedLabel("Daemon offline", "Daemon offline")
-        mode == FasSchedulerMode.STATIC -> localizedLabel("Mode profil biasa", "Standard profile mode")
-        status == FasStatus.ACTIVE_EBPF -> localizedLabel("FAS aktif (eBPF)", "FAS active (eBPF)")
-        status == FasStatus.ACTIVE_FALLBACK -> localizedLabel("FAS aktif (fallback)", "FAS active (fallback)")
-        status == FasStatus.WAITING_GAME -> localizedLabel("Menunggu game", "Waiting for game")
-        status == FasStatus.PAUSED_LOADING -> localizedLabel("Dijeda (loading)", "Paused (loading)")
-        status == FasStatus.PAUSED_FREEFORM -> localizedLabel("Dijeda (jendela mengambang)", "Paused (freeform)")
-        status == FasStatus.KERNEL_UNSUPPORTED -> localizedLabel("Kernel tidak mendukung eBPF", "Kernel lacks eBPF")
-        status == FasStatus.BLACKLISTED -> localizedLabel("Diblokir blacklist", "Blocked by blacklist")
-        else -> localizedLabel("FAS nonaktif", "FAS disabled")
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(bg)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(fg.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(
-                        color = fg,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(22.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = when (status) {
-                            FasStatus.KERNEL_UNSUPPORTED, FasStatus.BLACKLISTED -> Icons.Rounded.WarningAmber
-                            FasStatus.ACTIVE_EBPF, FasStatus.ACTIVE_FALLBACK -> Icons.Rounded.AutoGraph
-                            else -> Icons.Rounded.Speed
-                        },
-                        contentDescription = null,
-                        tint = fg,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = statusTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = fg,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!note.isNullOrBlank() && mode == FasSchedulerMode.FAS) {
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = fg.copy(alpha = 0.8f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        if (mode == FasSchedulerMode.FAS && daemonOnline) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FasBadgeChip(formatFpsBackend(fpsBackend), fg)
-                FasBadgeChip(formatCpuBackend(cpuBackend), fg)
-                if (targetFps != null) {
-                    FasBadgeChip("$targetFps FPS", fg)
-                }
-                if (perfIndex > 0.0) {
-                    FasBadgeChip("Perf ${(perfIndex * 100.0).toInt()}%", fg)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FasBadgeChip(label: String, fg: Color) {
-    Surface(
-        shape = CircleShape,
-        color = fg.copy(alpha = 0.12f)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.SemiBold,
-            color = fg,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
-    }
-}
-
-@Composable
-private fun FasModePill(
-    label: String,
-    selected: Boolean,
     enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    busy: Boolean,
+    status: FasStatus,
+    diag: FasDiagnostics?,
+    activeAppLabel: String?,
+    whitelistCount: Int,
+    outerRadius: Dp,
+    onToggleEnabled: (Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    val bg by animateColorAsState(
-        targetValue = if (selected) scheme.primary else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "fasModeBg"
+    val isLive = !loading && enabled && daemonOnline &&
+        (status == FasStatus.ACTIVE_EBPF || status == FasStatus.ACTIVE_FALLBACK)
+    val isError = !loading && (!daemonOnline ||
+        (enabled && (status == FasStatus.KERNEL_UNSUPPORTED || status == FasStatus.BLACKLISTED)))
+    val isPaused = !loading && enabled && daemonOnline &&
+        (status == FasStatus.PAUSED_LOADING || status == FasStatus.PAUSED_FREEFORM)
+
+    val containerBg by animateColorAsState(
+        targetValue = when {
+            isError -> scheme.errorContainer
+            loading || !enabled -> scheme.surfaceContainerLow
+            isPaused -> scheme.tertiaryContainer
+            else -> scheme.primaryContainer
+        },
+        animationSpec = motion.defaultEffectsSpec<Color>(),
+        label = "fasHeroBg"
     )
-    val fg by animateColorAsState(
-        targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "fasModeFg"
+    val contentFg by animateColorAsState(
+        targetValue = when {
+            isError -> scheme.onErrorContainer
+            loading || !enabled -> scheme.onSurface
+            isPaused -> scheme.onTertiaryContainer
+            else -> scheme.onPrimaryContainer
+        },
+        animationSpec = motion.defaultEffectsSpec<Color>(),
+        label = "fasHeroFg"
+    )
+    val iconBoxBg by animateColorAsState(
+        targetValue = when {
+            isError -> scheme.onErrorContainer.copy(alpha = 0.14f)
+            !loading && enabled && daemonOnline && isPaused -> scheme.tertiary
+            !loading && enabled && daemonOnline -> scheme.primary
+            else -> scheme.surfaceContainerHighest
+        },
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fasHeroIconBg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            isError -> scheme.onErrorContainer
+            !loading && enabled && daemonOnline && isPaused -> scheme.onTertiary
+            !loading && enabled && daemonOnline -> scheme.onPrimary
+            else -> scheme.onSurfaceVariant
+        },
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fasHeroIconTint"
     )
 
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(bg)
-            .semantics { role = Role.RadioButton }
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 11.dp),
-        contentAlignment = Alignment.Center
+    val perfIndex = diag?.perfIndex ?: 0.0
+    val animatedPerf by animateFloatAsState(
+        targetValue = perfIndex.toFloat().coerceIn(0f, 1f),
+        animationSpec = motion.defaultSpatialSpec<Float>(),
+        label = "fasHeroPerf"
+    )
+
+    val headlineText = when {
+        loading -> localizedLabel("Memuat", "Loading")
+        !daemonOnline -> localizedLabel("Offline", "Offline")
+        !enabled -> localizedLabel("Nonaktif", "Off")
+        status == FasStatus.ACTIVE_EBPF -> localizedLabel("Aktif · eBPF", "Active · eBPF")
+        status == FasStatus.ACTIVE_FALLBACK -> localizedLabel("Aktif · Fallback", "Active · Fallback")
+        status == FasStatus.PAUSED_LOADING -> localizedLabel("Dijeda · Loading", "Paused · Loading")
+        status == FasStatus.PAUSED_FREEFORM -> localizedLabel("Dijeda · Freeform", "Paused · Freeform")
+        status == FasStatus.KERNEL_UNSUPPORTED -> localizedLabel("Tidak didukung", "Unsupported")
+        status == FasStatus.BLACKLISTED -> localizedLabel("Diblokir", "Blacklisted")
+        else -> localizedLabel("Aktif", "Active")
+    }
+
+    val sublineText = when {
+        loading -> localizedLabel("Menghubungkan ke luminad", "Connecting to luminad")
+        !daemonOnline -> localizedLabel("Jalankan daemon dari Beranda", "Start daemon from Home")
+        !enabled -> localizedLabel("Penjadwalan frekuensi adaptif", "Adaptive frequency scaling")
+        !diag?.note.isNullOrBlank() -> diag?.note.orEmpty()
+        isLive && activeAppLabel != null -> activeAppLabel
+        whitelistCount == 0 -> localizedLabel("Belum ada game", "No games yet")
+        else -> localizedLabel("$whitelistCount game di whitelist", "$whitelistCount games whitelisted")
+    }
+
+    val nestedRadius = (outerRadius - 8.dp).coerceAtLeast(14.dp)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(outerRadius),
+        color = containerBg
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(iconBoxBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        loading -> CircularWavyProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = iconTint,
+                            trackColor = iconTint.copy(alpha = 0.24f)
+                        )
+                        isLive && diag?.activePackage != null -> FasAppIcon(
+                            packageName = diag.activePackage,
+                            contentDescription = activeAppLabel,
+                            fallbackIcon = Icons.Rounded.AutoGraph,
+                            size = 48.dp,
+                            cornerRadius = 14.dp
+                        )
+                        else -> Icon(
+                            imageVector = when {
+                                isError -> Icons.Rounded.WarningAmber
+                                enabled -> Icons.Rounded.AutoGraph
+                                else -> Icons.Rounded.Speed
+                            },
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = headlineText,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = fasNoPad
+                        ),
+                        color = contentFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = sublineText,
+                        style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
+                        color = contentFg.copy(alpha = 0.80f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Switch(
+                    checked = !loading && daemonOnline && enabled,
+                    enabled = !busy && !loading && daemonOnline,
+                    onCheckedChange = onToggleEnabled,
+                    thumbContent = {
+                        Icon(
+                            imageVector = if (!loading && daemonOnline && enabled) {
+                                Icons.Rounded.Check
+                            } else {
+                                Icons.Rounded.Close
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
+                )
+            }
+
+            if (isLive && (diag?.targetFps != null || perfIndex > 0.0)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(nestedRadius))
+                        .background(contentFg.copy(alpha = 0.08f))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = localizedLabel("Target FPS", "Target FPS"),
+                                style = MaterialTheme.typography.labelSmall.copy(platformStyle = fasNoPad),
+                                color = contentFg.copy(alpha = 0.72f)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                OdometerNumber(
+                                    value = diag?.targetFps?.toString() ?: "--",
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = contentFg
+                                )
+                                Text(
+                                    text = "FPS",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        platformStyle = fasNoPad
+                                    ),
+                                    color = contentFg.copy(alpha = 0.72f)
+                                )
+                            }
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = localizedLabel("Indeks performa", "Perf index"),
+                                style = MaterialTheme.typography.labelSmall.copy(platformStyle = fasNoPad),
+                                color = contentFg.copy(alpha = 0.72f)
+                            )
+                            OdometerNumber(
+                                value = "${(perfIndex * 100.0).toInt()}%",
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = contentFg
+                            )
+                        }
+                    }
+
+                    LinearWavyProgressIndicator(
+                        progress = { animatedPerf },
+                        color = contentFg,
+                        trackColor = contentFg.copy(alpha = 0.20f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun FasInfoRow(
+private fun FasStatusRow(
     shape: Shape,
     icon: ImageVector,
     title: String,
     value: String,
-    highlight: Boolean = false
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (highlight) scheme.error else scheme.primary,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = scheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            color = if (highlight) scheme.error else scheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun FasPackageRow(
-    shape: Shape,
-    title: String,
-    subtitle: String,
-    onClick: (() -> Unit)?,
-    onRemove: () -> Unit
+    highlighted: Boolean,
+    onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) pressScale(src, 0.99f, true) else Modifier)
+            .then(pressScale(src, 0.985f))
             .clip(shape)
-            .background(scheme.surfaceContainerHigh)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(interactionSource = src, indication = null, onClick = onClick)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            .background(scheme.surfaceContainerLow)
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(
+                    if (highlighted) scheme.primary.copy(alpha = 0.14f)
+                    else scheme.surfaceContainerHigh
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (highlighted) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = fasNoPad
+            ),
+            color = scheme.onSurface,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+                platformStyle = fasNoPad
+            ),
+            color = if (highlighted) scheme.primary else scheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun FasTabSegment(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val corner by animateDpAsState(
+        targetValue = if (selected) 22.dp else 14.dp,
+        animationSpec = motion.fastSpatialSpec<Dp>(),
+        label = "fasTabCorner"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fasTabBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fasTabFg"
+    )
+    val countBg by animateColorAsState(
+        targetValue = if (selected) {
+            scheme.onSecondaryContainer.copy(alpha = 0.14f)
+        } else {
+            scheme.surfaceContainerHighest
+        },
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fasTabCountBg"
+    )
+    val src = remember { MutableInteractionSource() }
+
+    Row(
+        modifier = modifier
+            .height(38.dp)
+            .then(pressScale(src, 0.96f))
+            .clip(RoundedCornerShape(corner))
+            .background(bg)
+            .semantics { role = Role.Tab }
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(platformStyle = fasNoPad),
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(countBg)
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "$count",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = fasNoPad
+                ),
+                color = fg,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun FasGearStrip(
+    selectedGears: Set<Int>,
+    interactive: Boolean,
+    containerColor: Color,
+    height: Dp,
+    onToggleGear: ((Int) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val peakGear = selectedGears.maxOrNull()
+
+    Row(
+        modifier = modifier
+            .height(height)
+            .clip(CircleShape)
+            .background(containerColor)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DEFAULT_FAS_GEARS.forEachIndexed { idx, gear ->
+            val selected = gear in selectedGears
+            val isPeak = selected && gear == peakGear
+            val segShape = when (idx) {
+                0 -> RoundedCornerShape(
+                    topStart = height / 2,
+                    bottomStart = height / 2,
+                    topEnd = 6.dp,
+                    bottomEnd = 6.dp
+                )
+                DEFAULT_FAS_GEARS.lastIndex -> RoundedCornerShape(
+                    topStart = 6.dp,
+                    bottomStart = 6.dp,
+                    topEnd = height / 2,
+                    bottomEnd = height / 2
+                )
+                else -> RoundedCornerShape(6.dp)
+            }
+            val bg by animateColorAsState(
+                targetValue = when {
+                    isPeak -> scheme.primary
+                    selected -> scheme.secondaryContainer
+                    else -> Color.Transparent
+                },
+                animationSpec = motion.fastEffectsSpec<Color>(),
+                label = "fasGearSegBg"
+            )
+            val fg by animateColorAsState(
+                targetValue = when {
+                    isPeak -> scheme.onPrimary
+                    selected -> scheme.onSecondaryContainer
+                    else -> scheme.onSurfaceVariant.copy(alpha = 0.45f)
+                },
+                animationSpec = motion.fastEffectsSpec<Color>(),
+                label = "fasGearSegFg"
+            )
+            val src = remember(gear) { MutableInteractionSource() }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(segShape)
+                    .background(bg)
+                    .then(
+                        if (interactive && onToggleGear != null) {
+                            Modifier
+                                .semantics {
+                                    role = Role.Checkbox
+                                    toggleableState = if (selected) ToggleableState.On else ToggleableState.Off
+                                }
+                                .clickable(interactionSource = src, indication = null) {
+                                    onToggleGear(gear)
+                                }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "$gear",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = fasNoPad
+                    ),
+                    color = fg,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FasWhitelistGameRow(
+    shape: Shape,
+    packageName: String,
+    title: String,
+    gears: List<Int>,
+    marginFps: Double,
+    isLive: Boolean,
+    onTune: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val src = remember { MutableInteractionSource() }
+    val peakGear = remember(gears) { gears.maxOrNull() ?: 60 }
+    val marginStr = remember(marginFps) { String.format(Locale.US, "±%.1f", marginFps) }
+    val bgColor = if (isLive) {
+        scheme.primaryContainer.copy(alpha = 0.42f)
+    } else {
+        scheme.surfaceContainerLow
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(pressScale(src, 0.985f))
+            .clip(shape)
+            .clickable(interactionSource = src, indication = null, onClick = onTune),
+        shape = shape,
+        color = bgColor
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FasAppIcon(
+                packageName = packageName,
+                contentDescription = title,
+                fallbackIcon = Icons.Rounded.SportsEsports,
+                size = 44.dp,
+                cornerRadius = 13.dp
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = fasNoPad
+                        ),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isLive) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(scheme.primary)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = localizedLabel("Aktif", "Live"),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    platformStyle = fasNoPad
+                                ),
+                                color = scheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = packageName,
+                    style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = scheme.secondaryContainer
+            ) {
+                Text(
+                    text = "$peakGear · $marginStr",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = fasNoPad
+                    ),
+                    color = scheme.onSecondaryContainer,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = localizedLabel("Hapus dari whitelist", "Remove from whitelist"),
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FasBlacklistRow(
+    shape: Shape,
+    packageName: String,
+    title: String,
+    onRemove: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        FasAppIcon(
+            packageName = packageName,
+            contentDescription = title,
+            fallbackIcon = Icons.Rounded.Shield,
+            size = 44.dp,
+            cornerRadius = 13.dp,
+            showShieldBadge = true
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = fasNoPad
+                ),
                 color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                text = packageName,
+                style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onRemove) {
+        Surface(
+            shape = CircleShape,
+            color = scheme.tertiaryContainer
+        ) {
+            Text(
+                text = localizedLabel("Dikecualikan", "Excluded"),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = fasNoPad
+                ),
+                color = scheme.onTertiaryContainer,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+        }
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier.size(34.dp)
+        ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = localizedLabel("Hapus", "Remove"),
-                tint = scheme.onSurfaceVariant
+                contentDescription = localizedLabel("Hapus dari blacklist", "Remove from blacklist"),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -921,29 +1639,39 @@ private fun FasPackageRow(
 private fun FasEmptyCard(
     icon: ImageVector,
     title: String,
-    body: String
+    body: String,
+    shape: Shape
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 24.dp, vertical = 22.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = scheme.primary,
-            modifier = Modifier.size(26.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            color = scheme.onSurface
+            color = scheme.onSurface,
+            textAlign = TextAlign.Center
         )
         Text(
             text = body,
@@ -951,6 +1679,1014 @@ private fun FasEmptyCard(
             color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun FasDiagnosticsSheet(
+    diag: FasDiagnostics?,
+    status: FasStatus,
+    appLabels: Map<String, String>,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAmoled = scheme.surfaceContainerLowest == Color.Black
+    val scrim = if (isAmoled) Color.Black.copy(alpha = 0.5f) else scheme.scrim.copy(alpha = 0.32f)
+    val sheetBg = lerp(scheme.surfaceContainerLow, scheme.primary, 0.05f)
+
+    val activePkg = diag?.activePackage
+    val activeName = activePkg?.let { appLabels[it] ?: it } ?: "-"
+    val errCount = diag?.attachErrors ?: 0L
+    val dropCount = diag?.droppedEvents ?: 0L
+    val perfIndex = diag?.perfIndex ?: 0.0
+    val animPerf by animateFloatAsState(
+        targetValue = perfIndex.toFloat().coerceIn(0f, 1f),
+        animationSpec = motion.defaultSpatialSpec<Float>(),
+        label = "diagPerf"
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = sheetBg,
+        scrimColor = scrim,
+        tonalElevation = 1.dp,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets.statusBars }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(scheme.onSurfaceVariant.copy(alpha = 0.4f))
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = localizedLabel("Diagnostik engine", "Engine diagnostics"),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = localizedLabel(
+                        "Status sensor frame, utilitas CPU, dan probe eBPF real-time",
+                        "Real-time frame source, CPU sampler, and eBPF probe status"
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant
+                )
+            }
+
+            if (perfIndex > 0.0 || diag?.targetFps != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = localizedLabel("Indeks performa aktif", "Active performance index"),
+                            style = MaterialTheme.typography.labelLarge.copy(platformStyle = fasNoPad),
+                            color = scheme.onSurface
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (diag?.targetFps != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(scheme.primaryContainer)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "${diag.targetFps} FPS",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum",
+                                            platformStyle = fasNoPad
+                                        ),
+                                        color = scheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${(perfIndex * 100.0).toInt()}%",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = fasNoPad
+                                ),
+                                color = scheme.primary
+                            )
+                        }
+                    }
+                    LinearWavyProgressIndicator(
+                        progress = { animPerf },
+                        color = scheme.primary,
+                        trackColor = scheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    FasDiagCell(
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 4.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+                        icon = Icons.Rounded.Speed,
+                        label = localizedLabel("Sumber frame", "Frame source"),
+                        value = formatFpsBackend(diag?.fpsBackend),
+                        highlighted = diag?.fpsBackend != null && diag.fpsBackend != "none",
+                        modifier = Modifier.weight(1f)
+                    )
+                    FasDiagCell(
+                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 24.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+                        icon = Icons.Rounded.Memory,
+                        label = localizedLabel("Sumber CPU", "CPU source"),
+                        value = formatCpuBackend(diag?.cpuBackend),
+                        highlighted = diag?.cpuBackend != null && diag.cpuBackend != "none",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    FasDiagCell(
+                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 24.dp, bottomEnd = 4.dp),
+                        icon = Icons.Rounded.SportsEsports,
+                        appPackage = activePkg,
+                        label = localizedLabel("Game aktif", "Active game"),
+                        value = activeName,
+                        highlighted = activePkg != null,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FasDiagCell(
+                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 4.dp, bottomEnd = 24.dp),
+                        icon = Icons.Rounded.Tune,
+                        label = localizedLabel("Error / drop", "Errors / drops"),
+                        value = "$errCount / $dropCount",
+                        isAlert = errCount > 0L || dropCount > 0L,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (!diag?.note.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (status == FasStatus.KERNEL_UNSUPPORTED || status == FasStatus.BLACKLISTED) {
+                        scheme.errorContainer
+                    } else {
+                        scheme.surfaceContainerHigh
+                    }
+                ) {
+                    Text(
+                        text = diag?.note.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (status == FasStatus.KERNEL_UNSUPPORTED || status == FasStatus.BLACKLISTED) {
+                            scheme.onErrorContainer
+                        } else {
+                            scheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Button(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
+                ) {
+                    Text(localizedLabel("Tutup", "Close"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FasDiagCell(
+    shape: Shape,
+    icon: ImageVector,
+    label: String,
+    value: String,
+    appPackage: String? = null,
+    highlighted: Boolean = false,
+    isAlert: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = scheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (appPackage != null) {
+                FasAppIcon(
+                    packageName = appPackage,
+                    contentDescription = value,
+                    fallbackIcon = icon,
+                    size = 34.dp,
+                    cornerRadius = 10.dp
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            when {
+                                isAlert -> scheme.errorContainer
+                                highlighted -> scheme.primary.copy(alpha = 0.14f)
+                                else -> scheme.surfaceContainerHighest
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = when {
+                            isAlert -> scheme.onErrorContainer
+                            highlighted -> scheme.primary
+                            else -> scheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(platformStyle = fasNoPad),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = fasNoPad
+                    ),
+                    color = if (isAlert) scheme.error else scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FasAppPickerSheet(
+    target: FasListTab,
+    apps: List<FasAppEntry>,
+    gamePackages: Set<String>,
+    selected: Set<String>,
+    outerRadius: Dp,
+    innerRadius: Dp,
+    onTick: () -> Unit,
+    onDismiss: () -> Unit,
+    onToggle: (String, Boolean) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAmoled = scheme.surfaceContainerLowest == Color.Black
+    val scrim = if (isAmoled) Color.Black.copy(alpha = 0.5f) else scheme.scrim.copy(alpha = 0.32f)
+    val sheetBg = lerp(scheme.surfaceContainerLow, scheme.primary, 0.05f)
+
+    val initialSelected = remember(target) { selected }
+    val hasDetectedGames = remember(apps, gamePackages) {
+        apps.any { it.packageName in gamePackages }
+    }
+    var filter by remember(target, hasDetectedGames) {
+        mutableStateOf(
+            if (target == FasListTab.WHITELIST && hasDetectedGames) {
+                FasPickerFilter.GAMES
+            } else {
+                FasPickerFilter.APPS
+            }
+        )
+    }
+    var query by remember { mutableStateOf("") }
+
+    val filtered = remember(apps, gamePackages, filter, query, initialSelected) {
+        val q = query.trim().lowercase(Locale.ROOT)
+        val base = if (q.isNotEmpty()) {
+            apps.filter {
+                it.label.lowercase(Locale.ROOT).contains(q) ||
+                    it.packageName.lowercase(Locale.ROOT).contains(q)
+            }
+        } else {
+            when (filter) {
+                FasPickerFilter.GAMES -> apps.filter {
+                    it.packageName in gamePackages || it.packageName in initialSelected
+                }
+                FasPickerFilter.APPS -> apps.filter {
+                    !it.isSystem || it.packageName in initialSelected
+                }
+                FasPickerFilter.ALL -> apps
+            }
+        }
+        base.sortedWith(
+            compareByDescending<FasAppEntry> { it.packageName in initialSelected }
+                .thenByDescending { it.packageName in gamePackages }
+                .thenBy { it.label.lowercase(Locale.ROOT) }
+        )
+    }
+
+    val closeSheet: () -> Unit = {
+        scope.launch {
+            sheetState.hide()
+        }.invokeOnCompletion {
+            if (!sheetState.isVisible) onDismiss()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = sheetBg,
+        scrimColor = scrim,
+        tonalElevation = 1.dp,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets.statusBars }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(scheme.onSurfaceVariant.copy(alpha = 0.4f))
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (target == FasListTab.WHITELIST) {
+                            localizedLabel("Pilih game", "Select games")
+                        } else {
+                            localizedLabel("Pilih aplikasi", "Select apps")
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (target == FasListTab.WHITELIST) {
+                            localizedLabel("Ketuk untuk memilih, lalu tekan Selesai.", "Tap to select, then tap Done.")
+                        } else {
+                            localizedLabel("Aplikasi terpilih dikecualikan dari eBPF.", "Selected apps are excluded from eBPF.")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.primaryContainer
+                ) {
+                    Text(
+                        text = "${selected.size}",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = fasNoPad
+                        ),
+                        color = scheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .height(46.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = localizedLabel("Cari nama atau paket...", "Search name or package..."),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+                        cursorBrush = SolidColor(scheme.primary),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                AnimatedVisibility(
+                    visible = query.isNotEmpty(),
+                    enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(initialScale = 0.8f),
+                    exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(targetScale = 0.8f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHighest)
+                            .clickable { query = "" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = localizedLabel("Hapus pencarian", "Clear search"),
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+
+            if (query.isEmpty()) {
+                val filterTabs = listOf(
+                    FasPickerFilter.GAMES to localizedLabel("Game", "Games"),
+                    FasPickerFilter.APPS to localizedLabel("Aplikasi", "Apps"),
+                    FasPickerFilter.ALL to localizedLabel("Semua", "All")
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    filterTabs.forEach { (tab, lbl) ->
+                        val active = filter == tab
+                        val pillBg by animateColorAsState(
+                            targetValue = if (active) scheme.secondaryContainer else Color.Transparent,
+                            animationSpec = motion.fastEffectsSpec<Color>(),
+                            label = "fasFilterBg"
+                        )
+                        val pillFg by animateColorAsState(
+                            targetValue = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            animationSpec = motion.fastEffectsSpec<Color>(),
+                            label = "fasFilterFg"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(pillBg)
+                                .semantics { role = Role.Tab }
+                                .clickable {
+                                    if (!active) {
+                                        onTick()
+                                        filter = tab
+                                    }
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lbl,
+                                style = MaterialTheme.typography.labelMedium.copy(platformStyle = fasNoPad),
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = pillFg,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (filtered.isEmpty()) {
+                    item(key = "picker_empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(outerRadius))
+                                .background(scheme.surfaceContainerHigh)
+                                .padding(vertical = 28.dp, horizontal = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = localizedLabel("Tidak ada hasil", "No matching apps"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = localizedLabel(
+                                    "Coba kata kunci lain atau tab Semua.",
+                                    "Try another query or the All tab."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = filtered,
+                        key = { _, app -> app.packageName }
+                    ) { idx, app ->
+                        val isSelected = app.packageName in selected
+                        val rowBg by animateColorAsState(
+                            targetValue = if (isSelected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                            animationSpec = motion.fastEffectsSpec<Color>(),
+                            label = "fasPickerRowBg"
+                        )
+                        val rowFg = if (isSelected) scheme.onSecondaryContainer else scheme.onSurface
+                        val rowSub = if (isSelected) {
+                            scheme.onSecondaryContainer.copy(alpha = 0.78f)
+                        } else {
+                            scheme.onSurfaceVariant
+                        }
+                        val src = remember(app.packageName) { MutableInteractionSource() }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(pressScale(src, 0.99f))
+                                .clip(
+                                    connectedContainerShape(
+                                        index = idx,
+                                        count = filtered.size,
+                                        outerRadius = outerRadius,
+                                        innerRadius = innerRadius
+                                    )
+                                )
+                                .background(rowBg)
+                                .semantics {
+                                    role = Role.Checkbox
+                                    toggleableState = if (isSelected) ToggleableState.On else ToggleableState.Off
+                                }
+                                .clickable(interactionSource = src, indication = null) {
+                                    onToggle(app.packageName, !isSelected)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            FasAppIcon(
+                                packageName = app.packageName,
+                                contentDescription = app.label,
+                                fallbackIcon = if (app.packageName in gamePackages) Icons.Rounded.SportsEsports else Icons.Rounded.Speed,
+                                size = 40.dp,
+                                cornerRadius = 12.dp
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = app.label,
+                                    style = MaterialTheme.typography.titleSmall.copy(platformStyle = fasNoPad),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = rowFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = app.packageName,
+                                    style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
+                                    color = rowSub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) scheme.primary else scheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = localizedLabel("Dipilih", "Selected"),
+                                        tint = scheme.onPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Button(
+                    onClick = {
+                        onTick()
+                        closeSheet()
+                    },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = localizedLabel("Selesai", "Done"),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FasOverrideSheet(
+    packageName: String,
+    title: String,
+    initial: FasGameOverride,
+    onTick: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (FasGameOverride) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAmoled = scheme.surfaceContainerLowest == Color.Black
+    val scrim = if (isAmoled) Color.Black.copy(alpha = 0.5f) else scheme.scrim.copy(alpha = 0.32f)
+    val sheetBg = lerp(scheme.surfaceContainerLow, scheme.primary, 0.05f)
+
+    var gears by remember(initial) { mutableStateOf(initial.targetFpsGears.toSet()) }
+    var margin by remember(initial) { mutableDoubleStateOf(initial.marginFps) }
+
+    val quickPresets = remember {
+        listOf(
+            "60" to setOf(30, 60),
+            "90" to setOf(30, 60, 90),
+            "120" to setOf(30, 60, 90, 120),
+            "ALL" to DEFAULT_FAS_GEARS.toSet()
+        )
+    }
+
+    val closeSheet: (() -> Unit) -> Unit = { after ->
+        scope.launch {
+            sheetState.hide()
+        }.invokeOnCompletion {
+            if (!sheetState.isVisible) {
+                onDismiss()
+                after()
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = sheetBg,
+        scrimColor = scrim,
+        tonalElevation = 1.dp,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets.statusBars }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(scheme.onSurfaceVariant.copy(alpha = 0.4f))
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FasAppIcon(
+                    packageName = packageName,
+                    contentDescription = title,
+                    fallbackIcon = Icons.Rounded.SportsEsports,
+                    size = 44.dp,
+                    cornerRadius = 13.dp
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = localizedLabel("Target FPS", "Target FPS"),
+                            style = MaterialTheme.typography.titleSmall.copy(platformStyle = fasNoPad),
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            quickPresets.forEach { (tag, presetSet) ->
+                                val matched = gears == presetSet
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (matched) scheme.secondaryContainer else scheme.surfaceContainerHighest)
+                                        .clickable {
+                                            onTick()
+                                            gears = presetSet
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (tag == "ALL") localizedLabel("Semua", "All") else tag,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum",
+                                            platformStyle = fasNoPad
+                                        ),
+                                        color = if (matched) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    FasGearStrip(
+                        selectedGears = gears,
+                        interactive = true,
+                        containerColor = scheme.surfaceContainerHighest,
+                        height = 42.dp,
+                        onToggleGear = { gear ->
+                            onTick()
+                            gears = if (gear in gears && gears.size > 1) {
+                                gears - gear
+                            } else {
+                                gears + gear
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(
+                        text = localizedLabel(
+                            "Ketuk tiap angka untuk mengaktifkan atau menonaktifkan target.",
+                            "Tap each step to enable or disable a target."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = localizedLabel("Margin FPS", "FPS margin"),
+                            style = MaterialTheme.typography.titleSmall.copy(platformStyle = fasNoPad),
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(scheme.primaryContainer)
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "±%.1f FPS", margin),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = fasNoPad
+                                ),
+                                color = scheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = localizedLabel(
+                            "Toleransi turun FPS sebelum frekuensi dinaikkan (lebih kecil lebih responsif).",
+                            "Allowed FPS dip before scaling up (smaller is more responsive)."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHighest)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        FAS_MARGIN_OPTIONS.forEach { opt ->
+                            val selected = abs(margin - opt) < 0.01
+                            val pillBg by animateColorAsState(
+                                targetValue = if (selected) scheme.primary else Color.Transparent,
+                                animationSpec = motion.fastEffectsSpec<Color>(),
+                                label = "fasMarginBg"
+                            )
+                            val pillFg by animateColorAsState(
+                                targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                animationSpec = motion.fastEffectsSpec<Color>(),
+                                label = "fasMarginFg"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(pillBg)
+                                    .semantics { role = Role.RadioButton }
+                                    .clickable {
+                                        onTick()
+                                        margin = opt
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1f", opt),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                        platformStyle = fasNoPad
+                                    ),
+                                    color = pillFg,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                ) {
+                    TextButton(onClick = { closeSheet {} }) {
+                        Text(localizedLabel("Batal", "Cancel"))
+                    }
+                    Button(
+                        shape = CircleShape,
+                        onClick = {
+                            val result = FasGameOverride(
+                                enabled = true,
+                                targetFpsGears = gears.toList().sorted().ifEmpty { DEFAULT_FAS_GEARS },
+                                marginFps = margin.coerceIn(0.0, 10.0)
+                            )
+                            closeSheet { onSave(result) }
+                        }
+                    ) {
+                        Text(localizedLabel("Simpan perubahan", "Save changes"))
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -981,7 +2717,7 @@ private fun FasRiskDialog(
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(min = 280.dp, max = 380.dp)
+                    .widthIn(min = 280.dp, max = 340.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1017,8 +2753,8 @@ private fun FasRiskDialog(
                     )
                     Text(
                         text = localizedLabel(
-                            "FAS memasang uprobe eBPF pada game whitelist untuk membaca frametime. Anti-cheat tertentu dapat mendeteksi hook tersebut. Gunakan blacklist untuk aplikasi perbankan/anti-tamper.",
-                            "FAS attaches an eBPF uprobe to whitelisted games to read frametimes. Some anti-cheat systems may detect it. Add banking/anti-tamper apps to the blacklist."
+                            "FAS memasang uprobe eBPF pada game whitelist untuk membaca frametime. Anti-cheat tertentu dapat mendeteksi hook tersebut. Gunakan blacklist untuk aplikasi perbankan atau anti-tamper.",
+                            "FAS attaches an eBPF uprobe to whitelisted games to read frametimes. Some anti-cheat systems may detect it. Add banking or anti-tamper apps to the blacklist."
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
@@ -1034,6 +2770,7 @@ private fun FasRiskDialog(
                         }
                         Button(
                             onClick = onConfirm,
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = scheme.error,
                                 contentColor = scheme.onError
@@ -1048,294 +2785,14 @@ private fun FasRiskDialog(
     }
 }
 
-@Composable
-private fun FasAppPickerDialog(
-    title: String,
-    apps: List<FasAppEntry>,
-    selected: Set<String>,
-    onDismiss: () -> Unit,
-    onToggle: (String, Boolean) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val isAmoled = scheme.surfaceContainerLowest == Color.Black
-    val scrim = if (isAmoled) Color.Black.copy(alpha = 0.5f) else scheme.scrim.copy(alpha = 0.32f)
-    var query by remember { mutableStateOf("") }
-    val filtered = remember(apps, query) {
-        val q = query.trim().lowercase()
-        apps.filter {
-            (!it.isSystem || q.isNotEmpty()) &&
-                (q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q))
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrim)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(min = 320.dp, max = 400.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
-                shape = RoundedCornerShape(28.dp),
-                color = scheme.surfaceContainerHigh
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = scheme.onSurface
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(scheme.surfaceContainerHighest)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    text = localizedLabel("Cari aplikasi...", "Search apps..."),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = scheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                )
-                            }
-                            BasicTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
-                                cursorBrush = SolidColor(scheme.primary),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        itemsIndexed(
-                            items = filtered,
-                            key = { _, app -> app.packageName }
-                        ) { idx, app ->
-                            val isSelected = app.packageName in selected
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(fasSegmentedShape(idx, filtered.size))
-                                    .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainerLow)
-                                    .clickable { onToggle(app.packageName, !isSelected) }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = app.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = app.packageName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) {
-                                            scheme.onPrimaryContainer.copy(alpha = 0.78f)
-                                        } else {
-                                            scheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = scheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(localizedLabel("Selesai", "Done"))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FasOverrideDialog(
-    title: String,
-    initial: FasGameOverride,
-    onDismiss: () -> Unit,
-    onSave: (FasGameOverride) -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val isAmoled = scheme.surfaceContainerLowest == Color.Black
-    val scrim = if (isAmoled) Color.Black.copy(alpha = 0.5f) else scheme.scrim.copy(alpha = 0.32f)
-    var gears by remember { mutableStateOf(initial.targetFpsGears.toSet()) }
-    var margin by remember { mutableDoubleStateOf(initial.marginFps) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrim)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(min = 320.dp, max = 400.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
-                shape = RoundedCornerShape(28.dp),
-                color = scheme.surfaceContainerHigh
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = localizedLabel("Target FPS", "Target FPS"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.primary
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DEFAULT_FAS_GEARS.forEach { gear ->
-                            val selected = gear in gears
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    gears = if (selected && gears.size > 1) {
-                                        gears - gear
-                                    } else {
-                                        gears + gear
-                                    }
-                                },
-                                label = { Text("$gear") }
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = localizedLabel("Margin FPS", "FPS margin"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.primary
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(0.5, 1.0, 2.0, 3.0, 4.0).forEach { opt ->
-                            FilterChip(
-                                selected = kotlin.math.abs(margin - opt) < 0.01,
-                                onClick = { margin = opt },
-                                label = { Text(String.format(Locale.US, "%.1f", opt)) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(localizedLabel("Batal", "Cancel"))
-                        }
-                        Button(
-                            onClick = {
-                                onSave(
-                                    FasGameOverride(
-                                        enabled = true,
-                                        targetFpsGears = gears.toList().sorted().ifEmpty { DEFAULT_FAS_GEARS },
-                                        marginFps = margin.coerceIn(0.0, 10.0)
-                                    )
-                                )
-                            }
-                        ) {
-                            Text(localizedLabel("Simpan", "Save"))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun formatFpsBackend(raw: String?): String = when (raw?.lowercase()) {
+private fun formatFpsBackend(raw: String?): String = when (raw?.lowercase(Locale.ROOT)) {
     "ringbuf" -> "eBPF RingBuf"
     "perf" -> "eBPF Perf"
     "tracefs" -> "Tracefs"
     else -> "-"
 }
 
-private fun formatCpuBackend(raw: String?): String = when (raw?.lowercase()) {
+private fun formatCpuBackend(raw: String?): String = when (raw?.lowercase(Locale.ROOT)) {
     "ebpf_sched" -> "eBPF sched"
     "proc" -> "Proc"
     else -> "-"

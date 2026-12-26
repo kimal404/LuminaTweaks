@@ -149,6 +149,9 @@ pub struct SharedState {
     pub bench_request: std::sync::Mutex<Option<BenchRequest>>,
     pub fas_requests: std::sync::Mutex<Vec<FasCommand>>,
     pub fas_snapshot: std::sync::Mutex<FasIpcSnapshot>,
+    fas_submitted_seq: AtomicU64,
+    fas_applied_lock: std::sync::Mutex<u64>,
+    fas_applied_cv: std::sync::Condvar,
     pub reload_flag: AtomicBool,
     pub fps_preview_until_ms: AtomicU64,
     wake_fd: c_int,
@@ -164,6 +167,9 @@ impl SharedState {
             bench_request: std::sync::Mutex::new(None),
             fas_requests: std::sync::Mutex::new(Vec::new()),
             fas_snapshot: std::sync::Mutex::new(FasIpcSnapshot::default()),
+            fas_submitted_seq: AtomicU64::new(0),
+            fas_applied_lock: std::sync::Mutex::new(0),
+            fas_applied_cv: std::sync::Condvar::new(),
             reload_flag: AtomicBool::new(false),
             fps_preview_until_ms: AtomicU64::new(0),
             wake_fd,
@@ -228,17 +234,63 @@ impl SharedState {
     }
 
     pub fn push_fas_command(&self, cmd: FasCommand) {
-        if let Ok(mut q) = self.fas_requests.lock() {
+        let _ = self.push_fas_command_with_seq(cmd);
+    }
+
+    pub fn push_fas_command_with_seq(&self, cmd: FasCommand) -> u64 {
+        let seq = if let Ok(mut q) = self.fas_requests.lock() {
             q.push(cmd);
-        }
+            self.fas_submitted_seq.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            self.fas_submitted_seq.load(Ordering::Acquire)
+        };
         self.wake();
+        seq
     }
 
     pub fn take_fas_requests(&self) -> Vec<FasCommand> {
-        self.fas_requests
-            .lock()
-            .map(|mut q| std::mem::take(&mut *q))
-            .unwrap_or_default()
+        self.take_fas_requests_with_seq().0
+    }
+
+    pub fn take_fas_requests_with_seq(&self) -> (Vec<FasCommand>, u64) {
+        if let Ok(mut q) = self.fas_requests.lock() {
+            let seq = self.fas_submitted_seq.load(Ordering::Acquire);
+            (std::mem::take(&mut *q), seq)
+        } else {
+            (Vec::new(), self.fas_submitted_seq.load(Ordering::Acquire))
+        }
+    }
+
+    pub fn mark_fas_applied(&self, seq: u64) {
+        if let Ok(mut done) = self.fas_applied_lock.lock() {
+            if seq > *done {
+                *done = seq;
+                self.fas_applied_cv.notify_all();
+            }
+        }
+    }
+
+    pub fn wait_fas_applied(&self, seq: u64, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let Ok(mut done) = self.fas_applied_lock.lock() else {
+            return false;
+        };
+        while *done < seq {
+            let rem = deadline.saturating_duration_since(std::time::Instant::now());
+            if rem.is_zero() {
+                return false;
+            }
+            match self.fas_applied_cv.wait_timeout(done, rem) {
+                Ok((guard, wait_res)) => {
+                    done = guard;
+                    if wait_res.timed_out() && *done < seq {
+                        return false;
+                    }
+                }
+                Err(_) => return false,
+            }
+        }
+        true
     }
 
     pub fn update_fas_snapshot(&self, snap: FasIpcSnapshot) {
@@ -515,7 +567,11 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
                     let writer = reader.get_mut();
                     let _ = writer.write_all(resp.as_bytes());
                     let _ = writer.flush();
-                } else if let Some(resp) = handle_fas_ipc_line(trimmed, &shared_state) {
+                } else if let Some(resp) = handle_fas_ipc_line_wait(
+                    trimmed,
+                    &shared_state,
+                    Some(Duration::from_millis(1200)),
+                ) {
                     let writer = reader.get_mut();
                     let _ = writer.write_all(resp.as_bytes());
                     let _ = writer.flush();
@@ -575,7 +631,29 @@ fn strip_cmd_ci<'a>(line: &'a str, cmd_upper: &str, cmd_lower: &str) -> Option<&
     None
 }
 
+fn submit_fas_cmd(
+    shared_state: &SharedState,
+    cmd: FasCommand,
+    wait_timeout: Option<Duration>,
+) -> String {
+    let seq = shared_state.push_fas_command_with_seq(cmd);
+    if let Some(timeout) = wait_timeout {
+        if !shared_state.wait_fas_applied(seq, timeout) {
+            return "OK PENDING\n".to_string();
+        }
+    }
+    "OK\n".to_string()
+}
+
 pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<String> {
+    handle_fas_ipc_line_wait(trimmed, shared_state, None)
+}
+
+pub fn handle_fas_ipc_line_wait(
+    trimmed: &str,
+    shared_state: &SharedState,
+    wait_timeout: Option<Duration>,
+) -> Option<String> {
     if trimmed == "GET_FAS_STATUS" || trimmed == "get_fas_status" {
         let snap = shared_state.read_fas_snapshot();
         let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
@@ -585,8 +663,11 @@ pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<
     if let Some(arg) = strip_cmd_ci(trimmed, "SET_SCHEDULER_MODE", "set_scheduler_mode") {
         return match SchedulerMode::from_token(arg) {
             Some(mode) => {
-                shared_state.push_fas_command(FasCommand::SetMode(mode));
-                Some("OK\n".to_string())
+                Some(submit_fas_cmd(
+                    shared_state,
+                    FasCommand::SetMode(mode),
+                    wait_timeout,
+                ))
             }
             None => Some("ERR invalid scheduler mode\n".to_string()),
         };
@@ -595,8 +676,11 @@ pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<
     if let Some(arg) = strip_cmd_ci(trimmed, "SET_FAS_CONSENT", "set_fas_consent") {
         return match parse_bool_token(arg) {
             Some(accepted) => {
-                shared_state.push_fas_command(FasCommand::SetConsent(accepted));
-                Some("OK\n".to_string())
+                Some(submit_fas_cmd(
+                    shared_state,
+                    FasCommand::SetConsent(accepted),
+                    wait_timeout,
+                ))
             }
             None => Some("ERR invalid consent flag\n".to_string()),
         };
@@ -611,8 +695,11 @@ pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<
             if clean.is_empty() {
                 return Some("ERR invalid package\n".to_string());
             }
-            shared_state.push_fas_command(FasCommand::SetOverride(clean.to_string(), None));
-            return Some("OK\n".to_string());
+            return Some(submit_fas_cmd(
+                shared_state,
+                FasCommand::SetOverride(clean.to_string(), None),
+                wait_timeout,
+            ));
         }
         return match serde_json::from_str::<FasOverrideWirePayload>(arg) {
             Ok(payload) if !payload.package.trim().is_empty() => {
@@ -626,11 +713,11 @@ pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<
                     target_fps_gears: gears,
                     margin_fps: payload.margin_fps,
                 };
-                shared_state.push_fas_command(FasCommand::SetOverride(
-                    payload.package.trim().to_string(),
-                    Some(ov),
-                ));
-                Some("OK\n".to_string())
+                Some(submit_fas_cmd(
+                    shared_state,
+                    FasCommand::SetOverride(payload.package.trim().to_string(), Some(ov)),
+                    wait_timeout,
+                ))
             }
             _ => Some("ERR invalid fas override\n".to_string()),
         };
@@ -647,8 +734,11 @@ pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<
         };
         return match (enabled, pkg.is_empty()) {
             (Some(flag), false) => {
-                shared_state.push_fas_command(FasCommand::SetWhitelist(pkg.to_string(), flag));
-                Some("OK\n".to_string())
+                Some(submit_fas_cmd(
+                    shared_state,
+                    FasCommand::SetWhitelist(pkg.to_string(), flag),
+                    wait_timeout,
+                ))
             }
             _ => Some("ERR invalid whitelist command\n".to_string()),
         };
@@ -665,8 +755,11 @@ pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<
         };
         return match (blocked, pkg.is_empty()) {
             (Some(flag), false) => {
-                shared_state.push_fas_command(FasCommand::SetBlacklist(pkg.to_string(), flag));
-                Some("OK\n".to_string())
+                Some(submit_fas_cmd(
+                    shared_state,
+                    FasCommand::SetBlacklist(pkg.to_string(), flag),
+                    wait_timeout,
+                ))
             }
             _ => Some("ERR invalid blacklist command\n".to_string()),
         };

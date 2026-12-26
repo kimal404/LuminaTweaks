@@ -115,6 +115,7 @@ import com.luminatweaks.R
 import com.luminatweaks.data.AppProfileConfig
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.data.DisplayRrMode
+import com.luminatweaks.data.FasRepository
 import com.luminatweaks.model.AppItem
 import com.luminatweaks.ui.component.AospStatusPill
 import com.luminatweaks.ui.component.luminaHazeHeader
@@ -183,15 +184,20 @@ private fun appsLocalizedLabel(id: String, en: String): String {
 private fun buildAppMicroChips(
     cfg: AppProfileConfig,
     isGlobalLiteMode: Boolean,
-    rrModes: List<DisplayRrMode>
+    rrModes: List<DisplayRrMode>,
+    isFasEnabled: Boolean = false
 ): List<String> {
     val chips = ArrayList<String>(5)
-    val isLite = when (cfg.liteMode.trim().lowercase(Locale.ROOT)) {
-        "on", "true", "1" -> true
-        "off", "false", "0" -> false
-        else -> isGlobalLiteMode
+    if (isFasEnabled) {
+        chips.add("FAS")
+    } else {
+        val isLite = when (cfg.liteMode.trim().lowercase(Locale.ROOT)) {
+            "on", "true", "1" -> true
+            "off", "false", "0" -> false
+            else -> isGlobalLiteMode
+        }
+        chips.add(if (isLite) "Perf Lite" else "Perf")
     }
-    chips.add(if (isLite) "Perf Lite" else "Perf")
 
     val rawRr = cfg.refreshRate.trim()
     if (rawRr.isNotEmpty() && !rawRr.equals("default", ignoreCase = true)) {
@@ -266,6 +272,7 @@ fun AppsScreen(
     var rrModes by remember {
         mutableStateOf(ConfigRepository.cachedTweaksState?.rrModes ?: emptyList())
     }
+    var fasWhitelistPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val appConfigs = remember { mutableStateMapOf<String, AppProfileConfig>() }
     var selectedPackageName by remember { mutableStateOf<String?>(null) }
@@ -278,6 +285,10 @@ fun AppsScreen(
             rrModes = tweaksState.rrModes
         }
 
+        fasWhitelistPkgs = runCatching {
+            val fc = FasRepository.getConfig()
+            fc.whitelist.filterNot { it in fc.blacklist }.toSet()
+        }.getOrDefault(emptySet())
         val loadedConfigs = ConfigRepository.getAppConfigs()
         appConfigs.clear()
         appConfigs.putAll(loadedConfigs)
@@ -397,7 +408,15 @@ fun AppsScreen(
                         ConfigRepository.saveAppConfig(updated)
                     }
                 },
-                onBack = { selectedPackageName = null }
+                onBack = {
+                    selectedPackageName = null
+                    coroutineScope.launch {
+                        fasWhitelistPkgs = runCatching {
+                            val fc = FasRepository.getConfig()
+                            fc.whitelist.filterNot { it in fc.blacklist }.toSet()
+                        }.getOrDefault(fasWhitelistPkgs)
+                    }
+                }
             )
         } else {
             BackHandler(enabled = isSearchFocused || searchQuery.isNotEmpty()) {
@@ -730,9 +749,10 @@ fun AppsScreen(
                                     val currentCfg = appConfigs[appItem.packageName]
                                         ?: AppProfileConfig(pkg = appItem.packageName)
                                     val isEnabled = isAppEnabled(appItem.packageName)
-                                    val configChips = remember(currentCfg, isEnabled, isGlobalLiteMode, rrModes) {
+                                    val isFasForApp = appItem.packageName in fasWhitelistPkgs
+                                    val configChips = remember(currentCfg, isEnabled, isGlobalLiteMode, rrModes, isFasForApp) {
                                         if (isEnabled) {
-                                            buildAppMicroChips(currentCfg, isGlobalLiteMode, rrModes)
+                                            buildAppMicroChips(currentCfg, isGlobalLiteMode, rrModes, isFasForApp)
                                         } else {
                                             emptyList()
                                         }

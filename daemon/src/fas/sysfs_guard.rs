@@ -168,6 +168,12 @@ impl SysfsGuard {
         !self.snapshots.is_empty()
     }
 
+    pub fn clear_snapshot(&mut self) {
+        self.snapshots.clear();
+        self.applied_cache.clear();
+        self.schedutil_set.clear();
+    }
+
     pub fn capture(&mut self) -> bool {
         if self.is_active() {
             return true;
