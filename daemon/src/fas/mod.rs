@@ -18,7 +18,9 @@ pub mod buffer;
 pub mod cluster;
 pub mod controller;
 pub mod ebpf_loader;
+pub mod engine;
 pub mod sysfs_guard;
 pub mod types;
 
+#[allow(unused_imports)]
 pub use types::*;

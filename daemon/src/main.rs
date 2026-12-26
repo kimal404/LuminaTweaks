@@ -19,6 +19,7 @@
 #[macro_use]
 mod core;
 mod binder;
+mod fas;
 mod tweaks;
 
 use binder::client as binder_client;
@@ -26,7 +27,7 @@ use core::detector::{
     get_app_config, get_focused_package, is_app_enabled, is_auto_dnd_enabled,
     is_background_grace_enabled, is_lite_mode_active, is_low_power_active, is_master_enabled,
 };
-use core::ipc::{IpcServer, ProfileOverrideRequest, SharedState};
+use core::ipc::{FasCommand, IpcServer, ProfileOverrideRequest, SharedState};
 use core::{capability, detector, notify, perf, watcher};
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{File, OpenOptions};
@@ -813,6 +814,8 @@ fn main() {
     let mut fallback_blocked_until = Instant::now();
     let mut last_screen_state: Option<bool> = None;
     let mut fps_monitor = fps::FpsMonitor::new();
+    let mut fas_engine = fas::engine::FasEngine::load_system();
+    shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
     let mut last_heartbeat = Instant::now();
     let mut last_focus_verify = Instant::now() - FOCUS_VERIFY_INTERVAL;
     let mut last_verified_pkg: Option<String> = None;
@@ -829,6 +832,7 @@ fn main() {
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
             log!("[SYSTEM] Shutdown signal | Restoring baseline");
+            fas_engine.shutdown();
             runtime.reset_to_balance(&mut binder_client);
             engine::restore_balance();
             engine::flush_framework_cmds();
@@ -869,6 +873,32 @@ fn main() {
 
         if let Some(bench_req) = shared_state.take_bench_request() {
             fps_monitor.bench_command(bench_req);
+        }
+
+        let fas_cmds = shared_state.take_fas_requests();
+        if !fas_cmds.is_empty() {
+            for cmd in fas_cmds {
+                match cmd {
+                    FasCommand::SetMode(mode) => {
+                        log!("[FAS] Scheduler mode -> {}", mode.as_str());
+                        fas_engine.switch_mode(mode);
+                    }
+                    FasCommand::SetConsent(accepted) => {
+                        log!("[FAS] Risk consent -> {}", accepted);
+                        fas_engine.set_risk_accepted(accepted);
+                    }
+                    FasCommand::SetOverride(pkg, ov) => {
+                        fas_engine.set_override(pkg, ov);
+                    }
+                    FasCommand::SetWhitelist(pkg, enabled) => {
+                        fas_engine.set_whitelist(&pkg, enabled);
+                    }
+                    FasCommand::SetBlacklist(pkg, blocked) => {
+                        fas_engine.set_blacklist(&pkg, blocked);
+                    }
+                }
+            }
+            shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
         }
 
         let loop_started = Instant::now();
@@ -1363,7 +1393,28 @@ fn main() {
             0
         };
 
+        let fas_now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let fas_fg_pkg = if is_master_enabled() && runtime.left_foreground_at.is_none() {
+            fps_package.clone()
+        } else {
+            None
+        };
+        let _ = fas_engine.tick(&fas::engine::FasInput {
+            now_ms: fas_now_ms,
+            screen_awake: screen_awake && is_master_enabled(),
+            freeform_visible: false,
+            foreground_package: fas_fg_pkg,
+            foreground_pid: fps_pid,
+            core_temp_mc: None,
+            fallback_frametime_ns: None,
+        });
+        shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
+
         if screen_awake
+            && !fas_engine.is_controlling_sysfs()
             && runtime.current_profile == Some(Profile::Performance)
             && !runtime.current_lite
             && last_perf_lock.elapsed() >= PERF_LOCK_REASSERT_INTERVAL
@@ -1371,6 +1422,7 @@ fn main() {
             engine::enforce_performance_lock();
             last_perf_lock = Instant::now();
         } else if screen_awake
+            && !fas_engine.is_controlling_sysfs()
             && runtime.current_lite
             && matches!(
                 runtime.current_profile,
@@ -1413,7 +1465,9 @@ fn main() {
                 CONFIG_FALLBACK_INTERVAL.saturating_sub(runtime.last_config_poll.elapsed()),
             );
         }
-        if screen_awake
+        if screen_awake && fas_engine.is_controlling_sysfs() {
+            wait_timeout = wait_timeout.min(Duration::from_millis(200));
+        } else if screen_awake
             && runtime.current_profile == Some(Profile::Performance)
             && !runtime.current_lite
         {

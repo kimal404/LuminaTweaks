@@ -88,6 +88,25 @@ jobs:
           cargo build --target aarch64-linux-android --release
           cd ..
 
+      - name: Build lumina-ebpf Separated Probes (ARM64 BPF)
+        continue-on-error: true
+        run: |
+          rustup toolchain install nightly --component rust-src --profile minimal
+          cargo +nightly install bpf-linker --locked || true
+          if command -v bpf-linker >/dev/null 2>&1; then
+            mkdir -p dist/ebpf
+            cd daemon/lumina-ebpf
+            for probe in fps_ringbuf fps_perf cpu_sched; do
+              cargo +nightly rustc --bin "$probe" -Z build-std=core --target bpfel-unknown-none --release -- -C debuginfo=2
+              if [ -f "target/bpfel-unknown-none/release/$probe" ]; then
+                cp "target/bpfel-unknown-none/release/$probe" "../../dist/ebpf/${probe}.bpf.o"
+              fi
+            done
+            cd ../..
+          else
+            echo "[WARN] bpf-linker unavailable on runner; skipping optional .bpf.o packaging"
+          fi
+
       - name: Set up Java JDK 17
         if: steps.detect.outputs.build_apk == 'true'
         uses: actions/setup-java@v4
@@ -191,6 +210,11 @@ jobs:
           chmod 755 build_module/bin/luminad
           cp daemon/target/aarch64-linux-android/release/lumina-binder build_module/bin/lumina-binder
           chmod 755 build_module/bin/lumina-binder
+          if [ -d "dist/ebpf" ] && ls dist/ebpf/*.bpf.o >/dev/null 2>&1; then
+            mkdir -p build_module/ebpf
+            cp dist/ebpf/*.bpf.o build_module/ebpf/
+            chmod 644 build_module/ebpf/*.bpf.o
+          fi
           chmod 755 build_module/bin/soc.sh 2>/dev/null || true
           chmod 644 build_module/bin/binder_resolver.apk 2>/dev/null || true
           if [ "$BUILD_APK" = "true" ]; then

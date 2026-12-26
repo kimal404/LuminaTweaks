@@ -477,7 +477,9 @@ impl FasEbpfHandle {
         if self.attached_pid == Some(pid) && self.fps_backend != FpsBackend::None {
             return Ok(self.fps_backend);
         }
-        self.detach();
+        if self.attached_pid.is_some() {
+            self.detach();
+        }
 
         if !self.support.supported {
             self.attach_errors += 1;

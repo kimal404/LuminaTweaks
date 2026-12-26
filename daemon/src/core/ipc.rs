@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+use crate::fas::engine::FasIpcSnapshot;
+use crate::fas::types::{GameFasOverride, SchedulerMode};
+use serde::Deserialize;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::raw::{c_int, c_void};
@@ -59,6 +62,34 @@ pub enum BenchRequest {
     Stop,
     Toggle,
     SetAuto(bool),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FasCommand {
+    SetMode(SchedulerMode),
+    SetConsent(bool),
+    SetOverride(String, Option<GameFasOverride>),
+    SetWhitelist(String, bool),
+    SetBlacklist(String, bool),
+}
+
+#[derive(Debug, Deserialize)]
+struct FasOverrideWirePayload {
+    package: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default)]
+    target_fps_gears: Vec<u32>,
+    #[serde(default = "default_margin")]
+    margin_fps: f64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_margin() -> f64 {
+    crate::fas::types::DEFAULT_MARGIN_FPS
 }
 
 static BENCH_AUTO_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -116,6 +147,8 @@ pub struct SharedState {
     pub active_package: std::sync::Mutex<Option<String>>,
     pub profile_override_request: std::sync::Mutex<Option<ProfileOverrideRequest>>,
     pub bench_request: std::sync::Mutex<Option<BenchRequest>>,
+    pub fas_requests: std::sync::Mutex<Vec<FasCommand>>,
+    pub fas_snapshot: std::sync::Mutex<FasIpcSnapshot>,
     pub reload_flag: AtomicBool,
     pub fps_preview_until_ms: AtomicU64,
     wake_fd: c_int,
@@ -129,6 +162,8 @@ impl SharedState {
             active_package: std::sync::Mutex::new(None),
             profile_override_request: std::sync::Mutex::new(None),
             bench_request: std::sync::Mutex::new(None),
+            fas_requests: std::sync::Mutex::new(Vec::new()),
+            fas_snapshot: std::sync::Mutex::new(FasIpcSnapshot::default()),
             reload_flag: AtomicBool::new(false),
             fps_preview_until_ms: AtomicU64::new(0),
             wake_fd,
@@ -184,7 +219,39 @@ impl SharedState {
             .lock()
             .map(|slot| slot.is_some())
             .unwrap_or(false);
-        has_profile || has_bench
+        let has_fas = self
+            .fas_requests
+            .lock()
+            .map(|q| !q.is_empty())
+            .unwrap_or(false);
+        has_profile || has_bench || has_fas
+    }
+
+    pub fn push_fas_command(&self, cmd: FasCommand) {
+        if let Ok(mut q) = self.fas_requests.lock() {
+            q.push(cmd);
+        }
+        self.wake();
+    }
+
+    pub fn take_fas_requests(&self) -> Vec<FasCommand> {
+        self.fas_requests
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
+    }
+
+    pub fn update_fas_snapshot(&self, snap: FasIpcSnapshot) {
+        if let Ok(mut guard) = self.fas_snapshot.lock() {
+            *guard = snap;
+        }
+    }
+
+    pub fn read_fas_snapshot(&self) -> FasIpcSnapshot {
+        self.fas_snapshot
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     pub fn request_bench(&self, req: BenchRequest) {
@@ -448,6 +515,10 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
                     let writer = reader.get_mut();
                     let _ = writer.write_all(resp.as_bytes());
                     let _ = writer.flush();
+                } else if let Some(resp) = handle_fas_ipc_line(trimmed, &shared_state) {
+                    let writer = reader.get_mut();
+                    let _ = writer.write_all(resp.as_bytes());
+                    let _ = writer.flush();
                 } else if let Some(rest) = trimmed.strip_prefix("BENCH_AUTO") {
                     let arg = rest.trim();
                     let writer = reader.get_mut();
@@ -475,5 +546,174 @@ fn handle_client(stream: UnixStream, shared_state: Arc<SharedState>) {
             }
             Err(_) => break,
         }
+    }
+}
+
+
+fn parse_bool_token(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn strip_cmd_ci<'a>(line: &'a str, cmd_upper: &str, cmd_lower: &str) -> Option<&'a str> {
+    if line == cmd_upper || line == cmd_lower {
+        return Some("");
+    }
+    if let Some(rest) = line.strip_prefix(cmd_upper) {
+        if rest.starts_with(char::is_whitespace) {
+            return Some(rest.trim());
+        }
+    }
+    if let Some(rest) = line.strip_prefix(cmd_lower) {
+        if rest.starts_with(char::is_whitespace) {
+            return Some(rest.trim());
+        }
+    }
+    None
+}
+
+pub fn handle_fas_ipc_line(trimmed: &str, shared_state: &SharedState) -> Option<String> {
+    if trimmed == "GET_FAS_STATUS" || trimmed == "get_fas_status" {
+        let snap = shared_state.read_fas_snapshot();
+        let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+        return Some(format!("{json}\n"));
+    }
+
+    if let Some(arg) = strip_cmd_ci(trimmed, "SET_SCHEDULER_MODE", "set_scheduler_mode") {
+        return match SchedulerMode::from_token(arg) {
+            Some(mode) => {
+                shared_state.push_fas_command(FasCommand::SetMode(mode));
+                Some("OK\n".to_string())
+            }
+            None => Some("ERR invalid scheduler mode\n".to_string()),
+        };
+    }
+
+    if let Some(arg) = strip_cmd_ci(trimmed, "SET_FAS_CONSENT", "set_fas_consent") {
+        return match parse_bool_token(arg) {
+            Some(accepted) => {
+                shared_state.push_fas_command(FasCommand::SetConsent(accepted));
+                Some("OK\n".to_string())
+            }
+            None => Some("ERR invalid consent flag\n".to_string()),
+        };
+    }
+
+    if let Some(arg) = strip_cmd_ci(trimmed, "SET_FAS_OVERRIDE", "set_fas_override") {
+        if let Some(pkg) = arg
+            .strip_prefix("CLEAR ")
+            .or_else(|| arg.strip_prefix("clear "))
+        {
+            let clean = pkg.trim();
+            if clean.is_empty() {
+                return Some("ERR invalid package\n".to_string());
+            }
+            shared_state.push_fas_command(FasCommand::SetOverride(clean.to_string(), None));
+            return Some("OK\n".to_string());
+        }
+        return match serde_json::from_str::<FasOverrideWirePayload>(arg) {
+            Ok(payload) if !payload.package.trim().is_empty() => {
+                let gears = if payload.target_fps_gears.is_empty() {
+                    crate::fas::types::DEFAULT_FPS_GEARS.to_vec()
+                } else {
+                    payload.target_fps_gears
+                };
+                let ov = GameFasOverride {
+                    enabled: payload.enabled,
+                    target_fps_gears: gears,
+                    margin_fps: payload.margin_fps,
+                };
+                shared_state.push_fas_command(FasCommand::SetOverride(
+                    payload.package.trim().to_string(),
+                    Some(ov),
+                ));
+                Some("OK\n".to_string())
+            }
+            _ => Some("ERR invalid fas override\n".to_string()),
+        };
+    }
+
+    if let Some(arg) = strip_cmd_ci(trimmed, "SET_FAS_WHITELIST", "set_fas_whitelist") {
+        let mut parts = arg.split_whitespace();
+        let action = parts.next().unwrap_or("");
+        let pkg = parts.next().unwrap_or("").trim();
+        let enabled = match action.to_ascii_lowercase().as_str() {
+            "add" | "1" | "on" | "true" => Some(true),
+            "remove" | "del" | "0" | "off" | "false" => Some(false),
+            _ => None,
+        };
+        return match (enabled, pkg.is_empty()) {
+            (Some(flag), false) => {
+                shared_state.push_fas_command(FasCommand::SetWhitelist(pkg.to_string(), flag));
+                Some("OK\n".to_string())
+            }
+            _ => Some("ERR invalid whitelist command\n".to_string()),
+        };
+    }
+
+    if let Some(arg) = strip_cmd_ci(trimmed, "SET_FAS_BLACKLIST", "set_fas_blacklist") {
+        let mut parts = arg.split_whitespace();
+        let action = parts.next().unwrap_or("");
+        let pkg = parts.next().unwrap_or("").trim();
+        let blocked = match action.to_ascii_lowercase().as_str() {
+            "add" | "1" | "on" | "true" => Some(true),
+            "remove" | "del" | "0" | "off" | "false" => Some(false),
+            _ => None,
+        };
+        return match (blocked, pkg.is_empty()) {
+            (Some(flag), false) => {
+                shared_state.push_fas_command(FasCommand::SetBlacklist(pkg.to_string(), flag));
+                Some("OK\n".to_string())
+            }
+            _ => Some("ERR invalid blacklist command\n".to_string()),
+        };
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod fas_ipc_tests {
+    use super::*;
+
+    #[test]
+    fn handles_fas_ipc_commands_and_status_snapshot() {
+        let state = SharedState::new();
+        let status = handle_fas_ipc_line("get_fas_status", &state).expect("status");
+        assert!(status.contains("\"scheduler_mode\":\"static\""));
+        assert!(status.contains("\"fas_risk_accepted\":false"));
+
+        assert_eq!(
+            handle_fas_ipc_line("set_scheduler_mode fas", &state).as_deref(),
+            Some("OK\n")
+        );
+        assert_eq!(
+            handle_fas_ipc_line("set_scheduler_mode bogus", &state).as_deref(),
+            Some("ERR invalid scheduler mode\n")
+        );
+        assert_eq!(
+            handle_fas_ipc_line("set_fas_consent true", &state).as_deref(),
+            Some("OK\n")
+        );
+        assert_eq!(
+            handle_fas_ipc_line(
+                "set_fas_override {\"package\":\"com.miHoYo.GenshinImpact\",\"enabled\":true,\"target_fps_gears\":[60,120],\"margin_fps\":2.5}",
+                &state
+            )
+            .as_deref(),
+            Some("OK\n")
+        );
+        assert_eq!(
+            handle_fas_ipc_line("SET_FAS_BLACKLIST add id.co.bank.app", &state).as_deref(),
+            Some("OK\n")
+        );
+
+        let cmds = state.take_fas_requests();
+        assert_eq!(cmds.len(), 4);
+        assert_eq!(cmds[0], FasCommand::SetMode(SchedulerMode::Fas));
+        assert_eq!(cmds[1], FasCommand::SetConsent(true));
     }
 }
