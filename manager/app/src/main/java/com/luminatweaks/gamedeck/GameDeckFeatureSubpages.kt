@@ -22,6 +22,7 @@
 
 package com.luminatweaks.gamedeck
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
@@ -30,6 +31,8 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -79,13 +82,19 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -100,6 +109,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -112,6 +122,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -403,18 +414,18 @@ internal fun ScreenRecordSettingsSubpage(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
                     .background(heroBg)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(heroFg.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -426,10 +437,10 @@ internal fun ScreenRecordSettingsSubpage(
                             },
                             contentDescription = null,
                             tint = heroFg,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(25.dp)
                         )
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = when {
                                 session.isSaving -> deckLabel("Menyimpan video...", "Saving video...")
@@ -443,7 +454,7 @@ internal fun ScreenRecordSettingsSubpage(
                                 ).format(formatRecordDuration(session.elapsedSec))
                                 else -> deckLabel("Siap merekam", "Ready to record")
                             },
-                            style = MaterialTheme.typography.titleMedium.copy(
+                            style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = if (session.isRecording) "tnum" else null,
                                 platformStyle = subpageNoFontPadding
@@ -458,8 +469,8 @@ internal fun ScreenRecordSettingsSubpage(
                                     "Video options are locked while recording"
                                 )
                                 else -> deckLabel(
-                                    "Mulai rekaman dari Side Panel saat bermain game",
-                                    "Start recording from Side Panel while gaming"
+                                    "Mulai dari Side Panel saat bermain game",
+                                    "Start from Side Panel while gaming"
                                 )
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -469,8 +480,8 @@ internal fun ScreenRecordSettingsSubpage(
                 }
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DeckInfoChip(config.quality.localizedLabel(), heroFg)
                     DeckInfoChip("$effectiveFps FPS", heroFg)
@@ -530,14 +541,14 @@ internal fun ScreenRecordSettingsSubpage(
         item(key = "sr_video_group") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
-                    icon = Icons.Rounded.Videocam,
+                    icon = Icons.Rounded.Movie,
                     title = deckLabel("Video", "Video")
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DeckConnectedOptionChipsRow(
                         index = 0,
                         count = 3,
-                        icon = Icons.Rounded.OpenInFull,
+                        icon = Icons.Rounded.AspectRatio,
                         title = deckLabel("Resolusi", "Resolution"),
                         trailingLabel = "${targetSize.first}×${targetSize.second}",
                         options = ScreenRecordQuality.entries.map { it to it.localizedLabel() },
@@ -569,7 +580,7 @@ internal fun ScreenRecordSettingsSubpage(
                     DeckConnectedOptionChipsRow(
                         index = 2,
                         count = 3,
-                        icon = Icons.Rounded.Tune,
+                        icon = Icons.Rounded.HighQuality,
                         title = "Bitrate",
                         trailingLabel = "${config.bitrateMbps} Mbps",
                         caption = deckLabel(
@@ -624,7 +635,7 @@ internal fun ScreenRecordSettingsSubpage(
         item(key = "sr_prefs_group") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
-                    icon = Icons.Rounded.Tune,
+                    icon = Icons.Rounded.Settings,
                     title = deckLabel("Preferensi", "Preferences")
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -667,17 +678,6 @@ private fun snapChannel(raw: Float): Int {
     return if (abs(rounded - def) <= 20) def else rounded
 }
 
-private fun applySaturationPreview(color: Color, satFactor: Float): Color {
-    val s = satFactor.coerceIn(0f, 2f)
-    val lum = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
-    return Color(
-        red = (lum + (color.red - lum) * s).coerceIn(0f, 1f),
-        green = (lum + (color.green - lum) * s).coerceIn(0f, 1f),
-        blue = (lum + (color.blue - lum) * s).coerceIn(0f, 1f),
-        alpha = 1f
-    )
-}
-
 @Composable
 internal fun ColorFilterSettingsSubpage(
     config: ColorFilterConfig,
@@ -697,7 +697,6 @@ internal fun ColorFilterSettingsSubpage(
         satDraft = (if (config.enabled) config.saturation else defaultVal).toFloat()
     }
 
-    val satFactor = (satDraft / 1000f).coerceIn(0f, 2f)
     val pct = (satDraft / 10f).roundToInt()
     val canReset = config.enabled || satDraft.roundToInt() != defaultVal
 
@@ -737,52 +736,60 @@ internal fun ColorFilterSettingsSubpage(
             }
         }
     ) {
-        item(key = "cf_preview") {
-            Column(
+        item(key = "cf_status") {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
-                    .background(scheme.surfaceContainerLow)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .background(if (config.enabled) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = deckLabel("Pratinjau saturasi", "Saturation preview"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "$pct%",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                            platformStyle = subpageNoFontPadding
-                        ),
-                        color = scheme.primary
-                    )
-                }
-
-                Row(
+                val fg = if (config.enabled) scheme.onPrimaryContainer else scheme.onSurface
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(18.dp)),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(fg.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    SATURATION_SAMPLE_COLORS.forEach { base ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .background(applySaturationPreview(base, satFactor))
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (config.enabled) {
+                            deckLabel("Filter aktif", "Filter active")
+                        } else {
+                            deckLabel("Warna normal", "Default colors")
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = fg
+                    )
+                    Text(
+                        text = deckLabel(
+                            "Mengatur saturasi layar lewat SurfaceFlinger",
+                            "Adjusts display saturation via SurfaceFlinger"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = fg.copy(alpha = 0.78f)
+                    )
+                }
+                Text(
+                    text = "$pct%",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = subpageNoFontPadding
+                    ),
+                    color = fg
+                )
             }
         }
 
@@ -2139,37 +2146,89 @@ internal fun MappingSettingsSubpage(
     var expandedKey by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<ManagerRenameTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<ManagerDeleteTarget?>(null) }
+    var showImportDialog by remember { mutableStateOf(false) }
 
     val savedMsgFmt = deckLabel("Tersimpan: Download/LuminaTweaks/%s", "Saved: Download/LuminaTweaks/%s")
     val saveErrMsg = deckLabel("Gagal menyimpan preset", "Failed to save preset")
+    val importOkFmt = deckLabel(
+        "Diimpor: %1\$d makro, %2\$d trigger",
+        "Imported: %1\$d macros, %2\$d triggers"
+    )
+    val importDropFmt = deckLabel(
+        "Diimpor: %1\$d makro, %2\$d trigger (%3\$d dilewati)",
+        "Imported: %1\$d macros, %2\$d triggers (%3\$d skipped)"
+    )
 
     DeckSubpageScaffold(
         title = deckLabel("Mapping & makro", "Mapping & macro"),
         navBottomInset = navBottomInset,
-        onBack = onBack
+        onBack = onBack,
+        actions = {
+            TextButton(
+                onClick = {
+                    onTick()
+                    showImportDialog = true
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FileUpload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(deckLabel("Impor", "Import"))
+            }
+        }
     ) {
         item(key = "mp_hint") {
-            Surface(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = scheme.surfaceContainerHigh
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = deckGroupedShape(0, 2, outer = 26.dp, inner = 4.dp),
+                    color = scheme.surfaceContainerHigh
                 ) {
-                    DeckSquircleIcon(icon = Icons.Rounded.AutoAwesomeMotion)
-                    Text(
-                        text = deckLabel(
-                            "Perekaman makro baru dan pengaturan posisi tombol dilakukan langsung di dalam game lewat Side Panel.",
-                            "Record new macros and reposition triggers directly in-game via the Side Panel."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        DeckSquircleIcon(icon = Icons.Rounded.Gesture, active = config.enabled)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = deckLabel("Kelola makro & trigger", "Manage macros & triggers"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = deckLabel(
+                                    "Rekam makro baru dan atur posisi tombol langsung dari Side Panel saat bermain.",
+                                    "Record new macros and reposition buttons directly from the Side Panel in-game."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
+
+                DeckConnectedActionRow(
+                    index = 1,
+                    count = 2,
+                    icon = Icons.Rounded.FileUpload,
+                    title = deckLabel("Impor preset", "Import preset"),
+                    subtitle = deckLabel(
+                        "Tempel kode LUMINA-MACRO atau pilih file .json",
+                        "Paste a LUMINA-MACRO code or pick a .json file"
+                    ),
+                    onClick = {
+                        onTick()
+                        showImportDialog = true
+                    }
+                )
             }
         }
 
@@ -2207,13 +2266,28 @@ internal fun MappingSettingsSubpage(
                     )
                     Text(
                         text = deckLabel(
-                            "Buka Side Panel saat bermain game untuk mulai merekam makro atau menambah trigger tap.",
-                            "Open Side Panel during gameplay to record a macro or add a tap trigger."
+                            "Buka Side Panel saat bermain game untuk mulai merekam makro, atau impor preset yang sudah ada.",
+                            "Open Side Panel during gameplay to record a macro, or import an existing preset."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
+                    Spacer(Modifier.height(4.dp))
+                    FilledTonalButton(
+                        onClick = {
+                            onTick()
+                            showImportDialog = true
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(deckLabel("Impor preset", "Import preset"))
+                    }
                 }
             }
         }
@@ -2222,7 +2296,7 @@ internal fun MappingSettingsSubpage(
             item(key = "mp_macros_group") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     DeckGroupHeader(
-                        icon = Icons.Rounded.Videocam,
+                        icon = Icons.Rounded.Gesture,
                         title = deckLabel(
                             "Makro tersimpan (%1\$d)",
                             "Saved macros (%1\$d)"
@@ -2479,6 +2553,320 @@ internal fun MappingSettingsSubpage(
                 deleteTarget = null
             }
         )
+    }
+
+    if (showImportDialog) {
+        ManagerImportPresetDialog(
+            hasExisting = config.macros.isNotEmpty() || config.buttons.isNotEmpty(),
+            onTick = onTick,
+            onDismiss = { showImportDialog = false },
+            onImport = { payload, replaceAll ->
+                val (nextCfg, summary) = MappingPresetCodec.applyImport(config, payload, replaceAll)
+                onChange(
+                    nextCfg.copy(
+                        enabled = nextCfg.buttons.any { it.enabled },
+                        lockPositions = true
+                    )
+                )
+                val msg = if (summary.droppedButtons > 0) {
+                    String.format(
+                        Locale.US,
+                        importDropFmt,
+                        summary.macroCount,
+                        summary.addedButtons,
+                        summary.droppedButtons
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        importOkFmt,
+                        summary.macroCount,
+                        summary.addedButtons
+                    )
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                showImportDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun ManagerImportPresetDialog(
+    hasExisting: Boolean,
+    onTick: () -> Unit,
+    onDismiss: () -> Unit,
+    onImport: (PresetPayload, Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = scheme.surfaceContainerLowest == Color.Black
+    val scrimColor = if (isAmoled) Color.Black.copy(alpha = 0.55f) else scheme.scrim.copy(alpha = 0.35f)
+
+    var rawInput by remember { mutableStateOf("") }
+    var replaceAll by remember { mutableStateOf(false) }
+    var fileError by remember { mutableStateOf<String?>(null) }
+
+    val decoded = remember(rawInput) {
+        if (rawInput.isBlank()) null else MappingPresetCodec.decode(rawInput)
+    }
+    val payload = decoded?.getOrNull()
+    val errorMsg = fileError ?: decoded?.exceptionOrNull()?.message
+
+    val unreadableFileMsg = deckLabel("File tidak dapat dibaca", "Unable to read file")
+    val readFileErrMsg = deckLabel("Gagal membaca file preset", "Failed to read preset file")
+    val clipboardEmptyMsg = deckLabel("Clipboard kosong", "Clipboard is empty")
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error(unreadableFileMsg)
+        }.onSuccess { text ->
+            fileError = null
+            rawInput = text.trim()
+        }.onFailure { err ->
+            fileError = err.message ?: readFileErrMsg
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scrimColor)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 380.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                color = scheme.surfaceContainerHigh
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(scheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileUpload,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = deckLabel("Impor preset makro", "Import macro preset"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = deckLabel(
+                                    "Tempel kode atau muat file .json",
+                                    "Paste a code or load a .json file"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                onTick()
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                if (!clip.isNullOrEmpty()) {
+                                    fileError = null
+                                    rawInput = clip
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        clipboardEmptyMsg,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(deckLabel("Tempel", "Paste"), maxLines = 1)
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                onTick()
+                                filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(deckLabel("Pilih file", "Pick file"), maxLines = 1)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(104.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(scheme.surfaceContainerHighest)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (rawInput.isEmpty()) {
+                            Text(
+                                text = "LUMINA-MACRO:1:... / { ... }",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            )
+                        }
+                        BasicTextField(
+                            value = rawInput,
+                            onValueChange = {
+                                fileError = null
+                                rawInput = it
+                            },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = scheme.onSurface),
+                            cursorBrush = SolidColor(scheme.primary),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (payload != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = deckLabel(
+                                    "Siap diimpor: %1\$d makro · %2\$d trigger",
+                                    "Ready to import: %1\$d macros · %2\$d triggers"
+                                ).format(payload.macros.size, payload.buttons.size),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    } else if (!errorMsg.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.errorContainer.copy(alpha = 0.85f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorMsg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (hasExisting) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(scheme.surfaceContainerHighest)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            listOf(
+                                false to deckLabel("Gabung", "Merge"),
+                                true to deckLabel("Ganti semua", "Replace all")
+                            ).forEach { (isReplace, lbl) ->
+                                val selected = replaceAll == isReplace
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(if (selected) scheme.primary else Color.Transparent)
+                                        .semantics { role = Role.RadioButton }
+                                        .clickable {
+                                            onTick()
+                                            replaceAll = isReplace
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(deckLabel("Batal", "Cancel"))
+                        }
+                        Button(
+                            enabled = payload != null,
+                            onClick = {
+                                onTick()
+                                payload?.let { onImport(it, hasExisting && replaceAll) }
+                            }
+                        ) {
+                            Text(deckLabel("Impor", "Import"))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

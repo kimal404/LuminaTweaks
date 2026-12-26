@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -577,8 +578,8 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                             val recPaused = recordSession.isRecording && recordSession.isPaused
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 DeckGroupHeader(
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    title = deckLabel("Fitur Side Panel", "Side Panel features")
+                                    icon = Icons.Rounded.SportsEsports,
+                                    title = deckLabel("Utilitas", "Utilities")
                                 )
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
@@ -601,6 +602,8 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                             recLive -> "LIVE"
                                             else -> null
                                         },
+                                        trailingIsError = recLive,
+                                        iconActive = recLive || recPaused || recordSession.isSaving,
                                         onClick = {
                                             tick()
                                             page = DeckSettingsPage.SCREEN_RECORD
@@ -610,7 +613,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     DeckConnectedActionRow(
                                         index = 1,
                                         count = 6,
-                                        icon = Icons.Rounded.Insights,
+                                        icon = Icons.Rounded.Speed,
                                         title = "FPS Meter",
                                         subtitle = if (fpsConfig.enabled) {
                                             deckLabel(
@@ -621,6 +624,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                             deckLabel("Overlay FPS & telemetri langsung", "Live FPS & telemetry overlay")
                                         },
                                         trailingLabel = if (fpsConfig.enabled) "ON" else null,
+                                        iconActive = fpsConfig.enabled,
                                         onClick = {
                                             tick()
                                             page = DeckSettingsPage.FPS_METER
@@ -639,6 +643,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                             deckLabel("Atur saturasi warna layar", "Adjust display saturation")
                                         },
                                         trailingLabel = if (colorFilter.enabled) "ON" else null,
+                                        iconActive = colorFilter.enabled,
                                         onClick = {
                                             tick()
                                             page = DeckSettingsPage.COLOR_FILTER
@@ -656,6 +661,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                             deckLabel("Bidik kustom di tengah layar", "Custom center screen reticle")
                                         },
                                         trailingLabel = if (crosshair.enabled) "ON" else null,
+                                        iconActive = crosshair.enabled,
                                         onClick = {
                                             tick()
                                             page = DeckSettingsPage.CROSSHAIR
@@ -665,7 +671,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     DeckConnectedActionRow(
                                         index = 4,
                                         count = 6,
-                                        icon = Icons.Rounded.AutoAwesomeMotion,
+                                        icon = Icons.Rounded.Gesture,
                                         title = deckLabel("Mapping & makro", "Mapping & macro"),
                                         subtitle = when {
                                             mapping.enabled -> deckLabel(
@@ -676,9 +682,10 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                                 "%1\$d trigger · %2\$d makro tersimpan",
                                                 "%1\$d triggers · %2\$d macros saved"
                                             ).format(mapping.buttons.size, mapping.macros.size)
-                                            else -> deckLabel("Kelola makro & trigger tersimpan", "Manage saved macros & triggers")
+                                            else -> deckLabel("Kelola & impor preset makro", "Manage & import macro presets")
                                         },
                                         trailingLabel = if (mapping.enabled) "ON" else null,
+                                        iconActive = mapping.enabled,
                                         onClick = {
                                             tick()
                                             page = DeckSettingsPage.MAPPING
@@ -692,13 +699,14 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                         title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
                                         subtitle = if (gameLock.edgeAntiTouchDp > 0) {
                                             deckLabel(
-                                                "Anti-sentuh tepi · %1\$d dp",
-                                                "Edge anti-touch · %1\$d dp"
+                                                "Aktif · %1\$d dp di keempat sisi",
+                                                "On · %1\$d dp on all sides"
                                             ).format(gameLock.edgeAntiTouchDp)
                                         } else {
                                             deckLabel("Cegah sentuhan tepi layar", "Prevent edge touches")
                                         },
                                         trailingLabel = if (gameLock.edgeAntiTouchDp > 0) "${gameLock.edgeAntiTouchDp}dp" else null,
+                                        iconActive = gameLock.edgeAntiTouchDp > 0,
                                         onClick = {
                                             tick()
                                             page = DeckSettingsPage.GAME_LOCK
@@ -1688,20 +1696,31 @@ private fun LuminaSpaceEntryCard(onClick: () -> Unit) {
 @Composable
 internal fun DeckSquircleIcon(
     icon: ImageVector,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    active: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
+    val containerColor = when {
+        !enabled -> scheme.surfaceContainerHighest.copy(alpha = 0.65f)
+        active -> scheme.primaryContainer
+        else -> scheme.secondaryContainer.copy(alpha = 0.68f)
+    }
+    val tintColor = when {
+        !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.5f)
+        active -> scheme.onPrimaryContainer
+        else -> scheme.onSecondaryContainer
+    }
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(scheme.primary.copy(alpha = if (enabled) 0.14f else 0.08f)),
+            .size(40.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (enabled) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.5f),
+            tint = tintColor,
             modifier = Modifier.size(20.dp)
         )
     }
@@ -2058,6 +2077,8 @@ internal fun DeckConnectedActionRow(
     subtitle: String,
     enabled: Boolean = true,
     trailingLabel: String? = null,
+    trailingIsError: Boolean = false,
+    iconActive: Boolean = false,
     showChevron: Boolean = true,
     onClick: () -> Unit
 ) {
@@ -2083,12 +2104,12 @@ internal fun DeckConnectedActionRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        DeckSquircleIcon(icon = icon, enabled = enabled)
+        DeckSquircleIcon(icon = icon, enabled = enabled, active = iconActive)
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                 color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2106,7 +2127,7 @@ internal fun DeckConnectedActionRow(
             Spacer(modifier = Modifier.width(10.dp))
             Surface(
                 shape = CircleShape,
-                color = scheme.primaryContainer
+                color = if (trailingIsError) scheme.errorContainer else scheme.primaryContainer
             ) {
                 Text(
                     text = trailingLabel,
@@ -2115,7 +2136,7 @@ internal fun DeckConnectedActionRow(
                         fontFeatureSettings = "tnum",
                         platformStyle = noPad
                     ),
-                    color = scheme.onPrimaryContainer,
+                    color = if (trailingIsError) scheme.onErrorContainer else scheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
