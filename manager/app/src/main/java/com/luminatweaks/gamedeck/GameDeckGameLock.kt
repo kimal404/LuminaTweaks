@@ -369,7 +369,7 @@ internal class GameLockOverlay(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val NAV_BOTTOM_DP = 24
         const val NAV_SIDE_DP = 16
     }

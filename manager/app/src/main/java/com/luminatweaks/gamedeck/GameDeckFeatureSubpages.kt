@@ -156,6 +156,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -1738,10 +1739,30 @@ internal fun GameLockSettingsSubpage(
     }
 
     val currentDp = edgeDraft.roundToInt().coerceIn(0, maxDp)
+    val navBlockActive = config.blockNav
+    val effectiveSideDp = maxOf(if (navBlockActive) GameLockOverlay.NAV_SIDE_DP else 0, currentDp)
+    val bottomGuardDp = if (navBlockActive) GameLockOverlay.NAV_BOTTOM_DP else 0
+    val screenCfg = LocalConfiguration.current
+    val realLongSideDp = maxOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(640)
+    val realShortSideDp = minOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(320)
+    val sidePctText = String.format(
+        java.util.Locale.US,
+        "%.1f%%",
+        (effectiveSideDp * 100f / realLongSideDp).coerceIn(0f, 100f)
+    )
     val primary = scheme.primary
+    val tertiary = scheme.tertiary
+    val safeTickColor = scheme.onSurfaceVariant.copy(alpha = 0.24f)
     val handleVisible = handleStyle != GameDeckHandleStyle.HIDDEN
     val stripPath = remember { Path() }
-    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(7f, 5f), 0f) }
+
+    val badgeActive = effectiveSideDp > 0 || bottomGuardDp > 0
+    val badgeText = when {
+        currentDp > 0 -> "$currentDp dp · $sidePctText"
+        navBlockActive -> "Nav ${GameLockOverlay.NAV_SIDE_DP}/${GameLockOverlay.NAV_BOTTOM_DP} dp"
+        else -> deckLabel("Mati", "Off")
+    }
 
     DeckSubpageScaffold(
         title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
@@ -1774,22 +1795,22 @@ internal fun GameLockSettingsSubpage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = deckLabel("Area anti-sentuh tepi", "Edge guard zone"),
+                        text = deckLabel("Pratinjau proporsional", "Proportional preview"),
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.onSurfaceVariant
                     )
                     Surface(
                         shape = CircleShape,
-                        color = if (currentDp > 0) scheme.primaryContainer else scheme.surfaceContainerHigh
+                        color = if (badgeActive) scheme.primaryContainer else scheme.surfaceContainerHigh
                     ) {
                         Text(
-                            text = if (currentDp == 0) deckLabel("Mati", "Off") else "$currentDp dp",
+                            text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = "tnum",
                                 platformStyle = subpageNoFontPadding
                             ),
-                            color = if (currentDp > 0) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            color = if (badgeActive) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
@@ -1802,19 +1823,49 @@ internal fun GameLockSettingsSubpage(
                     LandscapePhonePreview(
                         cutoutOnRight = panelSide == GameDeckSide.LEFT
                     ) { sLeft, sTop, sW, sH ->
-                        if (currentDp > 0) {
-                            val stripW = (currentDp.toFloat() / maxDp.toFloat()) * (sW * 0.16f)
-                            val borderColor = primary.copy(alpha = 0.88f)
-                            val hatchColor = primary.copy(alpha = 0.30f)
-                            val hatchStep = 7.dp.toPx()
+                        val stripW = if (effectiveSideDp > 0) {
+                            ((effectiveSideDp.toFloat() / realLongSideDp.toFloat()) * sW)
+                                .coerceIn(3.dp.toPx(), sW * 0.14f)
+                        } else {
+                            0f
+                        }
+                        val bottomH = if (bottomGuardDp > 0) {
+                            ((bottomGuardDp.toFloat() / realShortSideDp.toFloat()) * sH)
+                                .coerceIn(4.dp.toPx(), sH * 0.14f)
+                        } else {
+                            0f
+                        }
+
+                        // Subtle corner brackets marking the remaining playable area
+                        val safeLeft = sLeft + stripW + 6.dp.toPx()
+                        val safeRight = sLeft + sW - stripW - 6.dp.toPx()
+                        val safeTop = sTop + 6.dp.toPx()
+                        val safeBottom = sTop + sH - bottomH - 6.dp.toPx()
+                        if (safeRight - safeLeft > 24.dp.toPx() && safeBottom - safeTop > 24.dp.toPx()) {
+                            val bLen = 8.dp.toPx()
+                            val bStroke = 1.dp.toPx()
+                            drawLine(safeTickColor, Offset(safeLeft, safeTop), Offset(safeLeft + bLen, safeTop), bStroke, StrokeCap.Round)
+                            drawLine(safeTickColor, Offset(safeLeft, safeTop), Offset(safeLeft, safeTop + bLen), bStroke, StrokeCap.Round)
+                            drawLine(safeTickColor, Offset(safeRight, safeTop), Offset(safeRight - bLen, safeTop), bStroke, StrokeCap.Round)
+                            drawLine(safeTickColor, Offset(safeRight, safeTop), Offset(safeRight, safeTop + bLen), bStroke, StrokeCap.Round)
+                            drawLine(safeTickColor, Offset(safeLeft, safeBottom), Offset(safeLeft + bLen, safeBottom), bStroke, StrokeCap.Round)
+                            drawLine(safeTickColor, Offset(safeLeft, safeBottom), Offset(safeLeft, safeBottom - bLen), bStroke, StrokeCap.Round)
+                            drawLine(safeTickColor, Offset(safeRight, safeBottom), Offset(safeRight - bLen, safeBottom), bStroke, StrokeCap.Round)
+                            drawLine(safeTickColor, Offset(safeRight, safeBottom), Offset(safeRight, safeBottom - bLen), bStroke, StrokeCap.Round)
+                        }
+
+                        if (stripW > 0f) {
+                            val borderColor = primary.copy(alpha = 0.90f)
+                            val hatchColor = primary.copy(alpha = 0.34f)
+                            val hatchStep = 6.dp.toPx()
 
                             listOf(true, false).forEach { isStart ->
                                 val x0 = if (isStart) sLeft else sLeft + sW - stripW
                                 val gradBrush = Brush.horizontalGradient(
                                     colors = if (isStart) {
-                                        listOf(primary.copy(alpha = 0.42f), primary.copy(alpha = 0.16f))
+                                        listOf(primary.copy(alpha = 0.44f), primary.copy(alpha = 0.18f))
                                     } else {
-                                        listOf(primary.copy(alpha = 0.16f), primary.copy(alpha = 0.42f))
+                                        listOf(primary.copy(alpha = 0.18f), primary.copy(alpha = 0.44f))
                                     },
                                     startX = x0,
                                     endX = x0 + stripW
@@ -1829,7 +1880,7 @@ internal fun GameLockSettingsSubpage(
                                             color = hatchColor,
                                             start = Offset(hx, sTop + sH),
                                             end = Offset(hx + sH, sTop),
-                                            strokeWidth = 1.dp.toPx()
+                                            strokeWidth = 0.9.dp.toPx()
                                         )
                                         hx += hatchStep
                                     }
@@ -1840,29 +1891,57 @@ internal fun GameLockSettingsSubpage(
                                     color = borderColor,
                                     start = Offset(innerEdgeX, sTop),
                                     end = Offset(innerEdgeX, sTop + sH),
-                                    strokeWidth = 1.4.dp.toPx(),
+                                    strokeWidth = 1.2.dp.toPx(),
                                     pathEffect = dashEffect
                                 )
 
-                                if (stripW >= 14.dp.toPx()) {
-                                    val dimY = sTop + sH * 0.5f
-                                    val tickHalf = 3.dp.toPx()
-                                    drawLine(
-                                        color = borderColor,
-                                        start = Offset(x0 + 2.dp.toPx(), dimY),
-                                        end = Offset(x0 + stripW - 2.dp.toPx(), dimY),
-                                        strokeWidth = 1.2.dp.toPx(),
-                                        cap = StrokeCap.Round
-                                    )
-                                    drawLine(
-                                        color = borderColor,
-                                        start = Offset(innerEdgeX, dimY - tickHalf),
-                                        end = Offset(innerEdgeX, dimY + tickHalf),
-                                        strokeWidth = 1.2.dp.toPx(),
-                                        cap = StrokeCap.Round
-                                    )
-                                }
+                                // Compact horizontal caliper outside the narrow strip so it stays legible
+                                val dimY = sTop + sH * 0.5f
+                                val tickHalf = 3.dp.toPx()
+                                val outDir = if (isStart) 1f else -1f
+                                drawLine(
+                                    color = borderColor,
+                                    start = Offset(x0, dimY),
+                                    end = Offset(innerEdgeX, dimY),
+                                    strokeWidth = 1.2.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = borderColor,
+                                    start = Offset(innerEdgeX, dimY - tickHalf),
+                                    end = Offset(innerEdgeX, dimY + tickHalf),
+                                    strokeWidth = 1.2.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = borderColor.copy(alpha = 0.5f),
+                                    start = Offset(innerEdgeX + outDir * 2.dp.toPx(), dimY),
+                                    end = Offset(innerEdgeX + outDir * 8.dp.toPx(), dimY),
+                                    strokeWidth = 1.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
                             }
+                        }
+
+                        if (bottomH > 0f) {
+                            val by = sTop + sH - bottomH
+                            val bottomBrush = Brush.verticalGradient(
+                                colors = listOf(tertiary.copy(alpha = 0.16f), tertiary.copy(alpha = 0.42f)),
+                                startY = by,
+                                endY = sTop + sH
+                            )
+                            drawRect(
+                                brush = bottomBrush,
+                                topLeft = Offset(sLeft, by),
+                                size = Size(sW, bottomH)
+                            )
+                            drawLine(
+                                color = tertiary.copy(alpha = 0.90f),
+                                start = Offset(sLeft, by),
+                                end = Offset(sLeft + sW, by),
+                                strokeWidth = 1.2.dp.toPx(),
+                                pathEffect = dashEffect
+                            )
                         }
 
                         if (handleVisible) {
@@ -1885,7 +1964,7 @@ internal fun GameLockSettingsSubpage(
                     }
 
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = currentDp == 0,
+                        visible = !badgeActive,
                         enter = fadeIn(motion.fastEffectsSpec<Float>()),
                         exit = fadeOut(motion.fastEffectsSpec<Float>())
                     ) {
@@ -1908,12 +1987,12 @@ internal fun GameLockSettingsSubpage(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -1922,15 +2001,43 @@ internal fun GameLockSettingsSubpage(
                                 .background(scheme.primary.copy(alpha = 0.35f))
                         )
                         Text(
-                            text = deckLabel("Area anti-sentuh", "Guard zone"),
-                            style = MaterialTheme.typography.labelSmall.copy(platformStyle = subpageNoFontPadding),
+                            text = if (effectiveSideDp > 0) {
+                                deckLabel("Tepi ($effectiveSideDp dp)", "Edges ($effectiveSideDp dp)")
+                            } else {
+                                deckLabel("Area tepi", "Edge zone")
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                                platformStyle = subpageNoFontPadding
+                            ),
                             color = scheme.onSurfaceVariant
                         )
+                    }
+                    if (navBlockActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 12.dp, height = 5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(scheme.tertiary.copy(alpha = 0.45f))
+                            )
+                            Text(
+                                text = deckLabel("Blokir nav (${bottomGuardDp} dp)", "Nav block (${bottomGuardDp} dp)"),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = subpageNoFontPadding
+                                ),
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
                     }
                     if (handleVisible) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1939,7 +2046,7 @@ internal fun GameLockSettingsSubpage(
                                     .background(scheme.primary)
                             )
                             Text(
-                                text = deckLabel("Handle Side Panel", "Side Panel handle"),
+                                text = deckLabel("Handle", "Handle"),
                                 style = MaterialTheme.typography.labelSmall.copy(platformStyle = subpageNoFontPadding),
                                 color = scheme.onSurfaceVariant
                             )
@@ -1968,10 +2075,17 @@ internal fun GameLockSettingsSubpage(
                         val v = it.roundToInt().coerceIn(0, maxDp)
                         if (v == 0) offWidthLabel else "$v dp"
                     },
-                    caption = deckLabel(
-                        "Melindungi seluruh tepi kiri dan kanan layar dari atas ke bawah saat bermain game.",
-                        "Guards the full left and right screen edges from top to bottom while gaming."
-                    ),
+                    caption = if (navBlockActive) {
+                        deckLabel(
+                            "Melindungi penuh tepi kiri & kanan sesuai lebar HP (${realLongSideDp} dp). Blokir navigasi aktif: minimum ${GameLockOverlay.NAV_SIDE_DP} dp di tepi dan ${GameLockOverlay.NAV_BOTTOM_DP} dp di bawah.",
+                            "Guards the full left & right edges scaled to this screen (${realLongSideDp} dp wide). Nav block is on: minimum ${GameLockOverlay.NAV_SIDE_DP} dp on sides and ${GameLockOverlay.NAV_BOTTOM_DP} dp at the bottom."
+                        )
+                    } else {
+                        deckLabel(
+                            "Melindungi penuh tepi kiri & kanan dari atas ke bawah. Skala pratinjau mengikuti lebar layar HP ini (${realLongSideDp} dp).",
+                            "Guards the full left & right edges from top to bottom. Preview scale matches this phone's landscape width (${realLongSideDp} dp)."
+                        )
+                    },
                     onDraftChange = { edgeDraft = it.roundToInt().coerceIn(0, maxDp).toFloat() },
                     onCommit = {
                         val next = edgeDraft.roundToInt().coerceIn(0, maxDp)
