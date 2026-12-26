@@ -672,7 +672,7 @@ mod kernel_uprobe {
         let mut tids = Vec::new();
         if let Ok(entries) = fs::read_dir(format!("/proc/{tgid}/task")) {
             for entry in entries.flatten() {
-                if let Ok(tid) = entry.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) {
+                if let Some(tid) = entry.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) {
                     if tid > 0 {
                         tids.push(tid);
                     }
