@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,10 +73,13 @@ import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
@@ -84,7 +88,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
@@ -120,6 +123,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -1313,8 +1317,6 @@ internal fun TelemetryOverlayScreen(
 
     val activeCount = config.activeModuleCount
     val canRestore = config != config.restoredDefaults()
-    val restoreSrc = remember { MutableInteractionSource() }
-    val restoreDesc = localizedLabel("Pulihkan pengaturan default", "Restore default settings")
 
     val toggleMetric: (Boolean, () -> FloatingFpsConfig) -> Unit = { current, updater ->
         if (!current || activeCount > 1) {
@@ -1326,7 +1328,7 @@ internal fun TelemetryOverlayScreen(
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listState = rememberLazyListState()
     val hazeState = remember { HazeState() }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val dotColor = scheme.outlineVariant.copy(alpha = 0.28f)
     val liveSelectedTemp = sensorReadings[config.tempSource].takeIf { !it.isNullOrBlank() } ?: telemetry.tempLabel
     val tempActive = config.showTemp && config.tempSource != TempSensorSource.OFF
@@ -1346,7 +1348,7 @@ internal fun TelemetryOverlayScreen(
                     overlappedFraction = scrollBehavior.state.overlappedFraction
                 )
             ) {
-                TopAppBar(
+                LargeFlexibleTopAppBar(
                     navigationIcon = {
                         LuminaBackButton(
                             onBack = onBack,
@@ -1356,56 +1358,10 @@ internal fun TelemetryOverlayScreen(
                     title = {
                         Text(
                             text = localizedLabel("FPS Meter", "FPS Meter"),
-                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    },
-                    actions = {
-                        Row(
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .height(34.dp)
-                                .graphicsLayer { alpha = if (canRestore) 1f else 0.45f }
-                                .then(pressScale(restoreSrc, 0.94f, canRestore))
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerHigh)
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = restoreDesc
-                                }
-                                .clickable(
-                                    enabled = canRestore,
-                                    interactionSource = restoreSrc,
-                                    indication = null
-                                ) {
-                                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
-                                    scaleDraft = 1.0f
-                                    alphaDraft = 0.88f
-                                    showTempSheet = false
-                                    onConfigChange(config.restoredDefaults())
-                                }
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RestartAlt,
-                                contentDescription = null,
-                                tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = localizedLabel("Pulihkan", "Restore"),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    platformStyle = noPad
-                                ),
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
@@ -1461,59 +1417,11 @@ internal fun TelemetryOverlayScreen(
                                     y += step
                                 }
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(scheme.surfaceContainerHigh)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (config.enabled) scheme.primary else scheme.onSurfaceVariant)
-                                    )
-                                    Text(
-                                        text = if (config.enabled) {
-                                            localizedLabel("Aktif", "Live")
-                                        } else {
-                                            localizedLabel("Siaga", "Standby")
-                                        },
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            platformStyle = noPad
-                                        ),
-                                        color = if (config.enabled) scheme.primary else scheme.onSurfaceVariant
-                                    )
-                                }
-                                Text(
-                                    text = localizedLabel(config.layoutStyle.labelId, config.layoutStyle.labelEn),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        platformStyle = noPad
-                                    ),
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .fillMaxWidth()
-                                    .padding(
-                                        top = 34.dp,
-                                        bottom = 14.dp,
-                                        start = 10.dp,
-                                        end = 10.dp
-                                    ),
+                                    .padding(horizontal = 10.dp, vertical = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 FpsPreviewScaledHost(
@@ -1709,6 +1617,58 @@ internal fun TelemetryOverlayScreen(
                             }
                         )
                     }
+                }
+            }
+
+            item(key = "group_restore") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                            scaleDraft = 1.0f
+                            alphaDraft = 0.88f
+                            showTempSheet = false
+                            onConfigChange(config.restoredDefaults())
+                        },
+                        enabled = canRestore,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = scheme.surfaceContainerHigh,
+                            contentColor = scheme.onSurface,
+                            disabledContainerColor = scheme.surfaceContainerLow,
+                            disabledContentColor = scheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonDefaults.IconSize)
+                        )
+                        Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
+                        Text(
+                            text = localizedLabel("Pulihkan default", "Restore defaults"),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Text(
+                        text = localizedLabel(
+                            "Mengembalikan gaya layout, metrik, dan tampilan ke bawaan",
+                            "Resets layout style, metrics, and appearance to default"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                 }
             }
         }

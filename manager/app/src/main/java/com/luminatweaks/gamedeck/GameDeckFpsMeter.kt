@@ -279,59 +279,11 @@ internal fun DeckFpsMeterPanel(
                                 y += step
                             }
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 9.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(scheme.surfaceContainerHigh)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(if (config.enabled) scheme.primary else scheme.onSurfaceVariant)
-                                )
-                                Text(
-                                    text = if (config.enabled) {
-                                        deckLabel("Aktif", "Live")
-                                    } else {
-                                        deckLabel("Siaga", "Standby")
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        platformStyle = fpsNoFontPadding
-                                    ),
-                                    color = if (config.enabled) scheme.primary else scheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = deckLabel(config.layoutStyle.labelId, config.layoutStyle.labelEn),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    platformStyle = fpsNoFontPadding
-                                ),
-                                color = scheme.onSurfaceVariant
-                            )
-                        }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .fillMaxWidth()
-                                .padding(
-                                    top = 28.dp,
-                                    bottom = 12.dp,
-                                    start = 8.dp,
-                                    end = 8.dp
-                                ),
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             FpsPreviewScaledHost(
