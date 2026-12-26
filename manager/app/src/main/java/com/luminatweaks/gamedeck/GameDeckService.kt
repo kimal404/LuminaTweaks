@@ -433,11 +433,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         freeformManager?.onConfigurationChanged()
         if (isAttached && !mappingBusy) syncMappingOverlay()
         if (isAttached) {
-            gameLockOverlay.sync(
-                gameLockConfig,
-                enabled = !isExpanded,
-                avoidSide = activeConfig.side
-            )
+            syncGameLockOverlay(enabled = !isExpanded)
         }
     }
 
@@ -1282,7 +1278,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 ColorFilterRoot.applySmooth(this, colorFilterConfig, pauseBeforeMs = 200L)
             }
             syncFloatingRecordOverlay()
-            gameLockOverlay.sync(gameLockConfig, enabled = !isExpanded, avoidSide = activeConfig.side)
+            syncGameLockOverlay(enabled = !isExpanded)
             val snapshotConfig = gameLockConfig
             serviceScope.launch(Dispatchers.IO) {
                 val probed = GameLockRoot.probeCaps()
@@ -1394,7 +1390,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             updateWindowLayout()
         }
         if (isAttached) {
-            gameLockOverlay.sync(gameLockConfig, enabled = true, avoidSide = activeConfig.side)
+            syncGameLockOverlay(enabled = true)
         }
         syncMappingOverlay()
     }
@@ -1525,8 +1521,31 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         params.windowAnimations = 0
     }
 
+    private fun syncGameLockOverlay(
+        config: GameLockConfig = gameLockConfig,
+        enabled: Boolean = !isExpanded
+    ) {
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val density = resources.displayMetrics.density
+        val avoidHeightPx = if (activeConfig.handleStyle == GameDeckHandleStyle.HIDDEN) {
+            0
+        } else {
+            ((COLLAPSED_HEIGHT_DP + 16f) * density).roundToInt()
+        }
+        gameLockOverlay.sync(
+            config = config,
+            enabled = enabled && isLandscape,
+            avoidSide = activeConfig.side,
+            avoidCenterOffsetPx = edgeYOffsetPx,
+            avoidHeightPx = avoidHeightPx
+        )
+    }
+
     private fun commitEdgeHandlePosition() {
         activeConfig = activeConfig.copy(edgeYOffsetPx = edgeYOffsetPx)
+        if (isAttached && !isExpanded) {
+            syncGameLockOverlay(enabled = true)
+        }
         GameDeckPrefs.save(this, activeConfig)
     }
 
@@ -2510,7 +2529,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         GameLockPrefs.save(this, safe)
         uiState.value = uiState.value.copy(gameLock = safe)
         if (isAttached) {
-            gameLockOverlay.sync(safe, enabled = !isExpanded, avoidSide = activeConfig.side)
+            syncGameLockOverlay(config = safe, enabled = !isExpanded)
             val capsSnapshot = gameLockCaps
             serviceScope.launch(Dispatchers.IO) {
                 GameLockRoot.apply(safe, capsSnapshot)

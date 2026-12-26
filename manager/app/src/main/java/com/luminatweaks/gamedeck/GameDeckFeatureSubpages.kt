@@ -1740,8 +1740,9 @@ internal fun GameLockSettingsSubpage(
 
     val currentDp = edgeDraft.roundToInt().coerceIn(0, maxDp)
     val navBlockActive = config.blockNav
+    val topGuardDp = currentDp
     val effectiveSideDp = maxOf(if (navBlockActive) GameLockOverlay.NAV_SIDE_DP else 0, currentDp)
-    val bottomGuardDp = if (navBlockActive) GameLockOverlay.NAV_BOTTOM_DP else 0
+    val bottomGuardDp = maxOf(if (navBlockActive) GameLockOverlay.NAV_BOTTOM_DP else 0, currentDp)
     val screenCfg = LocalConfiguration.current
     val realLongSideDp = maxOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(640)
     val realShortSideDp = minOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(320)
@@ -1839,7 +1840,13 @@ internal fun GameLockSettingsSubpage(
                         // Subtle corner brackets marking the remaining playable area
                         val safeLeft = sLeft + stripW + 6.dp.toPx()
                         val safeRight = sLeft + sW - stripW - 6.dp.toPx()
-                        val safeTop = sTop + 6.dp.toPx()
+                        val topH = if (topGuardDp > 0) {
+                            ((topGuardDp.toFloat() / realShortSideDp.toFloat()) * sH)
+                                .coerceIn(3.dp.toPx(), sH * 0.14f)
+                        } else {
+                            0f
+                        }
+                        val safeTop = sTop + topH + 6.dp.toPx()
                         val safeBottom = sTop + sH - bottomH - 6.dp.toPx()
                         if (safeRight - safeLeft > 24.dp.toPx() && safeBottom - safeTop > 24.dp.toPx()) {
                             val bLen = 8.dp.toPx()
@@ -1854,13 +1861,61 @@ internal fun GameLockSettingsSubpage(
                             drawLine(safeTickColor, Offset(safeRight, safeBottom), Offset(safeRight, safeBottom - bLen), bStroke, StrokeCap.Round)
                         }
 
+                        val borderColor = primary.copy(alpha = 0.90f)
+                        val hatchColor = primary.copy(alpha = 0.34f)
+                        val hatchStep = 6.dp.toPx()
+
+                        if (topH > 0f) {
+                            val topBrush = Brush.verticalGradient(
+                                colors = listOf(primary.copy(alpha = 0.42f), primary.copy(alpha = 0.16f)),
+                                startY = sTop,
+                                endY = sTop + topH
+                            )
+                            drawRect(topBrush, Offset(sLeft, sTop), Size(sW, topH))
+                            drawLine(
+                                color = borderColor,
+                                start = Offset(sLeft, sTop + topH),
+                                end = Offset(sLeft + sW, sTop + topH),
+                                strokeWidth = 1.1.dp.toPx(),
+                                pathEffect = dashEffect
+                            )
+                        }
+
+                        if (bottomH > 0f) {
+                            val by = sTop + sH - bottomH
+                            val bottomColor = if (currentDp > 0) primary else tertiary
+                            val bottomBrush = Brush.verticalGradient(
+                                colors = listOf(bottomColor.copy(alpha = 0.16f), bottomColor.copy(alpha = 0.42f)),
+                                startY = by,
+                                endY = sTop + sH
+                            )
+                            drawRect(bottomBrush, Offset(sLeft, by), Size(sW, bottomH))
+                            drawLine(
+                                color = bottomColor.copy(alpha = 0.90f),
+                                start = Offset(sLeft, by),
+                                end = Offset(sLeft + sW, by),
+                                strokeWidth = 1.1.dp.toPx(),
+                                pathEffect = dashEffect
+                            )
+                        }
+
                         if (stripW > 0f) {
-                            val borderColor = primary.copy(alpha = 0.90f)
-                            val hatchColor = primary.copy(alpha = 0.34f)
-                            val hatchStep = 6.dp.toPx()
+                            val midTop = sTop + topH
+                            val midBottom = (sTop + sH - bottomH).coerceAtLeast(midTop)
+                            val handleHPreview = (sH * 0.13f).coerceIn(14.dp.toPx(), 24.dp.toPx())
+                            val gapPad = 4.dp.toPx()
+                            val gapTop = ((sTop + sH / 2f) - handleHPreview / 2f - gapPad).coerceIn(midTop, midBottom)
+                            val gapBottom = ((sTop + sH / 2f) + handleHPreview / 2f + gapPad).coerceIn(midTop, midBottom)
 
                             listOf(true, false).forEach { isStart ->
                                 val x0 = if (isStart) sLeft else sLeft + sW - stripW
+                                val isHandleSide = (isStart && panelSide == GameDeckSide.LEFT) ||
+                                    (!isStart && panelSide == GameDeckSide.RIGHT)
+                                val segments = if (isHandleSide && handleVisible) {
+                                    listOf(midTop to gapTop, gapBottom to midBottom)
+                                } else {
+                                    listOf(midTop to midBottom)
+                                }
                                 val gradBrush = Brush.horizontalGradient(
                                     colors = if (isStart) {
                                         listOf(primary.copy(alpha = 0.44f), primary.copy(alpha = 0.18f))
@@ -1870,78 +1925,33 @@ internal fun GameLockSettingsSubpage(
                                     startX = x0,
                                     endX = x0 + stripW
                                 )
-                                stripPath.reset()
-                                stripPath.addRect(androidx.compose.ui.geometry.Rect(x0, sTop, x0 + stripW, sTop + sH))
-                                drawPath(stripPath, gradBrush)
-                                clipPath(stripPath) {
-                                    var hx = x0 - sH
-                                    while (hx < x0 + stripW + sH) {
-                                        drawLine(
-                                            color = hatchColor,
-                                            start = Offset(hx, sTop + sH),
-                                            end = Offset(hx + sH, sTop),
-                                            strokeWidth = 0.9.dp.toPx()
-                                        )
-                                        hx += hatchStep
-                                    }
-                                }
-
                                 val innerEdgeX = if (isStart) x0 + stripW else x0
-                                drawLine(
-                                    color = borderColor,
-                                    start = Offset(innerEdgeX, sTop),
-                                    end = Offset(innerEdgeX, sTop + sH),
-                                    strokeWidth = 1.2.dp.toPx(),
-                                    pathEffect = dashEffect
-                                )
-
-                                // Compact horizontal caliper outside the narrow strip so it stays legible
-                                val dimY = sTop + sH * 0.5f
-                                val tickHalf = 3.dp.toPx()
-                                val outDir = if (isStart) 1f else -1f
-                                drawLine(
-                                    color = borderColor,
-                                    start = Offset(x0, dimY),
-                                    end = Offset(innerEdgeX, dimY),
-                                    strokeWidth = 1.2.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = borderColor,
-                                    start = Offset(innerEdgeX, dimY - tickHalf),
-                                    end = Offset(innerEdgeX, dimY + tickHalf),
-                                    strokeWidth = 1.2.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = borderColor.copy(alpha = 0.5f),
-                                    start = Offset(innerEdgeX + outDir * 2.dp.toPx(), dimY),
-                                    end = Offset(innerEdgeX + outDir * 8.dp.toPx(), dimY),
-                                    strokeWidth = 1.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
+                                segments.forEach { (segTop, segBottom) ->
+                                    if (segBottom <= segTop) return@forEach
+                                    stripPath.reset()
+                                    stripPath.addRect(androidx.compose.ui.geometry.Rect(x0, segTop, x0 + stripW, segBottom))
+                                    drawPath(stripPath, gradBrush)
+                                    clipPath(stripPath) {
+                                        var hx = x0 - sH
+                                        while (hx < x0 + stripW + sH) {
+                                            drawLine(
+                                                color = hatchColor,
+                                                start = Offset(hx, segBottom),
+                                                end = Offset(hx + (segBottom - segTop), segTop),
+                                                strokeWidth = 0.9.dp.toPx()
+                                            )
+                                            hx += hatchStep
+                                        }
+                                    }
+                                    drawLine(
+                                        color = borderColor,
+                                        start = Offset(innerEdgeX, segTop),
+                                        end = Offset(innerEdgeX, segBottom),
+                                        strokeWidth = 1.1.dp.toPx(),
+                                        pathEffect = dashEffect
+                                    )
+                                }
                             }
-                        }
-
-                        if (bottomH > 0f) {
-                            val by = sTop + sH - bottomH
-                            val bottomBrush = Brush.verticalGradient(
-                                colors = listOf(tertiary.copy(alpha = 0.16f), tertiary.copy(alpha = 0.42f)),
-                                startY = by,
-                                endY = sTop + sH
-                            )
-                            drawRect(
-                                brush = bottomBrush,
-                                topLeft = Offset(sLeft, by),
-                                size = Size(sW, bottomH)
-                            )
-                            drawLine(
-                                color = tertiary.copy(alpha = 0.90f),
-                                start = Offset(sLeft, by),
-                                end = Offset(sLeft + sW, by),
-                                strokeWidth = 1.2.dp.toPx(),
-                                pathEffect = dashEffect
-                            )
                         }
 
                         if (handleVisible) {
@@ -2077,13 +2087,13 @@ internal fun GameLockSettingsSubpage(
                     },
                     caption = if (navBlockActive) {
                         deckLabel(
-                            "Melindungi penuh tepi kiri & kanan sesuai lebar HP (${realLongSideDp} dp). Blokir navigasi aktif: minimum ${GameLockOverlay.NAV_SIDE_DP} dp di tepi dan ${GameLockOverlay.NAV_BOTTOM_DP} dp di bawah.",
-                            "Guards the full left & right edges scaled to this screen (${realLongSideDp} dp wide). Nav block is on: minimum ${GameLockOverlay.NAV_SIDE_DP} dp on sides and ${GameLockOverlay.NAV_BOTTOM_DP} dp at the bottom."
+                            "Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang. Blokir nav aktif (min ${GameLockOverlay.NAV_SIDE_DP}/${GameLockOverlay.NAV_BOTTOM_DP} dp).",
+                            "Active on all 4 edges in landscape with an automatic cutout for the Side Panel handle. Pauses in portrait so typing is never blocked. Nav block is on (min ${GameLockOverlay.NAV_SIDE_DP}/${GameLockOverlay.NAV_BOTTOM_DP} dp)."
                         )
                     } else {
                         deckLabel(
-                            "Melindungi penuh tepi kiri & kanan dari atas ke bawah. Skala pratinjau mengikuti lebar layar HP ini (${realLongSideDp} dp).",
-                            "Guards the full left & right edges from top to bottom. Preview scale matches this phone's landscape width (${realLongSideDp} dp)."
+                            "Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang.",
+                            "Active on all 4 edges in landscape with an automatic cutout for the Side Panel handle. Pauses in portrait so typing is never blocked."
                         )
                     },
                     onDraftChange = { edgeDraft = it.roundToInt().coerceIn(0, maxDp).toFloat() },

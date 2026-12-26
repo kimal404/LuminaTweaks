@@ -298,36 +298,110 @@ internal class GameLockOverlay(
 ) {
     private val activeViews = ArrayList<View>()
 
-    fun sync(config: GameLockConfig, enabled: Boolean, avoidSide: GameDeckSide? = null) {
+    fun sync(
+        config: GameLockConfig,
+        enabled: Boolean,
+        avoidSide: GameDeckSide? = null,
+        avoidCenterOffsetPx: Int = 0,
+        avoidHeightPx: Int = 0
+    ) {
         hide()
         if (!enabled) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) return
 
         val safe = config.sanitized()
-        val density = context.resources.displayMetrics.density
-        val sideWidthDp = maxOf(
-            if (safe.blockNav) NAV_SIDE_DP else 0,
-            safe.edgeAntiTouchDp
-        )
+        val metrics = context.resources.displayMetrics
+        val density = metrics.density
+        val screenH = metrics.heightPixels.coerceAtLeast(1)
 
-        if (safe.blockNav) {
+        val topPx = if (safe.edgeAntiTouchDp > 0) (safe.edgeAntiTouchDp * density).roundToInt() else 0
+        val bottomDp = maxOf(if (safe.blockNav) NAV_BOTTOM_DP else 0, safe.edgeAntiTouchDp)
+        val bottomPx = if (bottomDp > 0) (bottomDp * density).roundToInt() else 0
+        val sideDp = maxOf(if (safe.blockNav) NAV_SIDE_DP else 0, safe.edgeAntiTouchDp)
+        val sidePx = if (sideDp > 0) (sideDp * density).roundToInt() else 0
+
+        if (topPx > 0) {
             addStrip(
                 widthPx = WindowManager.LayoutParams.MATCH_PARENT,
-                heightPx = (NAV_BOTTOM_DP * density).roundToInt(),
+                heightPx = topPx,
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            )
+        }
+        if (bottomPx > 0) {
+            addStrip(
+                widthPx = WindowManager.LayoutParams.MATCH_PARENT,
+                heightPx = bottomPx,
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             )
         }
-        if (sideWidthDp > 0) {
-            val sidePx = (sideWidthDp * density).roundToInt()
+        if (sidePx > 0) {
+            val midTop = topPx.coerceIn(0, screenH)
+            val midBottom = (screenH - bottomPx).coerceIn(midTop, screenH)
+            val midHeight = (midBottom - midTop).coerceAtLeast(0)
+            if (midHeight > 0) {
+                addSideStrip(
+                    side = GameDeckSide.LEFT,
+                    sidePx = sidePx,
+                    midTop = midTop,
+                    midBottom = midBottom,
+                    avoidSide = avoidSide,
+                    avoidCenterOffsetPx = avoidCenterOffsetPx,
+                    avoidHeightPx = avoidHeightPx,
+                    screenH = screenH
+                )
+                addSideStrip(
+                    side = GameDeckSide.RIGHT,
+                    sidePx = sidePx,
+                    midTop = midTop,
+                    midBottom = midBottom,
+                    avoidSide = avoidSide,
+                    avoidCenterOffsetPx = avoidCenterOffsetPx,
+                    avoidHeightPx = avoidHeightPx,
+                    screenH = screenH
+                )
+            }
+        }
+    }
+
+    private fun addSideStrip(
+        side: GameDeckSide,
+        sidePx: Int,
+        midTop: Int,
+        midBottom: Int,
+        avoidSide: GameDeckSide?,
+        avoidCenterOffsetPx: Int,
+        avoidHeightPx: Int,
+        screenH: Int
+    ) {
+        val hGravity = if (side == GameDeckSide.LEFT) Gravity.LEFT else Gravity.RIGHT
+        if (side != avoidSide || avoidHeightPx <= 0) {
             addStrip(
                 widthPx = sidePx,
-                heightPx = WindowManager.LayoutParams.MATCH_PARENT,
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                heightPx = (midBottom - midTop).coerceAtLeast(0),
+                gravity = Gravity.TOP or hGravity,
+                yOffsetPx = midTop
             )
+            return
+        }
+        val centerY = (screenH / 2) + avoidCenterOffsetPx
+        val gapTop = (centerY - avoidHeightPx / 2).coerceIn(midTop, midBottom)
+        val gapBottom = (centerY + avoidHeightPx / 2).coerceIn(midTop, midBottom)
+        val upperH = (gapTop - midTop).coerceAtLeast(0)
+        val lowerH = (midBottom - gapBottom).coerceAtLeast(0)
+        if (upperH > 0) {
             addStrip(
                 widthPx = sidePx,
-                heightPx = WindowManager.LayoutParams.MATCH_PARENT,
-                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                heightPx = upperH,
+                gravity = Gravity.TOP or hGravity,
+                yOffsetPx = midTop
+            )
+        }
+        if (lowerH > 0) {
+            addStrip(
+                widthPx = sidePx,
+                heightPx = lowerH,
+                gravity = Gravity.TOP or hGravity,
+                yOffsetPx = gapBottom
             )
         }
     }
@@ -337,7 +411,7 @@ internal class GameLockOverlay(
         activeViews.clear()
     }
 
-    private fun addStrip(widthPx: Int, heightPx: Int, gravity: Int) {
+    private fun addStrip(widthPx: Int, heightPx: Int, gravity: Int, yOffsetPx: Int = 0) {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -355,6 +429,7 @@ internal class GameLockOverlay(
             PixelFormat.TRANSLUCENT
         ).apply {
             this.gravity = gravity
+            this.y = yOffsetPx
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
