@@ -15,7 +15,9 @@
  */
 
 pub mod buffer;
+pub mod cluster;
 pub mod controller;
+pub mod sysfs_guard;
 pub mod types;
 
 pub use types::*;
