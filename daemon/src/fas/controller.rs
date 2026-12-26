@@ -57,6 +57,7 @@ pub struct PidController {
     prev_error: f64,
     d_filtered: f64,
     jank_cooldown: u32,
+    smooth_streak: u32,
     floor_stall_ticks: u32,
 }
 
@@ -76,6 +77,7 @@ impl PidController {
             prev_error: 0.0,
             d_filtered: 0.0,
             jank_cooldown: 0,
+            smooth_streak: 0,
             floor_stall_ticks: 0,
         }
     }
@@ -102,6 +104,7 @@ impl PidController {
         self.prev_error = 0.0;
         self.d_filtered = 0.0;
         self.jank_cooldown = 0;
+        self.smooth_streak = 0;
         self.floor_stall_ticks = 0;
     }
 
@@ -138,15 +141,45 @@ impl PidController {
         let effective_fps = (target_fps - safe_margin).max(10.0);
         let budget_ms = 1000.0 / effective_fps;
         let raw_error = ((frametime_ms - budget_ms) / budget_ms).clamp(-1.0, 3.0);
-        // Deadband tiny vsync jitter (<= 2% over budget) so clocks do not ratchet upward when smooth.
-        let error = if raw_error > 0.0 && raw_error <= 0.02 {
-            0.0
-        } else {
-            raw_error
-        };
 
-        self.integral = (self.integral * self.params.integral_leak + error).clamp(-1.2, 1.2);
-        let raw_d = error - self.prev_error;
+        let floor = self.params.perf_floor.clamp(0.0, 1.0);
+        let ceil = self.params.perf_ceil.clamp(floor, 1.0);
+
+        // VSync-aware downward probing:
+        // At VSync (e.g., 8.33ms for 120 FPS), frametime cannot go meaningfully below budget_ms,
+        // so a pure linear PID error (-0.016) can never scale clocks down while a single missed
+        // frame (+0.95) shoots clocks straight up. When frames are cleanly within budget, actively
+        // walk perf_index downward to find the lowest frequency that still holds target FPS.
+        if raw_error <= 0.015 {
+            self.smooth_streak = self.smooth_streak.saturating_add(1);
+            self.integral = (self.integral * 0.5).min(0.0);
+            self.prev_error = 0.0;
+            self.d_filtered *= 0.5;
+
+            if self.jank_cooldown > 0 {
+                self.jank_cooldown -= 1;
+                return self.perf_index;
+            }
+
+            if self.smooth_streak >= 2 {
+                // Step down faster when CPU utilization shows ample headroom.
+                let headroom_mul = match cpu_util_max {
+                    Some(u) if u.is_finite() && u < 0.45 => 1.6,
+                    Some(u) if u.is_finite() && u < 0.65 => 1.25,
+                    Some(u) if u.is_finite() && u > 0.85 => 0.6,
+                    _ => 1.0,
+                };
+                let probe_dec = (0.016_f64 * headroom_mul).min(self.params.max_dec);
+                self.perf_index = (self.perf_index - probe_dec).clamp(floor, ceil);
+            }
+            return self.perf_index;
+        }
+
+        // Frame missed budget: reset smooth streak and compute proportional + derivative boost.
+        self.smooth_streak = 0;
+        let error = raw_error;
+        self.integral = (self.integral * self.params.integral_leak + error).clamp(0.0, 1.0);
+        let raw_d = (error - self.prev_error).max(0.0);
         self.prev_error = error;
         self.d_filtered =
             self.d_filtered * (1.0 - self.params.d_alpha) + raw_d * self.params.d_alpha;
@@ -164,18 +197,10 @@ impl PidController {
             }
         }
 
-        if error > 0.50 {
-            self.jank_cooldown = 4;
-        } else if self.jank_cooldown > 0 {
-            self.jank_cooldown -= 1;
-            if delta < 0.0 {
-                delta = 0.0;
-            }
-        }
+        // Brief settle hold so clocks don't ping-pong immediately after recovering from jank.
+        self.jank_cooldown = if error > 0.45 { 4 } else { 2 };
 
-        let bounded_delta = delta.clamp(-self.params.max_dec, self.params.max_inc);
-        let floor = self.params.perf_floor.clamp(0.0, 1.0);
-        let ceil = self.params.perf_ceil.clamp(floor, 1.0);
+        let bounded_delta = delta.clamp(0.0, self.params.max_inc);
         self.perf_index = (self.perf_index + bounded_delta).clamp(floor, ceil);
         self.perf_index
     }
@@ -424,5 +449,19 @@ mod tests {
         }
         assert!(rescued);
         assert!((pid.perf_index() - cold).abs() < 1e-6);
+    }
+
+    #[test]
+    fn vsync_capped_smooth_frames_actively_scale_down() {
+        let mut pid = PidController::new(PidParams::default(), 0.85);
+        // Simulate MLBB running smoothly at 119-120 FPS (8.33ms VSync floor) with 40% CPU load
+        for _ in 0..25 {
+            pid.step(8.333, 120.0, 2.0, Some(0.40));
+        }
+        assert!(
+            pid.perf_index() < 0.45,
+            "expected VSync-smooth 120 FPS to cool down below 0.45, got {}",
+            pid.perf_index()
+        );
     }
 }

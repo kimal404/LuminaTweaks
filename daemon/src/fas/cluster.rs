@@ -51,8 +51,8 @@ impl ClusterMapper {
             }
             let cap_ratio = ((spec.capacity.max(1) as f64) / max_cap).clamp(0.20, 1.0);
             // Higher-capacity (prime/big) cores draw disproportionately more power per MHz,
-            // so give them a steeper exponent so little cores absorb light load first.
-            let exponent = 0.90 + 0.35 * cap_ratio;
+            // so give them a steeper exponent so little/big cores absorb light load first.
+            let exponent = 0.85 + 0.55 * cap_ratio;
             clusters.push(NormalizedCluster {
                 policy: spec.policy,
                 freqs_khz: spec.freqs_khz,
@@ -202,12 +202,12 @@ mod tests {
             capacity: 1024,
         }];
         let mut mapper = ClusterMapper::new(specs, 0.02);
-        // With exponent 1.25: 0.81^1.25 ~= 0.768 > 0.75 -> index 2 (3 GHz)
-        let top = mapper.map_perf_index(0.81, 0);
+        // With exponent 1.40: 0.82^1.40 ~= 0.757 > 0.75 -> index 2 (3 GHz)
+        let top = mapper.map_perf_index(0.82, 0);
         assert_eq!(top[0].max_freq_khz, 3_000_000);
 
-        // 0.788^1.25 ~= 0.742 is inside down hysteresis band (0.75 - 0.02 = 0.73) -> held
-        let held = mapper.map_perf_index(0.788, 0);
+        // 0.805^1.40 ~= 0.738 is inside down hysteresis band (0.75 - 0.02 = 0.73) -> held
+        let held = mapper.map_perf_index(0.805, 0);
         assert_eq!(held[0].max_freq_khz, 3_000_000);
 
         let down = mapper.map_perf_index(0.60, 0);

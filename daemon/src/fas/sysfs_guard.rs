@@ -325,16 +325,24 @@ impl SysfsGuard {
             let lo = target.min_freq_khz.min(target.max_freq_khz);
             let hi = target.max_freq_khz.max(target.min_freq_khz);
             let cached = self.applied_cache.get(&target.policy).copied();
-            let cur_min = read_trimmed_u64(&min_path);
             let cur_max = read_trimmed_u64(&max_path);
-            let ro_ok = is_locked_readonly(&min_path) && is_locked_readonly(&max_path);
-            if cached == Some((lo, hi)) && cur_min == Some(lo) && cur_max == Some(hi) && ro_ok {
-                continue;
-            }
-            if let Some((prev_lo, prev_hi)) = cached {
-                if cur_min != Some(prev_lo) || cur_max != Some(prev_hi) {
-                    self.clobber_count = self.clobber_count.saturating_add(1);
+            let ro_ok = is_locked_readonly(&max_path);
+
+            // Only count a real upward clobber (external daemon raised max above FAS ceiling).
+            // Never fight kernel thermal throttling (cur_max < prev_hi) or touch-boost min_freq.
+            if let Some((_, prev_hi)) = cached {
+                if let Some(actual_max) = cur_max {
+                    if actual_max > prev_hi {
+                        self.clobber_count = self.clobber_count.saturating_add(1);
+                    }
                 }
+            }
+
+            let max_already_enforced = cached.map(|(_, prev_hi)| prev_hi) == Some(hi)
+                && cur_max.map(|actual| actual <= hi).unwrap_or(false)
+                && ro_ok;
+            if max_already_enforced {
+                continue;
             }
 
             let prev_hi = cached
@@ -352,20 +360,26 @@ impl SysfsGuard {
                 }
             }
 
-            let ok = if raising {
-                let ok_max = write_sysfs(&max_path, &hi_s);
-                let ok_min = write_sysfs(&min_path, &lo_s);
-                ok_max && ok_min
-            } else {
-                let ok_min = write_sysfs(&min_path, &lo_s);
-                let ok_max = write_sysfs(&max_path, &hi_s);
-                ok_min && ok_max
-            };
-            if ok {
-                lock_readonly(&min_path);
+            // Ensure scaling_min_freq is unlocked at idle floor on first apply, then leave it
+            // writable so kernel schedutil/touch-boost never clash with FAS's max ceiling.
+            if cached.is_none() {
+                unlock_writable(&min_path);
+                let _ = write_sysfs(&min_path, &lo_s);
+            } else if let Some(cur_min) = read_trimmed_u64(&min_path) {
+                if cur_min > hi {
+                    let _ = write_sysfs(&min_path, &lo_s);
+                }
+            }
+
+            let ok_max = write_sysfs(&max_path, &hi_s);
+            if ok_max {
                 lock_readonly(&max_path);
                 self.applied_cache.insert(target.policy, (lo, hi));
             }
+        }
+
+        if sync_ppm {
+            write_msm_perf_max(targets);
         }
     }
 
@@ -378,7 +392,8 @@ impl SysfsGuard {
         self.applied_cache.clear();
         self.schedutil_set.clear();
 
-        let restore_ppm = self.root == Path::new(DEFAULT_CPU_SYSFS_ROOT);
+        let restore_vendor = self.root == Path::new(DEFAULT_CPU_SYSFS_ROOT);
+        let mut restore_targets = Vec::with_capacity(snapshots.len());
         for (idx, (policy, snap)) in snapshots.into_iter().enumerate() {
             let policy_dir = cpufreq_dir.join(format!("policy{policy}"));
             let min_path = policy_dir.join("scaling_min_freq");
@@ -388,9 +403,14 @@ impl SysfsGuard {
             if let Some(gov) = snap.governor.as_deref() {
                 let _ = write_sysfs(&policy_dir.join("scaling_governor"), gov);
             }
-            if restore_ppm {
+            if restore_vendor {
                 if let (Some(lo), Some(hi)) = (snap.min_freq_khz, snap.max_freq_khz) {
                     write_ppm_limits(idx, lo, hi, true);
+                    restore_targets.push(ClusterTarget {
+                        policy,
+                        min_freq_khz: lo,
+                        max_freq_khz: hi,
+                    });
                 }
             }
             if let Some(hi) = snap.max_freq_khz {
@@ -405,7 +425,27 @@ impl SysfsGuard {
             unlock_writable(&min_path);
             unlock_writable(&max_path);
         }
+        if restore_vendor && !restore_targets.is_empty() {
+            write_msm_perf_max(&restore_targets);
+        }
         true
+    }
+}
+
+fn write_msm_perf_max(targets: &[ClusterTarget]) {
+    const MSM_PERF_PATHS: &[&str] = &[
+        "/sys/module/msm_performance/parameters/cpu_max_freq",
+        "/sys/kernel/msm_performance/parameters/cpu_max_freq",
+    ];
+    let Some(path) = MSM_PERF_PATHS.iter().copied().find(|p| Path::new(p).exists()) else {
+        return;
+    };
+    let mut pairs = Vec::with_capacity(targets.len());
+    for t in targets {
+        pairs.push(format!("{}:{}", t.policy, t.max_freq_khz));
+    }
+    if !pairs.is_empty() {
+        let _ = write_sysfs(Path::new(path), &pairs.join(" "));
     }
 }
 
@@ -571,6 +611,43 @@ mod tests {
             fs::read_to_string(root.join("cpufreq/policy0/scaling_max_freq")).unwrap().trim(),
             "1800000"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ignores_min_freq_touch_boost_and_counts_only_upward_max_clobber() {
+        let root = make_fake_cpu_root("clobber_check");
+        let min_p0 = root.join("cpufreq/policy0/scaling_min_freq");
+        let max_p0 = root.join("cpufreq/policy0/scaling_max_freq");
+        let target = [ClusterTarget {
+            policy: 0,
+            min_freq_khz: 300_000,
+            max_freq_khz: 1_000_000,
+        }];
+
+        let mut guard = SysfsGuard::with_root(root.clone());
+        guard.apply_targets(&target);
+        assert_eq!(guard.clobber_count(), 0);
+
+        // Simulate kernel touch-boost writing scaling_min_freq while keeping it <= max
+        fs::write(&min_p0, "800000").unwrap();
+        guard.apply_targets(&target);
+        assert_eq!(guard.clobber_count(), 0, "touch-boost min_freq must not count as clobber");
+
+        // Simulate kernel thermal throttling lowering scaling_max_freq below FAS ceiling
+        unlock_writable(&max_p0);
+        fs::write(&max_p0, "900000").unwrap();
+        guard.apply_targets(&target);
+        assert_eq!(guard.clobber_count(), 0, "thermal downward cap must not count as clobber");
+
+        // Simulate vendor PowerHAL raising scaling_max_freq ABOVE FAS ceiling
+        unlock_writable(&max_p0);
+        fs::write(&max_p0, "1800000").unwrap();
+        guard.apply_targets(&target);
+        assert_eq!(guard.clobber_count(), 1, "upward max override must count as real clobber");
+        assert_eq!(fs::read_to_string(&max_p0).unwrap().trim(), "1000000");
+
+        let _ = guard.restore();
         let _ = fs::remove_dir_all(&root);
     }
 }
