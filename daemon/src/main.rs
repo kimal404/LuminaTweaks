@@ -816,6 +816,8 @@ fn main() {
     let mut fps_monitor = fps::FpsMonitor::new();
     let mut fas_engine = fas::engine::FasEngine::load_system();
     shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
+    let mut last_fas_log_key: Option<(fas::types::FasStatus, Option<String>, Option<String>, u64)> =
+        None;
     let mut last_heartbeat = Instant::now();
     let mut last_focus_verify = Instant::now() - FOCUS_VERIFY_INTERVAL;
     let mut last_verified_pkg: Option<String> = None;
@@ -1463,7 +1465,7 @@ fn main() {
         } else {
             None
         };
-        let _ = fas_engine.tick(&fas::engine::FasInput {
+        let fas_diag = fas_engine.tick(&fas::engine::FasInput {
             now_ms: fas_now_ms,
             screen_awake: screen_awake && is_master_enabled(),
             freeform_visible: false,
@@ -1472,6 +1474,52 @@ fn main() {
             core_temp_mc: fas_temp_mc,
             fallback_frametime_ns: fas_fallback_ft,
         });
+        let fas_log_key = (
+            fas_diag.status,
+            fas_diag.active_package.clone(),
+            fas_diag.note.clone(),
+            fas_diag.attach_errors,
+        );
+        if last_fas_log_key.as_ref() != Some(&fas_log_key) {
+            let pkg_str = fas_diag.active_package.as_deref().unwrap_or("-");
+            let err_str = fas_diag.note.as_deref().unwrap_or("");
+            match fas_diag.status {
+                fas::types::FasStatus::KernelUnsupported => {
+                    log!(
+                        "[FAS] KernelUnsupported ({}) err#{} | {}",
+                        pkg_str,
+                        fas_diag.attach_errors,
+                        err_str
+                    );
+                }
+                fas::types::FasStatus::Blacklisted => {
+                    log!("[FAS] Blacklisted ({}) | {}", pkg_str, err_str);
+                }
+                fas::types::FasStatus::ActiveEbpf | fas::types::FasStatus::ActiveFallback => {
+                    log!(
+                        "[FAS] {:?} ({}) fps={:?} cpu={:?} errs={}",
+                        fas_diag.status,
+                        pkg_str,
+                        fas_diag.fps_backend,
+                        fas_diag.cpu_backend,
+                        fas_diag.attach_errors
+                    );
+                }
+                fas::types::FasStatus::PausedFreeform | fas::types::FasStatus::PausedLoading => {
+                    log!("[FAS] {:?} ({}) | {}", fas_diag.status, pkg_str, err_str);
+                }
+                fas::types::FasStatus::Disabled | fas::types::FasStatus::WaitingGame => {
+                    if last_fas_log_key.is_some() {
+                        if err_str.is_empty() {
+                            log!("[FAS] {:?} ({})", fas_diag.status, pkg_str);
+                        } else {
+                            log!("[FAS] {:?} ({}) | {}", fas_diag.status, pkg_str, err_str);
+                        }
+                    }
+                }
+            }
+            last_fas_log_key = Some(fas_log_key);
+        }
         shared_state.update_fas_snapshot(fas_engine.ipc_snapshot());
 
         if screen_awake
