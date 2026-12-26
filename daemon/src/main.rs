@@ -109,6 +109,7 @@ fn evaluate_background_leave(
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 const CGROUP_SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const TASK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+const FAS_TICK_INTERVAL: Duration = Duration::from_millis(150);
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(250);
 const PERF_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(3);
 const LITE_LOCK_REASSERT_INTERVAL: Duration = Duration::from_secs(1);
@@ -1747,6 +1748,9 @@ fn main() {
                     TASK_CHECK_INTERVAL.saturating_sub(last_task_check.elapsed()),
                 );
             }
+        }
+        if screen_awake && fas_whitelisted_fg.is_some() {
+            wait_timeout = wait_timeout.min(FAS_TICK_INTERVAL);
         }
         if let Some(util_wait) = utility_ctrl.next_wake_in(screen_awake) {
             wait_timeout = wait_timeout.min(util_wait);

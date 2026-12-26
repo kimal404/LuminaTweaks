@@ -16,7 +16,9 @@
 
 use crate::fas::buffer::{match_target_fps_top_down, FrameBuffer, LoadingGuard};
 use crate::fas::cluster::{ClusterMapper, DEFAULT_FREQ_HYSTERESIS};
-use crate::fas::controller::{CeilingValidator, PidController, PidParams, ThermalBrake};
+use crate::fas::controller::{
+    thermal_perf_ceil, CeilingValidator, PidController, PidParams, ThermalBrake,
+};
 use crate::fas::ebpf_loader::FasEbpfHandle;
 use crate::fas::sysfs_guard::{discover_clusters, SysfsGuard};
 use crate::fas::types::{
@@ -30,8 +32,8 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_FAS_CONFIG_PATH: &str = "/data/adb/.config/lumina/fas.json";
 pub const STALE_FRAME_TIMEOUT_MS: u64 = 2_000;
 pub const FREEFORM_GRACE_MS: u64 = 5_000;
-pub const DEFAULT_INIT_PERF_INDEX: f64 = 0.55;
-pub const LOADING_PERF_INDEX: f64 = 0.65;
+pub const DEFAULT_INIT_PERF_INDEX: f64 = 0.45;
+pub const LOADING_PERF_INDEX: f64 = 0.50;
 pub const CEILING_PROBE_FRAMES: u32 = 10;
 pub const PROBE_ARM_DELTA: f64 = 0.008;
 
@@ -657,11 +659,13 @@ impl FasEngine {
             };
         };
 
-        let thermal_offset = match input.core_temp_mc {
-            Some(temp_mc) => self
-                .thermal_brake
-                .update(temp_mc, self.config.core_temp_thresh_mc),
-            None => 0.0,
+        let (thermal_offset, temp_ceil) = match input.core_temp_mc {
+            Some(temp_mc) => (
+                self.thermal_brake
+                    .update(temp_mc, self.config.core_temp_thresh_mc),
+                thermal_perf_ceil(temp_mc, self.config.core_temp_thresh_mc),
+            ),
+            None => (0.0, 1.0),
         };
         let effective_target_fps = ((matched_gear as f64) + thermal_offset).max(15.0);
         let margin = self.config.margin_for(&batch.pkg);
@@ -710,6 +714,11 @@ impl FasEngine {
             }
         }
 
+        if self.pid.perf_index() > temp_ceil {
+            self.pid.set_perf_index(temp_ceil);
+            self.pid.decay_positive_integral();
+        }
+
         PolicyDecision {
             status: base_active_status,
             target_fps: Some(matched_gear),
@@ -722,9 +731,8 @@ impl FasEngine {
         if !decision.should_apply_sysfs {
             return;
         }
-        let targets = self
-            .mapper
-            .map_perf_index(decision.perf_index, self.config.freq_range_steps_below);
+        // Keep scaling_min_freq at each cluster's lowest OPP so schedutil idles between frames.
+        let targets = self.mapper.map_perf_index_max_only(decision.perf_index);
         self.sysfs_guard.apply_targets(&targets);
     }
 

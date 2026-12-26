@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_FPS_GEARS: [u32; 5] = [30, 60, 90, 120, 144];
-pub const DEFAULT_MARGIN_FPS: f64 = 2.0;
-pub const DEFAULT_CORE_TEMP_THRESH_MC: i64 = 90_000;
+pub const DEFAULT_MARGIN_FPS: f64 = 3.0;
+pub const DEFAULT_CORE_TEMP_THRESH_MC: i64 = 78_000;
 pub const DEFAULT_FREQ_STEPS_BELOW: usize = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

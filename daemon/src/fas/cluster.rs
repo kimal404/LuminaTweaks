@@ -50,7 +50,9 @@ impl ClusterMapper {
                 continue;
             }
             let cap_ratio = ((spec.capacity.max(1) as f64) / max_cap).clamp(0.20, 1.0);
-            let exponent = 1.15 - 0.15 * cap_ratio;
+            // Higher-capacity (prime/big) cores draw disproportionately more power per MHz,
+            // so give them a steeper exponent so little cores absorb light load first.
+            let exponent = 0.90 + 0.35 * cap_ratio;
             clusters.push(NormalizedCluster {
                 policy: spec.policy,
                 freqs_khz: spec.freqs_khz,
@@ -76,6 +78,18 @@ impl ClusterMapper {
 
     pub fn reset_hysteresis(&mut self) {
         self.last_opp_idx.clear();
+    }
+
+    /// Maps `perf_index` to cluster targets while keeping `scaling_min_freq` at each cluster's
+    /// lowest OPP so `schedutil` can drop straight to idle between frames.
+    pub fn map_perf_index_max_only(&mut self, perf_index: f64) -> Vec<ClusterTarget> {
+        let mut targets = self.map_perf_index(perf_index, usize::MAX);
+        for target in &mut targets {
+            if let Some(cluster) = self.clusters.iter().find(|c| c.policy == target.policy) {
+                target.min_freq_khz = cluster.freqs_khz[0];
+            }
+        }
+        targets
     }
 
     pub fn map_perf_index(&mut self, perf_index: f64, steps_below: usize) -> Vec<ClusterTarget> {
@@ -188,13 +202,20 @@ mod tests {
             capacity: 1024,
         }];
         let mut mapper = ClusterMapper::new(specs, 0.02);
-        let top = mapper.map_perf_index(0.76, 0);
+        // With exponent 1.25: 0.81^1.25 ~= 0.768 > 0.75 -> index 2 (3 GHz)
+        let top = mapper.map_perf_index(0.81, 0);
         assert_eq!(top[0].max_freq_khz, 3_000_000);
 
-        let held = mapper.map_perf_index(0.742, 0);
+        // 0.788^1.25 ~= 0.742 is inside down hysteresis band (0.75 - 0.02 = 0.73) -> held
+        let held = mapper.map_perf_index(0.788, 0);
         assert_eq!(held[0].max_freq_khz, 3_000_000);
 
         let down = mapper.map_perf_index(0.60, 0);
         assert_eq!(down[0].max_freq_khz, 2_000_000);
+
+        // Max-only mapping keeps scaling_min_freq at the lowest idle OPP.
+        let max_only = mapper.map_perf_index_max_only(0.95);
+        assert_eq!(max_only[0].min_freq_khz, 1_000_000);
+        assert_eq!(max_only[0].max_freq_khz, 3_000_000);
     }
 }

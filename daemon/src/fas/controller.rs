@@ -35,16 +35,16 @@ pub struct PidParams {
 impl Default for PidParams {
     fn default() -> Self {
         Self {
-            kp: 0.065,
-            ki: 0.012,
-            kd: 0.008,
-            integral_leak: 0.94,
+            kp: 0.055,
+            ki: 0.008,
+            kd: 0.010,
+            integral_leak: 0.90,
             d_alpha: 0.30,
-            max_inc: 0.075,
-            max_dec: 0.028,
-            perf_floor: 0.20,
+            max_inc: 0.045,
+            max_dec: 0.038,
+            perf_floor: 0.15,
             perf_ceil: 1.0,
-            perf_cold_boot: 0.85,
+            perf_cold_boot: 0.65,
         }
     }
 }
@@ -137,9 +137,15 @@ impl PidController {
         };
         let effective_fps = (target_fps - safe_margin).max(10.0);
         let budget_ms = 1000.0 / effective_fps;
-        let error = ((frametime_ms - budget_ms) / budget_ms).clamp(-1.0, 3.0);
+        let raw_error = ((frametime_ms - budget_ms) / budget_ms).clamp(-1.0, 3.0);
+        // Deadband tiny vsync jitter (<= 2% over budget) so clocks do not ratchet upward when smooth.
+        let error = if raw_error > 0.0 && raw_error <= 0.02 {
+            0.0
+        } else {
+            raw_error
+        };
 
-        self.integral = (self.integral * self.params.integral_leak + error).clamp(-1.5, 1.5);
+        self.integral = (self.integral * self.params.integral_leak + error).clamp(-1.2, 1.2);
         let raw_d = error - self.prev_error;
         self.prev_error = error;
         self.d_filtered =
@@ -158,8 +164,8 @@ impl PidController {
             }
         }
 
-        if error > 0.35 {
-            self.jank_cooldown = 12;
+        if error > 0.50 {
+            self.jank_cooldown = 4;
         } else if self.jank_cooldown > 0 {
             self.jank_cooldown -= 1;
             if delta < 0.0 {
@@ -279,6 +285,17 @@ impl CeilingValidator {
     }
 }
 
+pub const THERMAL_HYSTERESIS_MC: i64 = 3_000;
+
+/// Returns a ceiling cap in `[0.45, 1.0]` when core temperature exceeds `thresh_mc`.
+pub fn thermal_perf_ceil(temp_mc: i64, thresh_mc: i64) -> f64 {
+    if thresh_mc <= 0 || temp_mc <= thresh_mc {
+        return 1.0;
+    }
+    let excess_c = (temp_mc - thresh_mc) as f64 / 1000.0;
+    (1.0 - excess_c * 0.03).clamp(0.45, 1.0)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ThermalBrake {
     offset_fps: f64,
@@ -299,9 +316,11 @@ impl ThermalBrake {
             return 0.0;
         }
         if temp_mc > thresh_mc {
-            self.offset_fps = (self.offset_fps - 0.1).max(-15.0);
-        } else {
-            self.offset_fps = (self.offset_fps + 0.1).min(0.0);
+            let excess_c = (temp_mc - thresh_mc) as f64 / 1000.0;
+            let step = (0.5 + excess_c * 0.2).clamp(0.5, 2.0);
+            self.offset_fps = (self.offset_fps - step).max(-20.0);
+        } else if temp_mc <= thresh_mc - THERMAL_HYSTERESIS_MC {
+            self.offset_fps = (self.offset_fps + 0.2).min(0.0);
         }
         if self.offset_fps.abs() < 1e-9 {
             self.offset_fps = 0.0;
@@ -364,16 +383,29 @@ mod tests {
     #[test]
     fn thermal_brake_steps_smoothly_and_clamps_non_positive() {
         let mut brake = ThermalBrake::default();
-        assert_eq!(brake.update(92_000, 90_000), -0.1);
-        let second = brake.update(93_000, 90_000);
-        assert!((second - (-0.2)).abs() < 1e-6);
+        // 2C over threshold -> step = 0.5 + 2 * 0.2 = 0.9
+        let first = brake.update(80_000, 78_000);
+        assert!((first - (-0.9)).abs() < 1e-6, "got {first}");
+        // 3C over threshold -> step = 0.5 + 3 * 0.2 = 1.1
+        let second = brake.update(81_000, 78_000);
+        assert!((second - (-2.0)).abs() < 1e-6, "got {second}");
 
-        let rec1 = brake.update(85_000, 90_000);
-        assert!((rec1 - (-0.1)).abs() < 1e-6);
-        let rec2 = brake.update(85_000, 90_000);
-        assert!(rec2.abs() < 1e-6);
-        let rec3 = brake.update(85_000, 90_000);
-        assert_eq!(rec3, 0.0);
+        // Within 3C hysteresis band -> holds offset
+        let held = brake.update(76_000, 78_000);
+        assert!((held - (-2.0)).abs() < 1e-6, "got {held}");
+
+        // Below thresh - 3C -> recovers by +0.2 per tick
+        let rec1 = brake.update(74_000, 78_000);
+        assert!((rec1 - (-1.8)).abs() < 1e-6, "got {rec1}");
+        for _ in 0..10 {
+            brake.update(74_000, 78_000);
+        }
+        assert_eq!(brake.offset(), 0.0);
+
+        // Ceiling cap scales down smoothly above threshold
+        assert_eq!(thermal_perf_ceil(75_000, 78_000), 1.0);
+        assert!((thermal_perf_ceil(88_000, 78_000) - 0.70).abs() < 1e-6);
+        assert_eq!(thermal_perf_ceil(110_000, 78_000), 0.45);
     }
 
     #[test]
