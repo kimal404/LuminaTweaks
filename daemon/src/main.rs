@@ -156,6 +156,7 @@ pub enum Profile {
     Eco,
     Balance,
     Performance,
+    Fas,
 }
 
 impl Profile {
@@ -164,6 +165,7 @@ impl Profile {
             Profile::Eco => "Eco",
             Profile::Balance => "Balanced",
             Profile::Performance => "Performance",
+            Profile::Fas => "Frame Aware Scheduling",
         }
     }
 
@@ -184,6 +186,8 @@ impl Profile {
             }
             "performance" | "performa" | "performance lite" | "performance_lite"
             | "performance-lite" => Some(Profile::Performance),
+            "fas" | "frame aware scheduling" | "frame_aware_scheduling"
+            | "frame-aware-scheduling" => Some(Profile::Fas),
             _ => None,
         }
     }
@@ -194,6 +198,7 @@ fn apply_profile(profile: Profile, lite: bool) {
         Profile::Eco => engine::eco_profile(),
         Profile::Balance => engine::balance_profile(lite),
         Profile::Performance => engine::performance_profile(lite),
+        Profile::Fas => engine::fas_profile(),
     }
     capability::log_summary("profile");
 }
@@ -291,6 +296,7 @@ fn dispatch_profile_feedback(
         (Profile::Balance, true) => "Applying Balance Lite",
         (Profile::Balance, false) => "Applying Balanced",
         (Profile::Eco, _) => "Applying Eco Mode",
+        (Profile::Fas, _) => "Applying Frame Aware Scheduling",
     };
     send_toast_with_fallback(binder, message);
 }
@@ -474,6 +480,7 @@ impl EngineRuntime {
                 (Profile::Balance, true) => "Applying Balance Lite",
                 (Profile::Balance, false) => "Applying Balanced",
                 (Profile::Eco, _) => "Applying Eco Mode",
+                (Profile::Fas, _) => "Applying Frame Aware Scheduling",
             };
             dispatch_profile_feedback(
                 binder,
@@ -585,6 +592,13 @@ impl EngineRuntime {
                             target_pkg.unwrap_or("system"),
                             self.active_target_pid,
                             if target_lite { " LITE" } else { "" }
+                        );
+                    }
+                    Profile::Fas => {
+                        log!(
+                            "[FAS]    {} ({}) \u{2794} FRAME AWARE SCHEDULING [Locked]",
+                            target_pkg.unwrap_or("system"),
+                            self.active_target_pid
                         );
                     }
                 }
@@ -929,7 +943,6 @@ fn main() {
                             {
                                 fas_engine.reset_sysfs_state();
                                 engine::unlock_cpu_limits();
-                                engine::restore_balance();
                                 runtime.current_profile = Some(Profile::Balance);
                                 runtime.current_lite = false;
                             }
@@ -1424,14 +1437,40 @@ fn main() {
                             == fas::types::AttachDecision::Attach
                     })
                     .unwrap_or(false);
-            if fas_controls_fg
-                && (runtime.current_profile == Some(Profile::Performance) || runtime.current_lite)
-            {
-                fas_engine.reset_sysfs_state();
-                engine::unlock_cpu_limits();
-                engine::restore_balance();
-                runtime.current_profile = Some(Profile::Balance);
-                runtime.current_lite = false;
+            if fas_controls_fg {
+                let fas_pkg = target.as_deref().or(focused.as_deref());
+                let fas_pkg_changed = runtime.last_notified_target.as_deref() != fas_pkg;
+                if runtime.current_profile != Some(Profile::Fas)
+                    || runtime.current_lite
+                    || fas_pkg_changed
+                {
+                    let had_profile = runtime.current_profile.is_some();
+                    if runtime.current_profile != Some(Profile::Fas) || runtime.current_lite {
+                        fas_engine.reset_sysfs_state();
+                        engine::fas_profile();
+                        runtime.current_profile = Some(Profile::Fas);
+                        runtime.current_lite = false;
+                        set_system_profile_prop(Profile::Fas.display_name(false));
+                        log!(
+                            "[FAS]    {} ({}) \u{2794} FRAME AWARE SCHEDULING [Locked]",
+                            fas_pkg.unwrap_or("system"),
+                            runtime.target_game_pid.max(runtime.active_target_pid)
+                        );
+                    }
+                    runtime.last_notified_target = fas_pkg.map(|s| s.to_string());
+                    runtime.update_shared_state(Profile::Fas, false, fas_pkg);
+                    if had_profile {
+                        dispatch_profile_feedback(
+                            &mut binder_client,
+                            Profile::Fas,
+                            false,
+                            fas_pkg,
+                            Some("Applying Frame Aware Scheduling"),
+                        );
+                    } else {
+                        notify::notify_profile(Profile::Fas.display_name(false), fas_pkg);
+                    }
+                }
             }
             runtime.apply_target(
                 target.as_deref(),
@@ -1452,12 +1491,26 @@ fn main() {
         }
         utility_ctrl.tick(screen_awake, current_target.as_deref());
 
+        let focused_is_blacklisted = focused
+            .as_deref()
+            .map(|pkg| fas_engine.config().blacklist.contains(pkg.trim()))
+            .unwrap_or(false);
+        let focused_is_fas_attachable = focused
+            .as_deref()
+            .map(|pkg| {
+                fas::types::should_attach_uprobe(pkg, fas_engine.config())
+                    == fas::types::AttachDecision::Attach
+            })
+            .unwrap_or(false);
         let fas_raw_fg = if screen_awake
             && is_master_enabled()
-            && runtime.left_foreground_at.is_none()
             && runtime.profile_override.is_none()
         {
-            focused.clone().or_else(|| current_target.clone())
+            if focused_is_blacklisted || focused_is_fas_attachable {
+                focused.clone()
+            } else {
+                current_target.clone().or_else(|| focused.clone())
+            }
         } else {
             None
         };

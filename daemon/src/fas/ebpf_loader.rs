@@ -62,11 +62,11 @@ impl BpfInsn {
 }
 
 pub fn build_uprobe_kprobe_insns(
-    target_pid: i32,
+    target_uid: u32,
     ts_map_fd: i32,
     ring_map_fd: i32,
 ) -> Vec<BpfInsn> {
-    let mut insns = Vec::with_capacity(64);
+    let mut insns = Vec::with_capacity(68);
     let mut exit_jumps = Vec::with_capacity(10);
 
     let push_ld_map_fd = |out: &mut Vec<BpfInsn>, dst: u8, fd: i32| {
@@ -74,14 +74,13 @@ pub fn build_uprobe_kprobe_insns(
         out.push(BpfInsn::new(0x00, 0, 0, 0, 0));
     };
 
-    insns.push(BpfInsn::new(0x85, 0, 0, 0, 14));
-    insns.push(BpfInsn::new(0xbf, 6, 0, 0, 0));
-    insns.push(BpfInsn::new(0xbf, 1, 6, 0, 0));
-    insns.push(BpfInsn::new(0x77, 1, 0, 0, 32));
+    insns.push(BpfInsn::new(0x85, 0, 0, 0, 15));
+    insns.push(BpfInsn::new(0xbc, 1, 0, 0, 0));
     exit_jumps.push(insns.len());
-    insns.push(BpfInsn::new(0x55, 1, 0, 0, target_pid));
+    insns.push(BpfInsn::new(0x55, 1, 0, 0, target_uid as i32));
 
-    insns.push(BpfInsn::new(0xbc, 7, 6, 0, 0));
+    insns.push(BpfInsn::new(0x85, 0, 0, 0, 14));
+    insns.push(BpfInsn::new(0xbc, 7, 0, 0, 0));
     insns.push(BpfInsn::new(0x63, 10, 7, -4, 0));
 
     insns.push(BpfInsn::new(0x85, 0, 0, 0, 5));
@@ -403,6 +402,11 @@ mod kernel_uprobe {
         }
     }
 
+    fn read_pid_uid(pid: i32) -> Option<u32> {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(format!("/proc/{pid}")).ok().map(|m| m.uid())
+    }
+
     #[derive(Debug)]
     pub struct LiveUprobeSession {
         ts_map_fd: i32,
@@ -438,7 +442,14 @@ mod kernel_uprobe {
                 return Err(format!("BPF_MAP_CREATE (ring_map) failed: {err}"));
             }
 
-            let insns = build_uprobe_kprobe_insns(target_pid, ts_map_fd, ring_map_fd);
+            let target_uid = read_pid_uid(target_pid).ok_or_else(|| {
+                unsafe {
+                    libc::close(ring_map_fd);
+                    libc::close(ts_map_fd);
+                }
+                format!("failed to resolve UID for pid {target_pid}")
+            })?;
+            let insns = build_uprobe_kprobe_insns(target_uid, ts_map_fd, ring_map_fd);
             let license = b"Dual BSD/GPL\0";
             let mut log_buf = vec![0u8; 4096];
             let prog_attr = BpfAttrProgLoad {
@@ -477,7 +488,7 @@ mod kernel_uprobe {
             }
 
             let possible_cpus = possible_cpu_count();
-            match attach_uprobe_fds(libgui_path, file_offset, prog_fd, target_pid) {
+            match attach_uprobe_fds(libgui_path, file_offset, prog_fd, target_pid, target_uid) {
                 Ok((perf_fds, tracefs_uprobe_event)) => Ok(Self {
                     ts_map_fd,
                     ring_map_fd,
@@ -668,21 +679,48 @@ mod kernel_uprobe {
         vec![0]
     }
 
-    fn process_tids(tgid: i32) -> Vec<i32> {
+    fn uid_tids(target_uid: u32, fallback_tgid: i32) -> Vec<i32> {
+        use std::os::unix::fs::MetadataExt;
         let mut tids = Vec::new();
-        if let Ok(entries) = fs::read_dir(format!("/proc/{tgid}/task")) {
-            for entry in entries.flatten() {
-                if let Some(tid) = entry.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) {
-                    if tid > 0 {
-                        tids.push(tid);
+        if let Ok(procs) = fs::read_dir("/proc") {
+            for proc_entry in procs.flatten() {
+                let Some(pid) = proc_entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.parse::<i32>().ok())
+                else {
+                    continue;
+                };
+                if pid <= 0 {
+                    continue;
+                }
+                let ok_uid = fs::metadata(proc_entry.path())
+                    .ok()
+                    .map(|m| m.uid() == target_uid)
+                    .unwrap_or(false);
+                if !ok_uid {
+                    continue;
+                }
+                if let Ok(tasks) = fs::read_dir(proc_entry.path().join("task")) {
+                    for task_entry in tasks.flatten() {
+                        if let Some(tid) = task_entry
+                            .file_name()
+                            .to_str()
+                            .and_then(|s| s.parse::<i32>().ok())
+                        {
+                            if tid > 0 {
+                                tids.push(tid);
+                            }
+                        }
                     }
                 }
             }
         }
-        if tids.is_empty() && tgid > 0 {
-            tids.push(tgid);
+        if tids.is_empty() && fallback_tgid > 0 {
+            tids.push(fallback_tgid);
         }
         tids.sort_unstable();
+        tids.dedup();
         tids
     }
 
@@ -691,6 +729,7 @@ mod kernel_uprobe {
         file_offset: u64,
         prog_fd: i32,
         target_pid: i32,
+        target_uid: u32,
     ) -> Result<(Vec<i32>, Option<(String, String)>), String> {
         let cpus = online_cpus();
 
@@ -702,7 +741,7 @@ mod kernel_uprobe {
                     attr.size = std::mem::size_of::<PerfEventAttr>() as u32;
                     attr.config1 = c_path.as_ptr() as u64;
                     attr.config2 = file_offset;
-                    if let Ok(fds) = open_and_bind_target_or_system(&attr, target_pid, &cpus, prog_fd) {
+                    if let Ok(fds) = open_and_bind_system_or_uid(&attr, target_pid, target_uid, &cpus, prog_fd) {
                         return Ok((fds, None));
                     }
                 }
@@ -714,7 +753,7 @@ mod kernel_uprobe {
             if !Path::new(&events_file).exists() {
                 continue;
             }
-            let ev_name = format!("lumina_fas_qb_{target_pid}");
+            let ev_name = format!("lumina_fas_qb_{target_uid}");
             let del_cmd = format!("-:uprobes/{ev_name}\n");
             let _ = fs::OpenOptions::new()
                 .append(true)
@@ -738,7 +777,7 @@ mod kernel_uprobe {
                 attr.type_ = PERF_TYPE_TRACEPOINT;
                 attr.size = std::mem::size_of::<PerfEventAttr>() as u32;
                 attr.config = id;
-                if let Ok(fds) = open_and_bind_target_or_system(&attr, target_pid, &cpus, prog_fd) {
+                if let Ok(fds) = open_and_bind_system_or_uid(&attr, target_pid, target_uid, &cpus, prog_fd) {
                     return Ok((fds, Some((events_file, ev_name))));
                 }
             }
@@ -751,13 +790,19 @@ mod kernel_uprobe {
         Err("failed to attach uprobe via PMU and tracefs uprobe_events".to_string())
     }
 
-    fn open_and_bind_target_or_system(
+    fn open_and_bind_system_or_uid(
         base_attr: &PerfEventAttr,
         target_pid: i32,
+        target_uid: u32,
         cpus: &[i32],
         prog_fd: i32,
     ) -> Result<Vec<i32>, String> {
-        let tids = process_tids(target_pid);
+        if let Ok(fds) = open_and_bind_perf_fds(base_attr, cpus, prog_fd) {
+            if !fds.is_empty() {
+                return Ok(fds);
+            }
+        }
+        let tids = uid_tids(target_uid, target_pid);
         if !tids.is_empty() && tids.len() <= MAX_TARGET_TIDS {
             let mut inherit_attr = *base_attr;
             inherit_attr.flags |= PERF_ATTR_FLAG_INHERIT;
@@ -773,7 +818,7 @@ mod kernel_uprobe {
                 }
             }
         }
-        open_and_bind_perf_fds(base_attr, cpus, prog_fd)
+        Err("failed to bind uprobe on CPUs and UID threads".to_string())
     }
 
     fn open_and_bind_tids(
@@ -1388,6 +1433,12 @@ impl FasEbpfHandle {
             self.attached_pid = Some(pid);
             self.fps_backend = chosen_backend;
             self.live_session = Some(session);
+            crate::log!(
+                "[FAS] uprobe attached pid={} sym={} off=0x{:x}",
+                pid,
+                self.resolved_symbol.unwrap_or("-"),
+                offset
+            );
             Ok(chosen_backend)
         }
 

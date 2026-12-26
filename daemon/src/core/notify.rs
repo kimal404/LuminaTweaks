@@ -325,6 +325,14 @@ pub fn notify_profile(display_name: &str, target_pkg: Option<&str>) {
             },
         ),
         "eco" => ("Eco Mode", "Power-saving & efficiency state active"),
+        "frame aware scheduling" | "fas" => (
+            "Frame Aware Scheduling",
+            if target_pkg.is_some() {
+                "Adaptive frametime scaling active for {app}"
+            } else {
+                "Adaptive frametime-based CPU scheduling active"
+            },
+        ),
         _ => (
             "Balanced Profile",
             "Adaptive optimization & balanced state active",

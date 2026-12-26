@@ -122,7 +122,7 @@ fn read_u64_list(path: &Path) -> Vec<u64> {
         .collect()
 }
 
-fn write_sysfs(path: &Path, val: &str) -> bool {
+fn unlock_writable(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -133,6 +133,62 @@ fn write_sysfs(path: &Path, val: &str) -> bool {
             }
         }
     }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn lock_readonly(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if path.exists() {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o444));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn is_locked_readonly(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        return fs::metadata(path)
+            .map(|m| (m.permissions().mode() & 0o777) == 0o444)
+            .unwrap_or(false);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn write_ppm_limits(cluster: usize, lo: u64, hi: u64, raising: bool) {
+    const PPM_MAX_PATH: &str = "/proc/ppm/policy/hard_userlimit_max_cpu_freq";
+    const PPM_MIN_PATH: &str = "/proc/ppm/policy/hard_userlimit_min_cpu_freq";
+    const PPM_USER_MAX_PATH: &str = "/proc/ppm/policy/userlimit_max_cpu_freq";
+    const PPM_USER_MIN_PATH: &str = "/proc/ppm/policy/userlimit_min_cpu_freq";
+    if !Path::new("/proc/ppm").is_dir() {
+        return;
+    }
+    let min_val = format!("{cluster} {lo}");
+    let max_val = format!("{cluster} {hi}");
+    if raising {
+        let _ = write_sysfs(Path::new(PPM_MAX_PATH), &max_val);
+        let _ = write_sysfs(Path::new(PPM_MIN_PATH), &min_val);
+        let _ = write_sysfs(Path::new(PPM_USER_MAX_PATH), &max_val);
+        let _ = write_sysfs(Path::new(PPM_USER_MIN_PATH), &min_val);
+    } else {
+        let _ = write_sysfs(Path::new(PPM_MIN_PATH), &min_val);
+        let _ = write_sysfs(Path::new(PPM_MAX_PATH), &max_val);
+        let _ = write_sysfs(Path::new(PPM_USER_MIN_PATH), &min_val);
+        let _ = write_sysfs(Path::new(PPM_USER_MAX_PATH), &max_val);
+    }
+}
+
+fn write_sysfs(path: &Path, val: &str) -> bool {
+    unlock_writable(path);
     fs::write(path, val).is_ok()
 }
 
@@ -231,22 +287,40 @@ impl SysfsGuard {
         }
 
         let cpufreq_dir = self.root.join("cpufreq");
+        let sync_ppm = self.root == Path::new(DEFAULT_CPU_SYSFS_ROOT);
+        let cluster_indices: BTreeMap<i32, usize> = self
+            .snapshots
+            .keys()
+            .copied()
+            .enumerate()
+            .map(|(idx, p)| (p, idx))
+            .collect();
+
         for target in targets {
             let Some(snap) = self.snapshots.get(&target.policy) else {
                 continue;
             };
             let policy_dir = cpufreq_dir.join(format!("policy{}", target.policy));
+            let gov_path = policy_dir.join("scaling_governor");
+            let min_path = policy_dir.join("scaling_min_freq");
+            let max_path = policy_dir.join("scaling_max_freq");
 
-            if snap.supports_schedutil && !self.schedutil_set.get(&target.policy).copied().unwrap_or(false) {
-                if snap.governor.as_deref() != Some("schedutil") {
-                    let _ = write_sysfs(&policy_dir.join("scaling_governor"), "schedutil");
+            if snap.supports_schedutil {
+                let gov_ok = self.schedutil_set.get(&target.policy).copied().unwrap_or(false)
+                    && read_trimmed_string(&gov_path).as_deref() == Some("schedutil");
+                if !gov_ok && write_sysfs(&gov_path, "schedutil") {
+                    self.schedutil_set.insert(target.policy, true);
                 }
-                self.schedutil_set.insert(target.policy, true);
             }
 
             let lo = target.min_freq_khz.min(target.max_freq_khz);
             let hi = target.max_freq_khz.max(target.min_freq_khz);
-            if self.applied_cache.get(&target.policy).copied() == Some((lo, hi)) {
+            if self.applied_cache.get(&target.policy).copied() == Some((lo, hi))
+                && read_trimmed_u64(&min_path) == Some(lo)
+                && read_trimmed_u64(&max_path) == Some(hi)
+                && is_locked_readonly(&min_path)
+                && is_locked_readonly(&max_path)
+            {
                 continue;
             }
 
@@ -257,12 +331,17 @@ impl SysfsGuard {
                 .or(snap.max_freq_khz)
                 .unwrap_or(hi);
 
-            let min_path = policy_dir.join("scaling_min_freq");
-            let max_path = policy_dir.join("scaling_max_freq");
             let lo_s = lo.to_string();
             let hi_s = hi.to_string();
+            let raising = hi >= prev_hi;
 
-            let ok = if hi >= prev_hi {
+            if sync_ppm {
+                if let Some(&cluster) = cluster_indices.get(&target.policy) {
+                    write_ppm_limits(cluster, lo, hi, raising);
+                }
+            }
+
+            let ok = if raising {
                 let ok_max = write_sysfs(&max_path, &hi_s);
                 let ok_min = write_sysfs(&min_path, &lo_s);
                 ok_max && ok_min
@@ -272,6 +351,8 @@ impl SysfsGuard {
                 ok_min && ok_max
             };
             if ok {
+                lock_readonly(&min_path);
+                lock_readonly(&max_path);
                 self.applied_cache.insert(target.policy, (lo, hi));
             }
         }
@@ -286,13 +367,21 @@ impl SysfsGuard {
         self.applied_cache.clear();
         self.schedutil_set.clear();
 
-        for (policy, snap) in snapshots {
+        let restore_ppm = self.root == Path::new(DEFAULT_CPU_SYSFS_ROOT);
+        for (idx, (policy, snap)) in snapshots.into_iter().enumerate() {
             let policy_dir = cpufreq_dir.join(format!("policy{policy}"));
+            let min_path = policy_dir.join("scaling_min_freq");
+            let max_path = policy_dir.join("scaling_max_freq");
+            unlock_writable(&min_path);
+            unlock_writable(&max_path);
             if let Some(gov) = snap.governor.as_deref() {
                 let _ = write_sysfs(&policy_dir.join("scaling_governor"), gov);
             }
-            let min_path = policy_dir.join("scaling_min_freq");
-            let max_path = policy_dir.join("scaling_max_freq");
+            if restore_ppm {
+                if let (Some(lo), Some(hi)) = (snap.min_freq_khz, snap.max_freq_khz) {
+                    write_ppm_limits(idx, lo, hi, true);
+                }
+            }
             if let Some(hi) = snap.max_freq_khz {
                 let _ = write_sysfs(&max_path, &hi.to_string());
             }
@@ -302,6 +391,8 @@ impl SysfsGuard {
             if let Some(hi) = snap.max_freq_khz {
                 let _ = write_sysfs(&max_path, &hi.to_string());
             }
+            unlock_writable(&min_path);
+            unlock_writable(&max_path);
         }
         true
     }

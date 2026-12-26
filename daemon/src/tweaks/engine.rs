@@ -32,6 +32,7 @@ const PROFILE_UNKNOWN: u8 = 0;
 const PROFILE_BALANCE: u8 = 1;
 const PROFILE_ECO: u8 = 2;
 const PROFILE_PERFORMANCE: u8 = 3;
+const PROFILE_FAS: u8 = 4;
 static CURRENT_PROFILE: AtomicU8 = AtomicU8::new(PROFILE_UNKNOWN);
 static CURRENT_LITE: AtomicBool = AtomicBool::new(false);
 const BOOT_BACKUP_PATH: &str = "/data/adb/.config/lumina/boot_backup.json";
@@ -1235,6 +1236,26 @@ pub fn balance_profile(lite: bool) {
 
 pub fn restore_balance() {
     balance_profile(false);
+}
+
+pub fn fas_profile() {
+    CURRENT_PROFILE.store(PROFILE_FAS, Ordering::Relaxed);
+    CURRENT_LITE.store(false, Ordering::Relaxed);
+    set_fixed_performance_mode(false);
+    set_thermal_service_override(false);
+    sync_game_boost(None, 0, false);
+    unlock_cpu_limits();
+    crate::tweaks::state::restore_all();
+    crate::tweaks::thermal::set_thermal_bypass(false);
+    apply_battery_saver(false);
+    apply_workqueue_power_efficient(false);
+    crate::tweaks::sched::apply_balance();
+    apply_vfs_cache_pressure("80");
+    apply_io_latency(true);
+    apply_ufs_antistall(true);
+    apply_migt_tuning();
+    apply_cpu_unlock_stock();
+    crate::tweaks::state::flush();
 }
 
 pub fn eco_profile() {
