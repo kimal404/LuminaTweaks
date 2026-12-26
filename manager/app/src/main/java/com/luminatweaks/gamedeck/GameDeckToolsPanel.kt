@@ -437,7 +437,7 @@ internal fun DeckToolsPanel(
 
                     ToolsUniformFeatureRow(
                         icon = Icons.Rounded.Shield,
-                        title = deckLabel("Kunci Game", "Game Lock"),
+                        title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
                         subtitle = if (edgeAntiTouchOn) {
                             "${deckLabel("Anti-sentuh tepi", "Edge anti-touch")} · ${edgeAntiTouchDp} dp"
                         } else {

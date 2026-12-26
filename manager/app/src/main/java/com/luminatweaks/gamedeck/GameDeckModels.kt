@@ -39,7 +39,7 @@ enum class GameDeckDensity(val key: String) {
 
     companion object {
         fun fromKey(raw: String?): GameDeckDensity =
-            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: COMPACT
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: COMFORTABLE
     }
 }
 
@@ -63,10 +63,36 @@ data class GameDeckConfig(
     val quickApps: Set<String> = emptySet(),
     val edgeYOffsetPx: Int = 0,
     val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
-    val cornerRadiusDp: Int = 22,
-    val density: GameDeckDensity = GameDeckDensity.COMPACT,
-    val handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL
-)
+    val cornerRadiusDp: Int = 24,
+    val density: GameDeckDensity = GameDeckDensity.COMFORTABLE,
+    val handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL,
+    val showRailApps: Boolean = true,
+    val autoCollapseOnAppLaunch: Boolean = true,
+    val hapticEnabled: Boolean = true,
+    val handleAlpha: Float = 0.65f,
+    val handleHeightDp: Int = 48,
+    val handleHintPulse: Boolean = true,
+    val panelHeightPercent: Int = 86
+) {
+    fun restoredDefaults(): GameDeckConfig = copy(
+        autoGame = true,
+        side = GameDeckSide.LEFT,
+        opacity = 0.96f,
+        blurRadiusDp = 24,
+        edgeYOffsetPx = 0,
+        telemetryStyle = GameDeckTelemetryStyle.RING,
+        cornerRadiusDp = 24,
+        density = GameDeckDensity.COMFORTABLE,
+        handleStyle = GameDeckHandleStyle.PILL,
+        showRailApps = true,
+        autoCollapseOnAppLaunch = true,
+        hapticEnabled = true,
+        handleAlpha = 0.65f,
+        handleHeightDp = 48,
+        handleHintPulse = true,
+        panelHeightPercent = 86
+    )
+}
 
 @Immutable
 data class GameDeckQuickApp(
@@ -81,9 +107,16 @@ data class GameDeckUiState(
     val opacity: Float = 0.96f,
     val blurRadiusDp: Int = 24,
     val telemetryStyle: GameDeckTelemetryStyle = GameDeckTelemetryStyle.RING,
-    val cornerRadiusDp: Int = 22,
-    val density: GameDeckDensity = GameDeckDensity.COMPACT,
+    val cornerRadiusDp: Int = 24,
+    val density: GameDeckDensity = GameDeckDensity.COMFORTABLE,
     val handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL,
+    val showRailApps: Boolean = true,
+    val autoCollapseOnAppLaunch: Boolean = true,
+    val hapticEnabled: Boolean = true,
+    val handleAlpha: Float = 0.65f,
+    val handleHeightDp: Int = 48,
+    val handleHintPulse: Boolean = true,
+    val panelHeightPercent: Int = 86,
     val fps: Int = 0,
     val frametimeMs: Float = 0f,
     val targetHz: Int = 60,
@@ -154,32 +187,51 @@ object GameDeckPrefs {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return GameDeckConfig(
             enabled = sp.getBoolean("enabled", false),
-            autoGame = sp.getBoolean("auto_game", true),
+            autoGame = true,
             side = GameDeckSide.fromKey(sp.getString("side", GameDeckSide.LEFT.key)),
             opacity = sp.getFloat("opacity", 0.96f).coerceIn(0.45f, 1f),
-            blurRadiusDp = sp.getInt("blur_radius_dp", 24).coerceIn(0, 40),
+            blurRadiusDp = 24,
             quickApps = sp.getStringSet("quick_apps", emptySet()).orEmpty().toSet(),
             edgeYOffsetPx = sp.getInt("edge_y_offset_px", 0),
-            telemetryStyle = GameDeckTelemetryStyle.fromKey(sp.getString("telemetry_style", GameDeckTelemetryStyle.RING.key)),
-            cornerRadiusDp = sp.getInt("corner_radius_dp", 22).coerceIn(14, 30),
-            density = GameDeckDensity.fromKey(sp.getString("density", GameDeckDensity.COMPACT.key)),
-            handleStyle = GameDeckHandleStyle.fromKey(sp.getString("handle_style", GameDeckHandleStyle.PILL.key))
+            telemetryStyle = GameDeckTelemetryStyle.RING,
+            cornerRadiusDp = 24,
+            density = GameDeckDensity.COMFORTABLE,
+            handleStyle = GameDeckHandleStyle.fromKey(sp.getString("handle_style", GameDeckHandleStyle.PILL.key)),
+            showRailApps = true,
+            autoCollapseOnAppLaunch = true,
+            hapticEnabled = sp.getBoolean("haptic_enabled", true),
+            handleAlpha = sp.getFloat("handle_alpha", 0.65f).coerceIn(0.25f, 1f),
+            handleHeightDp = 48,
+            handleHintPulse = sp.getBoolean("handle_hint_pulse", true),
+            panelHeightPercent = 86
         )
     }
 
     fun save(context: Context, config: GameDeckConfig) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean("enabled", config.enabled)
-            .putBoolean("auto_game", config.autoGame)
+            .putBoolean("auto_game", true)
             .putString("side", config.side.key)
             .putFloat("opacity", config.opacity.coerceIn(0.45f, 1f))
-            .putInt("blur_radius_dp", config.blurRadiusDp.coerceIn(0, 40))
             .putStringSet("quick_apps", config.quickApps)
             .putInt("edge_y_offset_px", config.edgeYOffsetPx)
-            .putString("telemetry_style", config.telemetryStyle.key)
-            .putInt("corner_radius_dp", config.cornerRadiusDp.coerceIn(14, 30))
-            .putString("density", config.density.key)
+            .remove("telemetry_style")
+            .remove("blur_radius_dp")
+            .remove("corner_radius_dp")
+            .remove("density")
+            .remove("dim_background")
+            .remove("default_tab")
+            .remove("last_tab")
+            .remove("handle_show_arrow")
+            .remove("keep_screen_on_default")
+            .remove("show_rail_apps")
+            .remove("auto_collapse_on_launch")
+            .remove("handle_height_dp")
+            .remove("panel_height_pct")
             .putString("handle_style", config.handleStyle.key)
+            .putBoolean("haptic_enabled", config.hapticEnabled)
+            .putFloat("handle_alpha", config.handleAlpha.coerceIn(0.25f, 1f))
+            .putBoolean("handle_hint_pulse", config.handleHintPulse)
             .apply()
     }
 

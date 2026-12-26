@@ -319,17 +319,15 @@ internal class GameLockOverlay(
         }
         if (sideWidthDp > 0) {
             val sidePx = (sideWidthDp * density).roundToInt()
-            // Keep the bottom half guarded so the center edge handle stays effortless to swipe
-            val sideHeightPx = (context.resources.displayMetrics.heightPixels * if (avoidSide == null) 0.90f else 0.42f).roundToInt()
             addStrip(
                 widthPx = sidePx,
-                heightPx = sideHeightPx,
-                gravity = Gravity.BOTTOM or Gravity.START
+                heightPx = WindowManager.LayoutParams.MATCH_PARENT,
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
             )
             addStrip(
                 widthPx = sidePx,
-                heightPx = sideHeightPx,
-                gravity = Gravity.BOTTOM or Gravity.END
+                heightPx = WindowManager.LayoutParams.MATCH_PARENT,
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
             )
         }
     }
@@ -401,7 +399,7 @@ internal fun DeckGameLockPanel(
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
         DeckSubpageHeader(
-            title = deckLabel("Kunci Game", "Game Lock"),
+            title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
             onBack = onBack
         )
 

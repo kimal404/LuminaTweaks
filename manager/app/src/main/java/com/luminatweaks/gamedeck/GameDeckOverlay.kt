@@ -4,10 +4,9 @@ package com.luminatweaks.gamedeck
 
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -37,7 +36,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -73,6 +71,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -80,9 +79,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,8 +101,6 @@ internal const val DECK_CARD_WIDTH_DP = 356f
 internal const val DECK_TOTAL_WIDTH_DP = DECK_RAIL_WIDTH_DP + DECK_RAIL_GAP_DP + DECK_CARD_WIDTH_DP
 internal const val MAX_DECK_QUICK_APPS = 8
 
-private val DeckExitEasing = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
-
 private enum class DeckTab {
     MODE,
     TOOLS,
@@ -116,14 +113,19 @@ internal fun GameDeckEdgeHandle(
     isLeft: Boolean,
     isPressed: Boolean,
     visible: Boolean,
-    handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL
+    handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL,
+    handleAlpha: Float = 0.65f,
+    handleHeightDp: Int = 48,
+    hintPulse: Boolean = true
 ) {
     if (handleStyle == GameDeckHandleStyle.HIDDEN) return
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val density = LocalDensity.current
-    var hinting by remember { mutableStateOf(true) }
+    var hinting by remember(hintPulse) { mutableStateOf(hintPulse) }
 
+    val baseAlpha = handleAlpha.coerceIn(0.25f, 1f)
+    val baseHeight = handleHeightDp.coerceIn(32, 72)
     val isLine = handleStyle == GameDeckHandleStyle.LINE
     val handleWidth by animateDpAsState(
         targetValue = when {
@@ -138,17 +140,17 @@ internal fun GameDeckEdgeHandle(
     )
     val handleHeight by animateDpAsState(
         targetValue = when {
-            isLine && isPressed -> 54.dp
-            isLine -> 42.dp
-            isPressed -> 62.dp
-            hinting -> 58.dp
-            else -> 48.dp
+            isLine && isPressed -> (baseHeight + 6).dp
+            isLine -> (baseHeight - 6).coerceAtLeast(26).dp
+            isPressed -> (baseHeight + 14).dp
+            hinting -> (baseHeight + 10).dp
+            else -> baseHeight.dp
         },
         animationSpec = motion.defaultSpatialSpec(),
         label = "deckHandleHeight"
     )
     val restingAlpha by animateFloatAsState(
-        targetValue = if (isPressed || hinting) 0.94f else 0.62f,
+        targetValue = if (isPressed || hinting) (baseAlpha + 0.28f).coerceIn(0.45f, 1f) else baseAlpha,
         animationSpec = motion.defaultEffectsSpec(),
         label = "deckHandleRestingAlpha"
     )
@@ -156,7 +158,7 @@ internal fun GameDeckEdgeHandle(
         targetValue = if (visible) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (visible) 180 else 110,
-            easing = FastOutSlowInEasing
+            easing = if (visible) DeckMotion.EmphasizedDecelerate else DeckMotion.EmphasizedAccelerate
         ),
         label = "deckHandleVisAlpha"
     )
@@ -168,12 +170,17 @@ internal fun GameDeckEdgeHandle(
         },
         animationSpec = tween(
             durationMillis = if (visible) 200 else 120,
-            easing = FastOutSlowInEasing
+            easing = if (visible) DeckMotion.EmphasizedDecelerate else DeckMotion.EmphasizedAccelerate
         ),
         label = "deckHandleShift"
     )
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(hintPulse) {
+        if (!hintPulse) {
+            hinting = false
+            return@LaunchedEffect
+        }
+        hinting = true
         delay(2_000L)
         hinting = false
     }
@@ -276,12 +283,12 @@ fun GameDeckRoot(
             )
         } else {
             if (openProgress.value > 0f) {
-                val remainingMs = (230f * openProgress.value.coerceIn(0.25f, 1f)).toInt()
+                val remainingMs = (220f * openProgress.value.coerceIn(0.25f, 1f)).toInt()
                 openProgress.animateTo(
                     targetValue = 0f,
                     animationSpec = tween(
                         durationMillis = remainingMs,
-                        easing = DeckExitEasing
+                        easing = DeckMotion.EmphasizedAccelerate
                     )
                 )
             }
@@ -293,8 +300,9 @@ fun GameDeckRoot(
 
     val density = LocalDensity.current
     val screenHeightPx = LocalContext.current.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
-    val panelHeightPx = (screenHeightPx * 0.86f)
-        .coerceIn(with(density) { 300.dp.toPx() }, with(density) { 740.dp.toPx() })
+    val heightPct = current.panelHeightPercent.coerceIn(65, 95) / 100f
+    val panelHeightPx = (screenHeightPx * heightPct)
+        .coerceIn(with(density) { 260.dp.toPx() }, with(density) { 740.dp.toPx() })
         .coerceAtLeast(1f)
     val pivotY = (0.5f + (handleYOffsetPx.toFloat() / panelHeightPx)).coerceIn(0.10f, 0.90f)
 
@@ -388,27 +396,32 @@ private fun GameDeckRailStage(
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isLeft = state.side == GameDeckSide.LEFT
-    val blurCtx = androidx.compose.ui.platform.LocalContext.current
-    val sysBlurOn = androidx.compose.runtime.remember(blurCtx) {
+    val sysBlurOn = remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
-                (blurCtx.getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager)?.isCrossWindowBlurEnabled == true
+                (context.getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager)?.isCrossWindowBlurEnabled == true
             }.getOrDefault(false)
-        } else false
+        } else {
+            false
+        }
     }
     val blurActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && state.blurRadiusDp > 0 && sysBlurOn
     val safeAlpha = state.opacity.coerceIn(if (blurActive) 0.45f else 0.92f, 1f)
     val progress = openProgress.value.coerceIn(0f, 1f)
 
+    fun tickHaptic() {
+        if (state.hapticEnabled) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
     var activeTab by remember { mutableStateOf(DeckTab.MODE) }
     var lastMainTab by remember { mutableStateOf(DeckTab.MODE) }
     var toolsInSubpage by remember { mutableStateOf(false) }
-    val pagerState = rememberPagerState(
-        initialPage = if (lastMainTab == DeckTab.TOOLS) 1 else 0,
-        pageCount = { 2 }
-    )
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     var lastSyncedPage by remember { mutableStateOf(pagerState.currentPage) }
     val appsOpen = activeTab == DeckTab.APPS
     val widgetsOpen = activeTab == DeckTab.WIDGETS
@@ -449,10 +462,12 @@ private fun GameDeckRailStage(
         val gap = if (isCompactPortrait) 8.dp else DECK_RAIL_GAP_DP.dp
         val availableWidth = (maxWidth - horizPad * 2).coerceAtLeast(280.dp)
         val panelWidth = (availableWidth - railWidth - gap).coerceIn(220.dp, DECK_CARD_WIDTH_DP.dp)
-        val heightFraction = if (isCompactPortrait) 0.70f else 0.86f
+        val basePct = state.panelHeightPercent.coerceIn(65, 95) / 100f
+        val heightFraction = if (isCompactPortrait) (basePct - 0.16f).coerceIn(0.50f, 0.85f) else basePct
+        val maxLandscapeH = (maxHeight - 16.dp).coerceAtLeast(260.dp).coerceAtMost(480.dp)
         val railHeight = (maxHeight * heightFraction).coerceIn(
-            if (isCompactPortrait) 380.dp else 296.dp,
-            if (isCompactPortrait) 600.dp else 400.dp
+            if (isCompactPortrait) 360.dp else 260.dp,
+            if (isCompactPortrait) 640.dp else maxLandscapeH
         )
 
         val totalWidthDp = railWidth + gap + panelWidth
@@ -517,13 +532,24 @@ private fun GameDeckRailStage(
             }
         }
 
-        val shellBg = scheme.surfaceContainerLow.copy(alpha = safeAlpha)
-        val scrimAlpha = if (widgetsOpen) 0.48f else 0f
+        val shellBase = if (blurActive) {
+            lerp(scheme.surfaceContainerLow, scheme.primary, 0.14f)
+        } else {
+            scheme.surfaceContainerLow
+        }
+        val shellBg = shellBase.copy(alpha = safeAlpha)
+        val isAmoled = scheme.surfaceContainerLowest == Color.Black
+        val scrimBase = if (isAmoled) Color.Black else scheme.scrim
+        val scrimAlpha = if (widgetsOpen) {
+            if (isAmoled) 0.50f else 0.44f
+        } else {
+            0f
+        }
 
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha * progress))
+                .background(scrimBase.copy(alpha = scrimAlpha * progress))
                 .pointerInput(widgetsOpen) {
                     detectTapGestures {
                         if (!widgetsOpen) {
@@ -536,8 +562,10 @@ private fun GameDeckRailStage(
         AnimatedContent(
             targetState = widgetsOpen,
             transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(initialScale = 0.97f, animationSpec = tween(200))) togetherWith
-                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.97f, animationSpec = tween(160)))
+                (fadeIn(tween(180, easing = DeckMotion.EmphasizedDecelerate)) +
+                    scaleIn(initialScale = 0.97f, animationSpec = tween(200, easing = DeckMotion.EmphasizedDecelerate))) togetherWith
+                    (fadeOut(tween(140, easing = DeckMotion.EmphasizedAccelerate)) +
+                        scaleOut(targetScale = 0.97f, animationSpec = tween(160, easing = DeckMotion.EmphasizedAccelerate)))
             },
             label = "deckFullWidgetEditorSwitch"
         ) { showFullEditor ->
@@ -583,9 +611,10 @@ private fun GameDeckRailStage(
                             backgroundColor = shellBg,
                             activeTab = activeTab,
                             quickApps = state.quickApps,
+                            showQuickApps = state.showRailApps,
                             dismissSwipe = dismissSwipe,
                             onSelectTab = { tab ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tickHaptic()
                                 when (tab) {
                                     DeckTab.APPS -> {
                                         activeTab = if (activeTab == DeckTab.APPS) lastMainTab else DeckTab.APPS
@@ -610,7 +639,7 @@ private fun GameDeckRailStage(
                                 }
                             },
                             onQuickAppClick = { pkg ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tickHaptic()
                                 onQuickAppClick(pkg)
                             }
                         )
@@ -620,7 +649,10 @@ private fun GameDeckRailStage(
                         val panelShape = RoundedCornerShape((state.cornerRadiusDp + 6).coerceIn(18, 34).dp)
                         val pagerAlpha by animateFloatAsState(
                             targetValue = if (appsOpen) 0f else 1f,
-                            animationSpec = tween(if (appsOpen) 110 else 160),
+                            animationSpec = tween(
+                                durationMillis = if (appsOpen) 110 else 160,
+                                easing = if (appsOpen) DeckMotion.EmphasizedAccelerate else DeckMotion.EmphasizedDecelerate
+                            ),
                             label = "deckPagerAlpha"
                         )
                         val appsShieldSrc = remember { MutableInteractionSource() }
@@ -659,7 +691,7 @@ private fun GameDeckRailStage(
                                         onTogglePauseScreenRecord = onTogglePauseScreenRecord,
                                         onToggleBenchmarkRecord = onToggleBenchmarkRecord,
                                         onOpenWidgetEditor = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            tickHaptic()
                                             lastMainTab = DeckTab.MODE
                                             activeTab = DeckTab.WIDGETS
                                         }
@@ -712,11 +744,11 @@ private fun GameDeckRailStage(
                                     DeckAppsPickerPanel(
                                         quickApps = state.quickApps,
                                         onToggleQuickApp = { pkg ->
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            tickHaptic()
                                             onToggleQuickApp(pkg)
                                         },
                                         onClose = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            tickHaptic()
                                             activeTab = lastMainTab
                                         }
                                     )
@@ -765,6 +797,7 @@ private fun DeckSideRail(
     backgroundColor: Color,
     activeTab: DeckTab,
     quickApps: List<GameDeckQuickApp>,
+    showQuickApps: Boolean,
     dismissSwipe: Modifier,
     onSelectTab: (DeckTab) -> Unit,
     onQuickAppClick: (String) -> Unit
@@ -802,86 +835,88 @@ private fun DeckSideRail(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .padding(top = 12.dp, bottom = 8.dp)
-                .width(28.dp)
-                .height(1.5.dp)
-                .clip(CircleShape)
-                .background(scheme.outlineVariant.copy(alpha = 0.45f))
-        )
-
-        Text(
-            text = deckLabel("Apps", "Apps"),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.SemiBold,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            quickApps.forEach { app ->
-                RailQuickAppTile(
-                    app = app,
-                    onClick = { onQuickAppClick(app.packageName) }
-                )
-            }
-
-            val addSource = remember { MutableInteractionSource() }
-            val addBg by animateColorAsState(
-                targetValue = if (appsActive) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                animationSpec = motion.fastEffectsSpec<Color>(),
-                label = "railAddBg"
-            )
-            val addFg by animateColorAsState(
-                targetValue = if (appsActive) scheme.onPrimaryContainer else scheme.onSurface,
-                animationSpec = motion.fastEffectsSpec<Color>(),
-                label = "railAddFg"
-            )
-            val addCorner by animateDpAsState(
-                targetValue = if (appsActive) 22.dp else 16.dp,
-                animationSpec = motion.fastSpatialSpec<Dp>(),
-                label = "railAddCorner"
-            )
-            val addRotation by animateFloatAsState(
-                targetValue = if (appsActive) 45f else 0f,
-                animationSpec = motion.fastSpatialSpec<Float>(),
-                label = "railAddRot"
-            )
-
+        if (showQuickApps) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .then(pressScale(addSource, 0.92f))
-                    .clip(RoundedCornerShape(addCorner))
-                    .background(addBg)
-                    .semantics { role = Role.Button }
-                    .clickable(
-                        interactionSource = addSource,
-                        indication = null,
-                        onClick = { onSelectTab(DeckTab.APPS) }
-                    ),
-                contentAlignment = Alignment.Center
+                    .padding(top = 12.dp, bottom = 8.dp)
+                    .width(28.dp)
+                    .height(1.5.dp)
+                    .clip(CircleShape)
+                    .background(scheme.outlineVariant.copy(alpha = 0.45f))
+            )
+
+            Text(
+                text = deckLabel("Apps", "Apps"),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = if (appsActive) deckLabel("Tutup Pintasan", "Close Shortcuts") else deckLabel("Tambah Aplikasi", "Add App"),
-                    tint = addFg,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .rotate(addRotation)
+                quickApps.forEach { app ->
+                    RailQuickAppTile(
+                        app = app,
+                        onClick = { onQuickAppClick(app.packageName) }
+                    )
+                }
+
+                val addSource = remember { MutableInteractionSource() }
+                val addBg by animateColorAsState(
+                    targetValue = if (appsActive) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                    animationSpec = motion.fastEffectsSpec<Color>(),
+                    label = "railAddBg"
                 )
+                val addFg by animateColorAsState(
+                    targetValue = if (appsActive) scheme.onPrimaryContainer else scheme.onSurface,
+                    animationSpec = motion.fastEffectsSpec<Color>(),
+                    label = "railAddFg"
+                )
+                val addCorner by animateDpAsState(
+                    targetValue = if (appsActive) 22.dp else 16.dp,
+                    animationSpec = motion.fastSpatialSpec<Dp>(),
+                    label = "railAddCorner"
+                )
+                val addRotation by animateFloatAsState(
+                    targetValue = if (appsActive) 45f else 0f,
+                    animationSpec = motion.fastSpatialSpec<Float>(),
+                    label = "railAddRot"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .then(pressScale(addSource, 0.92f))
+                        .clip(RoundedCornerShape(addCorner))
+                        .background(addBg)
+                        .semantics { role = Role.Button }
+                        .clickable(
+                            interactionSource = addSource,
+                            indication = null,
+                            onClick = { onSelectTab(DeckTab.APPS) }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = if (appsActive) deckLabel("Tutup pintasan", "Close shortcuts") else deckLabel("Tambah aplikasi", "Add app"),
+                        tint = addFg,
+                        modifier = Modifier
+                            .size(21.dp)
+                            .rotate(addRotation)
+                    )
+                }
             }
         }
     }

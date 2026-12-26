@@ -345,7 +345,26 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             telemetryStyle = activeConfig.telemetryStyle,
             cornerRadiusDp = activeConfig.cornerRadiusDp,
             density = activeConfig.density,
-            handleStyle = activeConfig.handleStyle
+            handleStyle = activeConfig.handleStyle,
+            showRailApps = activeConfig.showRailApps,
+            autoCollapseOnAppLaunch = activeConfig.autoCollapseOnAppLaunch,
+            hapticEnabled = activeConfig.hapticEnabled,
+            handleAlpha = activeConfig.handleAlpha,
+            handleHeightDp = activeConfig.handleHeightDp,
+            handleHintPulse = activeConfig.handleHintPulse,
+            panelHeightPercent = activeConfig.panelHeightPercent,
+            keepScreenOn = keepScreenOnEnabled,
+            showTelemetryWidget = dashboardWidgets.showTelemetry,
+            showProfileWidget = dashboardWidgets.showProfile,
+            showMusicWidget = dashboardWidgets.showMusic,
+            showRefreshRateWidget = dashboardWidgets.showRefreshRate,
+            showChargeHoldWidget = dashboardWidgets.showChargeHold,
+            showFpsMonitorWidget = dashboardWidgets.showFpsMonitor,
+            showScreenRecordWidget = dashboardWidgets.showScreenRecord,
+            showFpsLogWidget = dashboardWidgets.showFpsLog,
+            showKeepScreenOnWidget = dashboardWidgets.showKeepScreenOn,
+            showSlidersWidget = dashboardWidgets.showSliders,
+            widgetOrder = dashboardWidgets.order
         )
         LuminaMediaListenerService.bind(this) { pushLiveMediaToUi() }
         serviceScope.launch(Dispatchers.IO) {
@@ -531,6 +550,13 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         cornerRadiusDp = config.cornerRadiusDp,
                         density = config.density,
                         handleStyle = config.handleStyle,
+                        showRailApps = config.showRailApps,
+                        autoCollapseOnAppLaunch = config.autoCollapseOnAppLaunch,
+                        hapticEnabled = config.hapticEnabled,
+                        handleAlpha = config.handleAlpha,
+                        handleHeightDp = config.handleHeightDp,
+                        handleHintPulse = config.handleHintPulse,
+                        panelHeightPercent = config.panelHeightPercent,
                         fps = snapshot.fps,
                         frametimeMs = snapshot.frametimeMs,
                         targetHz = snapshot.targetHz,
@@ -1018,6 +1044,14 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             cornerRadiusDp = activeConfig.cornerRadiusDp,
             density = activeConfig.density,
             handleStyle = activeConfig.handleStyle,
+            showRailApps = activeConfig.showRailApps,
+            autoCollapseOnAppLaunch = activeConfig.autoCollapseOnAppLaunch,
+            hapticEnabled = activeConfig.hapticEnabled,
+            handleAlpha = activeConfig.handleAlpha,
+            handleHeightDp = activeConfig.handleHeightDp,
+            handleHintPulse = activeConfig.handleHintPulse,
+            panelHeightPercent = activeConfig.panelHeightPercent,
+            keepScreenOn = keepScreenOnEnabled,
             expanded = false
         )
         isWindowExpandedState.value = false
@@ -1044,7 +1078,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         isLeft = uiState.value.side == GameDeckSide.LEFT,
                         isPressed = isHandlePressedState.value,
                         visible = isHandleVisibleState.value,
-                        handleStyle = uiState.value.handleStyle
+                        handleStyle = uiState.value.handleStyle,
+                        handleAlpha = uiState.value.handleAlpha,
+                        handleHeightDp = uiState.value.handleHeightDp,
+                        hintPulse = uiState.value.handleHintPulse
                     )
                 }
             }
@@ -1845,7 +1882,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private fun launchFreeformApp(packageName: String) {
-        setExpanded(false)
+        if (activeConfig.autoCollapseOnAppLaunch) {
+            setExpanded(false)
+        }
         val mgr = freeformManager
         if (mgr != null) {
             mgr.openApp(packageName)
