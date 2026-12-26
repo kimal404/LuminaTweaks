@@ -80,6 +80,32 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 const SCREEN_OFF_RELEASE_GRACE: Duration = Duration::from_secs(10);
 const BACKGROUND_GRACE_DURATION: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackgroundDecision {
+    Keep,
+    ReleaseTaskRemoved,
+    ReleaseGraceExpired,
+}
+
+fn evaluate_background_leave(
+    grace_enabled: bool,
+    elapsed_since_left: Option<Duration>,
+    task_present: bool,
+) -> BackgroundDecision {
+    if !task_present {
+        return BackgroundDecision::ReleaseTaskRemoved;
+    }
+    if grace_enabled {
+        if let Some(elapsed) = elapsed_since_left {
+            if elapsed >= BACKGROUND_GRACE_DURATION {
+                return BackgroundDecision::ReleaseGraceExpired;
+            }
+        }
+    }
+    BackgroundDecision::Keep
+}
+
 const FOCUS_VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 const CGROUP_SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const TASK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -1285,58 +1311,65 @@ fn main() {
                             } else {
                                 Some(saved_pkg.clone())
                             }
-                        } else if !is_background_grace_enabled() {
-                            log!(
-                                "[SYSTEM] Left foreground ({}) -> {} BALANCED (grace off)",
-                                focused.as_deref().unwrap_or("-"),
-                                saved_pkg
-                            );
-                            runtime.active_target_pkg = None;
-                            runtime.active_target_pid = 0;
-                            runtime.target_game_pid = 0;
-                            runtime.left_foreground_at = None;
-                            None
                         } else {
-                            let just_left = runtime.left_foreground_at.is_none();
-                            let since = *runtime.left_foreground_at.get_or_insert_with(Instant::now);
-                            if just_left {
-                                log!(
-                                    "[SYSTEM] Left foreground ({}) -> {} grace {}s",
-                                    focused.as_deref().unwrap_or("-"),
-                                    saved_pkg,
-                                    BACKGROUND_GRACE_DURATION.as_secs()
-                                );
+                            let grace_enabled = is_background_grace_enabled();
+                            let just_left;
+                            let elapsed_since_left;
+                            if grace_enabled {
+                                just_left = runtime.left_foreground_at.is_none();
+                                let since = *runtime.left_foreground_at.get_or_insert_with(Instant::now);
+                                if just_left {
+                                    log!(
+                                        "[SYSTEM] Left foreground ({}) -> {} grace {}s",
+                                        focused.as_deref().unwrap_or("-"),
+                                        saved_pkg,
+                                        BACKGROUND_GRACE_DURATION.as_secs()
+                                    );
+                                }
+                                elapsed_since_left = Some(since.elapsed());
+                            } else {
+                                just_left = runtime.left_foreground_at.is_some();
+                                if just_left {
+                                    runtime.left_foreground_at = None;
+                                }
+                                elapsed_since_left = None;
                             }
 
-                            let task_removed = if just_left
+                            let task_present = if just_left
                                 || last_task_check.elapsed() >= TASK_CHECK_INTERVAL
                             {
                                 last_task_check = Instant::now();
-                                !detector::package_has_task(saved_pkg)
+                                detector::package_has_task(saved_pkg)
                             } else {
-                                false
+                                true
                             };
 
-                            if task_removed {
-                                log!("[SYSTEM] Task removed -> {} BALANCED", saved_pkg);
-                                runtime.active_target_pkg = None;
-                                runtime.active_target_pid = 0;
-                                runtime.target_game_pid = 0;
-                                runtime.left_foreground_at = None;
-                                None
-                            } else if since.elapsed() >= BACKGROUND_GRACE_DURATION {
-                                log!(
-                                    "[SYSTEM] Background grace {}s expired -> {} BALANCED",
-                                    BACKGROUND_GRACE_DURATION.as_secs(),
-                                    saved_pkg
-                                );
-                                runtime.active_target_pkg = None;
-                                runtime.active_target_pid = 0;
-                                runtime.target_game_pid = 0;
-                                runtime.left_foreground_at = None;
-                                None
-                            } else {
-                                Some(saved_pkg.clone())
+                            match evaluate_background_leave(
+                                grace_enabled,
+                                elapsed_since_left,
+                                task_present,
+                            ) {
+                                BackgroundDecision::ReleaseTaskRemoved => {
+                                    log!("[SYSTEM] Task removed -> {} BALANCED", saved_pkg);
+                                    runtime.active_target_pkg = None;
+                                    runtime.active_target_pid = 0;
+                                    runtime.target_game_pid = 0;
+                                    runtime.left_foreground_at = None;
+                                    None
+                                }
+                                BackgroundDecision::ReleaseGraceExpired => {
+                                    log!(
+                                        "[SYSTEM] Background grace {}s expired -> {} BALANCED",
+                                        BACKGROUND_GRACE_DURATION.as_secs(),
+                                        saved_pkg
+                                    );
+                                    runtime.active_target_pkg = None;
+                                    runtime.active_target_pid = 0;
+                                    runtime.target_game_pid = 0;
+                                    runtime.left_foreground_at = None;
+                                    None
+                                }
+                                BackgroundDecision::Keep => Some(saved_pkg.clone()),
                             }
                         }
                     }
@@ -1626,10 +1659,11 @@ fn main() {
                 let grace_rem = BACKGROUND_GRACE_DURATION.saturating_sub(since.elapsed());
                 let task_rem = TASK_CHECK_INTERVAL.saturating_sub(last_task_check.elapsed());
                 wait_timeout = wait_timeout.min(grace_rem).min(task_rem);
-            } else if focused
-                .as_deref()
-                .map(detector::is_transient_overlay)
-                .unwrap_or(false)
+            } else if focused.as_deref() != runtime.active_target_pkg.as_deref()
+                || focused
+                    .as_deref()
+                    .map(detector::is_transient_overlay)
+                    .unwrap_or(false)
             {
                 wait_timeout = wait_timeout.min(
                     TASK_CHECK_INTERVAL.saturating_sub(last_task_check.elapsed()),
@@ -1743,7 +1777,47 @@ fn main() {
 
 #[cfg(test)]
 mod profile_tests {
-    use super::{decode_profile_override, Profile};
+    use super::{
+        decode_profile_override, evaluate_background_leave, BackgroundDecision, Profile,
+        BACKGROUND_GRACE_DURATION,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn grace_off_keeps_profile_while_task_present() {
+        assert_eq!(
+            evaluate_background_leave(false, None, true),
+            BackgroundDecision::Keep
+        );
+        assert_eq!(
+            evaluate_background_leave(false, Some(BACKGROUND_GRACE_DURATION), true),
+            BackgroundDecision::Keep
+        );
+        assert_eq!(
+            evaluate_background_leave(false, None, false),
+            BackgroundDecision::ReleaseTaskRemoved
+        );
+    }
+
+    #[test]
+    fn grace_on_expires_after_30s_or_task_removal() {
+        assert_eq!(
+            evaluate_background_leave(
+                true,
+                Some(BACKGROUND_GRACE_DURATION - Duration::from_secs(1)),
+                true
+            ),
+            BackgroundDecision::Keep
+        );
+        assert_eq!(
+            evaluate_background_leave(true, Some(BACKGROUND_GRACE_DURATION), true),
+            BackgroundDecision::ReleaseGraceExpired
+        );
+        assert_eq!(
+            evaluate_background_leave(true, Some(Duration::from_secs(1)), false),
+            BackgroundDecision::ReleaseTaskRemoved
+        );
+    }
 
     #[test]
     fn decodes_deck_profile_override() {
