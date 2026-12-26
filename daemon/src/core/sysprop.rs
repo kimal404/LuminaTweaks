@@ -23,5 +23,13 @@ pub fn set(key: &str, value: &str) -> bool {
     let Ok(value) = CString::new(value) else {
         return false;
     };
-    unsafe { libc::__system_property_set(key.as_ptr(), value.as_ptr()) == 0 }
+    #[cfg(target_os = "android")]
+    unsafe {
+        libc::__system_property_set(key.as_ptr(), value.as_ptr()) == 0
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (key, value);
+        false
+    }
 }
