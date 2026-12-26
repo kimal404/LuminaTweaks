@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "lumina-ebpf"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Clean-room separated eBPF probes for Lumina FAS (fps_ringbuf, fps_perf, cpu_sched)"
+
+[[bin]]
+name = "fps_ringbuf"
+path = "src/fps_ringbuf.rs"
+
+[[bin]]
+name = "fps_perf"
+path = "src/fps_perf.rs"
+
+[[bin]]
+name = "cpu_sched"
+path = "src/cpu_sched.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
