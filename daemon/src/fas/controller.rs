@@ -1,0 +1,386 @@
+/*
+ * Copyright (C) 2026 kimal
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+pub const CEILING_VALIDATION_MIN_IMPROVEMENT: f64 = 0.05; // 5%
+pub const CEILING_VALIDATION_COOLDOWN_MS: u64 = 2000; // 2s
+pub const DEADLOCK_RESCUE_TICKS: u32 = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PidParams {
+    pub kp: f64,
+    pub ki: f64,
+    pub kd: f64,
+    pub integral_leak: f64,
+    pub d_alpha: f64,
+    pub max_inc: f64,
+    pub max_dec: f64,
+    pub perf_floor: f64,
+    pub perf_ceil: f64,
+    pub perf_cold_boot: f64,
+}
+
+impl Default for PidParams {
+    fn default() -> Self {
+        Self {
+            kp: 0.065,
+            ki: 0.012,
+            kd: 0.008,
+            integral_leak: 0.94,
+            d_alpha: 0.30,
+            max_inc: 0.075,
+            max_dec: 0.028,
+            perf_floor: 0.20,
+            perf_ceil: 1.0,
+            perf_cold_boot: 0.85,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PidController {
+    params: PidParams,
+    perf_index: f64,
+    integral: f64,
+    prev_error: f64,
+    d_filtered: f64,
+    jank_cooldown: u32,
+    floor_stall_ticks: u32,
+}
+
+impl PidController {
+    pub fn new(params: PidParams, init_perf: f64) -> Self {
+        let floor = params.perf_floor.clamp(0.0, 1.0);
+        let ceil = params.perf_ceil.clamp(floor, 1.0);
+        let safe_init = if init_perf.is_finite() {
+            init_perf.clamp(floor, ceil)
+        } else {
+            0.50_f64.clamp(floor, ceil)
+        };
+        Self {
+            params,
+            perf_index: safe_init,
+            integral: 0.0,
+            prev_error: 0.0,
+            d_filtered: 0.0,
+            jank_cooldown: 0,
+            floor_stall_ticks: 0,
+        }
+    }
+
+    pub fn params(&self) -> &PidParams {
+        &self.params
+    }
+
+    pub fn perf_index(&self) -> f64 {
+        self.perf_index
+    }
+
+    pub fn set_perf_index(&mut self, next: f64) {
+        if next.is_finite() {
+            let floor = self.params.perf_floor.clamp(0.0, 1.0);
+            let ceil = self.params.perf_ceil.clamp(floor, 1.0);
+            self.perf_index = next.clamp(floor, ceil);
+        }
+    }
+
+    pub fn reset(&mut self, init_perf: f64) {
+        self.set_perf_index(init_perf);
+        self.integral = 0.0;
+        self.prev_error = 0.0;
+        self.d_filtered = 0.0;
+        self.jank_cooldown = 0;
+        self.floor_stall_ticks = 0;
+    }
+
+    pub fn step(
+        &mut self,
+        frametime_ms: f64,
+        target_fps: f64,
+        margin_fps: f64,
+        cpu_util_max: Option<f64>,
+    ) -> f64 {
+        if !frametime_ms.is_finite()
+            || frametime_ms <= 0.0
+            || !target_fps.is_finite()
+            || target_fps <= 0.0
+        {
+            return self.perf_index;
+        }
+
+        let safe_margin = if margin_fps.is_finite() && margin_fps >= 0.0 {
+            margin_fps
+        } else {
+            0.0
+        };
+        let effective_fps = (target_fps - safe_margin).max(10.0);
+        let budget_ms = 1000.0 / effective_fps;
+        let error = ((frametime_ms - budget_ms) / budget_ms).clamp(-1.0, 3.0);
+
+        self.integral = (self.integral * self.params.integral_leak + error).clamp(-1.5, 1.5);
+        let raw_d = error - self.prev_error;
+        self.prev_error = error;
+        self.d_filtered =
+            self.d_filtered * (1.0 - self.params.d_alpha) + raw_d * self.params.d_alpha;
+
+        let mut delta = self.params.kp * error
+            + self.params.ki * self.integral
+            + self.params.kd * self.d_filtered;
+
+        if delta > 0.0 {
+            if let Some(util) = cpu_util_max {
+                if util.is_finite() {
+                    let scale = (util.clamp(0.0, 1.0) / 0.65).clamp(0.25, 1.0);
+                    delta *= scale;
+                }
+            }
+        }
+
+        if error > 0.35 {
+            self.jank_cooldown = 12;
+        } else if self.jank_cooldown > 0 {
+            self.jank_cooldown -= 1;
+            if delta < 0.0 {
+                delta = 0.0;
+            }
+        }
+
+        let bounded_delta = delta.clamp(-self.params.max_dec, self.params.max_inc);
+        let floor = self.params.perf_floor.clamp(0.0, 1.0);
+        let ceil = self.params.perf_ceil.clamp(floor, 1.0);
+        self.perf_index = (self.perf_index + bounded_delta).clamp(floor, ceil);
+        self.perf_index
+    }
+
+    pub fn check_deadlock_rescue(&mut self, avg_fps: f64, target_fps: f64) -> bool {
+        if !avg_fps.is_finite() || !target_fps.is_finite() || target_fps <= 0.0 {
+            return false;
+        }
+        let floor = self.params.perf_floor.clamp(0.0, 1.0);
+        let pinned_at_floor = self.perf_index <= floor + 0.015;
+        let fps_starved = avg_fps < (target_fps - 8.0).max(10.0);
+
+        if pinned_at_floor && fps_starved {
+            self.floor_stall_ticks = self.floor_stall_ticks.saturating_add(1);
+            if self.floor_stall_ticks >= DEADLOCK_RESCUE_TICKS {
+                self.reset(self.params.perf_cold_boot);
+                return true;
+            }
+        } else {
+            self.floor_stall_ticks = 0;
+        }
+        false
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveCeilingProbe {
+    prev_perf: f64,
+    baseline_ms: f64,
+    target_frames: u32,
+    collected_frames: u32,
+    sum_ms: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CeilingValidator {
+    probe: Option<ActiveCeilingProbe>,
+    cooldown_until_ms: u64,
+}
+
+impl CeilingValidator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&mut self) {
+        self.probe = None;
+        self.cooldown_until_ms = 0;
+    }
+
+    pub fn is_probing(&self) -> bool {
+        self.probe.is_some()
+    }
+
+    pub fn can_boost(&self, now_ms: u64) -> bool {
+        now_ms >= self.cooldown_until_ms
+    }
+
+    pub fn begin_probe(
+        &mut self,
+        prev_perf: f64,
+        new_perf: f64,
+        baseline_frametime_ms: f64,
+        eval_frames: u32,
+    ) {
+        if !prev_perf.is_finite()
+            || !new_perf.is_finite()
+            || new_perf <= prev_perf
+            || !baseline_frametime_ms.is_finite()
+            || baseline_frametime_ms <= 0.0
+        {
+            return;
+        }
+        self.probe = Some(ActiveCeilingProbe {
+            prev_perf,
+            baseline_ms: baseline_frametime_ms,
+            target_frames: eval_frames.max(1),
+            collected_frames: 0,
+            sum_ms: 0.0,
+        });
+    }
+
+    /// Observes a new frame after a ceiling boost.
+    /// Returns `Some(rollback_perf)` if the probe finishes with `< 5%` frametime improvement.
+    pub fn observe_frame(&mut self, frametime_ms: f64, now_ms: u64) -> Option<f64> {
+        let mut active = self.probe?;
+        if !frametime_ms.is_finite() || frametime_ms <= 0.0 {
+            return None;
+        }
+        active.collected_frames += 1;
+        active.sum_ms += frametime_ms;
+
+        if active.collected_frames < active.target_frames {
+            self.probe = Some(active);
+            return None;
+        }
+
+        self.probe = None;
+        let avg_ms = active.sum_ms / (active.collected_frames as f64);
+        let improvement = (active.baseline_ms - avg_ms) / active.baseline_ms;
+        if improvement < CEILING_VALIDATION_MIN_IMPROVEMENT {
+            self.cooldown_until_ms = now_ms.saturating_add(CEILING_VALIDATION_COOLDOWN_MS);
+            Some(active.prev_perf)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ThermalBrake {
+    offset_fps: f64,
+}
+
+impl ThermalBrake {
+    pub fn offset(&self) -> f64 {
+        self.offset_fps
+    }
+
+    pub fn reset(&mut self) {
+        self.offset_fps = 0.0;
+    }
+
+    pub fn update(&mut self, temp_mc: i64, thresh_mc: i64) -> f64 {
+        if thresh_mc <= 0 {
+            self.offset_fps = 0.0;
+            return 0.0;
+        }
+        if temp_mc > thresh_mc {
+            self.offset_fps = (self.offset_fps - 0.1).max(-15.0);
+        } else {
+            self.offset_fps = (self.offset_fps + 0.1).min(0.0);
+        }
+        if self.offset_fps.abs() < 1e-9 {
+            self.offset_fps = 0.0;
+        }
+        self.offset_fps
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pid_steps_up_when_over_budget_and_down_when_under_budget() {
+        let mut pid = PidController::new(PidParams::default(), 0.50);
+        let up = pid.step(25.0, 60.0, 2.0, Some(0.85));
+        assert!(up > 0.50, "expected perf_index > 0.50, got {up}");
+
+        let mut cur = up;
+        for _ in 0..20 {
+            cur = pid.step(10.0, 60.0, 2.0, Some(0.35));
+        }
+        assert!(cur < up, "expected perf_index to decrease below {up}, got {cur}");
+    }
+
+    #[test]
+    fn pid_handles_nan_zero_and_negative_inputs_without_nan() {
+        let mut pid = PidController::new(PidParams::default(), 0.45);
+        for bad in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            let v = pid.step(bad, 60.0, 2.0, Some(f64::NAN));
+            assert!(v.is_finite(), "expected finite output for {bad}, got {v}");
+            assert!((0.0..=1.0).contains(&v));
+        }
+        let v2 = pid.step(16.6, 0.0, -10.0, None);
+        assert!(v2.is_finite());
+    }
+
+    #[test]
+    fn ceiling_validator_rolls_back_under_five_percent_and_enforces_2s_cooldown() {
+        let mut val = CeilingValidator::new();
+        assert!(val.can_boost(1000));
+
+        val.begin_probe(0.55, 0.72, 22.0, 4);
+        assert_eq!(val.observe_frame(21.6, 1020), None);
+        assert_eq!(val.observe_frame(21.7, 1040), None);
+        assert_eq!(val.observe_frame(21.5, 1060), None);
+        let rollback = val.observe_frame(21.6, 1080);
+        assert_eq!(rollback, Some(0.55));
+
+        assert!(!val.can_boost(2500));
+        assert!(val.can_boost(3080));
+
+        val.begin_probe(0.55, 0.72, 22.0, 3);
+        assert_eq!(val.observe_frame(18.0, 3100), None);
+        assert_eq!(val.observe_frame(18.0, 3120), None);
+        assert_eq!(val.observe_frame(18.0, 3140), None);
+        assert!(val.can_boost(3150));
+    }
+
+    #[test]
+    fn thermal_brake_steps_smoothly_and_clamps_non_positive() {
+        let mut brake = ThermalBrake::default();
+        assert_eq!(brake.update(92_000, 90_000), -0.1);
+        let second = brake.update(93_000, 90_000);
+        assert!((second - (-0.2)).abs() < 1e-6);
+
+        let rec1 = brake.update(85_000, 90_000);
+        assert!((rec1 - (-0.1)).abs() < 1e-6);
+        let rec2 = brake.update(85_000, 90_000);
+        assert!(rec2.abs() < 1e-6);
+        let rec3 = brake.update(85_000, 90_000);
+        assert_eq!(rec3, 0.0);
+    }
+
+    #[test]
+    fn deadlock_rescue_recovers_when_pinned_at_floor_with_low_fps() {
+        let params = PidParams::default();
+        let floor = params.perf_floor;
+        let cold = params.perf_cold_boot;
+        let mut pid = PidController::new(params, floor);
+
+        let mut rescued = false;
+        for _ in 0..10 {
+            if pid.check_deadlock_rescue(38.0, 60.0) {
+                rescued = true;
+                break;
+            }
+        }
+        assert!(rescued);
+        assert!((pid.perf_index() - cold).abs() < 1e-6);
+    }
+}

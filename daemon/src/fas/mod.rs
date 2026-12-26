@@ -15,6 +15,7 @@
  */
 
 pub mod buffer;
+pub mod controller;
 pub mod types;
 
 pub use types::*;
