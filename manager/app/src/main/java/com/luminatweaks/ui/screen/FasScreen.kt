@@ -365,7 +365,6 @@ fun FasScreen(onBack: () -> Unit) {
 
     var activeTab by rememberSaveable { mutableStateOf(FasListTab.WHITELIST) }
     var showRiskDialog by remember { mutableStateOf(false) }
-    var showDiagSheet by remember { mutableStateOf(false) }
     var showTuningSheet by remember { mutableStateOf(false) }
     var pickerTarget by remember { mutableStateOf<FasListTab?>(null) }
     var editingOverridePkg by remember { mutableStateOf<String?>(null) }
@@ -628,19 +627,11 @@ fun FasScreen(onBack: () -> Unit) {
 
             item(key = "fas_dual_telemetry") {
                 FasDualStatusRow(
-                    daemonOnline = daemonOnline,
-                    loading = loading,
-                    enabled = fasEnabled,
-                    status = effectiveStatus,
-                    diag = diag,
                     liveTempC = liveTempC,
                     liveCeilPct = liveCeilPct,
                     pollMs = config.pollIntervalMs,
+                    marginText = marginText,
                     outerRadius = outerRadius,
-                    onOpenDiagnostics = {
-                        tick()
-                        showDiagSheet = true
-                    },
                     onOpenAdvanced = {
                         tick()
                         showTuningSheet = true
@@ -753,6 +744,16 @@ fun FasScreen(onBack: () -> Unit) {
                 }
             }
 
+            item(key = "fas_inline_diagnostics") {
+                FasInlineDiagnosticsSection(
+                    diag = diag,
+                    status = effectiveStatus,
+                    appLabels = appLabels,
+                    outerRadius = outerRadius,
+                    innerRadius = innerRadius
+                )
+            }
+
             item(key = "fas_lists_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -823,13 +824,14 @@ fun FasScreen(onBack: () -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .clip(CircleShape)
                             .background(scheme.surfaceContainerLow)
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         FasTabSegment(
+                            icon = Icons.Rounded.SportsEsports,
                             label = localizedLabel("Whitelist", "Whitelist"),
                             count = wlSorted.size,
                             selected = activeTab == FasListTab.WHITELIST,
@@ -842,6 +844,7 @@ fun FasScreen(onBack: () -> Unit) {
                             }
                         )
                         FasTabSegment(
+                            icon = Icons.Rounded.Shield,
                             label = localizedLabel("Blacklist", "Blacklist"),
                             count = blSorted.size,
                             selected = activeTab == FasListTab.BLACKLIST,
@@ -876,9 +879,16 @@ fun FasScreen(onBack: () -> Unit) {
                                         icon = Icons.Rounded.SportsEsports,
                                         title = localizedLabel("Belum ada game", "No games yet"),
                                         body = localizedLabel(
-                                            "Ketuk Tambah untuk memilih game.",
-                                            "Tap Add to pick a game."
+                                            "Pilih game agar frekuensi diatur otomatis.",
+                                            "Pick games for automatic frequency scaling."
                                         ),
+                                        actionLabel = localizedLabel("Tambah game", "Add game"),
+                                        onAction = {
+                                            if (!busy) {
+                                                tick()
+                                                pickerTarget = FasListTab.WHITELIST
+                                            }
+                                        },
                                         shape = RoundedCornerShape(outerRadius)
                                     )
                                 } else {
@@ -934,6 +944,13 @@ fun FasScreen(onBack: () -> Unit) {
                                             "Aplikasi di sini tidak disentuh eBPF.",
                                             "Apps here are never touched by eBPF."
                                         ),
+                                        actionLabel = localizedLabel("Tambah aplikasi", "Add app"),
+                                        onAction = {
+                                            if (!busy) {
+                                                tick()
+                                                pickerTarget = FasListTab.BLACKLIST
+                                            }
+                                        },
                                         shape = RoundedCornerShape(outerRadius)
                                     )
                                 } else {
@@ -970,15 +987,6 @@ fun FasScreen(onBack: () -> Unit) {
                 }
             }
         }
-    }
-
-    if (showDiagSheet) {
-        FasDiagnosticsSheet(
-            diag = diag,
-            status = effectiveStatus,
-            appLabels = appLabels,
-            onDismiss = { showDiagSheet = false }
-        )
     }
 
     if (showTuningSheet) {
@@ -1414,6 +1422,7 @@ private fun FasStatusRow(
 
 @Composable
 private fun FasTabSegment(
+    icon: ImageVector,
     label: String,
     count: Int,
     selected: Boolean,
@@ -1428,29 +1437,34 @@ private fun FasTabSegment(
         label = "fasTabCorner"
     )
     val bg by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
+        targetValue = if (selected) scheme.primaryContainer else Color.Transparent,
         animationSpec = motion.fastEffectsSpec<Color>(),
         label = "fasTabBg"
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
         animationSpec = motion.fastEffectsSpec<Color>(),
         label = "fasTabFg"
     )
     val countBg by animateColorAsState(
         targetValue = if (selected) {
-            scheme.onSecondaryContainer.copy(alpha = 0.14f)
+            scheme.primary
         } else {
             scheme.surfaceContainerHighest
         },
         animationSpec = motion.fastEffectsSpec<Color>(),
         label = "fasTabCountBg"
     )
+    val countFg by animateColorAsState(
+        targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "fasTabCountFg"
+    )
     val src = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
-            .height(38.dp)
+            .fillMaxHeight()
             .then(pressScale(src, 0.96f))
             .clip(RoundedCornerShape(corner))
             .background(bg)
@@ -1460,6 +1474,12 @@ private fun FasTabSegment(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(16.dp)
+        )
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(platformStyle = fasNoPad),
@@ -1473,7 +1493,7 @@ private fun FasTabSegment(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(countBg)
-                .padding(horizontal = 6.dp, vertical = 1.dp),
+                .padding(horizontal = 6.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1483,7 +1503,7 @@ private fun FasTabSegment(
                     fontFeatureSettings = "tnum",
                     platformStyle = fasNoPad
                 ),
-                color = fg,
+                color = countFg,
                 maxLines = 1,
                 softWrap = false
             )
@@ -1602,10 +1622,10 @@ private fun FasWhitelistGameRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val src = remember { MutableInteractionSource() }
-    val peakGear = remember(gears) { gears.maxOrNull() ?: 60 }
+    val gearSet = remember(gears) { gears.toSet() }
     val marginStr = remember(marginFps) { String.format(Locale.US, "±%.1f", marginFps) }
     val bgColor = if (isLive) {
-        scheme.primaryContainer.copy(alpha = 0.42f)
+        scheme.primaryContainer.copy(alpha = 0.40f)
     } else {
         scheme.surfaceContainerLow
     }
@@ -1619,96 +1639,114 @@ private fun FasWhitelistGameRow(
         shape = shape,
         color = bgColor
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FasAppIcon(
-                packageName = packageName,
-                contentDescription = title,
-                fallbackIcon = Icons.Rounded.SportsEsports,
-                size = 44.dp,
-                cornerRadius = 13.dp
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FasAppIcon(
+                    packageName = packageName,
+                    contentDescription = title,
+                    fallbackIcon = Icons.Rounded.SportsEsports,
+                    size = 46.dp,
+                    cornerRadius = 14.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            platformStyle = fasNoPad
-                        ),
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (isLive) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(scheme.primary)
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = localizedLabel("Aktif", "Live"),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    platformStyle = fasNoPad
-                                ),
-                                color = scheme.onPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                platformStyle = fasNoPad
+                            ),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isLive) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(scheme.primary)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "LIVE",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        platformStyle = fasNoPad
+                                    ),
+                                    color = scheme.onPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
+                    Text(
+                        text = packageName,
+                        style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = packageName,
-                    style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = localizedLabel("Hapus dari whitelist", "Remove from whitelist"),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
-            Surface(
-                shape = CircleShape,
-                color = scheme.secondaryContainer
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "$peakGear · $marginStr",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
-                        platformStyle = fasNoPad
-                    ),
-                    color = scheme.onSecondaryContainer,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                FasGearStrip(
+                    selectedGears = gearSet,
+                    interactive = false,
+                    containerColor = scheme.surfaceContainerHigh,
+                    height = 28.dp,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = localizedLabel("Hapus dari whitelist", "Remove from whitelist"),
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.secondaryContainer
+                ) {
+                    Text(
+                        text = marginStr,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = fasNoPad
+                        ),
+                        color = scheme.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
     }
@@ -1722,68 +1760,83 @@ private fun FasBlacklistRow(
     onRemove: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = scheme.surfaceContainerLow
     ) {
-        FasAppIcon(
-            packageName = packageName,
-            contentDescription = title,
-            fallbackIcon = Icons.Rounded.Shield,
-            size = 44.dp,
-            cornerRadius = 13.dp,
-            showShieldBadge = true
-        )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = fasNoPad
-                ),
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = packageName,
-                style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Surface(
-            shape = CircleShape,
-            color = scheme.tertiaryContainer
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = localizedLabel("Dikecualikan", "Excluded"),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = fasNoPad
-                ),
-                color = scheme.onTertiaryContainer,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            FasAppIcon(
+                packageName = packageName,
+                contentDescription = title,
+                fallbackIcon = Icons.Rounded.Shield,
+                size = 46.dp,
+                cornerRadius = 14.dp,
+                showShieldBadge = true
             )
-        }
-        IconButton(
-            onClick = onRemove,
-            modifier = Modifier.size(34.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = localizedLabel("Hapus dari blacklist", "Remove from blacklist"),
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = fasNoPad
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = packageName,
+                    style = MaterialTheme.typography.bodySmall.copy(platformStyle = fasNoPad),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = scheme.errorContainer.copy(alpha = 0.72f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = scheme.onErrorContainer,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = localizedLabel("Aman", "Safe"),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = fasNoPad
+                        ),
+                        color = scheme.onErrorContainer,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = localizedLabel("Hapus dari blacklist", "Remove from blacklist"),
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -1793,7 +1846,9 @@ private fun FasEmptyCard(
     icon: ImageVector,
     title: String,
     body: String,
-    shape: Shape
+    shape: Shape,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -1801,28 +1856,30 @@ private fun FasEmptyCard(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerLow)
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .padding(horizontal = 24.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHigh),
+                .size(52.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.primary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = scheme.primary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = fasNoPad
+            ),
             color = scheme.onSurface,
             textAlign = TextAlign.Center
         )
@@ -1832,6 +1889,29 @@ private fun FasEmptyCard(
             color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+        if (actionLabel != null && onAction != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+                onClick = onAction,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer
+                ),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
     }
 }
 
@@ -2096,13 +2176,14 @@ private fun FasDiagCell(
     appPackage: String? = null,
     highlighted: Boolean = false,
     isAlert: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
         shape = shape,
-        color = scheme.surfaceContainerHigh
+        color = containerColor
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -3270,86 +3351,50 @@ private fun FasMasterSwitchBanner(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FasDualStatusRow(
-    daemonOnline: Boolean,
-    loading: Boolean,
-    enabled: Boolean,
-    status: FasStatus,
-    diag: FasDiagnostics?,
     liveTempC: Int,
     liveCeilPct: Int,
     pollMs: Long,
+    marginText: String,
     outerRadius: Dp,
-    onOpenDiagnostics: () -> Unit,
     onOpenAdvanced: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val innerCorner = (outerRadius - 6.dp).coerceAtLeast(14.dp)
 
-    val isLive = enabled && daemonOnline && (status == FasStatus.ACTIVE_EBPF || status == FasStatus.ACTIVE_FALLBACK)
-    val hasAlert = !daemonOnline ||
-        status == FasStatus.KERNEL_UNSUPPORTED ||
-        diag?.zeroFrameWarning == true ||
-        (diag?.attachErrors ?: 0L) > 0L
-
-    val engineBg by animateColorAsState(
-        targetValue = when {
-            loading -> scheme.surfaceContainerHighest
-            hasAlert -> scheme.errorContainer
-            isLive -> scheme.primaryContainer
-            enabled -> scheme.secondaryContainer
+    val ceilTier = when {
+        liveCeilPct <= 75 -> 0
+        liveCeilPct <= 90 -> 1
+        else -> 2
+    }
+    val ceilBg by animateColorAsState(
+        targetValue = when (ceilTier) {
+            0 -> scheme.primaryContainer
+            1 -> scheme.secondaryContainer
             else -> scheme.surfaceContainerHigh
         },
         animationSpec = motion.fastEffectsSpec(),
-        label = "fasEngineCardBg"
+        label = "fasCeilBg"
     )
-    val engineFg by animateColorAsState(
-        targetValue = when {
-            loading -> scheme.onSurfaceVariant
-            hasAlert -> scheme.onErrorContainer
-            isLive -> scheme.onPrimaryContainer
-            enabled -> scheme.onSecondaryContainer
+    val ceilFg by animateColorAsState(
+        targetValue = when (ceilTier) {
+            0 -> scheme.onPrimaryContainer
+            1 -> scheme.onSecondaryContainer
             else -> scheme.onSurface
         },
         animationSpec = motion.fastEffectsSpec(),
-        label = "fasEngineCardFg"
+        label = "fasCeilFg"
     )
-
-    val engineBadge = when {
-        loading -> "..."
-        hasAlert -> "!"
-        isLive -> "LIVE"
-        enabled -> localizedLabel("Siaga", "Ready")
-        else -> localizedLabel("Mati", "Off")
+    val ceilBadge = when (ceilTier) {
+        0 -> localizedLabel("Hemat", "Eco")
+        1 -> localizedLabel("Seimbang", "Balanced")
+        else -> localizedLabel("Maks", "Max")
     }
-    val engineHeadline = when {
-        loading -> "--"
-        isLive && diag?.targetFps != null -> "${diag.targetFps} FPS"
-        diag?.fpsBackend == "ringbuf" -> "eBPF"
-        diag?.fpsBackend == "perf" -> "Perf"
-        diag?.fpsBackend == "tracefs" -> "Tracefs"
-        enabled -> "eBPF"
-        else -> localizedLabel("Statis", "Static")
-    }
-    val perfProgressTarget = if (isLive) {
-        (diag?.perfIndex ?: 0.0).toFloat().coerceIn(0.08f, 1f)
-    } else if (enabled) {
-        0.18f
-    } else {
-        0.05f
-    }
-    val animPerf by animateFloatAsState(
-        targetValue = perfProgressTarget,
+    val animCeil by animateFloatAsState(
+        targetValue = (liveCeilPct / 100f).coerceIn(0.1f, 1f),
         animationSpec = motion.defaultSpatialSpec(),
-        label = "fasEngineWavy"
+        label = "fasCeilWavy"
     )
-    val clobbers = diag?.governorClobbers ?: 0L
-    val engineCaption = when {
-        diag?.zeroFrameWarning == true -> localizedLabel("0 frame eBPF", "0 eBPF frames")
-        (diag?.attachErrors ?: 0L) > 0L -> localizedLabel("${diag?.attachErrors} error attach", "${diag?.attachErrors} attach errors")
-        clobbers > 0L -> "$clobbers clobber"
-        else -> localizedLabel("Lihat detail", "View details")
-    }
 
     val tempTier = when {
         liveTempC <= 66 -> 2
@@ -3386,27 +3431,32 @@ private fun FasDualStatusRow(
     } else {
         "${liveTempC}°C"
     }
-    val animCeil by animateFloatAsState(
-        targetValue = (liveCeilPct / 100f).coerceIn(0.1f, 1f),
+    val thermalProgress = if (liveTempC <= 66) {
+        0.08f
+    } else {
+        ((liveTempC - 66f) / 24f).coerceIn(0.12f, 1f)
+    }
+    val animTemp by animateFloatAsState(
+        targetValue = thermalProgress,
         animationSpec = motion.defaultSpatialSpec(),
-        label = "fasCeilWavy"
+        label = "fasTempWavy"
     )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val diagSrc = remember { MutableInteractionSource() }
+        val ceilSrc = remember { MutableInteractionSource() }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .then(pressScale(diagSrc, 0.97f))
+                .then(pressScale(ceilSrc, 0.97f))
                 .clip(RoundedCornerShape(outerRadius))
                 .background(scheme.surfaceContainerLow)
                 .clickable(
-                    interactionSource = diagSrc,
+                    interactionSource = ceilSrc,
                     indication = null,
-                    onClick = onOpenDiagnostics
+                    onClick = onOpenAdvanced
                 )
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -3416,7 +3466,7 @@ private fun FasDualStatusRow(
                     .fillMaxWidth()
                     .height(94.dp)
                     .clip(RoundedCornerShape(innerCorner))
-                    .background(engineBg)
+                    .background(ceilBg)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -3428,33 +3478,33 @@ private fun FasDualStatusRow(
                     Icon(
                         imageVector = Icons.Rounded.Memory,
                         contentDescription = null,
-                        tint = engineFg.copy(alpha = 0.85f),
+                        tint = ceilFg.copy(alpha = 0.85f),
                         modifier = Modifier.size(16.dp)
                     )
-                    Surface(shape = CircleShape, color = engineFg.copy(alpha = 0.16f)) {
+                    Surface(shape = CircleShape, color = ceilFg.copy(alpha = 0.16f)) {
                         Text(
-                            text = engineBadge,
+                            text = ceilBadge,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 platformStyle = fasNoPad
                             ),
-                            color = engineFg,
+                            color = ceilFg,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
                 OdometerNumber(
-                    value = engineHeadline,
+                    value = "$liveCeilPct%",
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontWeight = FontWeight.ExtraBold
                     ),
-                    color = engineFg
+                    color = ceilFg
                 )
                 LinearWavyProgressIndicator(
-                    progress = { animPerf },
-                    color = engineFg,
-                    trackColor = engineFg.copy(alpha = 0.24f),
+                    progress = { animCeil },
+                    color = ceilFg,
+                    trackColor = ceilFg.copy(alpha = 0.24f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
@@ -3465,7 +3515,7 @@ private fun FasDualStatusRow(
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
-                    text = localizedLabel("Diagnostik", "Diagnostics"),
+                    text = localizedLabel("Plafon CPU", "CPU ceiling"),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = fasNoPad
@@ -3475,9 +3525,12 @@ private fun FasDualStatusRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = engineCaption,
-                    style = MaterialTheme.typography.labelMedium.copy(platformStyle = fasNoPad),
-                    color = if (hasAlert) scheme.error else scheme.onSurfaceVariant,
+                    text = "${localizedLabel("Interval", "Poll")} $pollMs ms",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = fasNoPad
+                    ),
+                    color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3540,7 +3593,7 @@ private fun FasDualStatusRow(
                     color = thermalFg
                 )
                 LinearWavyProgressIndicator(
-                    progress = { animCeil },
+                    progress = { animTemp },
                     color = thermalFg,
                     trackColor = thermalFg.copy(alpha = 0.24f),
                     modifier = Modifier
@@ -3563,7 +3616,7 @@ private fun FasDualStatusRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${localizedLabel("Plafon", "Cap")} $liveCeilPct% · $pollMs ms",
+                    text = "${localizedLabel("Margin", "Margin")} $marginText FPS",
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFeatureSettings = "tnum",
                         platformStyle = fasNoPad
@@ -3571,6 +3624,216 @@ private fun FasDualStatusRow(
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FasInlineDiagnosticsSection(
+    diag: FasDiagnostics?,
+    status: FasStatus,
+    appLabels: Map<String, String>,
+    outerRadius: Dp,
+    innerRadius: Dp
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val activePkg = diag?.activePackage
+    val activeName = activePkg?.let { appLabels[it] ?: it } ?: "-"
+    val errCount = diag?.attachErrors ?: 0L
+    val dropCount = diag?.droppedEvents ?: 0L
+    val clobbers = diag?.governorClobbers ?: 0L
+    val zeroFrame = diag?.zeroFrameWarning == true
+    val isLive = status == FasStatus.ACTIVE_EBPF || status == FasStatus.ACTIVE_FALLBACK
+    val perfIndex = (diag?.perfIndex ?: 0.0).coerceIn(0.0, 1.0)
+    val animPerf by animateFloatAsState(
+        targetValue = perfIndex.toFloat(),
+        animationSpec = motion.defaultSpatialSpec(),
+        label = "fasInlineDiagPerf"
+    )
+    val cellBg = scheme.surfaceContainerLow
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FasGroupHeader(
+            icon = Icons.Rounded.AutoGraph,
+            title = localizedLabel("Diagnostik", "Diagnostics"),
+            trailing = if (isLive && diag?.targetFps != null) "${diag.targetFps} FPS" else null
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (isLive && (diag?.targetFps != null || perfIndex > 0.0)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(
+                            RoundedCornerShape(
+                                topStart = outerRadius,
+                                topEnd = outerRadius,
+                                bottomStart = innerRadius,
+                                bottomEnd = innerRadius
+                            )
+                        )
+                        .background(cellBg)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = localizedLabel("Indeks performa", "Performance index"),
+                            style = MaterialTheme.typography.labelLarge.copy(platformStyle = fasNoPad),
+                            color = scheme.onSurface
+                        )
+                        Text(
+                            text = "${(perfIndex * 100.0).toInt()}%",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = fasNoPad
+                            ),
+                            color = scheme.primary
+                        )
+                    }
+                    LinearWavyProgressIndicator(
+                        progress = { animPerf },
+                        color = scheme.primary,
+                        trackColor = scheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                    )
+                }
+            }
+
+            val topRowRadius = if (isLive && (diag?.targetFps != null || perfIndex > 0.0)) {
+                innerRadius
+            } else {
+                outerRadius
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                FasDiagCell(
+                    shape = RoundedCornerShape(
+                        topStart = topRowRadius,
+                        topEnd = innerRadius,
+                        bottomStart = innerRadius,
+                        bottomEnd = innerRadius
+                    ),
+                    icon = Icons.Rounded.Speed,
+                    label = localizedLabel("Sumber frame", "Frame source"),
+                    value = formatFpsBackend(diag?.fpsBackend),
+                    highlighted = diag?.fpsBackend != null && diag.fpsBackend != "none",
+                    containerColor = cellBg,
+                    modifier = Modifier.weight(1f)
+                )
+                FasDiagCell(
+                    shape = RoundedCornerShape(
+                        topStart = innerRadius,
+                        topEnd = topRowRadius,
+                        bottomStart = innerRadius,
+                        bottomEnd = innerRadius
+                    ),
+                    icon = Icons.Rounded.Memory,
+                    label = localizedLabel("Sumber CPU", "CPU source"),
+                    value = formatCpuBackend(diag?.cpuBackend),
+                    highlighted = diag?.cpuBackend != null && diag.cpuBackend != "none",
+                    containerColor = cellBg,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                FasDiagCell(
+                    shape = RoundedCornerShape(innerRadius),
+                    icon = Icons.Rounded.SportsEsports,
+                    appPackage = activePkg,
+                    label = localizedLabel("Game aktif", "Active game"),
+                    value = activeName,
+                    highlighted = activePkg != null,
+                    containerColor = cellBg,
+                    modifier = Modifier.weight(1f)
+                )
+                FasDiagCell(
+                    shape = RoundedCornerShape(innerRadius),
+                    icon = Icons.Rounded.Tune,
+                    label = localizedLabel("Error / drop", "Errors / drops"),
+                    value = "$errCount / $dropCount",
+                    isAlert = errCount > 0L || dropCount > 0L,
+                    containerColor = cellBg,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                FasDiagCell(
+                    shape = RoundedCornerShape(
+                        topStart = innerRadius,
+                        topEnd = innerRadius,
+                        bottomStart = outerRadius,
+                        bottomEnd = innerRadius
+                    ),
+                    icon = Icons.Rounded.Shield,
+                    label = localizedLabel("Clobber sysfs", "Sysfs clobbers"),
+                    value = "$clobbers",
+                    isAlert = clobbers > 0L,
+                    containerColor = cellBg,
+                    modifier = Modifier.weight(1f)
+                )
+                FasDiagCell(
+                    shape = RoundedCornerShape(
+                        topStart = innerRadius,
+                        topEnd = innerRadius,
+                        bottomStart = innerRadius,
+                        bottomEnd = outerRadius
+                    ),
+                    icon = Icons.Rounded.AutoGraph,
+                    label = localizedLabel("Frame eBPF", "eBPF frames"),
+                    value = if (zeroFrame) {
+                        localizedLabel("0 frame", "0 frames")
+                    } else if (diag?.fpsBackend == "ringbuf" || diag?.fpsBackend == "perf") {
+                        localizedLabel("Normal", "Healthy")
+                    } else {
+                        "—"
+                    },
+                    highlighted = !zeroFrame && (diag?.fpsBackend == "ringbuf" || diag?.fpsBackend == "perf"),
+                    isAlert = zeroFrame,
+                    containerColor = cellBg,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (!diag?.note.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(outerRadius),
+                color = if (status == FasStatus.KERNEL_UNSUPPORTED || status == FasStatus.BLACKLISTED || zeroFrame) {
+                    scheme.errorContainer
+                } else {
+                    scheme.surfaceContainerLow
+                }
+            ) {
+                Text(
+                    text = diag?.note.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status == FasStatus.KERNEL_UNSUPPORTED || status == FasStatus.BLACKLISTED || zeroFrame) {
+                        scheme.onErrorContainer
+                    } else {
+                        scheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
             }
         }
