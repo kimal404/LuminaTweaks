@@ -23,7 +23,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,9 +43,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -59,7 +55,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -92,7 +87,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -364,112 +358,41 @@ private fun SessionHeaderCard(
         color = scheme.surfaceContainerLow,
         shadowElevation = 0.dp
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, top = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                BenchAppIcon(
-                    packageName = session.packageName,
-                    size = 46.dp,
-                    cornerRadius = 14.dp
-                )
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = appLabel,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = deviceInfo,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                thickness = 1.dp,
-                color = scheme.outlineVariant.copy(alpha = 0.30f)
-            )
-
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SessionMetaPill(
-                    icon = Icons.Rounded.Bolt,
-                    text = shortProfileName(session.profile),
-                    containerColor = scheme.secondaryContainer,
-                    contentColor = scheme.onSecondaryContainer,
-                    bold = true
-                )
-                SessionMetaPill(
-                    icon = Icons.Outlined.CalendarToday,
-                    text = formatBenchDate(session.startMs)
-                )
-                SessionMetaPill(
-                    icon = Icons.Outlined.Timer,
-                    text = formatBenchDuration(session.durationS)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionMetaPill(
-    icon: ImageVector,
-    text: String,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    bold: Boolean = false
-) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor
-    ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(14.dp)
+            BenchAppIcon(
+                packageName = session.packageName,
+                size = 46.dp,
+                cornerRadius = 14.dp
             )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFeatureSettings = "tnum",
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1
-            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = appLabel,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = deviceInfo,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -589,6 +512,32 @@ private fun SessionMetricsGroup(
     }
 
     val rows = buildList {
+        if (session.profile.isNotBlank()) {
+            add(
+                DetailRowItem(
+                    label = localizedLabel("Profil", "Profile"),
+                    value = session.profile,
+                    valueColor = scheme.onSurface,
+                    bold = false
+                )
+            )
+        }
+        add(
+            DetailRowItem(
+                label = localizedLabel("Waktu", "Time"),
+                value = formatBenchDate(session.startMs),
+                valueColor = scheme.onSurface,
+                bold = false
+            )
+        )
+        add(
+            DetailRowItem(
+                label = localizedLabel("Durasi", "Duration"),
+                value = formatBenchDuration(session.durationS),
+                valueColor = scheme.onSurface,
+                bold = false
+            )
+        )
         if (session.timeline.isNotEmpty()) {
             add(
                 DetailRowItem(
@@ -2219,6 +2168,7 @@ internal fun resolveBenchAppLabel(context: Context, pkg: String): String {
 
 internal fun shortProfileName(profile: String): String = when (profile.trim().lowercase(Locale.ROOT)) {
     "performance lite", "performance_lite", "performance-lite" -> "Perf Lite"
+    "frame aware scheduling", "frame-aware scheduling", "frame_aware_scheduling" -> "FAS"
     else -> profile
 }
 

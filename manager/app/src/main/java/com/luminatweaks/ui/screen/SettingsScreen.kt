@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -192,6 +193,7 @@ fun SettingsScreen(
     onNavigateToPersonalisasi: (() -> Unit)? = null,
     onNavigateToCompatibility: (() -> Unit)? = null,
     onNavigateToTweaks: (() -> Unit)? = null,
+    onNavigateToModuleUpdate: (() -> Unit)? = null,
     onOpenSetupWizard: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -219,6 +221,7 @@ fun SettingsScreen(
     var showPersonalisasiScreen by remember { mutableStateOf(false) }
     var showCompatibilityScreen by remember { mutableStateOf(false) }
     var showTweaksScreen by remember { mutableStateOf(false) }
+    var showModuleUpdateScreen by remember { mutableStateOf(false) }
     var showUninstallDialog by remember { mutableStateOf(false) }
     var isToastNotifications by remember {
         mutableStateOf(
@@ -248,7 +251,8 @@ fun SettingsScreen(
     val hasInlineSubscreen = (showAboutScreen && onNavigateToAbout == null) ||
         (showPersonalisasiScreen && onNavigateToPersonalisasi == null) ||
         (showCompatibilityScreen && onNavigateToCompatibility == null) ||
-        (showTweaksScreen && onNavigateToTweaks == null)
+        (showTweaksScreen && onNavigateToTweaks == null) ||
+        (showModuleUpdateScreen && onNavigateToModuleUpdate == null)
 
     LaunchedEffect(Unit) {
         val fetchedToast = ConfigRepository.getToastNotifications()
@@ -295,6 +299,8 @@ fun SettingsScreen(
                 CompatibilityScreen(onBackClick = { showCompatibilityScreen = false })
             showTweaksScreen && onNavigateToTweaks == null ->
                 TweaksScreen(onBackClick = { showTweaksScreen = false })
+            showModuleUpdateScreen && onNavigateToModuleUpdate == null ->
+                ModuleUpdateScreen(onBackClick = { showModuleUpdateScreen = false })
         }
         return
     }
@@ -321,6 +327,15 @@ fun SettingsScreen(
             onNavigateToCompatibility()
         } else {
             showCompatibilityScreen = true
+        }
+    }
+
+    val openModuleUpdate: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (onNavigateToModuleUpdate != null) {
+            onNavigateToModuleUpdate()
+        } else {
+            showModuleUpdateScreen = true
         }
     }
 
@@ -461,7 +476,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SettingsSwitchRow(
                         index = 0,
-                        count = 7,
+                        count = 8,
                         icon = Icons.Rounded.Notifications,
                         title = stringResource(R.string.settings_toast_notifications),
                         subtitle = settingsLocalizedLabel(
@@ -482,7 +497,7 @@ fun SettingsScreen(
 
                     SettingsSwitchRow(
                         index = 1,
-                        count = 7,
+                        count = 8,
                         icon = Icons.Rounded.NotificationsActive,
                         title = settingsLocalizedLabel(
                             "Notifikasi Profil Aktif",
@@ -506,7 +521,7 @@ fun SettingsScreen(
 
                     SettingsSwitchRow(
                         index = 2,
-                        count = 7,
+                        count = 8,
                         icon = Icons.Rounded.Timer,
                         title = settingsLocalizedLabel(
                             "Grace Profile",
@@ -530,7 +545,7 @@ fun SettingsScreen(
 
                     SettingsActionRow(
                         index = 3,
-                        count = 7,
+                        count = 8,
                         icon = Icons.Rounded.Language,
                         title = stringResource(R.string.settings_language),
                         subtitle = if (currentLanguage == "en") {
@@ -544,7 +559,7 @@ fun SettingsScreen(
 
                     SettingsActionRow(
                         index = 4,
-                        count = 7,
+                        count = 8,
                         icon = Icons.Rounded.Security,
                         title = stringResource(R.string.settings_compatibility),
                         subtitle = stringResource(R.string.settings_compatibility_desc),
@@ -553,7 +568,16 @@ fun SettingsScreen(
 
                     SettingsActionRow(
                         index = 5,
-                        count = 7,
+                        count = 8,
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = stringResource(R.string.module_update_title),
+                        subtitle = stringResource(R.string.module_update_subtitle),
+                        onClick = openModuleUpdate
+                    )
+
+                    SettingsActionRow(
+                        index = 6,
+                        count = 8,
                         icon = Icons.Rounded.Info,
                         title = stringResource(R.string.settings_about),
                         subtitle = stringResource(
@@ -564,8 +588,8 @@ fun SettingsScreen(
                     )
 
                     SettingsActionRow(
-                        index = 6,
-                        count = 7,
+                        index = 7,
+                        count = 8,
                         icon = Icons.Rounded.DeleteForever,
                         title = stringResource(R.string.settings_module_uninstall_title),
                         subtitle = stringResource(R.string.settings_module_uninstall_desc),
