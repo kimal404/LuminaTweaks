@@ -505,13 +505,13 @@ impl FasEngine {
             ));
         }
 
-        if self.active_session_pkg.as_deref() != Some(pkg.as_str())
-            || self.active_session_pid != input.foreground_pid
-        {
+        if self.active_session_pkg.as_deref() != Some(pkg.as_str()) {
             if self.active_session_pkg.is_some() || self.is_controlling_sysfs() {
                 self.release_control();
             }
             self.active_session_pkg = Some(pkg.clone());
+            self.active_session_pid = input.foreground_pid;
+        } else if self.active_session_pid != input.foreground_pid && input.foreground_pid > 0 {
             self.active_session_pid = input.foreground_pid;
         }
 
@@ -1197,5 +1197,56 @@ mod tests {
         assert_eq!(d_fallback.status, FasStatus::ActiveFallback);
         assert_eq!(d_fallback.fps_backend, FpsBackend::Tracefs);
         let _ = fs::remove_dir_all(&root2);
+    }
+
+    #[test]
+    fn preserves_session_across_same_package_subprocess_pid_switches() {
+        let (mut engine, root) = make_engine("same_pkg_pid_switch", true);
+        for _ in 0..65 {
+            engine.push_simulated_frame_ns(16_666_667);
+        }
+        let d = engine.tick(&FasInput {
+            now_ms: 1000,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(45_000),
+            fallback_frametimes_ns: Vec::new(),
+        });
+        assert_eq!(d.status, FasStatus::ActiveEbpf);
+        assert!(engine.is_controlling_sysfs());
+        let len_before = engine.buffer.len();
+        assert!(len_before >= 60);
+        let before_max = fs::read_to_string(root.join("cpufreq/policy0/scaling_max_freq"))
+            .unwrap()
+            .trim()
+            .to_string();
+
+        // Simulate subprocess focus flicker (e.g. :UnityKillsMe PID 4343) for the same package
+        engine.push_simulated_frame_ns(16_666_667);
+        let d_sub = engine.tick(&FasInput {
+            now_ms: 1150,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4343,
+            core_temp_mc: Some(45_000),
+            fallback_frametimes_ns: Vec::new(),
+        });
+        assert_eq!(d_sub.status, FasStatus::ActiveEbpf);
+        assert!(engine.is_controlling_sysfs());
+        assert!(
+            engine.buffer.len() >= len_before,
+            "FrameBuffer history must stay intact when only subprocess PID changes"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("cpufreq/policy0/scaling_max_freq"))
+                .unwrap()
+                .trim(),
+            before_max
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

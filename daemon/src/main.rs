@@ -1554,7 +1554,9 @@ fn main() {
                     {
                         runtime.target_game_pid
                     } else {
-                        detector::find_pid_for_pkg(pkg).unwrap_or(0)
+                        detector::find_main_pid_for_pkg(pkg)
+                            .or_else(|| detector::find_pid_for_pkg(pkg))
+                            .unwrap_or(0)
                     }
                 })
                 .unwrap_or(0)
@@ -1570,7 +1572,9 @@ fn main() {
             if fps_package.as_deref() == Some(pkg.as_str()) && fps_pid > 0 {
                 fps_pid
             } else if fas_whitelisted_fg.as_deref() == Some(pkg.as_str()) {
-                detector::find_pid_for_pkg(pkg).unwrap_or(0)
+                detector::find_main_pid_for_pkg(pkg)
+                    .or_else(|| detector::find_pid_for_pkg(pkg))
+                    .unwrap_or(0)
             } else {
                 0
             }
@@ -1724,17 +1728,17 @@ fn main() {
                 LITE_LOCK_REASSERT_INTERVAL.saturating_sub(last_lite_lock.elapsed()),
             );
         }
-        if screen_awake && is_master_enabled() && runtime.active_target_pkg.is_none() && binder_push {
-            if suppress_fallback {
-                let unblock_in = fallback_blocked_until.saturating_duration_since(now);
-                if !unblock_in.is_zero() {
-                    wait_timeout = wait_timeout.min(unblock_in);
-                }
-            } else {
-                wait_timeout = wait_timeout.min(
-                    CGROUP_SCAN_INTERVAL.saturating_sub(last_cgroup_scan.elapsed()),
-                );
-            }
+        if let Some(cgroup_wait) = cgroup_scan_wait_timeout(
+            screen_awake,
+            is_master_enabled(),
+            runtime.active_target_pkg.is_some(),
+            binder_push,
+            stale_binder_focus.is_some(),
+            suppress_fallback,
+            fallback_blocked_until.saturating_duration_since(now),
+            last_cgroup_scan.elapsed(),
+        ) {
+            wait_timeout = wait_timeout.min(cgroup_wait);
         }
         if !screen_awake && runtime.active_target_pkg.is_some() {
             let rem = runtime
@@ -1868,11 +1872,32 @@ fn main() {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn cgroup_scan_wait_timeout(
+    screen_awake: bool,
+    master_enabled: bool,
+    has_active_target: bool,
+    binder_push: bool,
+    has_stale_binder_focus: bool,
+    suppress_fallback: bool,
+    unblock_in: Duration,
+    cgroup_elapsed: Duration,
+) -> Option<Duration> {
+    if !screen_awake || !master_enabled || has_active_target || !binder_push || has_stale_binder_focus {
+        return None;
+    }
+    if suppress_fallback {
+        (!unblock_in.is_zero()).then_some(unblock_in)
+    } else {
+        Some(CGROUP_SCAN_INTERVAL.saturating_sub(cgroup_elapsed))
+    }
+}
+
 #[cfg(test)]
 mod profile_tests {
     use super::{
-        decode_profile_override, evaluate_background_leave, BackgroundDecision, Profile,
-        BACKGROUND_GRACE_DURATION,
+        cgroup_scan_wait_timeout, decode_profile_override, evaluate_background_leave,
+        BackgroundDecision, Profile, BACKGROUND_GRACE_DURATION, CGROUP_SCAN_INTERVAL,
     };
     use std::time::Duration;
 
@@ -1953,5 +1978,39 @@ mod profile_tests {
         assert_eq!(Profile::Performance.as_str(), "Performance");
         assert_eq!(Profile::Balance.display_name(true), "Balance Lite");
         assert_eq!(Profile::Performance.display_name(true), "Performance Lite");
+    }
+
+    #[test]
+    fn idle_wait_does_not_busy_spin_while_stale_binder_focus_is_active() {
+        // When stale_binder_focus is active after task removal, cgroup scan is skipped and
+        // last_cgroup_scan stops advancing; wait_timeout must NOT clamp down to 0ms.
+        assert_eq!(
+            cgroup_scan_wait_timeout(
+                true,
+                true,
+                false,
+                true,
+                true,
+                false,
+                Duration::ZERO,
+                CGROUP_SCAN_INTERVAL + Duration::from_secs(60),
+            ),
+            None
+        );
+
+        // When binder focus is fresh and idle scan is eligible, CGROUP_SCAN_INTERVAL bounds wake.
+        assert_eq!(
+            cgroup_scan_wait_timeout(
+                true,
+                true,
+                false,
+                true,
+                false,
+                false,
+                Duration::ZERO,
+                Duration::from_millis(100),
+            ),
+            Some(CGROUP_SCAN_INTERVAL - Duration::from_millis(100))
+        );
     }
 }

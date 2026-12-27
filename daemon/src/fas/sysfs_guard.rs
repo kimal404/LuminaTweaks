@@ -20,6 +20,33 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_CPU_SYSFS_ROOT: &str = "/sys/devices/system/cpu";
+pub const DEFAULT_PERFSERV_FREQ_PATH: &str = "/proc/powerhal_cpu_ctrl/perfserv_freq";
+const UCLAMP_TOP_APP_CANDIDATES: &[&str] = &["/dev/cpuctl/top-app", "/sys/fs/cgroup/top-app"];
+
+pub fn is_eas_governor(gov: &str) -> bool {
+    matches!(gov, "schedutil" | "sugov_ext" | "walt" | "scmi")
+}
+
+fn pick_eas_governor(current: Option<&str>, avail_govs: &str) -> Option<String> {
+    if let Some(cur) = current {
+        if is_eas_governor(cur) {
+            return Some(cur.to_string());
+        }
+    }
+    for preferred in ["sugov_ext", "walt", "schedutil"] {
+        if avail_govs.split_whitespace().any(|g| g == preferred) {
+            return Some(preferred.to_string());
+        }
+    }
+    None
+}
+
+fn discover_uclamp_top_app_dir() -> Option<PathBuf> {
+    UCLAMP_TOP_APP_CANDIDATES
+        .iter()
+        .map(PathBuf::from)
+        .find(|dir| dir.join("cpu.uclamp.max").exists())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuFreqSnapshot {
@@ -27,6 +54,8 @@ pub struct CpuFreqSnapshot {
     pub governor: Option<String>,
     pub min_freq_khz: Option<u64>,
     pub max_freq_khz: Option<u64>,
+    pub hw_max_khz: Option<u64>,
+    pub target_governor: Option<String>,
     pub supports_schedutil: bool,
 }
 
@@ -195,9 +224,19 @@ fn write_sysfs(path: &Path, val: &str) -> bool {
 #[derive(Debug)]
 pub struct SysfsGuard {
     root: PathBuf,
+    perfserv_path: Option<PathBuf>,
+    uclamp_dir: Option<PathBuf>,
     snapshots: BTreeMap<i32, CpuFreqSnapshot>,
     applied_cache: BTreeMap<i32, (u64, u64)>,
-    schedutil_set: BTreeMap<i32, bool>,
+    governor_set: BTreeMap<i32, bool>,
+    cap_rejected_streak: BTreeMap<i32, u8>,
+    cpufreq_cap_ignored: BTreeMap<i32, bool>,
+    perfserv_snapshot: BTreeMap<i32, (i64, i64)>,
+    perfserv_cache: BTreeMap<i32, (i64, i64)>,
+    uclamp_orig_min: Option<String>,
+    uclamp_orig_max: Option<String>,
+    uclamp_last_max: Option<String>,
+    uclamp_modified: bool,
     clobber_count: u64,
 }
 
@@ -209,15 +248,37 @@ impl Default for SysfsGuard {
 
 impl SysfsGuard {
     pub fn new() -> Self {
-        Self::with_root(PathBuf::from(DEFAULT_CPU_SYSFS_ROOT))
+        Self::with_paths(
+            PathBuf::from(DEFAULT_CPU_SYSFS_ROOT),
+            Some(PathBuf::from(DEFAULT_PERFSERV_FREQ_PATH)).filter(|p| p.exists()),
+            discover_uclamp_top_app_dir(),
+        )
     }
 
     pub fn with_root(root: PathBuf) -> Self {
+        Self::with_paths(root, None, None)
+    }
+
+    pub fn with_paths(
+        root: PathBuf,
+        perfserv_path: Option<PathBuf>,
+        uclamp_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
             root,
+            perfserv_path,
+            uclamp_dir,
             snapshots: BTreeMap::new(),
             applied_cache: BTreeMap::new(),
-            schedutil_set: BTreeMap::new(),
+            governor_set: BTreeMap::new(),
+            cap_rejected_streak: BTreeMap::new(),
+            cpufreq_cap_ignored: BTreeMap::new(),
+            perfserv_snapshot: BTreeMap::new(),
+            perfserv_cache: BTreeMap::new(),
+            uclamp_orig_min: None,
+            uclamp_orig_max: None,
+            uclamp_last_max: None,
+            uclamp_modified: false,
             clobber_count: 0,
         }
     }
@@ -233,13 +294,31 @@ impl SysfsGuard {
     pub fn clear_snapshot(&mut self) {
         self.snapshots.clear();
         self.applied_cache.clear();
-        self.schedutil_set.clear();
+        self.governor_set.clear();
+        self.cap_rejected_streak.clear();
+        self.cpufreq_cap_ignored.clear();
+        self.perfserv_snapshot.clear();
+        self.perfserv_cache.clear();
+        self.uclamp_orig_min = None;
+        self.uclamp_orig_max = None;
+        self.uclamp_last_max = None;
+        self.uclamp_modified = false;
     }
 
     pub fn capture(&mut self) -> bool {
         if self.is_active() {
             return true;
         }
+        self.clobber_count = 0;
+        self.cap_rejected_streak.clear();
+        self.cpufreq_cap_ignored.clear();
+        self.perfserv_snapshot.clear();
+        self.perfserv_cache.clear();
+        self.uclamp_orig_min = None;
+        self.uclamp_orig_max = None;
+        self.uclamp_last_max = None;
+        self.uclamp_modified = false;
+
         let cpufreq_dir = self.root.join("cpufreq");
         let Ok(entries) = fs::read_dir(&cpufreq_dir) else {
             return false;
@@ -263,9 +342,11 @@ impl SysfsGuard {
             let governor = read_trimmed_string(&path.join("scaling_governor"));
             let min_freq_khz = read_trimmed_u64(&path.join("scaling_min_freq"));
             let max_freq_khz = read_trimmed_u64(&path.join("scaling_max_freq"));
+            let hw_max_khz = read_trimmed_u64(&path.join("cpuinfo_max_freq")).or(max_freq_khz);
             let avail_govs =
                 read_trimmed_string(&path.join("scaling_available_governors")).unwrap_or_default();
             let supports_schedutil = avail_govs.split_whitespace().any(|g| g == "schedutil");
+            let target_governor = pick_eas_governor(governor.as_deref(), &avail_govs);
 
             if governor.is_some() || min_freq_khz.is_some() || max_freq_khz.is_some() {
                 self.snapshots.insert(
@@ -275,13 +356,44 @@ impl SysfsGuard {
                         governor,
                         min_freq_khz,
                         max_freq_khz,
+                        hw_max_khz,
+                        target_governor,
                         supports_schedutil,
                     },
                 );
             }
         }
 
-        !self.snapshots.is_empty()
+        if self.snapshots.is_empty() {
+            return false;
+        }
+
+        if let Some(ref pf_path) = self.perfserv_path {
+            if let Some(raw) = read_trimmed_string(pf_path) {
+                let vals: Vec<i64> = raw
+                    .split_whitespace()
+                    .filter_map(|tok| tok.parse::<i64>().ok())
+                    .collect();
+                for (&policy, snap) in &self.snapshots {
+                    if policy >= 0 {
+                        let base = (policy as usize).saturating_mul(2);
+                        if base + 1 < vals.len() {
+                            self.perfserv_snapshot
+                                .insert(policy, (vals[base], vals[base + 1]));
+                        } else if let Some(hw) = snap.hw_max_khz {
+                            self.perfserv_snapshot.insert(policy, (0, hw as i64));
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(ref dir) = self.uclamp_dir {
+            self.uclamp_orig_min = read_trimmed_string(&dir.join("cpu.uclamp.min"));
+            self.uclamp_orig_max = read_trimmed_string(&dir.join("cpu.uclamp.max"));
+        }
+
+        true
     }
 
     pub fn apply_targets(&mut self, targets: &[ClusterTarget]) {
@@ -303,7 +415,7 @@ impl SysfsGuard {
             .collect();
 
         for target in targets {
-            let Some(snap) = self.snapshots.get(&target.policy) else {
+            let Some(snap) = self.snapshots.get(&target.policy).cloned() else {
                 continue;
             };
             let policy_dir = cpufreq_dir.join(format!("policy{}", target.policy));
@@ -311,75 +423,147 @@ impl SysfsGuard {
             let min_path = policy_dir.join("scaling_min_freq");
             let max_path = policy_dir.join("scaling_max_freq");
 
-            if snap.supports_schedutil {
-                let was_set = self.schedutil_set.get(&target.policy).copied().unwrap_or(false);
-                let gov_matches = read_trimmed_string(&gov_path).as_deref() == Some("schedutil");
+            if let Some(ref target_gov) = snap.target_governor {
+                let was_set = self.governor_set.get(&target.policy).copied().unwrap_or(false);
+                let gov_matches =
+                    read_trimmed_string(&gov_path).as_deref() == Some(target_gov.as_str());
                 if was_set && !gov_matches {
                     self.clobber_count = self.clobber_count.saturating_add(1);
                 }
-                if !(was_set && gov_matches) && write_sysfs(&gov_path, "schedutil") {
-                    self.schedutil_set.insert(target.policy, true);
+                if !(was_set && gov_matches) && write_sysfs(&gov_path, target_gov) {
+                    self.governor_set.insert(target.policy, true);
                 }
             }
 
             let lo = target.min_freq_khz.min(target.max_freq_khz);
             let hi = target.max_freq_khz.max(target.min_freq_khz);
+            let lo_s = lo.to_string();
+            let hi_s = hi.to_string();
             let cached = self.applied_cache.get(&target.policy).copied();
             let cur_max = read_trimmed_u64(&max_path);
             let ro_ok = is_locked_readonly(&max_path);
 
-            // Only count a real upward clobber (external daemon raised max above FAS ceiling).
-            // Never fight kernel thermal throttling (cur_max < prev_hi) or touch-boost min_freq.
-            if let Some((_, prev_hi)) = cached {
+            let prev_hi = cached
+                .map(|(_, h)| h)
+                .or(snap.max_freq_khz)
+                .unwrap_or(hi);
+            let raising = hi >= prev_hi;
+
+            // Keep vendor limiters synced before cpufreq readback so perfserv/PPM ceilings apply cleanly.
+            if sync_ppm {
+                if let Some(&cluster) = cluster_indices.get(&target.policy) {
+                    write_ppm_limits(cluster, lo, hi, raising);
+                }
+            }
+            if let Some(ref pf_path) = self.perfserv_path {
+                if self.perfserv_snapshot.contains_key(&target.policy) {
+                    let desired = (0_i64, hi as i64);
+                    if self.perfserv_cache.get(&target.policy).copied() != Some(desired)
+                        && write_sysfs(pf_path, &format!("{} {} {}", target.policy, desired.0, desired.1))
+                    {
+                        self.perfserv_cache.insert(target.policy, desired);
+                    }
+                }
+            }
+
+            // Always drop scaling_min_freq below elevated PowerHAL/touch-boost floors so schedutil idles cleanly.
+            if cached.is_none()
+                || read_trimmed_u64(&min_path)
+                    .map(|cur_min| cur_min > lo)
+                    .unwrap_or(false)
+            {
+                unlock_writable(&min_path);
+                let _ = write_sysfs(&min_path, &lo_s);
+            }
+
+            let cap_ignored = self
+                .cpufreq_cap_ignored
+                .get(&target.policy)
+                .copied()
+                .unwrap_or(false);
+            if cap_ignored {
+                continue;
+            }
+
+            // Only count a real upward clobber when an earlier accepted ceiling was raised externally.
+            if let Some((_, cached_hi)) = cached {
                 if let Some(actual_max) = cur_max {
-                    if actual_max > prev_hi {
+                    if actual_max > cached_hi {
                         self.clobber_count = self.clobber_count.saturating_add(1);
                     }
                 }
             }
 
-            let max_already_enforced = cached.map(|(_, prev_hi)| prev_hi) == Some(hi)
+            let max_already_enforced = cached.map(|(_, cached_hi)| cached_hi) == Some(hi)
                 && cur_max.map(|actual| actual <= hi).unwrap_or(false)
                 && ro_ok;
             if max_already_enforced {
                 continue;
             }
 
-            let prev_hi = cached
-                .map(|(_, h)| h)
-                .or(snap.max_freq_khz)
-                .unwrap_or(hi);
-
-            let lo_s = lo.to_string();
-            let hi_s = hi.to_string();
-            let raising = hi >= prev_hi;
-
-            if sync_ppm {
-                if let Some(&cluster) = cluster_indices.get(&target.policy) {
-                    write_ppm_limits(cluster, lo, hi, raising);
-                }
-            }
-
-            // Ensure scaling_min_freq is unlocked at idle floor on first apply, then leave it
-            // writable so kernel schedutil/touch-boost never clash with FAS's max ceiling.
-            if cached.is_none() {
-                unlock_writable(&min_path);
-                let _ = write_sysfs(&min_path, &lo_s);
-            } else if let Some(cur_min) = read_trimmed_u64(&min_path) {
-                if cur_min > hi {
-                    let _ = write_sysfs(&min_path, &lo_s);
-                }
-            }
-
             let ok_max = write_sysfs(&max_path, &hi_s);
             if ok_max {
-                lock_readonly(&max_path);
-                self.applied_cache.insert(target.policy, (lo, hi));
+                let hw_max = snap.hw_max_khz.or(snap.max_freq_khz).unwrap_or(hi);
+                let readback = read_trimmed_u64(&max_path);
+                let effective = hi >= hw_max || readback.map(|v| v <= hi).unwrap_or(false);
+                if effective {
+                    lock_readonly(&max_path);
+                    self.applied_cache.insert(target.policy, (lo, hi));
+                    self.cap_rejected_streak.insert(target.policy, 0);
+                } else {
+                    unlock_writable(&max_path);
+                    let streak = self.cap_rejected_streak.entry(target.policy).or_insert(0);
+                    *streak = streak.saturating_add(1);
+                    if *streak >= 2 {
+                        self.cpufreq_cap_ignored.insert(target.policy, true);
+                    }
+                }
             }
         }
 
         if sync_ppm {
             write_msm_perf_max(targets);
+        }
+
+        // Universal GKI fallback: if vendor QoS locks scaling_max_freq at hw_max, scale top-app uclamp.max.
+        let any_cap_ignored = self.cpufreq_cap_ignored.values().any(|&ignored| ignored);
+        if any_cap_ignored {
+            if let Some(ref dir) = self.uclamp_dir {
+                let mut ratio_sum = 0.0_f64;
+                let mut ratio_cnt = 0_usize;
+                for target in targets {
+                    if let Some(hw) = self
+                        .snapshots
+                        .get(&target.policy)
+                        .and_then(|s| s.hw_max_khz.or(s.max_freq_khz))
+                        .filter(|&m| m > 0)
+                    {
+                        ratio_sum += (target.max_freq_khz as f64 / hw as f64).clamp(0.15, 1.0);
+                        ratio_cnt += 1;
+                    }
+                }
+                if ratio_cnt > 0 {
+                    let avg_ratio = ratio_sum / ratio_cnt as f64;
+                    let pct = (avg_ratio * 100.0).round().clamp(25.0, 100.0) as u32;
+                    let desired_max = if pct >= 98 {
+                        "max".to_string()
+                    } else {
+                        pct.to_string()
+                    };
+                    if self.uclamp_last_max.as_deref() != Some(desired_max.as_str()) {
+                        if pct < 98 && !self.uclamp_modified {
+                            let min_path = dir.join("cpu.uclamp.min");
+                            if min_path.exists() {
+                                let _ = write_sysfs(&min_path, "0");
+                            }
+                        }
+                        if write_sysfs(&dir.join("cpu.uclamp.max"), &desired_max) {
+                            self.uclamp_last_max = Some(desired_max);
+                            self.uclamp_modified = true;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -389,8 +573,12 @@ impl SysfsGuard {
         }
         let cpufreq_dir = self.root.join("cpufreq");
         let snapshots = std::mem::take(&mut self.snapshots);
+        let perfserv_snapshot = std::mem::take(&mut self.perfserv_snapshot);
         self.applied_cache.clear();
-        self.schedutil_set.clear();
+        self.governor_set.clear();
+        self.cap_rejected_streak.clear();
+        self.cpufreq_cap_ignored.clear();
+        self.perfserv_cache.clear();
 
         let restore_vendor = self.root == Path::new(DEFAULT_CPU_SYSFS_ROOT);
         let mut restore_targets = Vec::with_capacity(snapshots.len());
@@ -428,6 +616,23 @@ impl SysfsGuard {
         if restore_vendor && !restore_targets.is_empty() {
             write_msm_perf_max(&restore_targets);
         }
+        if let Some(ref pf_path) = self.perfserv_path {
+            for (policy, (orig_min, orig_max)) in perfserv_snapshot {
+                let _ = write_sysfs(pf_path, &format!("{policy} {orig_min} {orig_max}"));
+            }
+        }
+        if self.uclamp_modified {
+            if let Some(ref dir) = self.uclamp_dir {
+                if let Some(orig_max) = self.uclamp_orig_max.take() {
+                    let _ = write_sysfs(&dir.join("cpu.uclamp.max"), &orig_max);
+                }
+                if let Some(orig_min) = self.uclamp_orig_min.take() {
+                    let _ = write_sysfs(&dir.join("cpu.uclamp.min"), &orig_min);
+                }
+            }
+        }
+        self.uclamp_last_max = None;
+        self.uclamp_modified = false;
         true
     }
 }
@@ -648,6 +853,136 @@ mod tests {
         assert_eq!(fs::read_to_string(&max_p0).unwrap().trim(), "1000000");
 
         let _ = guard.restore();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preserves_native_eas_governors_and_clamps_elevated_min_freq() {
+        let root = make_fake_cpu_root("eas_preserv");
+        fs::write(
+            root.join("cpufreq/policy0/scaling_available_governors"),
+            "sugov_ext schedutil performance",
+        )
+        .unwrap();
+        fs::write(root.join("cpufreq/policy0/scaling_governor"), "sugov_ext").unwrap();
+        fs::write(
+            root.join("cpufreq/policy4/scaling_available_governors"),
+            "walt schedutil performance",
+        )
+        .unwrap();
+        fs::write(root.join("cpufreq/policy4/scaling_governor"), "walt").unwrap();
+
+        let mut guard = SysfsGuard::with_root(root.clone());
+        let targets = [
+            ClusterTarget {
+                policy: 0,
+                min_freq_khz: 300_000,
+                max_freq_khz: 1_500_000,
+            },
+            ClusterTarget {
+                policy: 4,
+                min_freq_khz: 400_000,
+                max_freq_khz: 2_400_000,
+            },
+        ];
+        guard.apply_targets(&targets);
+
+        assert_eq!(
+            fs::read_to_string(root.join("cpufreq/policy0/scaling_governor"))
+                .unwrap()
+                .trim(),
+            "sugov_ext"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("cpufreq/policy4/scaling_governor"))
+                .unwrap()
+                .trim(),
+            "walt"
+        );
+        assert_eq!(guard.clobber_count(), 0);
+
+        // Touch-boost / libperfmgr lifts scaling_min_freq below ceiling (2_000_000 <= 2_400_000):
+        // SysfsGuard must lower scaling_min_freq back to lo (400_000) without counting a clobber.
+        fs::write(root.join("cpufreq/policy4/scaling_min_freq"), "2000000").unwrap();
+        guard.apply_targets(&targets);
+        assert_eq!(
+            fs::read_to_string(root.join("cpufreq/policy4/scaling_min_freq"))
+                .unwrap()
+                .trim(),
+            "400000"
+        );
+        assert_eq!(guard.clobber_count(), 0);
+
+        assert!(guard.restore());
+        assert_eq!(
+            fs::read_to_string(root.join("cpufreq/policy0/scaling_governor"))
+                .unwrap()
+                .trim(),
+            "sugov_ext"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("cpufreq/policy4/scaling_governor"))
+                .unwrap()
+                .trim(),
+            "walt"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_perfserv_freq_and_restores_uclamp_when_cpufreq_cap_ignored() {
+        let root = make_fake_cpu_root("perfserv_uclamp");
+        let extras = root.join("extras");
+        let uclamp = extras.join("uclamp");
+        fs::create_dir_all(&uclamp).unwrap();
+        let pf = extras.join("perfserv_freq");
+        fs::write(
+            &pf,
+            "0 1800000 0 1800000 0 1800000 0 1800000 0 3000000 0 3000000",
+        )
+        .unwrap();
+        fs::write(uclamp.join("cpu.uclamp.min"), "10.00").unwrap();
+        fs::write(uclamp.join("cpu.uclamp.max"), "max").unwrap();
+
+        let mut guard = SysfsGuard::with_paths(root.clone(), Some(pf.clone()), Some(uclamp.clone()));
+        assert!(guard.capture());
+        // Simulate kernel ignoring scaling_max_freq writes on both policies while keeping perfserv/uclamp writable
+        guard.cpufreq_cap_ignored.insert(0, true);
+        guard.cpufreq_cap_ignored.insert(4, true);
+
+        let targets = [
+            ClusterTarget {
+                policy: 0,
+                min_freq_khz: 300_000,
+                max_freq_khz: 900_000,
+            },
+            ClusterTarget {
+                policy: 4,
+                min_freq_khz: 400_000,
+                max_freq_khz: 1_500_000,
+            },
+        ];
+        for _ in 0..5 {
+            guard.apply_targets(&targets);
+        }
+
+        assert_eq!(
+            guard.clobber_count(),
+            0,
+            "kernel-ignored scaling_max_freq must not generate fake clobbers"
+        );
+        assert_eq!(
+            fs::read_to_string(&pf).unwrap().trim(),
+            "4 0 1500000",
+            "perfserv_freq receives <policy> 0 <hi>"
+        );
+        assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.min")).unwrap().trim(), "0");
+        assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.max")).unwrap().trim(), "50");
+
+        assert!(guard.restore());
+        assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.min")).unwrap().trim(), "10.00");
+        assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.max")).unwrap().trim(), "max");
+        assert_eq!(fs::read_to_string(&pf).unwrap().trim(), "4 0 3000000");
         let _ = fs::remove_dir_all(&root);
     }
 }

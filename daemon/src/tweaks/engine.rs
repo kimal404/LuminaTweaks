@@ -1254,9 +1254,11 @@ pub fn fas_profile() {
     apply_io_latency(true);
     apply_ufs_antistall(true);
     apply_migt_tuning();
-    // Pause conflicting vendor frame-boost daemons while Lumina FAS owns CPU ceilings.
+    // Pause conflicting vendor frame-boost / touch-boost daemons while Lumina FAS owns CPU ceilings.
     let _ = apply_tracked_quiet("/sys/kernel/fpsgo/common/fpsgo_enable", "0");
     let _ = apply_tracked_quiet("/sys/module/perfmgr/parameters/perfmgr_enable", "0");
+    let _ = apply_tracked_quiet("/proc/touch_boost/enable", "0");
+    let _ = apply_tracked_quiet("/proc/touch_boost/force_stop_boost", "1");
     apply_cpu_unlock_stock();
     crate::tweaks::state::flush();
 }
