@@ -651,11 +651,32 @@ fn publish_telemetry(force: bool) {
     }
 }
 
+static LATEST_GPU_LOAD_X10: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(-1);
+
+pub fn latest_gpu_load_pct() -> Option<f64> {
+    let raw = LATEST_GPU_LOAD_X10.load(std::sync::atomic::Ordering::Relaxed);
+    if raw < 0 {
+        None
+    } else {
+        Some((raw as f64) / 10.0)
+    }
+}
+
 fn sample_load() -> (f32, f32, bool) {
     static SAMPLER: OnceLock<Mutex<LoadSampler>> = OnceLock::new();
     let sampler = SAMPLER.get_or_init(|| Mutex::new(LoadSampler::new()));
     match sampler.lock() {
-        Ok(mut guard) => guard.sample(),
+        Ok(mut guard) => {
+            let (cpu, gpu, updated) = guard.sample();
+            if updated && gpu.is_finite() && (0.0..=100.0).contains(&gpu) {
+                LATEST_GPU_LOAD_X10.store(
+                    (gpu * 10.0).round() as i32,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            (cpu, gpu, updated)
+        }
         Err(_) => (0.0, 0.0, false),
     }
 }

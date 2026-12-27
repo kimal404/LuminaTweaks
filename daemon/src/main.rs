@@ -1591,6 +1591,11 @@ fn main() {
         } else {
             Vec::new()
         };
+        let fas_gpu_load_pct = if fas_whitelisted_fg.is_some() {
+            fps::latest_gpu_load_pct()
+        } else {
+            None
+        };
         let fas_diag = fas_engine.tick(&fas::engine::FasInput {
             now_ms: fas_now_ms,
             screen_awake: screen_awake && is_master_enabled(),
@@ -1598,6 +1603,7 @@ fn main() {
             foreground_package: fas_raw_fg,
             foreground_pid: fas_pid,
             core_temp_mc: fas_temp_mc,
+            gpu_load_pct: fas_gpu_load_pct,
             fallback_frametimes_ns: fas_fallback_fts,
         });
         if let Some(ref pkg) = fas_whitelisted_fg {

@@ -118,12 +118,35 @@ impl PidController {
         self.floor_stall_ticks = 0;
     }
 
+    pub fn scaled_margin_fps(base_margin: f64, target_fps: f64) -> f64 {
+        if !base_margin.is_finite()
+            || base_margin <= 0.0
+            || !target_fps.is_finite()
+            || target_fps <= 0.0
+        {
+            return 0.0;
+        }
+        let max_margin = (target_fps * 0.20).max(0.25);
+        (base_margin * (target_fps / 60.0)).clamp(0.25, max_margin)
+    }
+
     pub fn step(
         &mut self,
         frametime_ms: f64,
         target_fps: f64,
         margin_fps: f64,
         cpu_util_max: Option<f64>,
+    ) -> f64 {
+        self.step_with_gpu(frametime_ms, target_fps, margin_fps, cpu_util_max, None)
+    }
+
+    pub fn step_with_gpu(
+        &mut self,
+        frametime_ms: f64,
+        target_fps: f64,
+        margin_fps: f64,
+        cpu_util_max: Option<f64>,
+        gpu_load_pct: Option<f64>,
     ) -> f64 {
         if !frametime_ms.is_finite()
             || frametime_ms <= 0.0
@@ -133,12 +156,8 @@ impl PidController {
             return self.perf_index;
         }
 
-        let safe_margin = if margin_fps.is_finite() && margin_fps >= 0.0 {
-            margin_fps
-        } else {
-            0.0
-        };
-        let effective_fps = (target_fps - safe_margin).max(10.0);
+        let scaled_margin = Self::scaled_margin_fps(margin_fps, target_fps);
+        let effective_fps = (target_fps - scaled_margin).max(10.0);
         let budget_ms = 1000.0 / effective_fps;
         let raw_error = ((frametime_ms - budget_ms) / budget_ms).clamp(-1.0, 3.0);
 
@@ -194,6 +213,12 @@ impl PidController {
                     let scale = (util.clamp(0.0, 1.0) / 0.65).clamp(0.25, 1.0);
                     delta *= scale;
                 }
+            }
+            // If GPU is saturated (>=90%) while CPU has ample headroom (<55%), avoid cranking CPU clocks.
+            let gpu_bound = gpu_load_pct.is_some_and(|g| g.is_finite() && g >= 90.0)
+                && cpu_util_max.is_some_and(|u| u.is_finite() && u < 0.55);
+            if gpu_bound {
+                delta *= 0.25;
             }
         }
 
@@ -354,6 +379,68 @@ impl ThermalBrake {
     }
 }
 
+pub const GPU_PERF_FLOOR: f64 = 0.35;
+pub const GPU_PERF_INIT: f64 = 0.75;
+
+#[derive(Debug, Clone)]
+pub struct GpuHeadroomController {
+    perf_index: f64,
+}
+
+impl Default for GpuHeadroomController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GpuHeadroomController {
+    pub fn new() -> Self {
+        Self {
+            perf_index: GPU_PERF_INIT,
+        }
+    }
+
+    pub fn perf_index(&self) -> f64 {
+        self.perf_index
+    }
+
+    pub fn reset(&mut self) {
+        self.perf_index = GPU_PERF_INIT;
+    }
+
+    pub fn update(
+        &mut self,
+        gpu_load_pct: Option<f64>,
+        frame_missed: bool,
+        temp_ceil: f64,
+    ) -> f64 {
+        let safe_ceil = if temp_ceil.is_finite() {
+            temp_ceil.clamp(GPU_PERF_FLOOR, 1.0)
+        } else {
+            1.0
+        };
+
+        let Some(load) = gpu_load_pct.filter(|v| v.is_finite()) else {
+            // Without GPU load feedback, keep GPU unlocked up to thermal ceiling.
+            self.perf_index = safe_ceil;
+            return self.perf_index;
+        };
+
+        if frame_missed {
+            let step = if load >= 90.0 { 0.14 } else { 0.06 };
+            self.perf_index = (self.perf_index + step).clamp(GPU_PERF_FLOOR, safe_ceil);
+        } else if load >= 85.0 {
+            self.perf_index = (self.perf_index + 0.03).clamp(GPU_PERF_FLOOR, safe_ceil);
+        } else if load < 70.0 {
+            self.perf_index = (self.perf_index - 0.025).clamp(GPU_PERF_FLOOR, safe_ceil);
+        } else {
+            self.perf_index = self.perf_index.clamp(GPU_PERF_FLOOR, safe_ceil);
+        }
+
+        self.perf_index
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,5 +550,40 @@ mod tests {
             "expected VSync-smooth 120 FPS to cool down below 0.45, got {}",
             pid.perf_index()
         );
+    }
+
+    #[test]
+    fn scaled_margin_scales_proportionally_and_dampens_gpu_bound_cpu_boost() {
+        assert!((PidController::scaled_margin_fps(2.0, 30.0) - 1.0).abs() < 1e-6);
+        assert!((PidController::scaled_margin_fps(2.0, 60.0) - 2.0).abs() < 1e-6);
+        assert!((PidController::scaled_margin_fps(2.0, 120.0) - 4.0).abs() < 1e-6);
+        assert_eq!(PidController::scaled_margin_fps(0.0, 120.0), 0.0);
+
+        let mut cpu_bound = PidController::new(PidParams::default(), 0.50);
+        let mut gpu_bound = PidController::new(PidParams::default(), 0.50);
+        let up_cpu = cpu_bound.step_with_gpu(24.0, 60.0, 2.0, Some(0.40), Some(45.0));
+        let up_gpu = gpu_bound.step_with_gpu(24.0, 60.0, 2.0, Some(0.40), Some(96.0));
+        assert!(
+            up_gpu < up_cpu,
+            "GPU-bound miss should dampen CPU boost ({up_gpu} vs {up_cpu})"
+        );
+    }
+
+    #[test]
+    fn gpu_headroom_controller_scales_with_load_miss_and_thermal_ceil() {
+        let mut gpu = GpuHeadroomController::new();
+        // Low GPU load & smooth frames -> steps down toward 0.35 floor
+        for _ in 0..20 {
+            gpu.update(Some(40.0), false, 1.0);
+        }
+        assert!((gpu.perf_index() - GPU_PERF_FLOOR).abs() < 1e-6);
+
+        // GPU-bound miss -> steps up quickly
+        let boosted = gpu.update(Some(95.0), true, 1.0);
+        assert!(boosted > GPU_PERF_FLOOR + 0.10);
+
+        // Thermal ceiling caps GPU ratio
+        let capped = gpu.update(Some(98.0), true, 0.60);
+        assert!(capped <= 0.60 + 1e-6);
     }
 }

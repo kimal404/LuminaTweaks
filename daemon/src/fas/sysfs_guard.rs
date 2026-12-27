@@ -48,6 +48,26 @@ fn discover_uclamp_top_app_dir() -> Option<PathBuf> {
         .find(|dir| dir.join("cpu.uclamp.max").exists())
 }
 
+fn discover_gpu_devfreq_dir() -> Option<PathBuf> {
+    let kgsl = PathBuf::from("/sys/class/kgsl/kgsl-3d0/devfreq");
+    if kgsl.join("max_freq").exists() && kgsl.join("available_frequencies").exists() {
+        return Some(kgsl);
+    }
+    if let Ok(entries) = fs::read_dir("/sys/class/devfreq") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if !name.contains("gpu") && !name.contains("mali") && !name.contains("kgsl") {
+                continue;
+            }
+            let path = entry.path();
+            if path.join("max_freq").exists() && path.join("available_frequencies").exists() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuFreqSnapshot {
     pub policy: i32,
@@ -226,6 +246,7 @@ pub struct SysfsGuard {
     root: PathBuf,
     perfserv_path: Option<PathBuf>,
     uclamp_dir: Option<PathBuf>,
+    gpu_dir: Option<PathBuf>,
     snapshots: BTreeMap<i32, CpuFreqSnapshot>,
     applied_cache: BTreeMap<i32, (u64, u64)>,
     governor_set: BTreeMap<i32, bool>,
@@ -237,6 +258,10 @@ pub struct SysfsGuard {
     uclamp_orig_max: Option<String>,
     uclamp_last_max: Option<String>,
     uclamp_modified: bool,
+    gpu_freqs_hz: Vec<u64>,
+    gpu_orig_max: Option<u64>,
+    gpu_last_max: Option<u64>,
+    gpu_cap_ignored: bool,
     clobber_count: u64,
 }
 
@@ -248,10 +273,11 @@ impl Default for SysfsGuard {
 
 impl SysfsGuard {
     pub fn new() -> Self {
-        Self::with_paths(
+        Self::with_all_paths(
             PathBuf::from(DEFAULT_CPU_SYSFS_ROOT),
             Some(PathBuf::from(DEFAULT_PERFSERV_FREQ_PATH)).filter(|p| p.exists()),
             discover_uclamp_top_app_dir(),
+            discover_gpu_devfreq_dir(),
         )
     }
 
@@ -264,10 +290,20 @@ impl SysfsGuard {
         perfserv_path: Option<PathBuf>,
         uclamp_dir: Option<PathBuf>,
     ) -> Self {
+        Self::with_all_paths(root, perfserv_path, uclamp_dir, None)
+    }
+
+    pub fn with_all_paths(
+        root: PathBuf,
+        perfserv_path: Option<PathBuf>,
+        uclamp_dir: Option<PathBuf>,
+        gpu_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
             root,
             perfserv_path,
             uclamp_dir,
+            gpu_dir,
             snapshots: BTreeMap::new(),
             applied_cache: BTreeMap::new(),
             governor_set: BTreeMap::new(),
@@ -279,6 +315,10 @@ impl SysfsGuard {
             uclamp_orig_max: None,
             uclamp_last_max: None,
             uclamp_modified: false,
+            gpu_freqs_hz: Vec::new(),
+            gpu_orig_max: None,
+            gpu_last_max: None,
+            gpu_cap_ignored: false,
             clobber_count: 0,
         }
     }
@@ -303,6 +343,10 @@ impl SysfsGuard {
         self.uclamp_orig_max = None;
         self.uclamp_last_max = None;
         self.uclamp_modified = false;
+        self.gpu_freqs_hz.clear();
+        self.gpu_orig_max = None;
+        self.gpu_last_max = None;
+        self.gpu_cap_ignored = false;
     }
 
     pub fn capture(&mut self) -> bool {
@@ -318,6 +362,10 @@ impl SysfsGuard {
         self.uclamp_orig_max = None;
         self.uclamp_last_max = None;
         self.uclamp_modified = false;
+        self.gpu_freqs_hz.clear();
+        self.gpu_orig_max = None;
+        self.gpu_last_max = None;
+        self.gpu_cap_ignored = false;
 
         let cpufreq_dir = self.root.join("cpufreq");
         let Ok(entries) = fs::read_dir(&cpufreq_dir) else {
@@ -391,6 +439,17 @@ impl SysfsGuard {
         if let Some(ref dir) = self.uclamp_dir {
             self.uclamp_orig_min = read_trimmed_string(&dir.join("cpu.uclamp.min"));
             self.uclamp_orig_max = read_trimmed_string(&dir.join("cpu.uclamp.max"));
+        }
+
+        if let Some(ref gpu_dir) = self.gpu_dir {
+            let mut freqs = read_u64_list(&gpu_dir.join("available_frequencies"));
+            freqs.retain(|&f| f > 0);
+            freqs.sort_unstable();
+            freqs.dedup();
+            if freqs.len() >= 2 {
+                self.gpu_freqs_hz = freqs;
+                self.gpu_orig_max = read_trimmed_u64(&gpu_dir.join("max_freq"));
+            }
         }
 
         true
@@ -631,9 +690,47 @@ impl SysfsGuard {
                 }
             }
         }
+        if let (Some(ref gpu_dir), Some(orig_gpu_max)) =
+            (self.gpu_dir.as_ref(), self.gpu_orig_max.take())
+        {
+            let _ = write_sysfs(&gpu_dir.join("max_freq"), &orig_gpu_max.to_string());
+        }
+        self.gpu_freqs_hz.clear();
+        self.gpu_last_max = None;
+        self.gpu_cap_ignored = false;
         self.uclamp_last_max = None;
         self.uclamp_modified = false;
         true
+    }
+
+    pub fn apply_gpu_ratio(&mut self, ratio: f64) {
+        if self.gpu_cap_ignored || self.gpu_freqs_hz.len() < 2 {
+            return;
+        }
+        let Some(ref gpu_dir) = self.gpu_dir else {
+            return;
+        };
+        let clamped = if ratio.is_finite() {
+            ratio.clamp(0.25, 1.0)
+        } else {
+            1.0
+        };
+        let max_idx = self.gpu_freqs_hz.len() - 1;
+        let idx = ((clamped * (max_idx as f64)).round() as usize).min(max_idx);
+        let desired = self.gpu_freqs_hz[idx];
+        let hw_max = self.gpu_freqs_hz[max_idx];
+        if self.gpu_last_max == Some(desired) {
+            return;
+        }
+        let max_path = gpu_dir.join("max_freq");
+        if write_sysfs(&max_path, &desired.to_string()) {
+            let readback = read_trimmed_u64(&max_path);
+            if desired < hw_max && readback.map(|v| v > desired).unwrap_or(false) {
+                self.gpu_cap_ignored = true;
+            } else {
+                self.gpu_last_max = Some(desired);
+            }
+        }
     }
 }
 
@@ -983,6 +1080,47 @@ mod tests {
         assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.min")).unwrap().trim(), "10.00");
         assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.max")).unwrap().trim(), "max");
         assert_eq!(fs::read_to_string(&pf).unwrap().trim(), "4 0 3000000");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scales_and_restores_gpu_devfreq_max_freq() {
+        let root = make_fake_cpu_root("gpu_devfreq");
+        let gpu = root.join("gpu_devfreq");
+        fs::create_dir_all(&gpu).unwrap();
+        fs::write(
+            gpu.join("available_frequencies"),
+            "260000000 400000000 598000000 800000000 1000000000",
+        )
+        .unwrap();
+        fs::write(gpu.join("max_freq"), "1000000000").unwrap();
+
+        let mut guard = SysfsGuard::with_all_paths(root.clone(), None, None, Some(gpu.clone()));
+        assert!(guard.capture());
+
+        guard.apply_gpu_ratio(0.50);
+        assert_eq!(
+            fs::read_to_string(gpu.join("max_freq")).unwrap().trim(),
+            "598000000"
+        );
+
+        guard.apply_gpu_ratio(1.0);
+        assert_eq!(
+            fs::read_to_string(gpu.join("max_freq")).unwrap().trim(),
+            "1000000000"
+        );
+
+        guard.apply_gpu_ratio(0.25);
+        assert_eq!(
+            fs::read_to_string(gpu.join("max_freq")).unwrap().trim(),
+            "400000000"
+        );
+
+        assert!(guard.restore());
+        assert_eq!(
+            fs::read_to_string(gpu.join("max_freq")).unwrap().trim(),
+            "1000000000"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

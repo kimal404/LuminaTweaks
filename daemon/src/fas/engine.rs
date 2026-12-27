@@ -17,7 +17,8 @@
 use crate::fas::buffer::{match_target_fps_top_down, FrameBuffer, LoadingGuard};
 use crate::fas::cluster::{ClusterMapper, DEFAULT_FREQ_HYSTERESIS};
 use crate::fas::controller::{
-    thermal_perf_ceil, CeilingValidator, PidController, PidParams, ThermalBrake,
+    thermal_perf_ceil, CeilingValidator, GpuHeadroomController, PidController, PidParams,
+    ThermalBrake,
 };
 use crate::fas::ebpf_loader::FasEbpfHandle;
 use crate::fas::sysfs_guard::{discover_clusters, SysfsGuard};
@@ -66,6 +67,7 @@ pub struct FasInput {
     pub foreground_package: Option<String>,
     pub foreground_pid: i32,
     pub core_temp_mc: Option<i64>,
+    pub gpu_load_pct: Option<f64>,
     pub fallback_frametimes_ns: Vec<u64>,
 }
 
@@ -86,6 +88,7 @@ struct PolicyDecision {
     status: FasStatus,
     target_fps: Option<u32>,
     perf_index: f64,
+    gpu_perf_index: f64,
     should_apply_sysfs: bool,
     zero_frame_warning: bool,
     note: Option<String>,
@@ -100,6 +103,7 @@ pub struct FasEngine {
     validator: CeilingValidator,
     unprobed_anchor: Option<(f64, f64)>,
     thermal_brake: ThermalBrake,
+    gpu_ctrl: GpuHeadroomController,
     mapper: ClusterMapper,
     sysfs_guard: SysfsGuard,
     ebpf: FasEbpfHandle,
@@ -149,6 +153,7 @@ impl FasEngine {
             validator: CeilingValidator::new(),
             unprobed_anchor: None,
             thermal_brake: ThermalBrake::default(),
+            gpu_ctrl: GpuHeadroomController::new(),
             mapper: ClusterMapper::new(clusters, DEFAULT_FREQ_HYSTERESIS),
             sysfs_guard,
             ebpf,
@@ -357,6 +362,7 @@ impl FasEngine {
         self.validator.reset();
         self.unprobed_anchor = None;
         self.thermal_brake.reset();
+        self.gpu_ctrl.reset();
         self.mapper.reset_hysteresis();
         self.last_frame_at_ms = None;
         self.zero_frame_since_ms = None;
@@ -682,6 +688,7 @@ impl FasEngine {
                         status: active_status,
                         target_fps: None,
                         perf_index: 0.0,
+                        gpu_perf_index: 1.0,
                         should_apply_sysfs: false,
                         zero_frame_warning,
                         note: diag_note,
@@ -702,6 +709,7 @@ impl FasEngine {
                 status: FasStatus::PausedLoading,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
+                gpu_perf_index: self.gpu_ctrl.perf_index(),
                 should_apply_sysfs: true,
                 zero_frame_warning: false,
                 note: None,
@@ -713,6 +721,7 @@ impl FasEngine {
                 status: base_active_status,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
+                gpu_perf_index: self.gpu_ctrl.perf_index(),
                 should_apply_sysfs: false,
                 zero_frame_warning,
                 note: diag_note,
@@ -724,6 +733,7 @@ impl FasEngine {
                 status: base_active_status,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
+                gpu_perf_index: self.gpu_ctrl.perf_index(),
                 should_apply_sysfs: false,
                 zero_frame_warning,
                 note: diag_note,
@@ -745,6 +755,7 @@ impl FasEngine {
                 status: base_active_status,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
+                gpu_perf_index: self.gpu_ctrl.perf_index(),
                 should_apply_sysfs: false,
                 zero_frame_warning,
                 note: diag_note,
@@ -763,6 +774,7 @@ impl FasEngine {
         let effective_target_fps = ((matched_gear as f64) + thermal_offset).max(15.0);
         let margin = self.config.margin_for(&batch.pkg);
 
+        let mut frame_missed = false;
         if accepted_count > 0 && !rolled_back_this_tick {
             if let Some(batch_ms) = self
                 .buffer
@@ -773,9 +785,14 @@ impl FasEngine {
                 let can_boost = self.validator.can_boost(input.now_ms);
                 let is_probing = self.validator.is_probing();
 
-                let next_perf =
-                    self.pid
-                        .step(batch_ms, effective_target_fps, margin, batch.cpu_util_max);
+                let next_perf = self.pid.step_with_gpu(
+                    batch_ms,
+                    effective_target_fps,
+                    margin,
+                    batch.cpu_util_max,
+                    input.gpu_load_pct,
+                );
+                frame_missed = next_perf > prev_perf;
 
                 if next_perf > prev_perf {
                     if !can_boost || is_probing {
@@ -812,10 +829,15 @@ impl FasEngine {
             self.pid.decay_positive_integral();
         }
 
+        let gpu_perf_index = self
+            .gpu_ctrl
+            .update(input.gpu_load_pct, frame_missed, temp_ceil);
+
         PolicyDecision {
             status: base_active_status,
             target_fps: Some(matched_gear),
             perf_index: self.pid.perf_index(),
+            gpu_perf_index,
             should_apply_sysfs: true,
             zero_frame_warning,
             note: diag_note,
@@ -829,6 +851,7 @@ impl FasEngine {
         // Keep scaling_min_freq at each cluster's lowest OPP so schedutil idles between frames.
         let targets = self.mapper.map_perf_index_max_only(decision.perf_index);
         self.sysfs_guard.apply_targets(&targets);
+        self.sysfs_guard.apply_gpu_ratio(decision.gpu_perf_index);
     }
 
     pub fn tick(&mut self, input: &FasInput) -> FasDiagnostics {
@@ -947,6 +970,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(diag.status, FasStatus::ActiveEbpf);
@@ -989,6 +1013,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         };
         let d1 = engine.tick(&input);
@@ -1021,6 +1046,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         };
         assert_eq!(engine.tick(&input).status, FasStatus::ActiveEbpf);
@@ -1061,6 +1087,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         };
         for _ in 0..62 {
@@ -1118,6 +1145,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(70_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         };
         for _ in 0..15 {
@@ -1146,6 +1174,7 @@ mod tests {
             foreground_package: Some("com.whatsapp".to_string()),
             foreground_pid: 1111,
             core_temp_mc: None,
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_unlisted.status, FasStatus::WaitingGame);
@@ -1162,6 +1191,7 @@ mod tests {
             foreground_package: Some("id.co.bank.app".to_string()),
             foreground_pid: 2222,
             core_temp_mc: None,
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_black.status, FasStatus::Blacklisted);
@@ -1180,6 +1210,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: None,
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_removed.status, FasStatus::WaitingGame);
@@ -1194,6 +1225,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: None,
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_unsup.status, FasStatus::KernelUnsupported);
@@ -1207,6 +1239,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(72_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: vec![16_666_667],
         });
         assert_eq!(d_fallback.status, FasStatus::ActiveFallback);
@@ -1227,6 +1260,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4242,
             core_temp_mc: Some(45_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d.status, FasStatus::ActiveEbpf);
@@ -1247,6 +1281,7 @@ mod tests {
             foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
             foreground_pid: 4343,
             core_temp_mc: Some(45_000),
+            gpu_load_pct: None,
             fallback_frametimes_ns: Vec::new(),
         });
         assert_eq!(d_sub.status, FasStatus::ActiveEbpf);
