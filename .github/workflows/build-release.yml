@@ -40,17 +40,80 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Restore Cached Signed APK
+        id: cache_apk
+        uses: actions/cache/restore@v4
+        with:
+          path: apk-cache/manager.apk
+          key: lumina-apk-${{ github.ref_name }}-${{ hashFiles('manager/**') }}
+          restore-keys: |
+            lumina-apk-${{ github.ref_name }}-
+            lumina-apk-
+
+      - name: Restore Cached Daemon Binaries
+        id: cache_daemon
+        uses: actions/cache/restore@v4
+        with:
+          path: daemon-cache
+          key: lumina-daemon-${{ github.ref_name }}-${{ hashFiles('daemon/**') }}
+          restore-keys: |
+            lumina-daemon-${{ github.ref_name }}-
+            lumina-daemon-
+
       - name: Detect Build Scope
         id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ github.event.inputs.build_mode }}
+          INPUT_TG: ${{ github.event.inputs.tg_target }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
         run: |
-          MODE="${{ github.event.inputs.build_mode }}"
-          if [ "$MODE" = "daemon_only" ]; then
-            BUILD_APK="false"
+          BUILD_DAEMON="true"
+          BUILD_APK="true"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_MODE" = "daemon_only" ]; then
+              BUILD_APK="false"
+            fi
+          elif [ "$REF_TYPE" = "tag" ]; then
+            BUILD_DAEMON="true"
+            BUILD_APK="true"
           else
+            if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED=$(git diff --name-only "$BEFORE_SHA" "$AFTER_SHA")
+              HAS_DAEMON=$(echo "$CHANGED" | grep -E '^daemon/' || true)
+              HAS_MANAGER=$(echo "$CHANGED" | grep -E '^manager/' || true)
+              HAS_WORKFLOW=$(echo "$CHANGED" | grep -E '^\.github/workflows/' || true)
+
+              if [ -n "$HAS_WORKFLOW" ]; then
+                BUILD_DAEMON="true"
+                BUILD_APK="true"
+              elif [ -n "$HAS_DAEMON" ] && [ -z "$HAS_MANAGER" ]; then
+                BUILD_DAEMON="true"
+                BUILD_APK="false"
+              elif [ -n "$HAS_MANAGER" ] && [ -z "$HAS_DAEMON" ]; then
+                BUILD_DAEMON="false"
+                BUILD_APK="true"
+              elif [ -z "$HAS_DAEMON" ] && [ -z "$HAS_MANAGER" ]; then
+                BUILD_DAEMON="false"
+                BUILD_APK="false"
+              fi
+            fi
+          fi
+
+          if [ "$BUILD_APK" = "false" ] && [ ! -f "apk-cache/manager.apk" ]; then
+            echo "Cache APK kosong, fallback build APK"
             BUILD_APK="true"
           fi
 
-          TG_TARGET="${{ github.event.inputs.tg_target }}"
+          if [ "$BUILD_DAEMON" = "false" ] && { [ ! -f "daemon-cache/luminad" ] || [ ! -f "daemon-cache/lumina-binder" ]; }; then
+            echo "Cache daemon kosong, fallback build daemon"
+            BUILD_DAEMON="true"
+          fi
+
+          TG_TARGET="$INPUT_TG"
           if [ -z "$TG_TARGET" ]; then
             COMMIT_MSG=$(git log -1 --pretty=%B)
             if echo "$COMMIT_MSG" | grep -qi '\[skip-tg\]'; then
@@ -62,16 +125,19 @@ jobs:
             fi
           fi
 
+          echo "build_daemon=${BUILD_DAEMON}" >> "$GITHUB_OUTPUT"
           echo "build_apk=${BUILD_APK}" >> "$GITHUB_OUTPUT"
           echo "tg_target=${TG_TARGET}" >> "$GITHUB_OUTPUT"
-          echo "Build mode: ${MODE:-full} -> build_apk=${BUILD_APK}, tg_target=${TG_TARGET}"
+          echo "Scope -> build_daemon=${BUILD_DAEMON}, build_apk=${BUILD_APK}, tg_target=${TG_TARGET}"
 
       - name: Cache Rust Dependencies
+        if: steps.detect.outputs.build_daemon == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: daemon
 
       - name: Setup Rust & Compile luminad
+        if: steps.detect.outputs.build_daemon == 'true'
         run: |
           BRANCH_TAG=""
           if [ "${{ github.ref_name }}" = "Astaroth" ]; then
@@ -87,6 +153,16 @@ jobs:
           cd daemon
           cargo build --target aarch64-linux-android --release
           cd ..
+          mkdir -p daemon-cache
+          cp daemon/target/aarch64-linux-android/release/luminad daemon-cache/luminad
+          cp daemon/target/aarch64-linux-android/release/lumina-binder daemon-cache/lumina-binder
+
+      - name: Save Daemon Cache
+        if: steps.detect.outputs.build_daemon == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: daemon-cache
+          key: lumina-daemon-${{ github.ref_name }}-${{ hashFiles('daemon/**') }}
 
       - name: Set up Java JDK 17
         if: steps.detect.outputs.build_apk == 'true'
@@ -131,7 +207,7 @@ jobs:
           KS_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
         run: |
           BUILD_TOOLS_DIR=$(ls -d $ANDROID_HOME/build-tools/* | tail -n 1)
-          mkdir -p dist
+          mkdir -p dist apk-cache
           find manager/app/build/outputs/apk/release -name "*.apk" | while read -r apk; do
             base_name=$(basename "$apk" .apk)
             aligned="dist/${base_name}-aligned.apk"
@@ -144,14 +220,20 @@ jobs:
               --key-pass "pass:${KS_PASS}" \
               --out "$signed" "$aligned"
             rm -f "$aligned"
+            cp "$signed" apk-cache/manager.apk
             echo "Successfully signed: $signed"
           done
           rm -f lumina-release.jks
 
+      - name: Save Signed APK Cache
+        if: steps.detect.outputs.build_apk == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: apk-cache/manager.apk
+          key: lumina-apk-${{ github.ref_name }}-${{ hashFiles('manager/**') }}
+
       - name: Package Flashable ZIP Module
         if: success()
-        env:
-          BUILD_APK: ${{ steps.detect.outputs.build_apk }}
         run: |
           mkdir -p dist
           SHORT_SHA=$(git rev-parse --short HEAD)
@@ -167,11 +249,7 @@ jobs:
           if [ "${{ github.ref_name }}" = "Astaroth" ]; then
             MOD_VER="${MOD_VER}-Astaroth"
           fi
-          if [ "$BUILD_APK" = "true" ]; then
-            ZIP_NAME="LuminaTweaks-${MOD_VER}-ci${{ github.run_number }}-${SHORT_SHA}.zip"
-          else
-            ZIP_NAME="LuminaTweaks-daemon-${MOD_VER}-ci${{ github.run_number }}-${SHORT_SHA}.zip"
-          fi
+          ZIP_NAME="LuminaTweaks-${MOD_VER}-ci${{ github.run_number }}-${SHORT_SHA}.zip"
           ZIP_TARGET="${GITHUB_WORKSPACE}/dist/${ZIP_NAME}"
           mkdir -p build_module
           if [ -d "module" ]; then
@@ -187,26 +265,17 @@ jobs:
           rm -rf build_module/system build_module/webroot build_module/common build_module/manager.apk
           find build_module -maxdepth 1 -name '*.bak' -delete
           mkdir -p build_module/bin
-          cp daemon/target/aarch64-linux-android/release/luminad build_module/bin/luminad
+          cp daemon-cache/luminad build_module/bin/luminad
           chmod 755 build_module/bin/luminad
-          cp daemon/target/aarch64-linux-android/release/lumina-binder build_module/bin/lumina-binder
+          cp daemon-cache/lumina-binder build_module/bin/lumina-binder
           chmod 755 build_module/bin/lumina-binder
           chmod 755 build_module/bin/soc.sh 2>/dev/null || true
           chmod 644 build_module/bin/binder_resolver.apk 2>/dev/null || true
-          if [ "$BUILD_APK" = "true" ]; then
-            APK_FILE=$(ls dist/*-signed.apk 2>/dev/null | head -n 1)
-            if [ -z "$APK_FILE" ]; then
-              APK_FILE=$(find manager/app/build/outputs/apk/release -name "*.apk" | head -n 1)
-            fi
-            echo "Mengemas APK ke dalam modul: $APK_FILE"
-            cp "$APK_FILE" build_module/manager.apk
-          else
-            echo "Mode daemon_only: melewati pengemasan manager.apk"
-          fi
+          cp apk-cache/manager.apk build_module/manager.apk
           cd build_module
           zip -r6 "$ZIP_TARGET" ./*
           cd ..
-          echo "ZIP_PATH=dist/${ZIP_NAME}" >> $GITHUB_ENV
+          echo "ZIP_PATH=dist/${ZIP_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload Build Artifact
         if: success() && steps.detect.outputs.tg_target == 'skip'
@@ -219,7 +288,6 @@ jobs:
       - name: Send Build to Telegram
         if: success() && steps.detect.outputs.tg_target != 'skip'
         env:
-          BUILD_APK: ${{ steps.detect.outputs.build_apk }}
           TG_TARGET: ${{ steps.detect.outputs.tg_target }}
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHANNEL_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -250,9 +318,6 @@ jobs:
           TITLE="LuminaTweaks"
           if [ "${{ github.ref_name }}" = "Astaroth" ]; then
             TITLE="LuminaTweaks (Astaroth)"
-          fi
-          if [ "$BUILD_APK" != "true" ]; then
-            TITLE="${TITLE} [Daemon Only]"
           fi
           CAPTION="<b>${TITLE}</b>
           #ci_${RUN_NUM}
