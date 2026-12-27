@@ -32,7 +32,6 @@ const PROFILE_UNKNOWN: u8 = 0;
 const PROFILE_BALANCE: u8 = 1;
 const PROFILE_ECO: u8 = 2;
 const PROFILE_PERFORMANCE: u8 = 3;
-const PROFILE_FAS: u8 = 4;
 static CURRENT_PROFILE: AtomicU8 = AtomicU8::new(PROFILE_UNKNOWN);
 static CURRENT_LITE: AtomicBool = AtomicBool::new(false);
 const BOOT_BACKUP_PATH: &str = "/data/adb/.config/lumina/boot_backup.json";
@@ -357,14 +356,12 @@ fn restore_lite_uclamp() {
         if !Path::new(path).exists() {
             continue;
         }
-        unlock_if_readonly(path);
         if !crate::tweaks::state::restore_path(path) && path.contains("top-app") {
             write_sysfs_quiet(path, "max", false);
         }
     }
     for path in UCLAMP_MIN_PATHS {
         if Path::new(path).exists() {
-            unlock_if_readonly(path);
             let _ = crate::tweaks::state::restore_path(path);
         }
     }
@@ -1238,31 +1235,6 @@ pub fn balance_profile(lite: bool) {
 
 pub fn restore_balance() {
     balance_profile(false);
-}
-
-pub fn fas_profile() {
-    CURRENT_PROFILE.store(PROFILE_FAS, Ordering::Relaxed);
-    CURRENT_LITE.store(false, Ordering::Relaxed);
-    set_fixed_performance_mode(false);
-    set_thermal_service_override(false);
-    sync_game_boost(None, 0, false);
-    unlock_cpu_limits();
-    crate::tweaks::state::restore_all();
-    crate::tweaks::thermal::set_thermal_bypass(false);
-    apply_battery_saver(false);
-    apply_workqueue_power_efficient(true);
-    crate::tweaks::sched::apply_balance();
-    apply_vfs_cache_pressure("80");
-    apply_io_latency(true);
-    apply_ufs_antistall(true);
-    apply_migt_tuning();
-    // Pause conflicting vendor frame-boost / touch-boost daemons while Lumina FAS owns CPU ceilings.
-    let _ = apply_tracked_quiet("/sys/kernel/fpsgo/common/fpsgo_enable", "0");
-    let _ = apply_tracked_quiet("/sys/module/perfmgr/parameters/perfmgr_enable", "0");
-    let _ = apply_tracked_quiet("/proc/touch_boost/enable", "0");
-    let _ = apply_tracked_quiet("/proc/touch_boost/force_stop_boost", "1");
-    apply_cpu_unlock_stock();
-    crate::tweaks::state::flush();
 }
 
 pub fn eco_profile() {

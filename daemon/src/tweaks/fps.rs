@@ -651,32 +651,11 @@ fn publish_telemetry(force: bool) {
     }
 }
 
-static LATEST_GPU_LOAD_X10: std::sync::atomic::AtomicI32 =
-    std::sync::atomic::AtomicI32::new(-1);
-
-pub fn latest_gpu_load_pct() -> Option<f64> {
-    let raw = LATEST_GPU_LOAD_X10.load(std::sync::atomic::Ordering::Relaxed);
-    if raw < 0 {
-        None
-    } else {
-        Some((raw as f64) / 10.0)
-    }
-}
-
 fn sample_load() -> (f32, f32, bool) {
     static SAMPLER: OnceLock<Mutex<LoadSampler>> = OnceLock::new();
     let sampler = SAMPLER.get_or_init(|| Mutex::new(LoadSampler::new()));
     match sampler.lock() {
-        Ok(mut guard) => {
-            let (cpu, gpu, updated) = guard.sample();
-            if updated && gpu.is_finite() && (0.0..=100.0).contains(&gpu) {
-                LATEST_GPU_LOAD_X10.store(
-                    (gpu * 10.0).round() as i32,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-            }
-            (cpu, gpu, updated)
-        }
+        Ok(mut guard) => guard.sample(),
         Err(_) => (0.0, 0.0, false),
     }
 }
@@ -1561,14 +1540,6 @@ impl FpsMonitor {
         let _ = self.tx.send(Request::Bench(cmd));
     }
 
-    pub fn take_fas_fallback_frametime_ns(&self) -> Option<u64> {
-        take_fas_fallback_frame_ns()
-    }
-
-    pub fn take_fas_fallback_frametimes_ns(&self) -> Vec<u64> {
-        take_fas_fallback_frames_ns()
-    }
-
     pub fn stop(&self) {
         if let Ok(mut stopped) = self.stopped.lock() {
             *stopped = true;
@@ -1580,77 +1551,6 @@ impl FpsMonitor {
             }
         }
     }
-}
-
-fn fas_fallback_slot() -> &'static Mutex<std::collections::VecDeque<u64>> {
-    static SLOT: std::sync::OnceLock<Mutex<std::collections::VecDeque<u64>>> =
-        std::sync::OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(std::collections::VecDeque::with_capacity(128)))
-}
-
-fn push_fas_fallback_frame_ms(ft_ms: f32) {
-    if !ft_ms.is_finite() || ft_ms < 1.0 || ft_ms > 500.0 {
-        return;
-    }
-    let ns = (ft_ms as f64 * 1_000_000.0) as u64;
-    if let Ok(mut q) = fas_fallback_slot().lock() {
-        if q.len() >= 128 {
-            q.pop_front();
-        }
-        q.push_back(ns);
-    }
-}
-
-fn clear_fas_fallback_frames() {
-    if let Ok(mut q) = fas_fallback_slot().lock() {
-        q.clear();
-    }
-}
-
-pub fn take_fas_fallback_frame_ns() -> Option<u64> {
-    fas_fallback_slot().lock().ok().and_then(|mut q| q.pop_front())
-}
-
-pub fn take_fas_fallback_frames_ns() -> Vec<u64> {
-    fas_fallback_slot()
-        .lock()
-        .map(|mut q| q.drain(..).collect())
-        .unwrap_or_default()
-}
-
-fn ebpf_bench_slot() -> &'static Mutex<(Option<String>, Vec<f32>)> {
-    static SLOT: std::sync::OnceLock<Mutex<(Option<String>, Vec<f32>)>> =
-        std::sync::OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new((None, Vec::with_capacity(64))))
-}
-
-pub fn push_fas_ebpf_frames_ms(package: &str, frames: Vec<f32>) {
-    if frames.is_empty() {
-        return;
-    }
-    if let Ok(mut slot) = ebpf_bench_slot().lock() {
-        if slot.0.as_deref() != Some(package) {
-            slot.0 = Some(package.to_string());
-            slot.1.clear();
-        }
-        for ft in frames {
-            if ft.is_finite() && (1.0..=500.0).contains(&ft) {
-                if slot.1.len() >= 256 {
-                    slot.1.remove(0);
-                }
-                slot.1.push(ft);
-            }
-        }
-    }
-}
-
-fn take_ebpf_bench_frames_ms(package: &str) -> Vec<f32> {
-    if let Ok(mut slot) = ebpf_bench_slot().lock() {
-        if slot.0.as_deref() == Some(package) {
-            return std::mem::take(&mut slot.1);
-        }
-    }
-    Vec::new()
 }
 
 fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
@@ -1715,7 +1615,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     active_source = None;
                     unavailable_at = None;
                     slow = false;
-                    clear_fas_fallback_frames();
                 } else if next_pid != pid {
                     fpsgo.reset();
                 }
@@ -1734,7 +1633,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         fpsgo.reset();
                         active_source = None;
                         slow = false;
-                        clear_fas_fallback_frames();
                         write_idle(false, None);
                         continue;
                     }
@@ -1780,22 +1678,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
         };
 
         if source == Source::Unavailable {
-            let ebpf_fts = take_ebpf_bench_frames_ms(target);
-            if !ebpf_fts.is_empty() {
-                let n = ebpf_fts.len() as f32;
-                let avg_ft = (ebpf_fts.iter().sum::<f32>() / n).clamp(1.0, 250.0);
-                let fps = (1000.0 / avg_ft).clamp(1.0, 360.0);
-                if active_source != Some("ebpf") {
-                    active_source = Some("ebpf");
-                    log!("[FPS] active: ebpf ({})", target);
-                }
-                for &ft in &ebpf_fts {
-                    bench.push_raw_frame(ft);
-                }
-                bench.push_trace_tick(fps, avg_ft, "ebpf");
-                write_status(fps, avg_ft, game_active, package.as_deref());
-                continue;
-            }
             if unavailable_at
                 .map(|at| at.elapsed() >= RETRY_SOURCE_AFTER)
                 .unwrap_or(true)
@@ -1824,7 +1706,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     if fps >= 1.0 {
                         for &ft in raw_frametimes {
                             bench.push_raw_frame(ft);
-                            push_fas_fallback_frame_ms(ft);
                         }
                     }
                     Some((fps, frametime_ms, true))
@@ -1861,7 +1742,6 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                         bench.push_trace_tick(fps, frametime, src_name);
                     } else {
                         bench.push_fallback_tick(fps, frametime, src_name);
-                        push_fas_fallback_frame_ms(frametime);
                     }
                 } else {
                     bench.heartbeat();

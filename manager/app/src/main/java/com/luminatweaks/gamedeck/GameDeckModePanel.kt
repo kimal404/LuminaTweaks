@@ -133,7 +133,6 @@ private val mdNoFontPadding = PlatformTextStyle(includeFontPadding = false)
 private fun resolveProfileKey(raw: String): String {
     val norm = raw.trim().lowercase(Locale.ROOT)
     return when {
-        norm.contains("frame aware") || norm == "fas" -> "fas"
         norm.contains("eco") || norm.contains("save") -> "eco"
         norm.contains("perf") -> "performance"
         else -> "balanced"
@@ -1449,25 +1448,6 @@ private fun ModeTiles(
                 )
                 Spacer(Modifier.weight(1f))
                 AutoChip(enabled = auto, onClick = onToggleAuto)
-            }
-
-            if (activeKey == "fas") {
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.primaryContainer
-                ) {
-                    Text(
-                        text = "Frame Aware Scheduling",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            platformStyle = mdNoFontPadding
-                        ),
-                        color = scheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
             }
 
             ConnectedSegmentRow(
