@@ -201,23 +201,29 @@ private sealed interface BenchmarkRoute {
 
 @Composable
 internal fun BenchmarkScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var sessions by remember { mutableStateOf<List<BenchmarkSession>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    val cached = remember { BenchmarkRepository.peekCachedSessions() }
+    var sessions by remember { mutableStateOf(cached ?: emptyList()) }
+    var isLoading by remember { mutableStateOf(cached == null) }
     var route by remember { mutableStateOf<BenchmarkRoute>(BenchmarkRoute.History) }
     var compareMode by remember { mutableStateOf(false) }
     var compareSelection by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    fun refresh() {
+    fun refresh(showSpinner: Boolean = sessions.isEmpty()) {
         scope.launch {
-            isLoading = true
-            sessions = BenchmarkRepository.loadSessions()
+            if (showSpinner) {
+                isLoading = true
+            }
+            val loaded = BenchmarkRepository.loadSessions()
+            prewarmBenchAppMeta(context, loaded.map { it.packageName })
+            sessions = loaded
             isLoading = false
         }
     }
 
     LaunchedEffect(Unit) {
-        refresh()
+        refresh(showSpinner = sessions.isEmpty())
     }
 
     BackHandler(enabled = route !is BenchmarkRoute.History || compareMode) {
@@ -294,7 +300,7 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
                         compareMode = !compareMode
                         compareSelection = emptyList()
                     },
-                    onRefresh = { refresh() },
+                    onRefresh = { refresh(showSpinner = true) },
                     onSessionClick = { session ->
                         if (compareMode) {
                             val next = if (session.id in compareSelection) {

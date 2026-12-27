@@ -914,9 +914,7 @@ fn main() {
             }
         }
 
-        if let Some(bench_req) = shared_state.take_bench_request() {
-            fps_monitor.bench_command(bench_req);
-        }
+        let pending_bench_req = shared_state.take_bench_request();
 
         let (fas_cmds, fas_seq) = shared_state.take_fas_requests_with_seq();
         if !fas_cmds.is_empty() {
@@ -1534,7 +1532,9 @@ fn main() {
             .map(str::to_string);
 
         let preview_active = screen_awake && shared_state.fps_preview_active();
-        let fps_package = if preview_active {
+        let bench_active =
+            screen_awake && (core::ipc::bench_is_recording() || pending_bench_req.is_some());
+        let fps_package = if preview_active || bench_active {
             current_target
                 .clone()
                 .or_else(|| fas_whitelisted_fg.clone())
@@ -1600,6 +1600,12 @@ fn main() {
             core_temp_mc: fas_temp_mc,
             fallback_frametimes_ns: fas_fallback_fts,
         });
+        if let Some(ref pkg) = fas_whitelisted_fg {
+            let ebpf_fts = fas_engine.take_ebpf_frametimes_ms();
+            if !ebpf_fts.is_empty() {
+                fps::push_fas_ebpf_frames_ms(pkg, ebpf_fts);
+            }
+        }
         let fas_log_key = (
             fas_diag.status,
             fas_diag.active_package.clone(),
@@ -1673,13 +1679,17 @@ fn main() {
             .current_profile
             .map(|p| p.display_name(runtime.current_lite))
             .unwrap_or("Balanced");
-        let fps_target_hz = if (fps_game_active && runtime.left_foreground_at.is_none()) || preview_active {
-            display::active_refresh_rate_hz(runtime.current_applied_rr)
-                .map(|hz| hz as u32)
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let fps_target_hz =
+            if (fps_game_active && runtime.left_foreground_at.is_none())
+                || preview_active
+                || bench_active
+            {
+                display::active_refresh_rate_hz(runtime.current_applied_rr)
+                    .map(|hz| hz as u32)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
         fps_monitor.observe(
             fps_package.as_deref(),
             fps_game_active,
@@ -1687,6 +1697,9 @@ fn main() {
             fps_profile,
             fps_target_hz,
         );
+        if let Some(bench_req) = pending_bench_req {
+            fps_monitor.bench_command(bench_req);
+        }
         perf::record(loop_started.elapsed());
 
         let now = Instant::now();

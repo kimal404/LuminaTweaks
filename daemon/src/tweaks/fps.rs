@@ -1597,6 +1597,41 @@ pub fn take_fas_fallback_frames_ns() -> Vec<u64> {
         .unwrap_or_default()
 }
 
+fn ebpf_bench_slot() -> &'static Mutex<(Option<String>, Vec<f32>)> {
+    static SLOT: std::sync::OnceLock<Mutex<(Option<String>, Vec<f32>)>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new((None, Vec::with_capacity(64))))
+}
+
+pub fn push_fas_ebpf_frames_ms(package: &str, frames: Vec<f32>) {
+    if frames.is_empty() {
+        return;
+    }
+    if let Ok(mut slot) = ebpf_bench_slot().lock() {
+        if slot.0.as_deref() != Some(package) {
+            slot.0 = Some(package.to_string());
+            slot.1.clear();
+        }
+        for ft in frames {
+            if ft.is_finite() && (1.0..=500.0).contains(&ft) {
+                if slot.1.len() >= 256 {
+                    slot.1.remove(0);
+                }
+                slot.1.push(ft);
+            }
+        }
+    }
+}
+
+fn take_ebpf_bench_frames_ms(package: &str) -> Vec<f32> {
+    if let Ok(mut slot) = ebpf_bench_slot().lock() {
+        if slot.0.as_deref() == Some(package) {
+            return std::mem::take(&mut slot.1);
+        }
+    }
+    Vec::new()
+}
+
 fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
     let mut package: Option<String> = None;
     let mut game_active = false;
@@ -1724,6 +1759,22 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
         };
 
         if source == Source::Unavailable {
+            let ebpf_fts = take_ebpf_bench_frames_ms(target);
+            if !ebpf_fts.is_empty() {
+                let n = ebpf_fts.len() as f32;
+                let avg_ft = (ebpf_fts.iter().sum::<f32>() / n).clamp(1.0, 250.0);
+                let fps = (1000.0 / avg_ft).clamp(1.0, 360.0);
+                if active_source != Some("ebpf") {
+                    active_source = Some("ebpf");
+                    log!("[FPS] active: ebpf ({})", target);
+                }
+                for &ft in &ebpf_fts {
+                    bench.push_raw_frame(ft);
+                }
+                bench.push_trace_tick(fps, avg_ft, "ebpf");
+                write_status(fps, avg_ft, game_active, package.as_deref());
+                continue;
+            }
             if unavailable_at
                 .map(|at| at.elapsed() >= RETRY_SOURCE_AFTER)
                 .unwrap_or(true)

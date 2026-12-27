@@ -23,82 +23,87 @@ import java.util.concurrent.TimeUnit
 object RootUtil {
     private const val ROOT_TIMEOUT_SECONDS = 15L
 
-    private fun await(process: Process): Boolean {
-        if (process.waitFor(ROOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return true
-        process.destroyForcibly()
-        return false
+    private fun executeProcessWithTimeout(
+        binary: String,
+        command: String,
+        timeoutSeconds: Long
+    ): Triple<Boolean, Int, String> {
+        return try {
+            val process = ProcessBuilder(binary, "-c", command)
+                .redirectErrorStream(true)
+                .start()
+            runCatching { process.outputStream.close() }
+            var output = ""
+            val reader = Thread {
+                output = runCatching {
+                    process.inputStream.bufferedReader().use { it.readText() }
+                }.getOrDefault("")
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                runCatching { reader.join(500L) }
+                return Triple(false, -1, "root timeout")
+            }
+            runCatching { reader.join(1_000L) }
+            Triple(true, process.exitValue(), output)
+        } catch (e: Exception) {
+            Triple(false, -1, e.message ?: "")
+        }
     }
 
     suspend fun checkRootAccess(): Boolean = withContext(Dispatchers.IO) {
         val candidates = arrayOf("su", "/system/bin/su", "/sbin/su", "/vendor/bin/su")
         for (bin in candidates) {
-            val granted = try {
-                val process = ProcessBuilder(bin, "-c", "id")
-                    .redirectErrorStream(true)
-                    .start()
-                if (!process.waitFor(3L, TimeUnit.SECONDS)) {
-                    process.destroyForcibly()
-                    false
-                } else {
-                    val output = process.inputStream.bufferedReader().use { it.readText() }
-                    process.exitValue() == 0 && output.contains("uid=0")
-                }
-            } catch (_: Exception) {
-                false
+            val (completed, exitCode, output) = executeProcessWithTimeout(bin, "id", 3L)
+            if (completed && exitCode == 0 && output.contains("uid=0")) {
+                return@withContext true
             }
-            if (granted) return@withContext true
         }
         false
     }
 
     suspend fun detectRootProvider(): String? = withContext(Dispatchers.IO) {
-        try {
-            val process = ProcessBuilder(
-                "su",
-                "-c",
-                "if [ -d /data/adb/ksu ] || command -v ksud >/dev/null 2>&1; then echo KernelSU; " +
-                    "elif [ -d /data/adb/ap ] || command -v apd >/dev/null 2>&1; then echo APatch; " +
-                    "elif [ -d /data/adb/magisk ] || command -v magisk >/dev/null 2>&1; then echo Magisk; " +
-                    "else echo Unknown; fi"
-            ).redirectErrorStream(true).start()
-            if (!await(process)) return@withContext null
-            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-            if (process.exitValue() != 0) return@withContext null
-            when {
-                output.contains("KernelSU") -> "KernelSU"
-                output.contains("APatch") -> "APatch"
-                output.contains("Magisk") -> "Magisk"
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
+        val (completed, exitCode, rawOutput) = executeProcessWithTimeout(
+            "su",
+            "if [ -d /data/adb/ksu ] || command -v ksud >/dev/null 2>&1; then echo KernelSU; " +
+                "elif [ -d /data/adb/ap ] || command -v apd >/dev/null 2>&1; then echo APatch; " +
+                "elif [ -d /data/adb/magisk ] || command -v magisk >/dev/null 2>&1; then echo Magisk; " +
+                "else echo Unknown; fi",
+            ROOT_TIMEOUT_SECONDS
+        )
+        if (!completed || exitCode != 0) return@withContext null
+        val output = rawOutput.trim()
+        when {
+            output.contains("KernelSU") -> "KernelSU"
+            output.contains("APatch") -> "APatch"
+            output.contains("Magisk") -> "Magisk"
+            else -> null
         }
     }
 
     suspend fun runAsRoot(command: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val process = ProcessBuilder("su", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-            if (!await(process)) return@withContext false
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            process.exitValue() == 0 && !output.contains("Permission denied")
-        } catch (_: Exception) {
-            false
-        }
+        val (completed, exitCode, output) = executeProcessWithTimeout(
+            "su",
+            command,
+            ROOT_TIMEOUT_SECONDS
+        )
+        completed && exitCode == 0 && !output.contains("Permission denied")
     }
 
     suspend fun runAsRootWithOutput(command: String): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
-            try {
-                val process = ProcessBuilder("su", "-c", command)
-                    .redirectErrorStream(true)
-                    .start()
-                if (!await(process)) return@withContext false to "root timeout"
-                val output = process.inputStream.bufferedReader().use { it.readText() }
-                (process.exitValue() == 0) to output.trim()
-            } catch (e: Exception) {
-                false to (e.message ?: "")
+            val (completed, exitCode, output) = executeProcessWithTimeout(
+                "su",
+                command,
+                ROOT_TIMEOUT_SECONDS
+            )
+            if (!completed) {
+                false to output
+            } else {
+                (exitCode == 0) to output.trim()
             }
         }
 

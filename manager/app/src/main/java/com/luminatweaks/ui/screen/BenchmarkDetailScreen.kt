@@ -2012,6 +2012,27 @@ private fun BenchLegendDot(
     }
 }
 
+private val benchLabelCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+private val benchIconCache = android.util.LruCache<String, android.graphics.drawable.Drawable>(96)
+
+internal suspend fun prewarmBenchAppMeta(context: Context, packages: List<String>) =
+    withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        for (pkg in packages.distinct()) {
+            if (!benchLabelCache.containsKey(pkg)) {
+                val label = runCatching {
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg)
+                benchLabelCache[pkg] = label
+            }
+            if (benchIconCache.get(pkg) == null) {
+                runCatching { pm.getApplicationIcon(pkg) }.getOrNull()?.let { drawable ->
+                    benchIconCache.put(pkg, drawable)
+                }
+            }
+        }
+    }
+
 @Composable
 internal fun BenchAppIcon(
     packageName: String,
@@ -2019,8 +2040,20 @@ internal fun BenchAppIcon(
     cornerRadius: Dp = 14.dp
 ) {
     val context = LocalContext.current
-    val drawable = remember(packageName) {
-        runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+    var drawable by remember(packageName) {
+        mutableStateOf(benchIconCache.get(packageName))
+    }
+    androidx.compose.runtime.LaunchedEffect(packageName) {
+        if (drawable == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                benchIconCache.get(packageName) ?: runCatching {
+                    context.packageManager.getApplicationIcon(packageName)
+                }.getOrNull()?.also { benchIconCache.put(packageName, it) }
+            }
+            if (loaded != null) {
+                drawable = loaded
+            }
+        }
     }
     if (drawable != null) {
         AsyncImage(
@@ -2175,10 +2208,13 @@ private fun formatCompactFrames(frames: Long): String = when {
 }
 
 internal fun resolveBenchAppLabel(context: Context, pkg: String): String {
-    return runCatching {
+    benchLabelCache[pkg]?.let { return it }
+    val resolved = runCatching {
         val pm = context.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(pkg)
+    benchLabelCache[pkg] = resolved
+    return resolved
 }
 
 internal fun shortProfileName(profile: String): String = when (profile.trim().lowercase(Locale.ROOT)) {

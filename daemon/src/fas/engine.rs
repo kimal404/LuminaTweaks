@@ -110,6 +110,7 @@ pub struct FasEngine {
     zero_frame_since_ms: Option<u64>,
     freeform_since_ms: Option<u64>,
     last_diag: FasDiagnostics,
+    last_ebpf_frametimes_ms: Vec<f32>,
 }
 
 impl FasEngine {
@@ -158,7 +159,12 @@ impl FasEngine {
             zero_frame_since_ms: None,
             freeform_since_ms: None,
             last_diag: diag,
+            last_ebpf_frametimes_ms: Vec::new(),
         }
+    }
+
+    pub fn take_ebpf_frametimes_ms(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.last_ebpf_frametimes_ms)
     }
 
     pub fn config(&self) -> &FasConfig {
@@ -537,6 +543,15 @@ impl FasEngine {
             Ok(fps_backend) => {
                 self.fallback_active = false;
                 let frames_ns = self.ebpf.drain_frames_ns();
+                if fps_backend == FpsBackend::RingBuf && !frames_ns.is_empty() {
+                    self.last_ebpf_frametimes_ms.clear();
+                    self.last_ebpf_frametimes_ms.extend(
+                        frames_ns
+                            .iter()
+                            .map(|&ns| (ns as f64 / 1_000_000.0) as f32)
+                            .filter(|ft| ft.is_finite() && (1.0..=500.0).contains(ft)),
+                    );
+                }
                 let cpu_util_max = self.ebpf.sample_cpu_util_max(input.foreground_pid);
                 IngestOutcome::Ready(IngestedBatch {
                     pkg,

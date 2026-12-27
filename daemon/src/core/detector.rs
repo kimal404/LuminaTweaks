@@ -1111,8 +1111,11 @@ pub fn is_app_benchmark_enabled(pkg: &str) -> bool {
     if !is_app_enabled(pkg) {
         return false;
     }
+    if crate::core::ipc::bench_auto_flag() {
+        return true;
+    }
     get_app_config(pkg)
-        .map(|cfg| cfg.enabled && cfg.benchmark)
+        .map(|cfg| cfg.benchmark)
         .unwrap_or(false)
 }
 
