@@ -366,6 +366,7 @@ impl FasEngine {
         self.mapper.reset_hysteresis();
         self.last_frame_at_ms = None;
         self.zero_frame_since_ms = None;
+        self.last_ebpf_frametimes_ms.clear();
     }
 
     pub fn release_control(&mut self) {
@@ -379,7 +380,11 @@ impl FasEngine {
     }
 
     pub fn reset_sysfs_state(&mut self) {
-        self.sysfs_guard.clear_snapshot();
+        if self.sysfs_guard.is_active() {
+            let _ = self.sysfs_guard.restore();
+        } else {
+            self.sysfs_guard.clear_snapshot();
+        }
         self.mapper.reset_hysteresis();
     }
 
@@ -549,7 +554,9 @@ impl FasEngine {
             Ok(fps_backend) => {
                 self.fallback_active = false;
                 let frames_ns = self.ebpf.drain_frames_ns();
-                if fps_backend == FpsBackend::RingBuf && !frames_ns.is_empty() {
+                if matches!(fps_backend, FpsBackend::RingBuf | FpsBackend::Perf)
+                    && !frames_ns.is_empty()
+                {
                     self.last_ebpf_frametimes_ms.clear();
                     self.last_ebpf_frametimes_ms.extend(
                         frames_ns
@@ -764,8 +771,11 @@ impl FasEngine {
 
         let (thermal_offset, temp_ceil) = match input.core_temp_mc {
             Some(temp_mc) => (
-                self.thermal_brake
-                    .update(temp_mc, self.config.core_temp_thresh_mc),
+                self.thermal_brake.update(
+                    temp_mc,
+                    self.config.core_temp_thresh_mc,
+                    input.now_ms,
+                ),
                 thermal_perf_ceil(temp_mc, self.config.core_temp_thresh_mc),
             ),
             None => (0.0, 1.0),
@@ -1296,6 +1306,61 @@ mod tests {
                 .trim(),
             before_max
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn perf_backend_records_ebpf_frametimes_and_release_clears_buffer() {
+        let root = setup_fake_sysfs("perf_frametimes");
+        let clusters = discover_clusters_at(&root);
+        let sysfs = SysfsGuard::with_root(root.clone());
+        let ebpf = FasEbpfHandle::simulated(EbpfSupport {
+            supported: true,
+            reason: None,
+            ringbuf_ok: false,
+            sched_switch_ok: true,
+        });
+        let mut cfg = FasConfig::default();
+        cfg.mode = SchedulerMode::Fas;
+        cfg.risk_accepted = true;
+        cfg.whitelist.insert("com.miHoYo.GenshinImpact".to_string());
+
+        let mut engine = FasEngine::with_components(cfg, clusters, sysfs, ebpf);
+        engine.push_simulated_frame_ns(16_666_667);
+        engine.push_simulated_frame_ns(16_500_000);
+        let d = engine.tick(&FasInput {
+            now_ms: 1000,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(45_000),
+            gpu_load_pct: None,
+            fallback_frametimes_ns: Vec::new(),
+        });
+        assert_eq!(d.fps_backend, FpsBackend::Perf);
+
+        // release_control() before draining must discard buffered frametimes
+        engine.release_control();
+        assert!(engine.take_ebpf_frametimes_ms().is_empty());
+
+        // New frames on FpsBackend::Perf must be captured when drained while active
+        engine.push_simulated_frame_ns(16_666_667);
+        let d2 = engine.tick(&FasInput {
+            now_ms: 1150,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(45_000),
+            gpu_load_pct: None,
+            fallback_frametimes_ns: Vec::new(),
+        });
+        assert_eq!(d2.fps_backend, FpsBackend::Perf);
+        let drained = engine.take_ebpf_frametimes_ms();
+        assert_eq!(drained.len(), 1);
+        assert!((drained[0] - 16.666_666).abs() < 0.01);
 
         let _ = fs::remove_dir_all(&root);
     }

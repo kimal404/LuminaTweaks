@@ -346,9 +346,12 @@ pub fn thermal_perf_ceil(temp_mc: i64, thresh_mc: i64) -> f64 {
     (1.0 - excess_c * 0.03).clamp(0.45, 1.0)
 }
 
+pub const THERMAL_STEP_INTERVAL_MS: u64 = 1_000;
+
 #[derive(Debug, Clone, Default)]
 pub struct ThermalBrake {
     offset_fps: f64,
+    last_step_ms: Option<u64>,
 }
 
 impl ThermalBrake {
@@ -358,19 +361,27 @@ impl ThermalBrake {
 
     pub fn reset(&mut self) {
         self.offset_fps = 0.0;
+        self.last_step_ms = None;
     }
 
-    pub fn update(&mut self, temp_mc: i64, thresh_mc: i64) -> f64 {
+    pub fn update(&mut self, temp_mc: i64, thresh_mc: i64, now_ms: u64) -> f64 {
         if thresh_mc <= 0 {
             self.offset_fps = 0.0;
+            self.last_step_ms = None;
             return 0.0;
         }
+        if let Some(last_ms) = self.last_step_ms {
+            if now_ms.saturating_sub(last_ms) < THERMAL_STEP_INTERVAL_MS {
+                return self.offset_fps;
+            }
+        }
+        self.last_step_ms = Some(now_ms);
         if temp_mc > thresh_mc {
             let excess_c = (temp_mc - thresh_mc) as f64 / 1000.0;
             let step = (0.5 + excess_c * 0.2).clamp(0.5, 2.0);
             self.offset_fps = (self.offset_fps - step).max(-20.0);
         } else if temp_mc <= thresh_mc - THERMAL_HYSTERESIS_MC {
-            self.offset_fps = (self.offset_fps + 0.2).min(0.0);
+            self.offset_fps = (self.offset_fps + 0.5).min(0.0);
         }
         if self.offset_fps.abs() < 1e-9 {
             self.offset_fps = 0.0;
@@ -496,21 +507,24 @@ mod tests {
     fn thermal_brake_steps_smoothly_and_clamps_non_positive() {
         let mut brake = ThermalBrake::default();
         // 2C over threshold -> step = 0.5 + 2 * 0.2 = 0.9
-        let first = brake.update(80_000, 78_000);
+        let first = brake.update(80_000, 78_000, 1_000);
         assert!((first - (-0.9)).abs() < 1e-6, "got {first}");
-        // 3C over threshold -> step = 0.5 + 3 * 0.2 = 1.1
-        let second = brake.update(81_000, 78_000);
+        // Repeated ticks within 1000ms (cached thermal sample) must not double-step
+        let throttled = brake.update(80_000, 78_000, 1_150);
+        assert!((throttled - (-0.9)).abs() < 1e-6, "got {throttled}");
+        // 3C over threshold after 1000ms -> step = 0.5 + 3 * 0.2 = 1.1
+        let second = brake.update(81_000, 78_000, 2_000);
         assert!((second - (-2.0)).abs() < 1e-6, "got {second}");
 
         // Within 3C hysteresis band -> holds offset
-        let held = brake.update(76_000, 78_000);
+        let held = brake.update(76_000, 78_000, 3_000);
         assert!((held - (-2.0)).abs() < 1e-6, "got {held}");
 
-        // Below thresh - 3C -> recovers by +0.2 per tick
-        let rec1 = brake.update(74_000, 78_000);
-        assert!((rec1 - (-1.8)).abs() < 1e-6, "got {rec1}");
-        for _ in 0..10 {
-            brake.update(74_000, 78_000);
+        // Below thresh - 3C -> recovers by +0.5 per 1000ms step
+        let rec1 = brake.update(74_000, 78_000, 4_000);
+        assert!((rec1 - (-1.5)).abs() < 1e-6, "got {rec1}");
+        for i in 1..=3 {
+            brake.update(74_000, 78_000, 4_000 + i * 1_000);
         }
         assert_eq!(brake.offset(), 0.0);
 

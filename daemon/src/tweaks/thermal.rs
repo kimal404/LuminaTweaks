@@ -268,12 +268,13 @@ pub fn read_max_core_temp_mc() -> Option<i64> {
                 continue;
             };
             let lower = kind.trim().to_ascii_lowercase();
-            let is_core = lower.contains("cpu")
+            let is_core = (lower.contains("cpu")
                 || lower.contains("soc")
                 || lower.contains("tsens")
                 || lower.contains("big")
                 || lower.contains("prime")
-                || lower.contains("ap_ntc");
+                || lower.contains("ap_ntc"))
+                && !lower.contains("tsens_tz_sensor");
             if !is_core {
                 continue;
             }

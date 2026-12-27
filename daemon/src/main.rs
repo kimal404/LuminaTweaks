@@ -1436,8 +1436,16 @@ fn main() {
             if runtime.sync_profile_override_target() {
                 runtime.clear_profile_override("Target changed");
             }
+            let focused_is_blacklisted = focused
+                .as_deref()
+                .map(|pkg| fas_engine.config().blacklist.contains(pkg.trim()))
+                .unwrap_or(false);
+            let fas_blacklisted_fg = fas_engine.config().mode == fas::types::SchedulerMode::Fas
+                && fas_engine.config().risk_accepted
+                && focused_is_blacklisted;
             let override_active = runtime.profile_override.is_some();
             let fas_controls_fg = !override_active
+                && !focused_is_blacklisted
                 && target
                     .as_deref()
                     .or(focused.as_deref())
@@ -1481,8 +1489,13 @@ fn main() {
                     }
                 }
             }
+            let effective_apply_target = if fas_blacklisted_fg {
+                None
+            } else {
+                target.as_deref()
+            };
             runtime.apply_target(
-                target.as_deref(),
+                effective_apply_target,
                 &mut binder_client,
                 !override_active && !fas_controls_fg,
             );

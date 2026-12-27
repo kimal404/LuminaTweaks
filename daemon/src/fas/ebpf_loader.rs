@@ -402,7 +402,7 @@ mod kernel_uprobe {
         }
     }
 
-    fn read_pid_uid(pid: i32) -> Option<u32> {
+    pub(super) fn read_pid_uid(pid: i32) -> Option<u32> {
         use std::os::unix::fs::MetadataExt;
         fs::metadata(format!("/proc/{pid}")).ok().map(|m| m.uid())
     }
@@ -414,6 +414,8 @@ mod kernel_uprobe {
         prog_fd: i32,
         perf_fds: Vec<i32>,
         tracefs_uprobe_event: Option<(String, String)>,
+        target_uid: u32,
+        system_wide: bool,
         possible_cpus: usize,
         last_seq_per_cpu: Vec<u64>,
         tid_counts: HashMap<u32, u64>,
@@ -421,6 +423,10 @@ mod kernel_uprobe {
     }
 
     impl LiveUprobeSession {
+        pub fn is_system_wide_for_uid(&self, uid: u32) -> bool {
+            self.system_wide && self.target_uid == uid
+        }
+
         pub fn attach(libgui_path: &str, file_offset: u64, target_pid: i32) -> Result<Self, String> {
             let mut ts_map_fd = create_map(BPF_MAP_TYPE_LRU_HASH, 4, 8, BPF_TS_MAP_ENTRIES);
             if ts_map_fd < 0 {
@@ -489,12 +495,14 @@ mod kernel_uprobe {
 
             let possible_cpus = possible_cpu_count();
             match attach_uprobe_fds(libgui_path, file_offset, prog_fd, target_pid, target_uid) {
-                Ok((perf_fds, tracefs_uprobe_event)) => Ok(Self {
+                Ok((perf_fds, tracefs_uprobe_event, system_wide)) => Ok(Self {
                     ts_map_fd,
                     ring_map_fd,
                     prog_fd,
                     perf_fds,
                     tracefs_uprobe_event,
+                    target_uid,
+                    system_wide,
                     possible_cpus,
                     last_seq_per_cpu: vec![0u64; possible_cpus],
                     tid_counts: HashMap::new(),
@@ -730,7 +738,7 @@ mod kernel_uprobe {
         prog_fd: i32,
         target_pid: i32,
         target_uid: u32,
-    ) -> Result<(Vec<i32>, Option<(String, String)>), String> {
+    ) -> Result<(Vec<i32>, Option<(String, String)>, bool), String> {
         let cpus = online_cpus();
 
         if let Ok(raw_type) = fs::read_to_string("/sys/bus/event_source/devices/uprobe/type") {
@@ -741,8 +749,10 @@ mod kernel_uprobe {
                     attr.size = std::mem::size_of::<PerfEventAttr>() as u32;
                     attr.config1 = c_path.as_ptr() as u64;
                     attr.config2 = file_offset;
-                    if let Ok(fds) = open_and_bind_system_or_uid(&attr, target_pid, target_uid, &cpus, prog_fd) {
-                        return Ok((fds, None));
+                    if let Ok((fds, system_wide)) =
+                        open_and_bind_system_or_uid(&attr, target_pid, target_uid, &cpus, prog_fd)
+                    {
+                        return Ok((fds, None, system_wide));
                     }
                 }
             }
@@ -777,8 +787,10 @@ mod kernel_uprobe {
                 attr.type_ = PERF_TYPE_TRACEPOINT;
                 attr.size = std::mem::size_of::<PerfEventAttr>() as u32;
                 attr.config = id;
-                if let Ok(fds) = open_and_bind_system_or_uid(&attr, target_pid, target_uid, &cpus, prog_fd) {
-                    return Ok((fds, Some((events_file, ev_name))));
+                if let Ok((fds, system_wide)) =
+                    open_and_bind_system_or_uid(&attr, target_pid, target_uid, &cpus, prog_fd)
+                {
+                    return Ok((fds, Some((events_file, ev_name)), system_wide));
                 }
             }
             let _ = fs::OpenOptions::new()
@@ -796,10 +808,10 @@ mod kernel_uprobe {
         target_uid: u32,
         cpus: &[i32],
         prog_fd: i32,
-    ) -> Result<Vec<i32>, String> {
+    ) -> Result<(Vec<i32>, bool), String> {
         if let Ok(fds) = open_and_bind_perf_fds(base_attr, cpus, prog_fd) {
             if !fds.is_empty() {
-                return Ok(fds);
+                return Ok((fds, true));
             }
         }
         let tids = uid_tids(target_uid, target_pid);
@@ -808,13 +820,13 @@ mod kernel_uprobe {
             inherit_attr.flags |= PERF_ATTR_FLAG_INHERIT;
             if let Ok(fds) = open_and_bind_tids(&inherit_attr, &tids, prog_fd) {
                 if !fds.is_empty() {
-                    return Ok(fds);
+                    return Ok((fds, false));
                 }
             }
             let plain_attr = *base_attr;
             if let Ok(fds) = open_and_bind_tids(&plain_attr, &tids, prog_fd) {
                 if !fds.is_empty() {
-                    return Ok(fds);
+                    return Ok((fds, false));
                 }
             }
         }
@@ -1335,6 +1347,18 @@ impl FasEbpfHandle {
         }
         if self.attached_pid == Some(pid) && self.fps_backend != FpsBackend::None {
             return Ok(self.fps_backend);
+        }
+        #[cfg(target_arch = "aarch64")]
+        if self.fps_backend != FpsBackend::None {
+            if let Some(ref session) = self.live_session {
+                if let Some(uid) = kernel_uprobe::read_pid_uid(pid) {
+                    if session.is_system_wide_for_uid(uid) {
+                        self.attached_pid = Some(pid);
+                        self.failed_attach_backoff = None;
+                        return Ok(self.fps_backend);
+                    }
+                }
+            }
         }
         if self.attached_pid.is_some() {
             self.detach();

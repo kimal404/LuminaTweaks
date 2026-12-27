@@ -612,8 +612,8 @@ impl SysfsGuard {
                     if self.uclamp_last_max.as_deref() != Some(desired_max.as_str()) {
                         if pct < 98 && !self.uclamp_modified {
                             let min_path = dir.join("cpu.uclamp.min");
-                            if min_path.exists() {
-                                let _ = write_sysfs(&min_path, "0");
+                            if min_path.exists() && write_sysfs(&min_path, "0") {
+                                self.uclamp_modified = true;
                             }
                         }
                         if write_sysfs(&dir.join("cpu.uclamp.max"), &desired_max) {
