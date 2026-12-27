@@ -17,8 +17,8 @@
 use crate::fas::buffer::{match_target_fps_top_down, FrameBuffer, LoadingGuard};
 use crate::fas::cluster::{ClusterMapper, DEFAULT_FREQ_HYSTERESIS};
 use crate::fas::controller::{
-    thermal_perf_ceil, CeilingValidator, GpuHeadroomController, PidController, PidParams,
-    ThermalBrake,
+    is_gpu_bound, thermal_perf_ceil, CeilingValidator, GpuHeadroomController, PidController,
+    PidParams, ThermalBrake, UclampPulseController, UclampPulseInput,
 };
 use crate::fas::ebpf_loader::FasEbpfHandle;
 use crate::fas::sysfs_guard::{discover_clusters, SysfsGuard};
@@ -89,6 +89,7 @@ struct PolicyDecision {
     target_fps: Option<u32>,
     perf_index: f64,
     gpu_perf_index: f64,
+    uclamp_pulse_pct: Option<u32>,
     should_apply_sysfs: bool,
     zero_frame_warning: bool,
     note: Option<String>,
@@ -104,6 +105,7 @@ pub struct FasEngine {
     unprobed_anchor: Option<(f64, f64)>,
     thermal_brake: ThermalBrake,
     gpu_ctrl: GpuHeadroomController,
+    uclamp_pulse: UclampPulseController,
     mapper: ClusterMapper,
     sysfs_guard: SysfsGuard,
     ebpf: FasEbpfHandle,
@@ -154,6 +156,7 @@ impl FasEngine {
             unprobed_anchor: None,
             thermal_brake: ThermalBrake::default(),
             gpu_ctrl: GpuHeadroomController::new(),
+            uclamp_pulse: UclampPulseController::new(),
             mapper: ClusterMapper::new(clusters, DEFAULT_FREQ_HYSTERESIS),
             sysfs_guard,
             ebpf,
@@ -199,6 +202,16 @@ impl FasEngine {
 
     pub fn is_ebpf_attached(&self) -> bool {
         self.ebpf.attached_pid().is_some()
+    }
+
+    pub fn is_uclamp_pulse_active(&self) -> bool {
+        self.uclamp_pulse.is_active()
+    }
+
+    pub fn next_pulse_wake_in(&self, now_ms: u64) -> Option<std::time::Duration> {
+        self.uclamp_pulse
+            .next_wake_in_ms(now_ms)
+            .map(std::time::Duration::from_millis)
     }
 
     pub fn push_simulated_frame_ns(&mut self, frametime_ns: u64) {
@@ -363,6 +376,7 @@ impl FasEngine {
         self.unprobed_anchor = None;
         self.thermal_brake.reset();
         self.gpu_ctrl.reset();
+        self.uclamp_pulse.reset();
         self.mapper.reset_hysteresis();
         self.last_frame_at_ms = None;
         self.zero_frame_since_ms = None;
@@ -380,6 +394,7 @@ impl FasEngine {
     }
 
     pub fn reset_sysfs_state(&mut self) {
+        self.uclamp_pulse.reset();
         if self.sysfs_guard.is_active() {
             let _ = self.sysfs_guard.restore();
         } else {
@@ -696,6 +711,7 @@ impl FasEngine {
                         target_fps: None,
                         perf_index: 0.0,
                         gpu_perf_index: 1.0,
+                        uclamp_pulse_pct: None,
                         should_apply_sysfs: false,
                         zero_frame_warning,
                         note: diag_note,
@@ -711,12 +727,14 @@ impl FasEngine {
         };
 
         if self.loading_guard.is_loading() {
+            self.uclamp_pulse.abort(input.now_ms);
             self.pid.set_perf_index(LOADING_PERF_INDEX.min(self.config.clamped_cpu_ceil()));
             return PolicyDecision {
                 status: FasStatus::PausedLoading,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
                 gpu_perf_index: self.gpu_ctrl.perf_index(),
+                uclamp_pulse_pct: None,
                 should_apply_sysfs: true,
                 zero_frame_warning: false,
                 note: None,
@@ -724,11 +742,13 @@ impl FasEngine {
         }
 
         if !self.buffer.is_warm() {
+            self.uclamp_pulse.abort(input.now_ms);
             return PolicyDecision {
                 status: base_active_status,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
                 gpu_perf_index: self.gpu_ctrl.perf_index(),
+                uclamp_pulse_pct: None,
                 should_apply_sysfs: false,
                 zero_frame_warning,
                 note: diag_note,
@@ -736,11 +756,13 @@ impl FasEngine {
         }
 
         let Some(avg_fps) = self.buffer.avg_fps() else {
+            self.uclamp_pulse.abort(input.now_ms);
             return PolicyDecision {
                 status: base_active_status,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
                 gpu_perf_index: self.gpu_ctrl.perf_index(),
+                uclamp_pulse_pct: None,
                 should_apply_sysfs: false,
                 zero_frame_warning,
                 note: diag_note,
@@ -757,12 +779,14 @@ impl FasEngine {
             }
         });
         let Some(matched_gear) = matched_gear else {
+            self.uclamp_pulse.abort(input.now_ms);
             let _ = self.sysfs_guard.restore();
             return PolicyDecision {
                 status: base_active_status,
                 target_fps: None,
                 perf_index: self.pid.perf_index(),
                 gpu_perf_index: self.gpu_ctrl.perf_index(),
+                uclamp_pulse_pct: None,
                 should_apply_sysfs: false,
                 zero_frame_warning,
                 note: diag_note,
@@ -785,6 +809,9 @@ impl FasEngine {
         let margin = self.config.margin_for(&batch.pkg);
 
         let mut frame_missed = false;
+        let gpu_bound = is_gpu_bound(input.gpu_load_pct, batch.cpu_util_max);
+        let pulse_allowed = self.sysfs_guard.can_apply_uclamp_pulse(input.now_ms);
+        let uclamp_pulse_pct;
         if accepted_count > 0 && !rolled_back_this_tick {
             if let Some(batch_ms) = self
                 .buffer
@@ -795,20 +822,33 @@ impl FasEngine {
                 let can_boost = self.validator.can_boost(input.now_ms);
                 let is_probing = self.validator.is_probing();
 
-                let next_perf = self.pid.step_with_gpu(
+                let (next_perf, raw_error) = self.pid.step_with_gpu(
                     batch_ms,
                     effective_target_fps,
                     margin,
                     batch.cpu_util_max,
                     input.gpu_load_pct,
                 );
-                frame_missed = next_perf > prev_perf;
+                frame_missed = raw_error > 0.015;
+
+                uclamp_pulse_pct = self.uclamp_pulse.update(UclampPulseInput {
+                    now_ms: input.now_ms,
+                    raw_error,
+                    frametime_ms: batch_ms,
+                    accepted_frames: accepted_count,
+                    has_new_frames: true,
+                    active_allowed: pulse_allowed,
+                    gpu_bound,
+                    core_temp_mc: input.core_temp_mc,
+                    core_temp_thresh_mc: self.config.core_temp_thresh_mc,
+                });
 
                 if next_perf > prev_perf {
                     if !can_boost || is_probing {
-                        // Strictly block any upward creep during active probe or 2s rollback cooldown
                         self.pid.set_perf_index(prev_perf);
                         self.pid.decay_positive_integral();
+                    } else if uclamp_pulse_pct.is_some() {
+                        self.unprobed_anchor = None;
                     } else {
                         let (anchor_perf, anchor_ms) =
                             *self.unprobed_anchor.get_or_insert((prev_perf, batch_ms));
@@ -825,6 +865,18 @@ impl FasEngine {
                 } else {
                     self.unprobed_anchor = None;
                 }
+            } else {
+                uclamp_pulse_pct = self.uclamp_pulse.update(UclampPulseInput {
+                    now_ms: input.now_ms,
+                    raw_error: 0.0,
+                    frametime_ms: 0.0,
+                    accepted_frames: 0,
+                    has_new_frames: false,
+                    active_allowed: pulse_allowed,
+                    gpu_bound,
+                    core_temp_mc: input.core_temp_mc,
+                    core_temp_thresh_mc: self.config.core_temp_thresh_mc,
+                });
             }
 
             if self.validator.can_boost(input.now_ms) && !self.validator.is_probing() {
@@ -832,6 +884,18 @@ impl FasEngine {
                     .pid
                     .check_deadlock_rescue(avg_fps, effective_target_fps);
             }
+        } else {
+            uclamp_pulse_pct = self.uclamp_pulse.update(UclampPulseInput {
+                now_ms: input.now_ms,
+                raw_error: 0.0,
+                frametime_ms: 0.0,
+                accepted_frames: 0,
+                has_new_frames: false,
+                active_allowed: pulse_allowed,
+                gpu_bound,
+                core_temp_mc: input.core_temp_mc,
+                core_temp_thresh_mc: self.config.core_temp_thresh_mc,
+            });
         }
 
         if self.pid.perf_index() > effective_ceil {
@@ -848,20 +912,27 @@ impl FasEngine {
             target_fps: Some(matched_gear),
             perf_index: self.pid.perf_index(),
             gpu_perf_index,
+            uclamp_pulse_pct,
             should_apply_sysfs: true,
             zero_frame_warning,
             note: diag_note,
         }
     }
 
-    fn apply(&mut self, decision: &PolicyDecision) {
-        if !decision.should_apply_sysfs {
-            return;
+    fn apply(&mut self, decision: &PolicyDecision, now_ms: u64) {
+        if decision.should_apply_sysfs {
+            let targets = self.mapper.map_perf_index_max_only(decision.perf_index);
+            self.sysfs_guard.apply_targets(&targets);
+            self.sysfs_guard.apply_gpu_ratio(decision.gpu_perf_index);
+            let applied = self
+                .sysfs_guard
+                .apply_uclamp_pulse(decision.uclamp_pulse_pct, now_ms);
+            if decision.uclamp_pulse_pct.is_some() && !applied {
+                self.uclamp_pulse.abort(now_ms);
+            }
+        } else {
+            self.sysfs_guard.apply_uclamp_pulse(None, now_ms);
         }
-        // Keep scaling_min_freq at each cluster's lowest OPP so schedutil idles between frames.
-        let targets = self.mapper.map_perf_index_max_only(decision.perf_index);
-        self.sysfs_guard.apply_targets(&targets);
-        self.sysfs_guard.apply_gpu_ratio(decision.gpu_perf_index);
     }
 
     pub fn tick(&mut self, input: &FasInput) -> FasDiagnostics {
@@ -874,7 +945,7 @@ impl FasEngine {
         };
 
         let decision = self.decide(input, &batch);
-        self.apply(&decision);
+        self.apply(&decision, input.now_ms);
 
         let diag = FasDiagnostics {
             status: decision.status,
@@ -1362,6 +1433,118 @@ mod tests {
         assert_eq!(drained.len(), 1);
         assert!((drained[0] - 16.666_666).abs() < 0.01);
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uclamp_pulse_defers_validator_probe_and_aborts_on_loading_and_gpu_bound() {
+        let root = setup_fake_sysfs("uclamp_pulse_engine");
+        let uclamp = root.join("uclamp");
+        fs::create_dir_all(&uclamp).unwrap();
+        let min_p = uclamp.join("cpu.uclamp.min");
+        fs::write(&min_p, "5.00").unwrap();
+        fs::write(uclamp.join("cpu.uclamp.max"), "max").unwrap();
+
+        let clusters = discover_clusters_at(&root);
+        let sysfs = SysfsGuard::with_pulse_paths(root.clone(), None, Some(uclamp.clone()), None, None);
+        let ebpf = FasEbpfHandle::simulated(EbpfSupport {
+            supported: true,
+            reason: None,
+            ringbuf_ok: true,
+            sched_switch_ok: true,
+        });
+        let mut cfg = FasConfig::default();
+        cfg.mode = SchedulerMode::Fas;
+        cfg.risk_accepted = true;
+        cfg.whitelist.insert("com.miHoYo.GenshinImpact".to_string());
+        let mut engine = FasEngine::with_components(cfg, clusters, sysfs, ebpf);
+        engine.ebpf.set_simulated_cpu_util(Some(0.85));
+
+        for _ in 0..65 {
+            engine.push_simulated_frame_ns(16_666_667);
+        }
+        let base_in = FasInput {
+            now_ms: 1000,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(60_000),
+            gpu_load_pct: Some(50.0),
+            fallback_frametimes_ns: Vec::new(),
+        };
+        let d0 = engine.tick(&base_in);
+        assert_eq!(d0.target_fps, Some(60));
+        assert!(!engine.is_uclamp_pulse_active());
+
+        let mut spike_in = base_in.clone();
+        spike_in.now_ms = 1100;
+        engine.push_simulated_frame_ns(28_000_000);
+        let d1 = engine.tick(&spike_in);
+        assert!(d1.perf_index > d0.perf_index);
+        assert!(engine.is_uclamp_pulse_active());
+        assert!(!engine.validator.is_probing());
+        assert_eq!(fs::read_to_string(&min_p).unwrap().trim(), "50");
+        assert!(engine.next_pulse_wake_in(1100).is_some());
+
+        let mut load_in = base_in.clone();
+        load_in.now_ms = 1150;
+        for _ in 0..15 {
+            engine.push_simulated_frame_ns(200_000_000);
+        }
+        assert_eq!(engine.tick(&load_in).status, FasStatus::PausedLoading);
+        assert!(!engine.is_uclamp_pulse_active());
+        assert_eq!(fs::read_to_string(&min_p).unwrap().trim(), "5.00");
+
+        let mut resume_in = base_in.clone();
+        resume_in.now_ms = 2700;
+        for _ in 0..64 {
+            engine.push_simulated_frame_ns(16_666_667);
+        }
+        let _ = engine.tick(&resume_in);
+        resume_in.now_ms = 2750;
+        engine.push_simulated_frame_ns(28_000_000);
+        let _ = engine.tick(&resume_in);
+        assert!(engine.is_uclamp_pulse_active());
+
+        engine.ebpf.set_simulated_cpu_util(Some(0.40));
+        resume_in.now_ms = 2800;
+        resume_in.gpu_load_pct = Some(95.0);
+        engine.push_simulated_frame_ns(28_000_000);
+        let _ = engine.tick(&resume_in);
+        assert!(!engine.is_uclamp_pulse_active());
+        assert_eq!(fs::read_to_string(&min_p).unwrap().trim(), "5.00");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn frame_missed_uses_raw_error_even_when_perf_pinned_at_ceil() {
+        let (mut engine, root) = make_engine("frame_missed_ceil", true);
+        engine.pid.set_perf_index(1.0);
+        for _ in 0..65 {
+            engine.push_simulated_frame_ns(16_666_667);
+        }
+        let before_gpu = engine.gpu_ctrl.perf_index();
+        let mut input = FasInput {
+            now_ms: 1000,
+            screen_awake: true,
+            freeform_visible: false,
+            foreground_package: Some("com.miHoYo.GenshinImpact".to_string()),
+            foreground_pid: 4242,
+            core_temp_mc: Some(60_000),
+            gpu_load_pct: Some(95.0),
+            fallback_frametimes_ns: Vec::new(),
+        };
+        let _ = engine.tick(&input);
+
+        input.now_ms = 1100;
+        engine.pid.set_perf_index(1.0);
+        engine.push_simulated_frame_ns(24_000_000);
+        let _ = engine.tick(&input);
+        assert!(
+            engine.gpu_ctrl.perf_index() > before_gpu,
+            "expected gpu headroom to increase on missed frame at perf_ceil"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

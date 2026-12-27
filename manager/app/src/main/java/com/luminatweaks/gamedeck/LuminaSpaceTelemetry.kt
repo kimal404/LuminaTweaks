@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeviceThermostat
@@ -245,6 +246,8 @@ internal fun SpaceTelemetryStrip(
 
     val profileLower = telemetry.activeProfile.lowercase(Locale.ROOT)
     val (profileShape, profilePressedShape, profileIcon) = when {
+        profileLower.contains("frame aware") || profileLower == "fas" ->
+            Triple(TelemetryShapes.SoftBurst, TelemetryShapes.Sunny, Icons.Rounded.AutoGraph)
         profileLower.contains("perf") || profileLower.contains("game") ->
             Triple(TelemetryShapes.SoftBurst, TelemetryShapes.Sunny, Icons.Rounded.Bolt)
         profileLower.contains("eco") || profileLower.contains("save") || profileLower.contains("battery") ->

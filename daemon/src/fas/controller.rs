@@ -138,6 +138,7 @@ impl PidController {
         cpu_util_max: Option<f64>,
     ) -> f64 {
         self.step_with_gpu(frametime_ms, target_fps, margin_fps, cpu_util_max, None)
+            .0
     }
 
     pub fn step_with_gpu(
@@ -147,13 +148,13 @@ impl PidController {
         margin_fps: f64,
         cpu_util_max: Option<f64>,
         gpu_load_pct: Option<f64>,
-    ) -> f64 {
+    ) -> (f64, f64) {
         if !frametime_ms.is_finite()
             || frametime_ms <= 0.0
             || !target_fps.is_finite()
             || target_fps <= 0.0
         {
-            return self.perf_index;
+            return (self.perf_index, 0.0);
         }
 
         let scaled_margin = Self::scaled_margin_fps(margin_fps, target_fps);
@@ -177,11 +178,10 @@ impl PidController {
 
             if self.jank_cooldown > 0 {
                 self.jank_cooldown -= 1;
-                return self.perf_index;
+                return (self.perf_index, raw_error);
             }
 
             if self.smooth_streak >= 2 {
-                // Step down faster when CPU utilization shows ample headroom.
                 let headroom_mul = match cpu_util_max {
                     Some(u) if u.is_finite() && u < 0.45 => 1.6,
                     Some(u) if u.is_finite() && u < 0.65 => 1.25,
@@ -191,7 +191,7 @@ impl PidController {
                 let probe_dec = (0.016_f64 * headroom_mul).min(self.params.max_dec);
                 self.perf_index = (self.perf_index - probe_dec).clamp(floor, ceil);
             }
-            return self.perf_index;
+            return (self.perf_index, raw_error);
         }
 
         // Frame missed budget: reset smooth streak and compute proportional + derivative boost.
@@ -214,10 +214,7 @@ impl PidController {
                     delta *= scale;
                 }
             }
-            // If GPU is saturated (>=90%) while CPU has ample headroom (<55%), avoid cranking CPU clocks.
-            let gpu_bound = gpu_load_pct.is_some_and(|g| g.is_finite() && g >= 90.0)
-                && cpu_util_max.is_some_and(|u| u.is_finite() && u < 0.55);
-            if gpu_bound {
+            if is_gpu_bound(gpu_load_pct, cpu_util_max) {
                 delta *= 0.25;
             }
         }
@@ -227,7 +224,7 @@ impl PidController {
 
         let bounded_delta = delta.clamp(0.0, self.params.max_inc);
         self.perf_index = (self.perf_index + bounded_delta).clamp(floor, ceil);
-        self.perf_index
+        (self.perf_index, raw_error)
     }
 
     pub fn check_deadlock_rescue(&mut self, avg_fps: f64, target_fps: f64) -> bool {
@@ -452,6 +449,197 @@ impl GpuHeadroomController {
     }
 }
 
+pub fn is_gpu_bound(gpu_load_pct: Option<f64>, cpu_util_max: Option<f64>) -> bool {
+    gpu_load_pct.is_some_and(|g| g.is_finite() && g >= 90.0)
+        && cpu_util_max.is_some_and(|u| u.is_finite() && u < 0.55)
+}
+
+pub const UCLAMP_PULSE_TRIGGER_ERROR: f64 = 0.30;
+pub const UCLAMP_PULSE_HIGH_ERROR: f64 = 0.50;
+pub const UCLAMP_PULSE_RELEASE_ERROR: f64 = 0.05;
+pub const UCLAMP_PULSE_RECOVERED_ERROR: f64 = 0.20;
+pub const UCLAMP_PULSE_MAX_FRAMETIME_MS: f64 = 150.0;
+pub const UCLAMP_PULSE_LOW_PCT: u32 = 35;
+pub const UCLAMP_PULSE_HIGH_PCT: u32 = 50;
+pub const UCLAMP_PULSE_MIN_MS: u64 = 200;
+pub const UCLAMP_PULSE_MAX_MS: u64 = 800;
+pub const UCLAMP_PULSE_RELEASE_TICKS: u32 = 2;
+pub const UCLAMP_PULSE_RELEASE_FRAMES: usize = 4;
+pub const UCLAMP_PULSE_COOLDOWN_MS: u64 = 1_500;
+pub const UCLAMP_PULSE_COOLDOWN_MAX_MS: u64 = 8_000;
+pub const UCLAMP_PULSE_TEMP_MARGIN_MC: i64 = THERMAL_HYSTERESIS_MC;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UclampPulseInput {
+    pub now_ms: u64,
+    pub raw_error: f64,
+    pub frametime_ms: f64,
+    pub accepted_frames: usize,
+    pub has_new_frames: bool,
+    pub active_allowed: bool,
+    pub gpu_bound: bool,
+    pub core_temp_mc: Option<i64>,
+    pub core_temp_thresh_mc: i64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveUclampPulse {
+    started_at_ms: u64,
+    target_pct: u32,
+    smooth_ticks: u32,
+    smooth_frames: usize,
+    ever_recovered: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct UclampPulseController {
+    active: Option<ActiveUclampPulse>,
+    cooldown_until_ms: u64,
+    unrecovered_streak: u32,
+}
+
+impl UclampPulseController {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub fn target_pct(&self) -> Option<u32> {
+        self.active.map(|p| p.target_pct)
+    }
+
+    pub fn cooldown_until_ms(&self) -> u64 {
+        self.cooldown_until_ms
+    }
+
+    pub fn reset(&mut self) {
+        self.active = None;
+        self.cooldown_until_ms = 0;
+        self.unrecovered_streak = 0;
+    }
+
+    pub fn abort(&mut self, now_ms: u64) {
+        if self.active.take().is_some() {
+            self.cooldown_until_ms = now_ms.saturating_add(UCLAMP_PULSE_COOLDOWN_MS);
+        }
+    }
+
+    pub fn next_wake_in_ms(&self, now_ms: u64) -> Option<u64> {
+        let active = self.active?;
+        let min_deadline = active.started_at_ms.saturating_add(UCLAMP_PULSE_MIN_MS);
+        let max_deadline = active.started_at_ms.saturating_add(UCLAMP_PULSE_MAX_MS);
+        let early_ready = active.smooth_ticks >= UCLAMP_PULSE_RELEASE_TICKS
+            || active.smooth_frames >= UCLAMP_PULSE_RELEASE_FRAMES;
+        let deadline = if early_ready && now_ms < min_deadline {
+            min_deadline
+        } else {
+            max_deadline
+        };
+        Some(deadline.saturating_sub(now_ms))
+    }
+
+    pub fn update(&mut self, input: UclampPulseInput) -> Option<u32> {
+        let temp_abort = input.core_temp_thresh_mc > 0
+            && input
+                .core_temp_mc
+                .is_some_and(|t| t >= input.core_temp_thresh_mc);
+        if !input.active_allowed || input.gpu_bound || temp_abort {
+            self.abort(input.now_ms);
+            return None;
+        }
+
+        if let Some(mut active) = self.active {
+            let elapsed = input.now_ms.saturating_sub(active.started_at_ms);
+            if elapsed >= UCLAMP_PULSE_MAX_MS {
+                self.active = None;
+                let cooldown = if active.ever_recovered {
+                    self.unrecovered_streak = 0;
+                    UCLAMP_PULSE_COOLDOWN_MS
+                } else {
+                    self.unrecovered_streak = self.unrecovered_streak.saturating_add(1).min(4);
+                    UCLAMP_PULSE_COOLDOWN_MS
+                        .saturating_mul(1u64 << self.unrecovered_streak)
+                        .min(UCLAMP_PULSE_COOLDOWN_MAX_MS)
+                };
+                self.cooldown_until_ms = input.now_ms.saturating_add(cooldown);
+                return None;
+            }
+
+            if input.has_new_frames && input.raw_error.is_finite() {
+                if input.raw_error < UCLAMP_PULSE_RECOVERED_ERROR {
+                    active.ever_recovered = true;
+                }
+                if input.raw_error <= UCLAMP_PULSE_RELEASE_ERROR {
+                    active.smooth_ticks = active.smooth_ticks.saturating_add(1);
+                    active.smooth_frames =
+                        active.smooth_frames.saturating_add(input.accepted_frames);
+                } else {
+                    active.smooth_ticks = 0;
+                    active.smooth_frames = 0;
+                    if input.raw_error > UCLAMP_PULSE_HIGH_ERROR
+                        && input.frametime_ms.is_finite()
+                        && input.frametime_ms > 0.0
+                        && input.frametime_ms < UCLAMP_PULSE_MAX_FRAMETIME_MS
+                    {
+                        active.target_pct = active.target_pct.max(UCLAMP_PULSE_HIGH_PCT);
+                    }
+                }
+            }
+
+            let early_ready = active.smooth_ticks >= UCLAMP_PULSE_RELEASE_TICKS
+                || active.smooth_frames >= UCLAMP_PULSE_RELEASE_FRAMES;
+            if elapsed >= UCLAMP_PULSE_MIN_MS && early_ready {
+                self.active = None;
+                self.unrecovered_streak = 0;
+                self.cooldown_until_ms = input.now_ms.saturating_add(UCLAMP_PULSE_COOLDOWN_MS);
+                return None;
+            }
+
+            self.active = Some(active);
+            return Some(active.target_pct);
+        }
+
+        if input.now_ms < self.cooldown_until_ms || !input.has_new_frames {
+            return None;
+        }
+        if !input.raw_error.is_finite() || input.raw_error <= UCLAMP_PULSE_TRIGGER_ERROR {
+            return None;
+        }
+        if !input.frametime_ms.is_finite()
+            || input.frametime_ms <= 0.0
+            || input.frametime_ms >= UCLAMP_PULSE_MAX_FRAMETIME_MS
+        {
+            return None;
+        }
+        let temp_ok = input.core_temp_thresh_mc <= 0
+            || input.core_temp_mc.is_some_and(|t| {
+                t < input
+                    .core_temp_thresh_mc
+                    .saturating_sub(UCLAMP_PULSE_TEMP_MARGIN_MC)
+            });
+        if !temp_ok {
+            return None;
+        }
+
+        let target_pct = if input.raw_error > UCLAMP_PULSE_HIGH_ERROR {
+            UCLAMP_PULSE_HIGH_PCT
+        } else {
+            UCLAMP_PULSE_LOW_PCT
+        };
+        self.active = Some(ActiveUclampPulse {
+            started_at_ms: input.now_ms,
+            target_pct,
+            smooth_ticks: 0,
+            smooth_frames: 0,
+            ever_recovered: false,
+        });
+        Some(target_pct)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,8 +763,9 @@ mod tests {
 
         let mut cpu_bound = PidController::new(PidParams::default(), 0.50);
         let mut gpu_bound = PidController::new(PidParams::default(), 0.50);
-        let up_cpu = cpu_bound.step_with_gpu(24.0, 60.0, 2.0, Some(0.40), Some(45.0));
-        let up_gpu = gpu_bound.step_with_gpu(24.0, 60.0, 2.0, Some(0.40), Some(96.0));
+        let (up_cpu, err_cpu) = cpu_bound.step_with_gpu(24.0, 60.0, 2.0, Some(0.40), Some(45.0));
+        let (up_gpu, err_gpu) = gpu_bound.step_with_gpu(24.0, 60.0, 2.0, Some(0.40), Some(96.0));
+        assert!(err_cpu > 0.015 && err_gpu > 0.015);
         assert!(
             up_gpu < up_cpu,
             "GPU-bound miss should dampen CPU boost ({up_gpu} vs {up_cpu})"
@@ -599,5 +788,111 @@ mod tests {
         // Thermal ceiling caps GPU ratio
         let capped = gpu.update(Some(98.0), true, 0.60);
         assert!(capped <= 0.60 + 1e-6);
+    }
+
+    fn pulse_in(
+        now_ms: u64,
+        raw_error: f64,
+        frametime_ms: f64,
+        accepted_frames: usize,
+    ) -> UclampPulseInput {
+        UclampPulseInput {
+            now_ms,
+            raw_error,
+            frametime_ms,
+            accepted_frames,
+            has_new_frames: true,
+            active_allowed: true,
+            gpu_bound: false,
+            core_temp_mc: Some(60_000),
+            core_temp_thresh_mc: 78_000,
+        }
+    }
+
+    #[test]
+    fn uclamp_pulse_thresholds_and_frametime_gate() {
+        let mut ctrl = UclampPulseController::new();
+        assert_eq!(ctrl.update(pulse_in(1000, 0.30, 24.0, 2)), None);
+        assert_eq!(ctrl.update(pulse_in(1050, 0.55, 150.0, 1)), None);
+        assert_eq!(ctrl.update(pulse_in(1100, 0.60, 180.0, 1)), None);
+        assert_eq!(ctrl.update(pulse_in(1150, 0.31, 24.0, 2)), Some(35));
+        assert_eq!(ctrl.update(pulse_in(1200, 0.51, 28.0, 2)), Some(50));
+        assert_eq!(ctrl.next_wake_in_ms(1200), Some(750));
+    }
+
+    #[test]
+    fn uclamp_pulse_gpu_bound_and_thermal_suppress_and_abort() {
+        let mut ctrl = UclampPulseController::new();
+        let mut gpu = pulse_in(1000, 0.55, 28.0, 1);
+        gpu.gpu_bound = true;
+        assert_eq!(ctrl.update(gpu), None);
+
+        let mut hot = pulse_in(1050, 0.55, 28.0, 1);
+        hot.core_temp_mc = Some(75_000);
+        assert_eq!(ctrl.update(hot), None);
+
+        let mut unknown = pulse_in(1060, 0.55, 28.0, 1);
+        unknown.core_temp_mc = None;
+        assert_eq!(ctrl.update(unknown), None);
+
+        let mut ok = pulse_in(1100, 0.45, 25.0, 1);
+        ok.core_temp_mc = Some(74_999);
+        assert_eq!(ctrl.update(ok), Some(35));
+
+        let mut gpu_abort = pulse_in(1150, 0.45, 25.0, 1);
+        gpu_abort.gpu_bound = true;
+        assert_eq!(ctrl.update(gpu_abort), None);
+        assert_eq!(ctrl.cooldown_until_ms(), 1150 + UCLAMP_PULSE_COOLDOWN_MS);
+
+        assert_eq!(ctrl.update(pulse_in(2650, 0.60, 28.0, 1)), Some(50));
+        let mut temp_abort = pulse_in(2700, 0.60, 28.0, 1);
+        temp_abort.core_temp_mc = Some(78_000);
+        assert_eq!(ctrl.update(temp_abort), None);
+
+        assert_eq!(ctrl.update(pulse_in(4200, 0.40, 25.0, 1)), Some(35));
+        let mut inactive = pulse_in(4250, 0.40, 25.0, 1);
+        inactive.active_allowed = false;
+        assert_eq!(ctrl.update(inactive), None);
+        assert_eq!(ctrl.next_wake_in_ms(4250), None);
+    }
+
+    #[test]
+    fn uclamp_pulse_timing_early_release_max_and_backoff() {
+        let mut ctrl = UclampPulseController::new();
+        assert_eq!(ctrl.update(pulse_in(1000, 0.40, 25.0, 1)), Some(35));
+        assert_eq!(ctrl.update(pulse_in(1050, 0.04, 16.0, 1)), Some(35));
+        assert_eq!(ctrl.update(pulse_in(1100, 0.02, 16.0, 1)), Some(35));
+        assert_eq!(ctrl.next_wake_in_ms(1100), Some(100));
+        assert_eq!(ctrl.update(pulse_in(1200, 0.02, 16.0, 1)), None);
+        assert_eq!(ctrl.cooldown_until_ms(), 2700);
+
+        assert_eq!(ctrl.update(pulse_in(2699, 0.60, 28.0, 1)), None);
+        assert_eq!(ctrl.update(pulse_in(2700, 0.60, 28.0, 1)), Some(50));
+        assert_eq!(ctrl.update(pulse_in(2750, 0.01, 16.0, 4)), Some(50));
+        let mut poll = pulse_in(2900, 0.0, 0.0, 0);
+        poll.has_new_frames = false;
+        assert_eq!(ctrl.update(poll), None);
+
+        let mut t = 4400u64;
+        for expected_cd in [3000u64, 6000, 8000, 8000] {
+            assert_eq!(ctrl.update(pulse_in(t, 0.55, 28.0, 1)), Some(50));
+            assert_eq!(ctrl.update(pulse_in(t + 799, 0.30, 24.0, 1)), Some(50));
+            assert_eq!(ctrl.update(pulse_in(t + 800, 0.30, 24.0, 1)), None);
+            assert_eq!(ctrl.cooldown_until_ms(), t + 800 + expected_cd);
+            t = t + 800 + expected_cd;
+        }
+
+        assert_eq!(ctrl.update(pulse_in(t, 0.55, 28.0, 1)), Some(50));
+        assert_eq!(ctrl.update(pulse_in(t + 100, 0.15, 20.0, 1)), Some(50));
+        assert_eq!(ctrl.update(pulse_in(t + 800, 0.35, 24.0, 1)), None);
+        assert_eq!(ctrl.cooldown_until_ms(), t + 800 + UCLAMP_PULSE_COOLDOWN_MS);
+    }
+
+    #[test]
+    fn step_with_gpu_reports_raw_error_when_pinned_at_ceil() {
+        let mut pid = PidController::new(PidParams::default(), 1.0);
+        let (perf, raw_err) = pid.step_with_gpu(24.0, 60.0, 2.0, Some(0.85), Some(95.0));
+        assert!((perf - 1.0).abs() < 1e-6);
+        assert!(raw_err > 0.015);
     }
 }

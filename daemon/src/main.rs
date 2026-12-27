@@ -1742,6 +1742,9 @@ fn main() {
         {
             let poll_ms = if fas_engine.is_controlling_sysfs() { 200 } else { 100 };
             wait_timeout = wait_timeout.min(Duration::from_millis(poll_ms));
+            if let Some(pulse_rem) = fas_engine.next_pulse_wake_in(fas_now_ms) {
+                wait_timeout = wait_timeout.min(pulse_rem);
+            }
         } else if screen_awake
             && runtime.current_profile == Some(Profile::Performance)
             && !runtime.current_lite

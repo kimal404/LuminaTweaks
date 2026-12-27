@@ -1451,6 +1451,25 @@ private fun ModeTiles(
                 AutoChip(enabled = auto, onClick = onToggleAuto)
             }
 
+            if (activeKey == "fas") {
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.primaryContainer
+                ) {
+                    Text(
+                        text = "Frame Aware Scheduling",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = mdNoFontPadding
+                        ),
+                        color = scheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
             ConnectedSegmentRow(
                 count = MODE_OPTIONS.size,
                 selectedIndex = MODE_OPTIONS.indexOfFirst { it.key == activeKey },

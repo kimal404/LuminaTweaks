@@ -84,6 +84,8 @@ object DaemonManager {
             "performance lite", "performance_lite", "performance-lite", "performa lite" ->
                 "Performance Lite"
             "performance", "performa" -> "Performance"
+            "frame aware scheduling", "frame_aware_scheduling", "frame-aware-scheduling", "fas" ->
+                "Frame Aware Scheduling"
             "balanced", "balance", "seimbang" -> "Balanced"
             else -> "Balanced"
         }
