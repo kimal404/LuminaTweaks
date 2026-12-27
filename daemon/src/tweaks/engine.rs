@@ -357,12 +357,14 @@ fn restore_lite_uclamp() {
         if !Path::new(path).exists() {
             continue;
         }
+        unlock_if_readonly(path);
         if !crate::tweaks::state::restore_path(path) && path.contains("top-app") {
             write_sysfs_quiet(path, "max", false);
         }
     }
     for path in UCLAMP_MIN_PATHS {
         if Path::new(path).exists() {
+            unlock_if_readonly(path);
             let _ = crate::tweaks::state::restore_path(path);
         }
     }

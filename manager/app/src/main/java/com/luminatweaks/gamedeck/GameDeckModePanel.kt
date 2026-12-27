@@ -133,6 +133,7 @@ private val mdNoFontPadding = PlatformTextStyle(includeFontPadding = false)
 private fun resolveProfileKey(raw: String): String {
     val norm = raw.trim().lowercase(Locale.ROOT)
     return when {
+        norm.contains("frame aware") || norm == "fas" -> "fas"
         norm.contains("eco") || norm.contains("save") -> "eco"
         norm.contains("perf") -> "performance"
         else -> "balanced"

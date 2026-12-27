@@ -241,6 +241,29 @@ fn write_sysfs(path: &Path, val: &str) -> bool {
     fs::write(path, val).is_ok()
 }
 
+fn uclamp_min_elevated(actual: Option<&str>) -> bool {
+    actual
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .map(|v| v > 0.5)
+        .unwrap_or(false)
+}
+
+fn uclamp_max_matches(actual: Option<&str>, desired_pct: u32) -> bool {
+    let Some(raw) = actual.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if desired_pct >= 98 {
+        return raw.eq_ignore_ascii_case("max")
+            || raw.parse::<f64>().map(|v| v >= 98.0).unwrap_or(false);
+    }
+    if raw.eq_ignore_ascii_case("max") {
+        return false;
+    }
+    raw.parse::<f64>()
+        .map(|v| (v - (desired_pct as f64)).abs() <= 0.5)
+        .unwrap_or(false)
+}
+
 #[derive(Debug)]
 pub struct SysfsGuard {
     root: PathBuf,
@@ -526,13 +549,16 @@ impl SysfsGuard {
             }
 
             // Always drop scaling_min_freq below elevated PowerHAL/touch-boost floors so schedutil idles cleanly.
-            if cached.is_none()
-                || read_trimmed_u64(&min_path)
-                    .map(|cur_min| cur_min > lo)
-                    .unwrap_or(false)
-            {
+            let min_elevated = read_trimmed_u64(&min_path)
+                .map(|cur_min| cur_min > lo)
+                .unwrap_or(false);
+            if cached.is_none() || min_elevated {
                 unlock_writable(&min_path);
                 let _ = write_sysfs(&min_path, &lo_s);
+                if cached.is_some() && min_elevated {
+                    // Lock min_freq against non-root PowerHAL (libperfmgr) interaction boosts.
+                    lock_readonly(&min_path);
+                }
             }
 
             let cap_ignored = self
@@ -609,16 +635,39 @@ impl SysfsGuard {
                     } else {
                         pct.to_string()
                     };
-                    if self.uclamp_last_max.as_deref() != Some(desired_max.as_str()) {
-                        if pct < 98 && !self.uclamp_modified {
-                            let min_path = dir.join("cpu.uclamp.min");
-                            if min_path.exists() && write_sysfs(&min_path, "0") {
+                    let min_path = dir.join("cpu.uclamp.min");
+                    let max_path = dir.join("cpu.uclamp.max");
+
+                    if pct < 98 && min_path.exists() {
+                        let actual_min = read_trimmed_string(&min_path);
+                        if !self.uclamp_modified
+                            || uclamp_min_elevated(actual_min.as_deref())
+                            || !is_locked_readonly(&min_path)
+                        {
+                            if write_sysfs(&min_path, "0") {
                                 self.uclamp_modified = true;
                             }
+                            lock_readonly(&min_path);
                         }
-                        if write_sysfs(&dir.join("cpu.uclamp.max"), &desired_max) {
+                    } else if min_path.exists() {
+                        unlock_writable(&min_path);
+                    }
+
+                    let actual_max = read_trimmed_string(&max_path);
+                    let max_stale = !uclamp_max_matches(actual_max.as_deref(), pct);
+                    let need_lock = pct < 98 && !is_locked_readonly(&max_path);
+                    if self.uclamp_last_max.as_deref() != Some(desired_max.as_str())
+                        || max_stale
+                        || need_lock
+                    {
+                        if write_sysfs(&max_path, &desired_max) {
                             self.uclamp_last_max = Some(desired_max);
                             self.uclamp_modified = true;
+                        }
+                        if pct < 98 {
+                            lock_readonly(&max_path);
+                        } else {
+                            unlock_writable(&max_path);
                         }
                     }
                 }
@@ -680,15 +729,21 @@ impl SysfsGuard {
                 let _ = write_sysfs(pf_path, &format!("{policy} {orig_min} {orig_max}"));
             }
         }
-        if self.uclamp_modified {
-            if let Some(ref dir) = self.uclamp_dir {
+        if let Some(ref dir) = self.uclamp_dir {
+            let max_path = dir.join("cpu.uclamp.max");
+            let min_path = dir.join("cpu.uclamp.min");
+            unlock_writable(&max_path);
+            unlock_writable(&min_path);
+            if self.uclamp_modified {
                 if let Some(orig_max) = self.uclamp_orig_max.take() {
-                    let _ = write_sysfs(&dir.join("cpu.uclamp.max"), &orig_max);
+                    let _ = write_sysfs(&max_path, &orig_max);
                 }
                 if let Some(orig_min) = self.uclamp_orig_min.take() {
-                    let _ = write_sysfs(&dir.join("cpu.uclamp.min"), &orig_min);
+                    let _ = write_sysfs(&min_path, &orig_min);
                 }
             }
+            unlock_writable(&max_path);
+            unlock_writable(&min_path);
         }
         if let (Some(ref gpu_dir), Some(orig_gpu_max)) =
             (self.gpu_dir.as_ref(), self.gpu_orig_max.take())
@@ -1075,8 +1130,23 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.min")).unwrap().trim(), "0");
         assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.max")).unwrap().trim(), "50");
+        assert!(is_locked_readonly(&uclamp.join("cpu.uclamp.min")));
+        assert!(is_locked_readonly(&uclamp.join("cpu.uclamp.max")));
+
+        // Simulate external PowerHAL clobbering uclamp back to 30.00 / max
+        unlock_writable(&uclamp.join("cpu.uclamp.min"));
+        unlock_writable(&uclamp.join("cpu.uclamp.max"));
+        fs::write(uclamp.join("cpu.uclamp.min"), "30.00").unwrap();
+        fs::write(uclamp.join("cpu.uclamp.max"), "max").unwrap();
+        guard.apply_targets(&targets);
+        assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.min")).unwrap().trim(), "0");
+        assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.max")).unwrap().trim(), "50");
+        assert!(is_locked_readonly(&uclamp.join("cpu.uclamp.min")));
+        assert!(is_locked_readonly(&uclamp.join("cpu.uclamp.max")));
 
         assert!(guard.restore());
+        assert!(!is_locked_readonly(&uclamp.join("cpu.uclamp.min")));
+        assert!(!is_locked_readonly(&uclamp.join("cpu.uclamp.max")));
         assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.min")).unwrap().trim(), "10.00");
         assert_eq!(fs::read_to_string(uclamp.join("cpu.uclamp.max")).unwrap().trim(), "max");
         assert_eq!(fs::read_to_string(&pf).unwrap().trim(), "4 0 3000000");
