@@ -376,17 +376,13 @@ fun AppProfileScreen(
                             count = 1,
                             icon = Icons.Rounded.PowerSettingsNew,
                             title = stringResource(R.string.profile_master_switch),
-                            subtitle = if (isMasterEnabled) {
-                                localizedLabel(
-                                    "Profil khusus aktif untuk aplikasi ini",
-                                    "Custom profile is active for this app"
-                                )
-                            } else {
-                                localizedLabel(
-                                    "Mengikuti pengaturan global",
-                                    "Follows global settings"
-                                )
-                            },
+                            subtitle = stringResource(
+                                if (isMasterEnabled) {
+                                    R.string.profile_master_enabled_desc
+                                } else {
+                                    R.string.profile_master_disabled_desc
+                                }
+                            ),
                             checked = isMasterEnabled,
                             onCheckedChange = { toggleMaster(it) }
                         )
@@ -470,7 +466,7 @@ fun AppProfileScreen(
                                         index = 1,
                                         count = 3,
                                         icon = Icons.Rounded.Bolt,
-                                        title = "ChargeHold",
+                                        title = stringResource(R.string.profile_charge_hold),
                                         subtitle = OptionItem.fromValue(profile.chargeHold).getLabel(),
                                         highlightSubtitle = profile.chargeHold != "default",
                                         onClick = { showChargeHoldSheet = true }
@@ -479,11 +475,8 @@ fun AppProfileScreen(
                                         index = 2,
                                         count = 3,
                                         icon = LuminaBenchmarkIcon,
-                                        title = localizedLabel("Rekam Benchmark", "Record Benchmark"),
-                                        subtitle = localizedLabel(
-                                            "Simpan otomatis FPS & suhu saat sesi >= 60 detik",
-                                            "Auto-save FPS & thermals for sessions >= 60s"
-                                        ),
+                                        title = stringResource(R.string.profile_record_benchmark),
+                                        subtitle = stringResource(R.string.profile_record_benchmark_desc),
                                         checked = profile.benchmark,
                                         onCheckedChange = { enabled ->
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -541,7 +534,7 @@ fun AppProfileScreen(
 
             ProfileOptionSheet(
                 show = showChargeHoldSheet,
-                title = localizedLabel("Mode ChargeHold", "ChargeHold Mode"),
+                title = stringResource(R.string.dialog_select_charge_hold),
                 options = triStateOptions.map { ProfileSheetOption(it.value, it.getLabel()) },
                 isSelected = { it == profile.chargeHold },
                 onSelect = { value ->

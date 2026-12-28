@@ -34,7 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -86,6 +88,7 @@ private const val GITHUB_REPO_URL = "https://github.com/kimal404/LuminaTweaks"
 private const val GITHUB_AVATAR_URL = "https://github.com/kimal404.png?size=256"
 private const val TELEGRAM_GROUP_URL = "https://t.me/LuminaChatID"
 private const val TELEGRAM_CHANNEL_URL = "https://t.me/LuminaArchID"
+private const val SOCIABUZZ_URL = "https://sociabuzz.com/kimal404"
 
 @Composable
 fun AboutScreen(
@@ -221,13 +224,13 @@ fun AboutScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             HeroPillButton(
-                                label = localizedLabel("Grup dukungan", "Support group"),
+                                label = stringResource(R.string.about_support_group),
                                 icon = TelegramVectorIcon,
                                 onClick = { openExternalUrl(context, TELEGRAM_GROUP_URL) }
                             )
 
                             HeroPillButton(
-                                label = localizedLabel("Saluran", "Channel"),
+                                label = stringResource(R.string.about_channel),
                                 icon = ChannelVectorIcon,
                                 onClick = { openExternalUrl(context, TELEGRAM_CHANNEL_URL) }
                             )
@@ -313,7 +316,7 @@ fun AboutScreen(
 
                                 SocialCircleButton(
                                     icon = TelegramVectorIcon,
-                                    contentDescription = "Telegram Channel",
+                                    contentDescription = stringResource(R.string.about_open_telegram_channel),
                                     onClick = { openExternalUrl(context, TELEGRAM_CHANNEL_URL) }
                                 )
                             }
@@ -341,6 +344,30 @@ fun AboutScreen(
                             leadingIcon = Icons.Rounded.Description,
                             shape = connectedContainerShape(index = 1, count = 2),
                             onClick = { showLicenseDialog = true }
+                        )
+                    }
+                }
+            }
+
+            item(key = "about_support_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AboutSectionLabel(text = stringResource(R.string.about_section_support))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        AboutActionRow(
+                            title = stringResource(R.string.about_donate_title),
+                            subtitle = stringResource(R.string.about_donate_desc),
+                            leadingIcon = Icons.Rounded.Favorite,
+                            shape = connectedContainerShape(index = 0, count = 2),
+                            onClick = { openExternalUrl(context, SOCIABUZZ_URL) }
+                        )
+
+                        AboutActionRow(
+                            title = stringResource(R.string.about_star_title),
+                            subtitle = stringResource(R.string.about_star_desc),
+                            leadingIcon = Icons.Rounded.Star,
+                            shape = connectedContainerShape(index = 1, count = 2),
+                            onClick = { openExternalUrl(context, GITHUB_REPO_URL) }
                         )
                     }
                 }

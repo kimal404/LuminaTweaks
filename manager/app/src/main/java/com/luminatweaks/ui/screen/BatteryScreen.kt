@@ -899,7 +899,7 @@ fun BatteryScreen(
                             },
                             title = {
                                 Text(
-                                    text = localizedLabel("Baterai", "Battery"),
+                                    text = stringResource(R.string.battery_title),
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -909,7 +909,7 @@ fun BatteryScreen(
                                 IconButton(onClick = { showGuideSheet = true }) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                                        contentDescription = localizedLabel("Panduan fitur", "Feature guide"),
+                                        contentDescription = stringResource(R.string.battery_guide_cd),
                                         tint = scheme.onSurfaceVariant,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -948,14 +948,8 @@ fun BatteryScreen(
                     if (isUnsupported) {
                         item(key = "unsupported_callout") {
                             BatteryWarningBanner(
-                                title = localizedLabel(
-                                    "Node kontrol pengisian tidak ditemukan",
-                                    "Charge control node not found"
-                                ),
-                                description = localizedLabel(
-                                    "Kernel perangkat ini tidak menyediakan jalur sysfs/procfs kontrol pengisian yang didukung.",
-                                    "This device kernel does not expose a supported charge control sysfs/procfs node."
-                                )
+                                title = stringResource(R.string.battery_unsupported_title),
+                                description = stringResource(R.string.battery_unsupported_desc)
                             )
                         }
                     }
@@ -964,22 +958,20 @@ fun BatteryScreen(
                         item(key = "daemon_status_callout") {
                             val isDisabled = liveSnapshot.daemonState == DaemonRunState.DISABLED
                             BatteryWarningBanner(
-                                title = if (isDisabled) {
-                                    localizedLabel("Daemon luminad dinonaktifkan", "luminad daemon disabled")
-                                } else {
-                                    localizedLabel("Daemon luminad tidak berjalan", "luminad daemon not running")
-                                },
-                                description = if (isDisabled) {
-                                    localizedLabel(
-                                        "Flag daemon.disabled aktif sehingga kontrol pengisian tidak bekerja. Aktifkan lagi daemon dari Beranda.",
-                                        "daemon.disabled is active so charge control will not trigger. Re-enable the daemon from Home."
-                                    )
-                                } else {
-                                    localizedLabel(
-                                        "Proses luminad tidak aktif di latar belakang. Kontrol pengisian tidak bekerja sebelum daemon berjalan lagi.",
-                                        "luminad is not running in the background. Charge control stays inactive until the daemon restarts."
-                                    )
-                                }
+                                title = stringResource(
+                                    if (isDisabled) {
+                                        R.string.battery_daemon_disabled_title
+                                    } else {
+                                        R.string.battery_daemon_stopped_title
+                                    }
+                                ),
+                                description = stringResource(
+                                    if (isDisabled) {
+                                        R.string.battery_daemon_disabled_desc
+                                    } else {
+                                        R.string.battery_daemon_stopped_desc
+                                    }
+                                )
                             )
                         }
                     }
@@ -1010,13 +1002,13 @@ fun BatteryScreen(
                         )
 
                         val holdBadgeText = when {
-                            !hasConfiguredNode && isSupported -> localizedLabel("Perlu Node", "Setup")
-                            holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
-                                "Ditahan ${liveSnapshot.chargeHoldTarget}%",
-                                "Held ${liveSnapshot.chargeHoldTarget}%"
+                            !hasConfiguredNode && isSupported -> stringResource(R.string.battery_hold_badge_setup)
+                            holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> stringResource(
+                                R.string.battery_hold_badge_held,
+                                liveSnapshot.chargeHoldTarget
                             )
-                            holdFloorLive -> localizedLabel("Min 20%", "Min 20%")
-                            holdEngaged -> localizedLabel("Siaga", "Standby")
+                            holdFloorLive -> stringResource(R.string.battery_hold_badge_min)
+                            holdEngaged -> stringResource(R.string.battery_status_standby)
                             else -> null
                         }
                         val holdBadgeBg by animateColorAsState(
@@ -1041,40 +1033,26 @@ fun BatteryScreen(
                         )
 
                         val holdDescription = when {
-                            !hasConfiguredNode && isSupported -> localizedLabel(
-                                "Atur jalur kontrol daya melalui Kalibrasi Node terlebih dahulu.",
-                                "Configure a power control path in Node Calibration first."
+                            !hasConfiguredNode && isSupported -> stringResource(R.string.battery_hold_desc_need_node)
+                            holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> stringResource(
+                                R.string.battery_hold_desc_active,
+                                liveSnapshot.chargeHoldTarget
                             )
-                            holdActiveLive && liveSnapshot.chargeHoldTarget > 0 -> localizedLabel(
-                                "Pengisian daya dijeda pada ${liveSnapshot.chargeHoldTarget}% selama sesi aktif. Pengisian berlanjut otomatis apabila kapasitas turun 2% atau aplikasi ditutup.",
-                                "Charging is paused at ${liveSnapshot.chargeHoldTarget}% for this session. Resumes automatically on a 2% drop or when exiting the app."
-                            )
-                            holdFloorLive -> localizedLabel(
-                                "Kapasitas baterai berada di bawah batas minimal 20%. Pengisian dilanjutkan hingga melewati batas tersebut.",
-                                "Battery level is below the 20% minimum. Charging continues until clearing this threshold."
-                            )
-                            else -> localizedLabel(
-                                "Menjeda pengisian daya pada tingkat baterai saat ini ketika aplikasi atau gim berjalan dengan pengisi daya terpasang. Pengecualian per aplikasi dapat diatur di tab Aplikasi.",
-                                "Pauses charging at the current battery level while an active app or game runs on charger. Per-app overrides can be set in Apps."
-                            )
+                            holdFloorLive -> stringResource(R.string.battery_hold_desc_floor)
+                            else -> stringResource(R.string.battery_hold_desc_idle)
                         }
 
                         val compatSubtitle = when {
-                            calibrationSnapshot.isRunning -> localizedLabel(
-                                "Mengkalibrasi (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})...",
-                                "Calibrating (${calibrationSnapshot.step}/${calibrationSnapshot.total.coerceAtLeast(1)})..."
+                            calibrationSnapshot.isRunning -> stringResource(
+                                R.string.battery_calib_running_format,
+                                calibrationSnapshot.step,
+                                calibrationSnapshot.total.coerceAtLeast(1)
                             )
-                            supportState == ChargeSupportState.CHECKING -> localizedLabel(
-                                "Memindai jalur kontrol pengisian...",
-                                "Probing charge control paths..."
-                            )
-                            isUnsupported -> localizedLabel(
-                                "Kernel tidak menyediakan node pengisian",
-                                "Kernel exposes no charge control node"
-                            )
-                            !hasConfiguredNode -> localizedLabel(
-                                "${availableNodes.size} node terdeteksi • Ketuk untuk atur",
-                                "${availableNodes.size} nodes detected • Tap to configure"
+                            supportState == ChargeSupportState.CHECKING -> stringResource(R.string.battery_calib_probing)
+                            isUnsupported -> stringResource(R.string.battery_calib_no_node)
+                            !hasConfiguredNode -> stringResource(
+                                R.string.battery_calib_nodes_detected,
+                                availableNodes.size
                             )
                             else -> friendlyNodeName(nodePath)
                         }
@@ -1143,7 +1121,7 @@ fun BatteryScreen(
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = localizedLabel("Kalibrasi Node", "Node Calibration"),
+                                            text = stringResource(R.string.calib_title),
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.SemiBold,
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1197,7 +1175,7 @@ fun BatteryScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = localizedLabel("Atur", "Setup"),
+                                                text = stringResource(R.string.battery_action_setup),
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = FontWeight.SemiBold,
                                                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1386,7 +1364,7 @@ fun BatteryScreen(
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             BatterySectionHeader(
-                                title = localizedLabel("Kontrol Pengisian", "Charge Control")
+                                title = stringResource(R.string.battery_section_charge_control)
                             )
 
                             Column(
@@ -1439,7 +1417,7 @@ fun BatteryScreen(
                                                 }
 
                                                 Text(
-                                                    text = localizedLabel("Batas Pengisian", "Charge Limit"),
+                                                    text = stringResource(R.string.battery_charge_limit),
                                                     style = MaterialTheme.typography.titleMedium.copy(
                                                         fontWeight = FontWeight.SemiBold,
                                                         platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1568,11 +1546,13 @@ fun BatteryScreen(
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
-                                                            text = if (fcCoolingNow) {
-                                                                localizedLabel("Mendinginkan", "Cooling")
-                                                            } else {
-                                                                localizedLabel("Ditahan", "Held")
-                                                            },
+                                                            text = stringResource(
+                                                                if (fcCoolingNow) {
+                                                                    R.string.battery_fc_cooling
+                                                                } else {
+                                                                    R.string.battery_fc_held
+                                                                }
+                                                            ),
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontWeight = FontWeight.SemiBold,
                                                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1607,10 +1587,7 @@ fun BatteryScreen(
                                         }
 
                                         Text(
-                                            text = localizedLabel(
-                                                "Melonggarkan pembatasan termal selama pengisian daya agar kecepatan tetap mendekati kapasitas bawaan perangkat keras. Suhu perangkat dapat meningkat selama proses pengisian.",
-                                                "Relaxes thermal throttling while charging so input stays closer to hardware capability. Device temperature may increase during charging."
-                                            ),
+                                            text = stringResource(R.string.battery_fc_desc),
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 lineHeight = 18.sp
                                             ),
@@ -1672,7 +1649,7 @@ fun BatteryScreen(
                                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
                                                     Text(
-                                                        text = localizedLabel("Batas Suhu", "Temp Limit"),
+                                                        text = stringResource(R.string.battery_fc_temp_limit),
                                                         style = MaterialTheme.typography.titleMedium.copy(
                                                             fontWeight = FontWeight.SemiBold,
                                                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1683,12 +1660,13 @@ fun BatteryScreen(
                                                     )
                                                     Text(
                                                         text = if (fcTempLimitEnabled) {
-                                                            localizedLabel(
-                                                                "Turun di ${fcTempMax}°C · Lanjut ${fcTempResume}°C",
-                                                                "Cool at ${fcTempMax}°C · Resume ${fcTempResume}°C"
+                                                            stringResource(
+                                                                R.string.battery_fc_temp_summary,
+                                                                fcTempMax,
+                                                                fcTempResume
                                                             )
                                                         } else {
-                                                            localizedLabel("Tanpa batas suhu", "No thermal limit")
+                                                            stringResource(R.string.battery_fc_temp_unlimited)
                                                         },
                                                         style = MaterialTheme.typography.labelSmall.copy(
                                                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1748,7 +1726,7 @@ fun BatteryScreen(
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         Text(
-                                                            text = localizedLabel("Batas Maksimal", "Max Temp"),
+                                                            text = stringResource(R.string.battery_fc_temp_max),
                                                             style = MaterialTheme.typography.labelLarge.copy(
                                                                 fontWeight = FontWeight.Medium
                                                             ),
@@ -1810,7 +1788,7 @@ fun BatteryScreen(
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         Text(
-                                                            text = localizedLabel("Lanjut di Suhu", "Resume Temp"),
+                                                            text = stringResource(R.string.battery_fc_temp_resume),
                                                             style = MaterialTheme.typography.labelLarge.copy(
                                                                 fontWeight = FontWeight.Medium
                                                             ),
@@ -1861,9 +1839,10 @@ fun BatteryScreen(
                                                     )
 
                                                     Text(
-                                                        text = localizedLabel(
-                                                            "Saat suhu mencapai ${fcTempMax}°C, layanan termal dipulihkan sementara untuk menurunkan watt hingga baterai turun ke ${fcTempResume}°C.",
-                                                            "At ${fcTempMax}°C, thermal services are temporarily restored to lower wattage until battery cools down to ${fcTempResume}°C."
+                                                        text = stringResource(
+                                                            R.string.battery_fc_temp_desc,
+                                                            fcTempMax,
+                                                            fcTempResume
                                                         ),
                                                         style = MaterialTheme.typography.bodySmall.copy(
                                                             lineHeight = 17.sp
@@ -1904,7 +1883,7 @@ private fun BatteryGuideSheetContent() {
             .padding(bottom = 32.dp)
     ) {
         Text(
-            text = localizedLabel("Panduan Baterai", "Battery Guide"),
+            text = stringResource(R.string.battery_guide_title),
             style = MaterialTheme.typography.titleLarge.copy(
                 fontWeight = FontWeight.Bold
             ),
@@ -1923,65 +1902,38 @@ private fun BatteryGuideSheetContent() {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             BatteryGuideSection(
                 title = "ChargeHold",
-                subtitle = localizedLabel("Cara kerja", "How it works"),
+                subtitle = stringResource(R.string.battery_guide_how_it_works),
                 items = listOf(
-                    localizedLabel(
-                        "Saat aplikasi atau gim yang terdaftar dijalankan dengan pengisi daya terpasang, pengisian daya dijeda pada tingkat baterai saat itu guna menekan peningkatan suhu.",
-                        "When a tracked app or game runs while plugged in, charging is paused at the current battery level to help keep temperatures lower."
-                    ),
-                    localizedLabel(
-                        "Pengisian daya dilanjutkan secara otomatis apabila kapasitas turun 2% dari titik jeda, dan tidak pernah dijeda saat baterai berada di bawah 20%.",
-                        "Charging resumes automatically if battery level drops 2% below the hold point, and is never paused below 20%."
-                    ),
-                    localizedLabel(
-                        "Pengaturan per aplikasi (Default, Aktif, atau Nonaktif) dapat disesuaikan melalui tab Aplikasi.",
-                        "Per-app overrides (Default, On, or Off) can be configured from the Apps tab."
-                    )
+                    stringResource(R.string.battery_guide_hold_1),
+                    stringResource(R.string.battery_guide_hold_2),
+                    stringResource(R.string.battery_guide_hold_3)
                 )
             )
 
             BatteryGuideSection(
-                title = localizedLabel("Batas Pengisian", "Charge Limit"),
-                subtitle = localizedLabel("Cara kerja", "How it works"),
+                title = stringResource(R.string.battery_charge_limit),
+                subtitle = stringResource(R.string.battery_guide_how_it_works),
                 items = listOf(
-                    localizedLabel(
-                        "Atur penggeser pada rentang 20%–90% untuk membatasi pengisian daya harian, atau geser ke 100% untuk mengisi penuh secara normal.",
-                        "Set the slider between 20%–90% to cap daily charging, or move it to 100% for normal full charging."
-                    ),
-                    localizedLabel(
-                        "Pengisian daya kembali aktif setelah kapasitas turun 5% di bawah target guna mencegah siklus putus-sambung berulang.",
-                        "Charging resumes after a 5% drop below the target to prevent repeated start-stop cycles."
-                    )
+                    stringResource(R.string.battery_guide_limit_1),
+                    stringResource(R.string.battery_guide_limit_2)
                 )
             )
 
             BatteryGuideSection(
                 title = "Fast Charging",
-                subtitle = localizedLabel("Cara kerja", "How it works"),
+                subtitle = stringResource(R.string.battery_guide_how_it_works),
                 items = listOf(
-                    localizedLabel(
-                        "Hanya aktif ketika perangkat sedang mengisi daya, sehingga pengelolaan termal standar tetap berjalan normal saat pengisi daya tidak terpasang.",
-                        "Active only while charging, keeping standard thermal management untouched during unplugged use."
-                    ),
-                    localizedLabel(
-                        "Layanan termal dipulihkan secara otomatis saat kabel dilepas, baterai penuh, ChargeHold aktif, atau batas pengisian tercapai.",
-                        "Thermal services are restored automatically when unplugged, full, while ChargeHold is active, or once the charge limit is reached."
-                    ),
-                    localizedLabel(
-                        "Jika Batas Suhu diaktifkan, Fast Charging dijeda sementara (status Mendinginkan) saat suhu mencapai batas maksimal dan kembali aktif setelah baterai turun ke suhu lanjut.",
-                        "When Temp Limit is enabled, Fast Charging temporarily enters Cooling at the max temperature and resumes once the battery cools down to the resume temperature."
-                    )
+                    stringResource(R.string.battery_guide_fc_1),
+                    stringResource(R.string.battery_guide_fc_2),
+                    stringResource(R.string.battery_guide_fc_3)
                 )
             )
 
             BatteryGuideSection(
-                title = localizedLabel("Kalibrasi Node", "Node Calibration"),
-                subtitle = localizedLabel("Rekomendasi", "Recommendation"),
+                title = stringResource(R.string.calib_title),
+                subtitle = stringResource(R.string.battery_guide_recommendation),
                 items = listOf(
-                    localizedLabel(
-                        "Jalankan pemindaian saat pengisi daya terpasang dengan kapasitas baterai di bawah 95%, atau pilih dan uji node kernel satu per satu melalui daftar manual.",
-                        "Run a scan while plugged in below 95%, or select and test individual kernel nodes from the manual list."
-                    )
+                    stringResource(R.string.battery_guide_calib_1)
                 )
             )
         }
@@ -1989,10 +1941,7 @@ private fun BatteryGuideSheetContent() {
         Spacer(modifier = Modifier.height(22.dp))
 
         Text(
-            text = localizedLabel(
-                "Catatan: Beberapa komponen di layar ini tidak disolder permanen.",
-                "Note: Some components on this screen aren't permanently soldered."
-            ),
+            text = stringResource(R.string.battery_guide_note),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onSurfaceVariant.copy(alpha = 0.55f)
         )
@@ -2130,10 +2079,10 @@ private fun LiveWattageSparklineCard(
     val statusText = when {
         isPausedAtLimit && snapshot.chargeHoldState == "active" -> "ChargeHold"
         isPausedAtLimit && snapshot.runtimeMode == "bypass" -> "Bypass"
-        isPausedAtLimit -> localizedLabel("Terputus", "Cut-off")
-        isFlowing -> localizedLabel("Aktif", "Active")
-        snapshot.isPlugged -> localizedLabel("Siaga", "Standby")
-        else -> localizedLabel("Baterai", "Idle")
+        isPausedAtLimit -> stringResource(R.string.battery_status_cutoff)
+        isFlowing -> stringResource(R.string.opt_active)
+        snapshot.isPlugged -> stringResource(R.string.battery_status_standby)
+        else -> stringResource(R.string.battery_status_idle)
     }
 
     val badgeBg by animateColorAsState(
@@ -2193,7 +2142,7 @@ private fun LiveWattageSparklineCard(
 
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = localizedLabel("Daya Pengisian", "Charging Power"),
+                        text = stringResource(R.string.battery_charging_power),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -2329,7 +2278,7 @@ private fun LiveWattageSparklineCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             TelemetryMetricPill(
-                label = localizedLabel("Tegangan", "Voltage"),
+                label = stringResource(R.string.battery_metric_voltage),
                 value = if (snapshot.voltageV > 0f) {
                     String.format(Locale.US, "%.2f V", snapshot.voltageV)
                 } else {
@@ -2338,12 +2287,12 @@ private fun LiveWattageSparklineCard(
                 modifier = Modifier.weight(1f)
             )
             TelemetryMetricPill(
-                label = localizedLabel("Arus Masuk", "Input"),
+                label = stringResource(R.string.battery_metric_input),
                 value = "$displayedMa mA",
                 modifier = Modifier.weight(1f)
             )
             TelemetryMetricPill(
-                label = localizedLabel("Suhu", "Temp"),
+                label = stringResource(R.string.battery_metric_temp),
                 value = if (snapshot.tempC > 0f) {
                     String.format(Locale.US, "%.1f°C", snapshot.tempC)
                 } else {

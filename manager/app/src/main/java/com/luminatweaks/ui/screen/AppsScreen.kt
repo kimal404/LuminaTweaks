@@ -171,15 +171,6 @@ private object LuminaAppIconCache {
         }
 }
 
-@Composable
-private fun appsLocalizedLabel(id: String, en: String): String {
-    val isIndonesian = remember {
-        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
-        lang == "in" || lang == "id"
-    }
-    return if (isIndonesian) id else en
-}
-
 private fun buildAppMicroChips(
     cfg: AppProfileConfig,
     isGlobalLiteMode: Boolean,
@@ -459,9 +450,9 @@ fun AppsScreen(
                                         shadowElevation = 2.dp
                                     ) {
                                         val filterOptions = listOf(
-                                            AppFilterTab.ALL to appsLocalizedLabel("Semua Aplikasi", "All Apps"),
-                                            AppFilterTab.GAMES to appsLocalizedLabel("Hanya Game", "Games Only"),
-                                            AppFilterTab.SYSTEM to appsLocalizedLabel("Aplikasi Sistem", "System Apps")
+                                            AppFilterTab.ALL to stringResource(R.string.apps_filter_all),
+                                            AppFilterTab.GAMES to stringResource(R.string.apps_filter_games),
+                                            AppFilterTab.SYSTEM to stringResource(R.string.apps_filter_system)
                                         )
                                         filterOptions.forEach { (tab, label) ->
                                             val selected = activeFilter == tab
@@ -502,11 +493,13 @@ fun AppsScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = if (sortMode == AppSortMode.ACTIVE_FIRST) {
-                                                        appsLocalizedLabel("Urutkan: Nama (A–Z)", "Sort: Name (A–Z)")
-                                                    } else {
-                                                        appsLocalizedLabel("Urutkan: Aktif dulu", "Sort: Active first")
-                                                    },
+                                                    text = stringResource(
+                                                        if (sortMode == AppSortMode.ACTIVE_FIRST) {
+                                                            R.string.apps_sort_name
+                                                        } else {
+                                                            R.string.apps_sort_active_first
+                                                        }
+                                                    ),
                                                     style = MaterialTheme.typography.bodyMedium
                                                 )
                                             },
@@ -535,7 +528,7 @@ fun AppsScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = appsLocalizedLabel("Muat ulang", "Refresh"),
+                                                    text = stringResource(R.string.apps_refresh),
                                                     style = MaterialTheme.typography.bodyMedium
                                                 )
                                             },
@@ -711,10 +704,7 @@ fun AppsScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = appsLocalizedLabel(
-                                                    "Tidak ada aplikasi yang cocok",
-                                                    "No matching applications found"
-                                                ),
+                                                text = stringResource(R.string.apps_empty_no_match),
                                                 style = MaterialTheme.typography.bodyLarge,
                                                 fontWeight = FontWeight.Medium,
                                                 color = scheme.onSurfaceVariant
@@ -992,7 +982,7 @@ fun AppRowCard(
 
             AnimatedVisibility(visible = isEnabled) {
                 AospStatusPill(
-                    text = appsLocalizedLabel("Aktif", "Active"),
+                    text = stringResource(R.string.opt_active),
                     containerColor = scheme.primaryContainer,
                     contentColor = scheme.onPrimaryContainer
                 )
@@ -1024,11 +1014,13 @@ fun AppRowCard(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = if (isEnabled) {
-                                    appsLocalizedLabel("Nonaktifkan Profil", "Disable Profile")
-                                } else {
-                                    appsLocalizedLabel("Aktifkan Profil", "Enable Profile")
-                                },
+                                text = stringResource(
+                                    if (isEnabled) {
+                                        R.string.apps_disable_profile
+                                    } else {
+                                        R.string.apps_enable_profile
+                                    }
+                                ),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         },

@@ -472,135 +472,147 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "preferences_section") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsSectionLabel(text = stringResource(R.string.settings_section_preferences))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SettingsSwitchRow(
+                            index = 0,
+                            count = 5,
+                            icon = Icons.Rounded.Notifications,
+                            title = stringResource(R.string.settings_toast_notifications),
+                            subtitle = settingsLocalizedLabel(
+                                "Tampilkan pop-up singkat saat ganti profil & fitur",
+                                "Show brief pop-up on profile & feature switches"
+                            ),
+                            checked = isToastNotifications,
+                            onCheckedChange = { enabled ->
+                                toastTouchedByUser = true
+                                isToastNotifications = enabled
+                                SettingsUiCache.toastNotifications = enabled
+                                settingsPrefs.edit().putBoolean(KEY_CACHED_TOAST_NOTIF, enabled).apply()
+                                coroutineScope.launch {
+                                    ConfigRepository.setToastNotifications(enabled)
+                                }
+                            }
+                        )
+
+                        SettingsSwitchRow(
+                            index = 1,
+                            count = 5,
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = settingsLocalizedLabel(
+                                "Notifikasi Profil Aktif",
+                                "Active Profile Notifications"
+                            ),
+                            subtitle = settingsLocalizedLabel(
+                                "Tampilkan status profil aktif di panel notifikasi",
+                                "Show active profile status in notification shade"
+                            ),
+                            checked = isProfileNotifications,
+                            onCheckedChange = { enabled ->
+                                profileTouchedByUser = true
+                                isProfileNotifications = enabled
+                                SettingsUiCache.profileNotifications = enabled
+                                settingsPrefs.edit().putBoolean(KEY_CACHED_PROFILE_NOTIF, enabled).apply()
+                                coroutineScope.launch {
+                                    ConfigRepository.setProfileNotifications(enabled)
+                                }
+                            }
+                        )
+
+                        SettingsSwitchRow(
+                            index = 2,
+                            count = 5,
+                            icon = Icons.Rounded.Timer,
+                            title = settingsLocalizedLabel(
+                                "Grace Profile",
+                                "Grace Profile"
+                            ),
+                            subtitle = settingsLocalizedLabel(
+                                "Tahan profil 30 detik saat keluar aplikasi",
+                                "Keep active profile for 30s after leaving"
+                            ),
+                            checked = isBackgroundGrace,
+                            onCheckedChange = { enabled ->
+                                graceTouchedByUser = true
+                                isBackgroundGrace = enabled
+                                SettingsUiCache.backgroundGrace = enabled
+                                settingsPrefs.edit().putBoolean(KEY_CACHED_BACKGROUND_GRACE, enabled).apply()
+                                coroutineScope.launch {
+                                    ConfigRepository.setBackgroundGraceEnabled(enabled)
+                                }
+                            }
+                        )
+
+                        SettingsActionRow(
+                            index = 3,
+                            count = 5,
+                            icon = Icons.Rounded.Language,
+                            title = stringResource(R.string.settings_language),
+                            subtitle = if (currentLanguage == "en") {
+                                stringResource(R.string.language_english)
+                            } else {
+                                stringResource(R.string.language_indonesian)
+                            },
+                            highlightSubtitle = true,
+                            onClick = { showLanguageSheet = true }
+                        )
+
+                        SettingsActionRow(
+                            index = 4,
+                            count = 5,
+                            icon = Icons.Rounded.Security,
+                            title = stringResource(R.string.settings_compatibility),
+                            subtitle = stringResource(R.string.settings_compatibility_desc),
+                            onClick = openCompatibility
+                        )
+                    }
+                }
+            }
+
             item(key = "about_and_module") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SettingsSwitchRow(
-                        index = 0,
-                        count = 8,
-                        icon = Icons.Rounded.Notifications,
-                        title = stringResource(R.string.settings_toast_notifications),
-                        subtitle = settingsLocalizedLabel(
-                            "Tampilkan pop-up singkat saat ganti profil & fitur",
-                            "Show brief pop-up on profile & feature switches"
-                        ),
-                        checked = isToastNotifications,
-                        onCheckedChange = { enabled ->
-                            toastTouchedByUser = true
-                            isToastNotifications = enabled
-                            SettingsUiCache.toastNotifications = enabled
-                            settingsPrefs.edit().putBoolean(KEY_CACHED_TOAST_NOTIF, enabled).apply()
-                            coroutineScope.launch {
-                                ConfigRepository.setToastNotifications(enabled)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsSectionLabel(text = stringResource(R.string.settings_section_module))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SettingsActionRow(
+                            index = 0,
+                            count = 3,
+                            icon = Icons.Rounded.SystemUpdate,
+                            title = stringResource(R.string.module_update_title),
+                            subtitle = stringResource(R.string.module_update_subtitle),
+                            onClick = openModuleUpdate
+                        )
+
+                        SettingsActionRow(
+                            index = 1,
+                            count = 3,
+                            icon = Icons.Rounded.Info,
+                            title = stringResource(R.string.settings_about),
+                            subtitle = stringResource(
+                                R.string.settings_version_format,
+                                BuildConfig.VERSION_NAME.removeSuffix(".0")
+                            ),
+                            onClick = openAbout
+                        )
+
+                        SettingsActionRow(
+                            index = 2,
+                            count = 3,
+                            icon = Icons.Rounded.DeleteForever,
+                            title = stringResource(R.string.settings_module_uninstall_title),
+                            subtitle = stringResource(R.string.settings_module_uninstall_desc),
+                            enabled = !isUninstalling,
+                            accentColor = scheme.error,
+                            modifier = uninstallOrigin.trackedModifier(),
+                            onClick = {
+                                uninstallOriginPoint = uninstallOrigin.origin
+                                showUninstallDialog = true
                             }
-                        }
-                    )
-
-                    SettingsSwitchRow(
-                        index = 1,
-                        count = 8,
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = settingsLocalizedLabel(
-                            "Notifikasi Profil Aktif",
-                            "Active Profile Notifications"
-                        ),
-                        subtitle = settingsLocalizedLabel(
-                            "Tampilkan status profil aktif di panel notifikasi",
-                            "Show active profile status in notification shade"
-                        ),
-                        checked = isProfileNotifications,
-                        onCheckedChange = { enabled ->
-                            profileTouchedByUser = true
-                            isProfileNotifications = enabled
-                            SettingsUiCache.profileNotifications = enabled
-                            settingsPrefs.edit().putBoolean(KEY_CACHED_PROFILE_NOTIF, enabled).apply()
-                            coroutineScope.launch {
-                                ConfigRepository.setProfileNotifications(enabled)
-                            }
-                        }
-                    )
-
-                    SettingsSwitchRow(
-                        index = 2,
-                        count = 8,
-                        icon = Icons.Rounded.Timer,
-                        title = settingsLocalizedLabel(
-                            "Grace Profile",
-                            "Grace Profile"
-                        ),
-                        subtitle = settingsLocalizedLabel(
-                            "Tahan profil 30 detik saat keluar aplikasi",
-                            "Keep active profile for 30s after leaving"
-                        ),
-                        checked = isBackgroundGrace,
-                        onCheckedChange = { enabled ->
-                            graceTouchedByUser = true
-                            isBackgroundGrace = enabled
-                            SettingsUiCache.backgroundGrace = enabled
-                            settingsPrefs.edit().putBoolean(KEY_CACHED_BACKGROUND_GRACE, enabled).apply()
-                            coroutineScope.launch {
-                                ConfigRepository.setBackgroundGraceEnabled(enabled)
-                            }
-                        }
-                    )
-
-                    SettingsActionRow(
-                        index = 3,
-                        count = 8,
-                        icon = Icons.Rounded.Language,
-                        title = stringResource(R.string.settings_language),
-                        subtitle = if (currentLanguage == "en") {
-                            stringResource(R.string.language_english)
-                        } else {
-                            stringResource(R.string.language_indonesian)
-                        },
-                        highlightSubtitle = true,
-                        onClick = { showLanguageSheet = true }
-                    )
-
-                    SettingsActionRow(
-                        index = 4,
-                        count = 8,
-                        icon = Icons.Rounded.Security,
-                        title = stringResource(R.string.settings_compatibility),
-                        subtitle = stringResource(R.string.settings_compatibility_desc),
-                        onClick = openCompatibility
-                    )
-
-                    SettingsActionRow(
-                        index = 5,
-                        count = 8,
-                        icon = Icons.Rounded.SystemUpdate,
-                        title = stringResource(R.string.module_update_title),
-                        subtitle = stringResource(R.string.module_update_subtitle),
-                        onClick = openModuleUpdate
-                    )
-
-                    SettingsActionRow(
-                        index = 6,
-                        count = 8,
-                        icon = Icons.Rounded.Info,
-                        title = stringResource(R.string.settings_about),
-                        subtitle = stringResource(
-                            R.string.settings_version_format,
-                            BuildConfig.VERSION_NAME.removeSuffix(".0")
-                        ),
-                        onClick = openAbout
-                    )
-
-                    SettingsActionRow(
-                        index = 7,
-                        count = 8,
-                        icon = Icons.Rounded.DeleteForever,
-                        title = stringResource(R.string.settings_module_uninstall_title),
-                        subtitle = stringResource(R.string.settings_module_uninstall_desc),
-                        enabled = !isUninstalling,
-                        accentColor = scheme.error,
-                        modifier = uninstallOrigin.trackedModifier(),
-                        onClick = {
-                            uninstallOriginPoint = uninstallOrigin.origin
-                            showUninstallDialog = true
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -746,6 +758,21 @@ fun SettingsScreen(
             }
         },
         onDismiss = { showLogBottomSheet = false }
+    )
+}
+
+@Composable
+private fun SettingsSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
     )
 }
 

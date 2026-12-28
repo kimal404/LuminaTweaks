@@ -183,7 +183,7 @@ internal fun BenchmarkDetailView(
                     },
                     title = {
                         Text(
-                            text = localizedLabel("Detail Sesi", "Session Detail"),
+                            text = stringResource(R.string.bench_detail_title),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -199,7 +199,7 @@ internal fun BenchmarkDetailView(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CompareArrows,
-                                    contentDescription = "Compare",
+                                    contentDescription = stringResource(R.string.bench_action_compare),
                                     tint = scheme.onSurface,
                                     modifier = Modifier.size(22.dp)
                                 )
@@ -221,7 +221,7 @@ internal fun BenchmarkDetailView(
                                     if (!ok) {
                                         Toast.makeText(
                                             context,
-                                            localizedLabel("Gagal mengekspor CSV", "Failed to export CSV"),
+                                            context.getString(R.string.bench_export_csv_failed),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -231,7 +231,7 @@ internal fun BenchmarkDetailView(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Share,
-                                contentDescription = "Export CSV",
+                                contentDescription = stringResource(R.string.bench_action_export_csv),
                                 tint = scheme.onSurface,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -244,7 +244,7 @@ internal fun BenchmarkDetailView(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete",
+                                contentDescription = stringResource(R.string.bench_action_delete),
                                 tint = scheme.error,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -296,7 +296,7 @@ internal fun BenchmarkDetailView(
             }
 
             item(key = "frame_analysis_group") {
-                BenchSectionHeader(title = localizedLabel("Rincian Sesi", "Session Details"))
+                BenchSectionHeader(title = stringResource(R.string.bench_section_details))
                 SessionMetricsGroup(
                     session = session,
                     maxFps = maxFps,
@@ -308,7 +308,7 @@ internal fun BenchmarkDetailView(
             }
 
             item(key = "thermal_efficiency_group") {
-                BenchSectionHeader(title = localizedLabel("Termal & Efisiensi", "Thermal & Efficiency"))
+                BenchSectionHeader(title = stringResource(R.string.bench_section_thermal))
                 ThermalEfficiencyGroup(session = session)
             }
         }
@@ -419,19 +419,19 @@ private fun ThreeMetricAccentStrip(
         ) {
             AccentMetricColumn(
                 value = fmt1(session.avgFps),
-                label = "Avg FPS",
+                label = stringResource(R.string.bench_metric_avg_fps),
                 contentColor = fg,
                 modifier = Modifier.weight(1f)
             )
             AccentMetricColumn(
                 value = fmt1(session.onePercentLow),
-                label = "1% Low",
+                label = stringResource(R.string.bench_metric_one_percent_low),
                 contentColor = fg,
                 modifier = Modifier.weight(1f)
             )
             AccentMetricColumn(
                 value = "${fmt1(session.tempMax)}°C",
-                label = localizedLabel("Suhu Max", "Max Temp"),
+                label = stringResource(R.string.bench_metric_max_temp),
                 contentColor = fg,
                 modifier = Modifier.weight(1f)
             )
@@ -505,17 +505,18 @@ private fun SessionMetricsGroup(
         stablePct < 65 -> scheme.error
         else -> scheme.onSurface
     }
+    val minFpsBase = stringResource(R.string.bench_metric_min_fps)
     val minLabel = if (minPointIdx >= 0) {
-        "Min FPS · ${formatTimelineSec(minPointIdx)}"
+        "$minFpsBase · ${formatTimelineSec(minPointIdx)}"
     } else {
-        "Min FPS"
+        minFpsBase
     }
 
     val rows = buildList {
         if (session.profile.isNotBlank()) {
             add(
                 DetailRowItem(
-                    label = localizedLabel("Profil", "Profile"),
+                    label = stringResource(R.string.bench_metric_profile),
                     value = session.profile,
                     valueColor = scheme.onSurface,
                     bold = false
@@ -524,7 +525,7 @@ private fun SessionMetricsGroup(
         }
         add(
             DetailRowItem(
-                label = localizedLabel("Waktu", "Time"),
+                label = stringResource(R.string.bench_metric_time),
                 value = formatBenchDate(session.startMs),
                 valueColor = scheme.onSurface,
                 bold = false
@@ -532,7 +533,7 @@ private fun SessionMetricsGroup(
         )
         add(
             DetailRowItem(
-                label = localizedLabel("Durasi", "Duration"),
+                label = stringResource(R.string.bench_metric_duration),
                 value = formatBenchDuration(session.durationS),
                 valueColor = scheme.onSurface,
                 bold = false
@@ -541,7 +542,7 @@ private fun SessionMetricsGroup(
         if (session.timeline.isNotEmpty()) {
             add(
                 DetailRowItem(
-                    label = localizedLabel("Stabilitas (≥$highThreshold FPS)", "Stability (≥$highThreshold FPS)"),
+                    label = stringResource(R.string.bench_metric_stability_format, highThreshold),
                     value = "$stablePct%",
                     valueColor = stabilityColor
                 )
@@ -549,7 +550,7 @@ private fun SessionMetricsGroup(
         }
         add(
             DetailRowItem(
-                label = "Max FPS",
+                label = stringResource(R.string.bench_metric_max_fps),
                 value = fmt1(maxFps),
                 valueColor = scheme.primary
             )
@@ -564,21 +565,21 @@ private fun SessionMetricsGroup(
         )
         add(
             DetailRowItem(
-                label = localizedLabel("Konsistensi 1% Low", "1% Low Consistency"),
+                label = stringResource(R.string.bench_metric_consistency),
                 value = "$consistencyPct%",
                 valueColor = if (consistencyPct < 65) scheme.error else scheme.onSurface
             )
         )
         add(
             DetailRowItem(
-                label = "Frametime",
+                label = stringResource(R.string.bench_metric_frametime),
                 value = "${fmt1(session.avgFrametimeMs)} ms",
                 valueColor = scheme.onSurface
             )
         )
         add(
             DetailRowItem(
-                label = "Jank",
+                label = stringResource(R.string.bench_metric_jank),
                 value = "${session.jankCount}",
                 valueColor = if (session.jankCount > 20) scheme.error else scheme.onSurface
             )
@@ -622,7 +623,7 @@ private fun ThermalEfficiencyGroup(
     val rows = buildList {
         add(
             DetailRowItem(
-                label = localizedLabel("Suhu Rata-rata", "Avg Temperature"),
+                label = stringResource(R.string.bench_metric_avg_temp),
                 value = "${fmt1(session.tempAvg)}°C",
                 valueColor = scheme.onSurface
             )
@@ -630,7 +631,7 @@ private fun ThermalEfficiencyGroup(
         if (firstTemp != null && session.tempMax > 0f) {
             add(
                 DetailRowItem(
-                    label = localizedLabel("Rentang Suhu", "Temp Range"),
+                    label = stringResource(R.string.bench_metric_temp_range),
                     value = "${fmt1(firstTemp)}° – ${fmt1(session.tempMax)}°C",
                     valueColor = scheme.onSurface
                 )
@@ -639,7 +640,7 @@ private fun ThermalEfficiencyGroup(
         if (deltaTemp != null) {
             add(
                 DetailRowItem(
-                    label = localizedLabel("Kenaikan Suhu", "Temp Rise"),
+                    label = stringResource(R.string.bench_metric_temp_rise),
                     value = "+${fmt1(deltaTemp)}°C",
                     valueColor = if (hotThermal) scheme.error else scheme.primary
                 )
@@ -654,7 +655,7 @@ private fun ThermalEfficiencyGroup(
             }
             add(
                 DetailRowItem(
-                    label = localizedLabel("Baterai", "Battery"),
+                    label = stringResource(R.string.battery_title),
                     value = "${session.battStart}% → ${session.battEnd}%$deltaLabel",
                     valueColor = if (drop >= 5) scheme.error else scheme.onSurface
                 )
@@ -663,7 +664,7 @@ private fun ThermalEfficiencyGroup(
         if (hasPower) {
             add(
                 DetailRowItem(
-                    label = localizedLabel("Daya Rata-rata", "Avg Power"),
+                    label = stringResource(R.string.bench_metric_avg_power),
                     value = "${fmt1(session.powerAvgW)} W",
                     valueColor = scheme.onSurface
                 )
@@ -784,8 +785,8 @@ private fun InteractiveTelemetryChartCard(
 
     val metricOptions = listOf(
         Triple(ChartSeriesMetric.FPS, "FPS", scheme.primary),
-        Triple(ChartSeriesMetric.TEMP, localizedLabel("Suhu", "Temp"), scheme.error),
-        Triple(ChartSeriesMetric.FRAMETIME, "Frametime", scheme.tertiary)
+        Triple(ChartSeriesMetric.TEMP, stringResource(R.string.battery_metric_temp), scheme.error),
+        Triple(ChartSeriesMetric.FRAMETIME, stringResource(R.string.bench_metric_frametime), scheme.tertiary)
     )
 
     Surface(
@@ -851,7 +852,7 @@ private fun InteractiveTelemetryChartCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
-                            contentDescription = localizedLabel("Pilih metrik", "Select metrics"),
+                            contentDescription = stringResource(R.string.bench_select_metrics),
                             tint = triggerFg,
                             modifier = Modifier.size(15.dp)
                         )
@@ -945,7 +946,7 @@ private fun InteractiveTelemetryChartCard(
 
             if (timeline.size < 2) {
                 Text(
-                    text = localizedLabel("Data timeline terlalu singkat", "Timeline too short"),
+                    text = stringResource(R.string.bench_timeline_too_short),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant
                 )
@@ -1318,9 +1319,9 @@ private fun InteractiveTelemetryChartCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = localizedLabel(
-                        "${formatCompactFrames(session.frames)} Frame",
-                        "${formatCompactFrames(session.frames)} Frames"
+                    text = stringResource(
+                        R.string.bench_frames_format,
+                        formatCompactFrames(session.frames)
                     ),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
@@ -1361,7 +1362,7 @@ private fun ComparePickerSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = localizedLabel("Bandingkan dengan Sesi", "Compare with Session"),
+                text = stringResource(R.string.bench_compare_pick_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface
@@ -1456,7 +1457,7 @@ internal fun BenchmarkCompareView(
                     },
                     title = {
                         Text(
-                            text = localizedLabel("Bandingkan Sesi", "Compare Sessions"),
+                            text = stringResource(R.string.bench_compare_title),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1509,7 +1510,7 @@ internal fun BenchmarkCompareView(
             }
 
             item(key = "compare_chart") {
-                BenchSectionHeader(title = localizedLabel("Kurva FPS", "FPS Curve"))
+                BenchSectionHeader(title = stringResource(R.string.bench_section_fps_curve))
                 CompareTimelineCard(first = first, second = second)
             }
 
@@ -1521,7 +1522,7 @@ internal fun BenchmarkCompareView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = localizedLabel("Perbandingan Metrik", "Metrics Comparison"),
+                        text = stringResource(R.string.bench_section_metrics_compare),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = scheme.primary,
                         maxLines = 1,
@@ -1541,7 +1542,7 @@ internal fun BenchmarkCompareView(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = localizedLabel("Sesi A", "Session A"),
+                            text = stringResource(R.string.bench_session_a),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = scheme.primary,
                             maxLines = 1
@@ -1560,7 +1561,7 @@ internal fun BenchmarkCompareView(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = localizedLabel("Sesi B", "Session B"),
+                            text = stringResource(R.string.bench_session_b),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = scheme.tertiary,
                             maxLines = 1
@@ -1572,15 +1573,15 @@ internal fun BenchmarkCompareView(
                 val showPower = first.powerAvgW > 0.05f || second.powerAvgW > 0.05f
                 val rowCount = if (showPower) 8 else 7
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    CompareMetricRow(0, rowCount, "Avg FPS", first.avgFps, second.avgFps, "", higherIsBetter = true)
-                    CompareMetricRow(1, rowCount, "1% Low", first.onePercentLow, second.onePercentLow, "", higherIsBetter = true)
-                    CompareMetricRow(2, rowCount, "Max FPS", maxA, maxB, "", higherIsBetter = true)
-                    CompareMetricRow(3, rowCount, "Min FPS", first.minFps, second.minFps, "", higherIsBetter = true)
-                    CompareMetricRow(4, rowCount, "Frametime", first.avgFrametimeMs, second.avgFrametimeMs, " ms", higherIsBetter = false)
-                    CompareMetricRow(5, rowCount, "Jank", first.jankCount.toFloat(), second.jankCount.toFloat(), "", higherIsBetter = false, isInt = true)
-                    CompareMetricRow(6, rowCount, localizedLabel("Suhu Max", "Max Temp"), first.tempMax, second.tempMax, "°C", higherIsBetter = false)
+                    CompareMetricRow(0, rowCount, stringResource(R.string.bench_metric_avg_fps), first.avgFps, second.avgFps, "", higherIsBetter = true)
+                    CompareMetricRow(1, rowCount, stringResource(R.string.bench_metric_one_percent_low), first.onePercentLow, second.onePercentLow, "", higherIsBetter = true)
+                    CompareMetricRow(2, rowCount, stringResource(R.string.bench_metric_max_fps), maxA, maxB, "", higherIsBetter = true)
+                    CompareMetricRow(3, rowCount, stringResource(R.string.bench_metric_min_fps), first.minFps, second.minFps, "", higherIsBetter = true)
+                    CompareMetricRow(4, rowCount, stringResource(R.string.bench_metric_frametime), first.avgFrametimeMs, second.avgFrametimeMs, " ms", higherIsBetter = false)
+                    CompareMetricRow(5, rowCount, stringResource(R.string.bench_metric_jank), first.jankCount.toFloat(), second.jankCount.toFloat(), "", higherIsBetter = false, isInt = true)
+                    CompareMetricRow(6, rowCount, stringResource(R.string.bench_metric_max_temp), first.tempMax, second.tempMax, "°C", higherIsBetter = false)
                     if (showPower) {
-                        CompareMetricRow(7, rowCount, localizedLabel("Daya Avg", "Avg Power"), first.powerAvgW, second.powerAvgW, " W", higherIsBetter = false)
+                        CompareMetricRow(7, rowCount, stringResource(R.string.bench_metric_avg_power_short), first.powerAvgW, second.powerAvgW, " W", higherIsBetter = false)
                     }
                 }
             }
@@ -1846,16 +1847,13 @@ private fun DeleteSessionSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = localizedLabel("Hapus sesi benchmark?", "Delete benchmark session?"),
+                text = stringResource(R.string.bench_delete_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface
             )
             Text(
-                text = localizedLabel(
-                    "Data sesi untuk $appLabel akan dihapus permanen.",
-                    "Session data for $appLabel will be permanently deleted."
-                ),
+                text = stringResource(R.string.bench_delete_desc, appLabel),
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
@@ -1870,7 +1868,7 @@ private fun DeleteSessionSheet(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text(localizedLabel("Batal", "Cancel"))
+                    Text(stringResource(R.string.action_cancel))
                 }
                 Button(
                     onClick = onConfirm,
@@ -1883,7 +1881,7 @@ private fun DeleteSessionSheet(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text(localizedLabel("Hapus", "Delete"))
+                    Text(stringResource(R.string.bench_action_delete))
                 }
             }
         }

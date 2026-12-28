@@ -198,7 +198,7 @@ internal fun BatteryCalibrationScreen(
                     },
                     title = {
                         Text(
-                            text = localizedLabel("Kalibrasi Node", "Node Calibration"),
+                            text = stringResource(R.string.calib_title),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -283,7 +283,7 @@ internal fun BatteryCalibrationScreen(
                                     text = if (configured) {
                                         friendlyNodeName(activeNodePath)
                                     } else {
-                                        localizedLabel("Belum Dikalibrasi", "Not Calibrated")
+                                        stringResource(R.string.calib_not_calibrated)
                                     },
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
@@ -294,17 +294,13 @@ internal fun BatteryCalibrationScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (configured) {
-                                        localizedLabel(
-                                            "Node utama aktif • ChargeHold & Batas Pengisian",
-                                            "Active primary node • ChargeHold & Charge Limit"
-                                        )
-                                    } else {
-                                        localizedLabel(
-                                            "Deteksi jalur kontrol pengisian terbaik otomatis",
-                                            "Automatically detects the best charge control path"
-                                        )
-                                    },
+                                    text = stringResource(
+                                        if (configured) {
+                                            R.string.calib_active_primary_desc
+                                        } else {
+                                            R.string.calib_auto_detect_desc
+                                        }
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = scheme.onSurfaceVariant
                                 )
@@ -330,18 +326,20 @@ internal fun BatteryCalibrationScreen(
                         }
 
                         if (calibration.isRunning) {
-                            val phaseLabel = when (calibration.phase) {
-                                "sampling_baseline" -> localizedLabel("Mengukur arus awal...", "Measuring baseline...")
-                                "fast_fail" -> localizedLabel("Memeriksa respons sistem...", "Checking system response...")
-                                "trend_check" -> localizedLabel("Memantau penurunan arus...", "Monitoring current drop...")
-                                "settling" -> localizedLabel("Menunggu arus stabil...", "Waiting for current to settle...")
-                                "recovering" -> localizedLabel("Memulihkan arus...", "Recovering current...")
-                                else -> localizedLabel("Menguji jalur...", "Testing path...")
-                            }
+                            val phaseLabel = stringResource(
+                                when (calibration.phase) {
+                                    "sampling_baseline" -> R.string.calib_phase_baseline
+                                    "fast_fail" -> R.string.calib_phase_fast_fail
+                                    "trend_check" -> R.string.calib_phase_trend_check
+                                    "settling" -> R.string.calib_phase_settling
+                                    "recovering" -> R.string.calib_phase_recovering
+                                    else -> R.string.calib_phase_testing
+                                }
+                            )
                             val currentName = if (!calibration.node.isNullOrBlank()) {
                                 friendlyNodeName(calibration.node, calibration.label)
                             } else {
-                                localizedLabel("Persiapan", "Preparing")
+                                stringResource(R.string.calib_preparing)
                             }
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -424,20 +422,17 @@ internal fun BatteryCalibrationScreen(
                                     .height(46.dp),
                                 shape = CircleShape
                             ) {
-                                Text(localizedLabel("Hentikan", "Stop"))
+                                Text(stringResource(R.string.calib_stop))
                             }
                         } else {
                             if (isDaemonOffline) {
                                 BatteryWarningBanner(
-                                    title = localizedLabel("Daemon luminad tidak aktif", "luminad daemon offline"),
-                                    description = localizedLabel(
-                                        "Aktifkan daemon terlebih dahulu sebelum menjalankan kalibrasi.",
-                                        "Start the daemon before running calibration."
-                                    )
+                                    title = stringResource(R.string.calib_daemon_offline_title),
+                                    description = stringResource(R.string.calib_daemon_offline_desc)
                                 )
                             } else if (calibration.state == "failed" && !calibration.error.isNullOrBlank()) {
                                 BatteryWarningBanner(
-                                    title = localizedLabel("Kalibrasi gagal", "Calibration failed"),
+                                    title = stringResource(R.string.calib_failed_title),
                                     description = localizeCalibrationError(calibration.error)
                                 )
                             }
@@ -457,11 +452,13 @@ internal fun BatteryCalibrationScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (configured) {
-                                        localizedLabel("Kalibrasi Ulang", "Recalibrate")
-                                    } else {
-                                        localizedLabel("Mulai Kalibrasi", "Start Calibration")
-                                    },
+                                    text = stringResource(
+                                        if (configured) {
+                                            R.string.calib_recalibrate
+                                        } else {
+                                            R.string.calib_start
+                                        }
+                                    ),
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     maxLines = 1
                                 )
@@ -469,13 +466,10 @@ internal fun BatteryCalibrationScreen(
 
                             if (!canRunDiag && !isDaemonOffline) {
                                 val hintText = when {
-                                    !liveSnapshot.isPlugged -> localizedLabel(
-                                        "Colokkan charger (baterai < 95%) untuk memulai kalibrasi",
-                                        "Plug in a charger (battery < 95%) to start calibration"
-                                    )
-                                    liveSnapshot.percent >= 95 -> localizedLabel(
-                                        "Baterai ${liveSnapshot.percent}% terlalu penuh, uji saat di bawah 95%",
-                                        "Battery ${liveSnapshot.percent}% is too full, test below 95%"
+                                    !liveSnapshot.isPlugged -> stringResource(R.string.calib_hint_plug_in)
+                                    liveSnapshot.percent >= 95 -> stringResource(
+                                        R.string.calib_hint_too_full,
+                                        liveSnapshot.percent
                                     )
                                     else -> ""
                                 }
@@ -532,7 +526,7 @@ internal fun BatteryCalibrationScreen(
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = localizedLabel("Pilih Manual", "Manual Selection"),
+                                        text = stringResource(R.string.calib_manual_title),
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -540,9 +534,9 @@ internal fun BatteryCalibrationScreen(
                                         color = scheme.onSurface
                                     )
                                     Text(
-                                        text = localizedLabel(
-                                            "${availableNodes.size} node tersedia • Pilih 1 node utama",
-                                            "${availableNodes.size} nodes available • Pick 1 primary node"
+                                        text = stringResource(
+                                            R.string.calib_manual_subtitle,
+                                            availableNodes.size
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = scheme.onSurfaceVariant
@@ -600,13 +594,13 @@ internal fun BatteryCalibrationScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = localizedLabel("Filter", "Filter"),
+                                            text = stringResource(R.string.calib_filter_label),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = scheme.onSurfaceVariant,
                                             modifier = Modifier.padding(start = 4.dp, end = 2.dp)
                                         )
                                         listOf(
-                                            "all" to localizedLabel("Semua", "All"),
+                                            "all" to stringResource(R.string.calib_filter_all),
                                             "bypass" to "Bypass",
                                             "cut" to "Cut"
                                         ).forEach { (keyName, label) ->
@@ -861,11 +855,13 @@ private fun StaggeredNodeRow(
                     if (testResult != null) {
                         val passed = testResult.outcome == "passed"
                         Text(
-                            text = if (passed) {
-                                localizedLabel("Lolos", "Pass")
-                            } else {
-                                localizedLabel("Gagal", "Fail")
-                            },
+                            text = stringResource(
+                                if (passed) {
+                                    R.string.calib_result_pass
+                                } else {
+                                    R.string.calib_result_fail
+                                }
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -895,7 +891,7 @@ private fun StaggeredNodeRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = localizedLabel("Uji Node", "Test Node"),
+                    contentDescription = stringResource(R.string.calib_test_node),
                     tint = if (canTestItem) {
                         if (selected) scheme.onPrimaryContainer else scheme.primary
                     } else {
@@ -908,43 +904,27 @@ private fun StaggeredNodeRow(
     }
 }
 
+@Composable
 private fun localizeCalibrationReason(reason: String): String {
     return when (reason) {
-        "current_stopped" -> localizedLabel("Arus berhenti", "Current stopped")
-        "write_rejected" -> localizedLabel("Ditolak kernel", "Rejected by kernel")
-        "kernel_reverted" -> localizedLabel("Direset ulang kernel", "Reverted by kernel")
-        "no_current_drop" -> localizedLabel("Arus tidak turun", "Current did not drop")
-        "timeout_leak" -> localizedLabel("Arus masih bocor (15s)", "Current still flowing (15s)")
+        "current_stopped" -> stringResource(R.string.calib_reason_current_stopped)
+        "write_rejected" -> stringResource(R.string.calib_reason_write_rejected)
+        "kernel_reverted" -> stringResource(R.string.calib_reason_kernel_reverted)
+        "no_current_drop" -> stringResource(R.string.calib_reason_no_current_drop)
+        "timeout_leak" -> stringResource(R.string.calib_reason_timeout_leak)
         else -> reason
     }
 }
 
+@Composable
 private fun localizeCalibrationError(error: String): String {
     return when (error) {
-        "UNPLUGGED" -> localizedLabel(
-            "Colokkan charger terlebih dahulu sebelum memulai pengujian.",
-            "Plug in a charger before starting diagnostics."
-        )
-        "UNPLUGGED_MID_TEST" -> localizedLabel(
-            "Kabel charger terlepas di tengah pengujian.",
-            "Charger cable was unplugged during diagnostics."
-        )
-        "SOC_TOO_HIGH" -> localizedLabel(
-            "Kapasitas baterai terlalu penuh (>= 95%). Uji saat baterai di bawah 95%.",
-            "Battery level is too high (>= 95%). Run diagnostics below 95%."
-        )
-        "NOT_CHARGING" -> localizedLabel(
-            "Status baterai tidak sedang mengisi daya.",
-            "Battery is not actively charging."
-        )
-        "LOW_BASELINE_CURRENT" -> localizedLabel(
-            "Arus masuk awal terlalu kecil (< 300 mA) untuk diukur secara akurat.",
-            "Initial charging current is too low (< 300 mA) for reliable measurement."
-        )
-        "NO_CANDIDATES", "NO_EFFECTIVE_SWITCH" -> localizedLabel(
-            "Tidak ditemukan node pemutus arus yang efektif pada kernel dan charger saat ini.",
-            "No effective charge cut-off node was found for this kernel and charger."
-        )
+        "UNPLUGGED" -> stringResource(R.string.calib_err_unplugged)
+        "UNPLUGGED_MID_TEST" -> stringResource(R.string.calib_err_unplugged_mid_test)
+        "SOC_TOO_HIGH" -> stringResource(R.string.calib_err_soc_too_high)
+        "NOT_CHARGING" -> stringResource(R.string.calib_err_not_charging)
+        "LOW_BASELINE_CURRENT" -> stringResource(R.string.calib_err_low_baseline)
+        "NO_CANDIDATES", "NO_EFFECTIVE_SWITCH" -> stringResource(R.string.calib_err_no_candidates)
         else -> error
     }
 }

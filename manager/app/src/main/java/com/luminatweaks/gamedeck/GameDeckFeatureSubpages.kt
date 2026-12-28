@@ -86,6 +86,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -194,7 +195,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.luminaHazeHeader
+import com.luminatweaks.ui.component.TouchOriginDialog
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.ui.component.rememberDialogOrigin
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
@@ -2147,6 +2150,8 @@ internal fun MappingSettingsSubpage(
     var renameTarget by remember { mutableStateOf<ManagerRenameTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<ManagerDeleteTarget?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
+    val importOrigin = rememberDialogOrigin()
+    var importOriginPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
 
     val savedMsgFmt = deckLabel("Tersimpan: Download/LuminaTweaks/%s", "Saved: Download/LuminaTweaks/%s")
     val saveErrMsg = deckLabel("Gagal menyimpan preset", "Failed to save preset")
@@ -2159,93 +2164,107 @@ internal fun MappingSettingsSubpage(
         "Imported: %1\$d macros, %2\$d triggers (%3\$d skipped)"
     )
 
+    val hasItems = config.macros.isNotEmpty() || standaloneTriggers.isNotEmpty()
+
     DeckSubpageScaffold(
         title = deckLabel("Mapping & makro", "Mapping & macro"),
         navBottomInset = navBottomInset,
-        onBack = onBack,
-        actions = {
-            TextButton(
-                onClick = {
-                    onTick()
-                    showImportDialog = true
-                }
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.FileUpload,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(deckLabel("Impor", "Import"))
-            }
-        }
+        onBack = onBack
     ) {
-        item(key = "mp_hint") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = deckGroupedShape(0, 2, outer = 26.dp, inner = 4.dp),
-                    color = scheme.surfaceContainerHigh
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        item(key = "mp_import_hero") {
+            val importSource = remember { MutableInteractionSource() }
+            Row(
+                modifier = importOrigin
+                    .trackedModifier()
+                    .fillMaxWidth()
+                    .then(pressScale(importSource, 0.985f))
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(scheme.primaryContainer)
+                    .semantics { role = Role.Button }
+                    .clickable(
+                        interactionSource = importSource,
+                        indication = null
                     ) {
-                        DeckSquircleIcon(icon = Icons.Rounded.Gesture, active = config.enabled)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = deckLabel("Kelola makro & trigger", "Manage macros & triggers"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface
-                            )
-                            Text(
-                                text = deckLabel(
-                                    "Rekam makro baru dan atur posisi tombol langsung dari Side Panel saat bermain.",
-                                    "Record new macros and reposition buttons directly from the Side Panel in-game."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                DeckConnectedActionRow(
-                    index = 1,
-                    count = 2,
-                    icon = Icons.Rounded.FileUpload,
-                    title = deckLabel("Impor preset", "Import preset"),
-                    subtitle = deckLabel(
-                        "Tempel kode LUMINA-MACRO atau pilih file .json",
-                        "Paste a LUMINA-MACRO code or pick a .json file"
-                    ),
-                    onClick = {
                         onTick()
+                        importOriginPoint = importOrigin.origin
                         showImportDialog = true
                     }
-                )
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(scheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileUpload,
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = deckLabel("Impor preset", "Import preset"),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = subpageNoFontPadding
+                        ),
+                        color = scheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = deckLabel(
+                            "Tempel kode LUMINA-MACRO atau pilih file .json",
+                            "Paste a LUMINA-MACRO code or pick a .json file"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(scheme.onPrimaryContainer.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
-        if (config.macros.isEmpty() && standaloneTriggers.isEmpty()) {
+        if (!hasItems) {
             item(key = "mp_empty") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(28.dp))
                         .background(scheme.surfaceContainerLow)
-                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                        .padding(horizontal = 24.dp, vertical = 30.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
                             .background(scheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center
@@ -2260,34 +2279,19 @@ internal fun MappingSettingsSubpage(
                     Text(
                         text = deckLabel("Belum ada makro atau trigger", "No macros or triggers yet"),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = deckLabel(
-                            "Buka Side Panel saat bermain game untuk mulai merekam makro, atau impor preset yang sudah ada.",
-                            "Open Side Panel during gameplay to record a macro, or import an existing preset."
+                            "Rekam makro dari Side Panel saat bermain, atau impor preset lewat kartu di atas.",
+                            "Record a macro from Side Panel while gaming, or import a preset above."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(4.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            onTick()
-                            showImportDialog = true
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FileUpload,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(deckLabel("Impor preset", "Import preset"))
-                    }
                 }
             }
         }
@@ -2555,44 +2559,46 @@ internal fun MappingSettingsSubpage(
         )
     }
 
-    if (showImportDialog) {
-        ManagerImportPresetDialog(
-            hasExisting = config.macros.isNotEmpty() || config.buttons.isNotEmpty(),
-            onTick = onTick,
-            onDismiss = { showImportDialog = false },
-            onImport = { payload, replaceAll ->
-                val (nextCfg, summary) = MappingPresetCodec.applyImport(config, payload, replaceAll)
-                onChange(
-                    nextCfg.copy(
-                        enabled = nextCfg.buttons.any { it.enabled },
-                        lockPositions = true
-                    )
+    ManagerImportPresetDialog(
+        visible = showImportDialog,
+        origin = importOriginPoint,
+        hasExisting = config.macros.isNotEmpty() || config.buttons.isNotEmpty(),
+        onTick = onTick,
+        onDismiss = { showImportDialog = false },
+        onImport = { payload, replaceAll ->
+            val (nextCfg, summary) = MappingPresetCodec.applyImport(config, payload, replaceAll)
+            onChange(
+                nextCfg.copy(
+                    enabled = nextCfg.buttons.any { it.enabled },
+                    lockPositions = true
                 )
-                val msg = if (summary.droppedButtons > 0) {
-                    String.format(
-                        Locale.US,
-                        importDropFmt,
-                        summary.macroCount,
-                        summary.addedButtons,
-                        summary.droppedButtons
-                    )
-                } else {
-                    String.format(
-                        Locale.US,
-                        importOkFmt,
-                        summary.macroCount,
-                        summary.addedButtons
-                    )
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                showImportDialog = false
+            )
+            val msg = if (summary.droppedButtons > 0) {
+                String.format(
+                    Locale.US,
+                    importDropFmt,
+                    summary.macroCount,
+                    summary.addedButtons,
+                    summary.droppedButtons
+                )
+            } else {
+                String.format(
+                    Locale.US,
+                    importOkFmt,
+                    summary.macroCount,
+                    summary.addedButtons
+                )
             }
-        )
-    }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            showImportDialog = false
+        }
+    )
 }
 
 @Composable
 private fun ManagerImportPresetDialog(
+    visible: Boolean,
+    origin: Offset,
     hasExisting: Boolean,
     onTick: () -> Unit,
     onDismiss: () -> Unit,
@@ -2600,12 +2606,18 @@ private fun ManagerImportPresetDialog(
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val isAmoled = scheme.surfaceContainerLowest == Color.Black
-    val scrimColor = if (isAmoled) Color.Black.copy(alpha = 0.55f) else scheme.scrim.copy(alpha = 0.35f)
 
     var rawInput by remember { mutableStateOf("") }
     var replaceAll by remember { mutableStateOf(false) }
     var fileError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            rawInput = ""
+            replaceAll = false
+            fileError = null
+        }
+    }
 
     val decoded = remember(rawInput) {
         if (rawInput.isBlank()) null else MappingPresetCodec.decode(rawInput)
@@ -2631,239 +2643,214 @@ private fun ManagerImportPresetDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    TouchOriginDialog(
+        visible = visible,
+        onDismiss = onDismiss,
+        origin = origin
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrimColor)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-                .padding(20.dp),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Surface(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileUpload,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = deckLabel("Impor preset makro", "Import macro preset"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface
+                    )
+                    Text(
+                        text = deckLabel(
+                            "Tempel kode atau muat file .json",
+                            "Paste a code or load a .json file"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onTick()
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                        if (!clip.isNullOrEmpty()) {
+                            fileError = null
+                            rawInput = clip
+                        } else {
+                            Toast.makeText(
+                                context,
+                                clipboardEmptyMsg,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(deckLabel("Tempel", "Paste"), maxLines = 1)
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        onTick()
+                        filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(deckLabel("Pilih file", "Pick file"), maxLines = 1)
+                }
+            }
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 380.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
-                shape = RoundedCornerShape(28.dp),
-                color = scheme.surfaceContainerHigh
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(scheme.surfaceContainerHighest)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                if (rawInput.isEmpty()) {
+                    Text(
+                        text = "LUMINA-MACRO:1:... / { ... }",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    )
+                }
+                BasicTextField(
+                    value = rawInput,
+                    onValueChange = {
+                        fileError = null
+                        rawInput = it
+                    },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (payload != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = scheme.primaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    Text(
+                        text = deckLabel(
+                            "Siap diimpor: %1\$d makro · %2\$d trigger",
+                            "Ready to import: %1\$d macros · %2\$d triggers"
+                        ).format(payload.macros.size, payload.buttons.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            } else if (!errorMsg.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = scheme.errorContainer.copy(alpha = 0.85f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMsg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (hasExisting) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHighest)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    listOf(
+                        false to deckLabel("Gabung", "Merge"),
+                        true to deckLabel("Ganti semua", "Replace all")
+                    ).forEach { (isReplace, lbl) ->
+                        val selected = replaceAll == isReplace
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(scheme.primaryContainer),
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(if (selected) scheme.primary else Color.Transparent)
+                                .semantics { role = Role.RadioButton }
+                                .clickable {
+                                    onTick()
+                                    replaceAll = isReplace
+                                }
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FileUpload,
-                                contentDescription = null,
-                                tint = scheme.onPrimaryContainer,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = deckLabel("Impor preset makro", "Import macro preset"),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface
-                            )
-                            Text(
-                                text = deckLabel(
-                                    "Tempel kode atau muat file .json",
-                                    "Paste a code or load a .json file"
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
-                                onTick()
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-                                if (!clip.isNullOrEmpty()) {
-                                    fileError = null
-                                    rawInput = clip
-                                } else {
-                                    Toast.makeText(
-                                        context,
-                                        clipboardEmptyMsg,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentPaste,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(deckLabel("Tempel", "Paste"), maxLines = 1)
-                        }
-
-                        FilledTonalButton(
-                            onClick = {
-                                onTick()
-                                filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Folder,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(deckLabel("Pilih file", "Pick file"), maxLines = 1)
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(104.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(scheme.surfaceContainerHighest)
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        if (rawInput.isEmpty()) {
-                            Text(
-                                text = "LUMINA-MACRO:1:... / { ... }",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                        }
-                        BasicTextField(
-                            value = rawInput,
-                            onValueChange = {
-                                fileError = null
-                                rawInput = it
-                            },
-                            textStyle = MaterialTheme.typography.bodySmall.copy(color = scheme.onSurface),
-                            cursorBrush = SolidColor(scheme.primary),
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    if (payload != null) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = scheme.primaryContainer.copy(alpha = 0.65f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = deckLabel(
-                                    "Siap diimpor: %1\$d makro · %2\$d trigger",
-                                    "Ready to import: %1\$d macros · %2\$d triggers"
-                                ).format(payload.macros.size, payload.buttons.size),
+                                text = lbl,
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    } else if (!errorMsg.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = scheme.errorContainer.copy(alpha = 0.85f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = errorMsg,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                     }
+                }
+            }
 
-                    if (hasExisting) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerHighest)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            listOf(
-                                false to deckLabel("Gabung", "Merge"),
-                                true to deckLabel("Ganti semua", "Replace all")
-                            ).forEach { (isReplace, lbl) ->
-                                val selected = replaceAll == isReplace
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .background(if (selected) scheme.primary else Color.Transparent)
-                                        .semantics { role = Role.RadioButton }
-                                        .clickable {
-                                            onTick()
-                                            replaceAll = isReplace
-                                        }
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = lbl,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(deckLabel("Batal", "Cancel"))
+                }
+                Button(
+                    enabled = payload != null,
+                    onClick = {
+                        onTick()
+                        payload?.let { onImport(it, hasExisting && replaceAll) }
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(deckLabel("Batal", "Cancel"))
-                        }
-                        Button(
-                            enabled = payload != null,
-                            onClick = {
-                                onTick()
-                                payload?.let { onImport(it, hasExisting && replaceAll) }
-                            }
-                        ) {
-                            Text(deckLabel("Impor", "Import"))
-                        }
-                    }
+                ) {
+                    Text(deckLabel("Impor", "Import"))
                 }
             }
         }
@@ -2910,8 +2897,7 @@ private fun ManagerMacroRow(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier
@@ -2989,10 +2975,19 @@ private fun ManagerMacroRow(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(motion.defaultSpatialSpec<IntSize>()) + fadeIn(motion.fastEffectsSpec<Float>()),
-            exit = shrinkVertically(motion.fastSpatialSpec<IntSize>()) + fadeOut(motion.fastEffectsSpec<Float>())
+            enter = expandVertically(
+                animationSpec = motion.defaultSpatialSpec<IntSize>(),
+                expandFrom = Alignment.Top
+            ) + fadeIn(animationSpec = motion.defaultEffectsSpec<Float>()),
+            exit = shrinkVertically(
+                animationSpec = motion.defaultSpatialSpec<IntSize>(),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(animationSpec = motion.fastEffectsSpec<Float>())
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 ManagerSlotRow(
                     selected = if (boundButton != null) badgeLabel else null,
                     enabled = canBind,
@@ -3210,8 +3205,7 @@ private fun ManagerTriggerRow(
             .fillMaxWidth()
             .clip(shape)
             .background(scheme.surfaceContainerHigh)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier
@@ -3288,10 +3282,19 @@ private fun ManagerTriggerRow(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(motion.defaultSpatialSpec<IntSize>()) + fadeIn(motion.fastEffectsSpec<Float>()),
-            exit = shrinkVertically(motion.fastSpatialSpec<IntSize>()) + fadeOut(motion.fastEffectsSpec<Float>())
+            enter = expandVertically(
+                animationSpec = motion.defaultSpatialSpec<IntSize>(),
+                expandFrom = Alignment.Top
+            ) + fadeIn(animationSpec = motion.defaultEffectsSpec<Float>()),
+            exit = shrinkVertically(
+                animationSpec = motion.defaultSpatialSpec<IntSize>(),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(animationSpec = motion.fastEffectsSpec<Float>())
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 ManagerSlotRow(
                     selected = badgeLabel,
                     enabled = true,
