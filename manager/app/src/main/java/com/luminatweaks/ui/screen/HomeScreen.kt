@@ -214,15 +214,6 @@ fun getConnectedContainerShape(
 }
 
 @Composable
-private fun homeLocalizedLabel(id: String, en: String): String {
-    val isIndonesian = remember {
-        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
-        lang == "in" || lang == "id"
-    }
-    return if (isIndonesian) id else en
-}
-
-@Composable
 fun HomeScreen(onOpenSetupWizard: () -> Unit = {}) {
     val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -1264,13 +1255,13 @@ fun HomeDashboardContent(
                                 outerRadius = outerRadius,
                                 innerRadius = innerRadius
                             ),
-                            deviceLabel = homeLocalizedLabel("Model perangkat", "Device model"),
+                            deviceLabel = stringResource(R.string.home_spec_device_model),
                             deviceValue = deviceModel,
                             socLabel = "SoC",
                             socValue = socModel,
-                            kernelLabel = homeLocalizedLabel("Versi kernel", "Kernel version"),
+                            kernelLabel = stringResource(R.string.home_spec_kernel_version),
                             kernelValue = kernelVersion,
-                            managerLabel = homeLocalizedLabel("Versi manajer", "Manager version"),
+                            managerLabel = stringResource(R.string.home_spec_manager_version),
                             managerValue = stringResource(
                                 R.string.home_version_release_format,
                                 BuildConfig.VERSION_NAME.removeSuffix(".0")
@@ -1288,10 +1279,7 @@ fun HomeDashboardContent(
                 }
 
                 item(key = "community_links_group") {
-                    val telegramDesc = homeLocalizedLabel(
-                        "Rilis terbaru, changelog & diskusi komunitas LuminaTweaks",
-                        "Latest releases, changelogs & LuminaTweaks community"
-                    )
+                    val telegramDesc = stringResource(R.string.home_link_telegram_desc)
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1300,7 +1288,7 @@ fun HomeDashboardContent(
                             position = ContainerPosition.Top,
                             icon = Icons.Rounded.Send,
                             iconTint = scheme.primary,
-                            title = homeLocalizedLabel("Channel Telegram", "Telegram Channel"),
+                            title = stringResource(R.string.home_link_telegram_title),
                             subtitle = telegramDesc,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1313,7 +1301,7 @@ fun HomeDashboardContent(
                             icon = Icons.Rounded.Favorite,
                             iconTint = scheme.tertiary,
                             title = stringResource(R.string.home_support_us),
-                            subtitle = homeLocalizedLabel("Dukung proyek", "Support project"),
+                            subtitle = stringResource(R.string.home_link_support_desc),
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 uriHandler.openUri("https://sociabuzz.com/kimal404")
@@ -1324,8 +1312,8 @@ fun HomeDashboardContent(
                             position = ContainerPosition.Bottom,
                             icon = Icons.Rounded.MenuBook,
                             iconTint = scheme.primary,
-                            title = homeLocalizedLabel("Dokumentasi", "Documentation"),
-                            subtitle = homeLocalizedLabel("Panduan & GitHub", "Guides & GitHub"),
+                            title = stringResource(R.string.home_link_docs_title),
+                            subtitle = stringResource(R.string.home_link_docs_desc),
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 uriHandler.openUri("https://github.com/kimal404/LuminaTweaks")
@@ -1463,19 +1451,19 @@ private fun DaemonStatusStrip(
         label = "daemonStripContent"
     )
     val statusText = when {
-        isChecking -> homeLocalizedLabel("Memeriksa", "Checking")
-        isRestarting -> homeLocalizedLabel("Memulai", "Starting")
-        !isRootGranted -> homeLocalizedLabel("Butuh Akses Root", "Root Required")
-        isAlive -> homeLocalizedLabel("Aktif", "Active")
+        isChecking -> stringResource(R.string.home_status_checking)
+        isRestarting -> stringResource(R.string.home_status_starting)
+        !isRootGranted -> stringResource(R.string.home_status_root_required)
+        isAlive -> stringResource(R.string.home_status_active)
         isRebootRequired -> stringResource(R.string.dialog_reboot_required_title)
         !isModuleInstalled -> stringResource(R.string.home_core_module_inactive)
-        else -> homeLocalizedLabel("Tidak Aktif", "Inactive")
+        else -> stringResource(R.string.home_status_inactive)
     }
     val cleanPid = daemonPid?.takeIf { it.all(Char::isDigit) }
     val statusSubtitle = when {
-        !isRootGranted -> homeLocalizedLabel("Ketuk untuk beri izin root", "Tap to grant root access")
+        !isRootGranted -> stringResource(R.string.home_status_tap_root)
         isAlive && cleanPid != null -> "PID: $cleanPid"
-        else -> homeLocalizedLabel("Ketuk untuk kelola", "Tap to manage")
+        else -> stringResource(R.string.home_status_tap_manage)
     }
 
     Surface(
@@ -1667,11 +1655,13 @@ private fun TempCompactCard(
         animationSpec = tween(260),
         label = "tempTileFg"
     )
-    val status = when (tier) {
-        2 -> homeLocalizedLabel("Panas", "Hot")
-        1 -> homeLocalizedLabel("Hangat", "Warm")
-        else -> homeLocalizedLabel("Normal", "Normal")
-    }
+    val status = stringResource(
+        when (tier) {
+            2 -> R.string.home_temp_hot
+            1 -> R.string.home_temp_warm
+            else -> R.string.home_temp_normal
+        }
+    )
     val loadTarget = ((tempC - 25f) / 25f).coerceIn(0.08f, 1f)
     val animatedLoad by animateFloatAsState(
         targetValue = loadTarget,
@@ -1741,7 +1731,7 @@ private fun TempCompactCard(
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
-                text = homeLocalizedLabel("Suhu", "Thermal"),
+                text = stringResource(R.string.home_temp_label),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1751,7 +1741,7 @@ private fun TempCompactCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = homeLocalizedLabel("Baterai · aman < 45°C", "Battery · safe < 45°C"),
+                text = stringResource(R.string.home_temp_safe_hint),
                 style = MaterialTheme.typography.labelMedium.copy(
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
                 ),
@@ -1876,7 +1866,7 @@ private fun RootCompactCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = homeLocalizedLabel("Ketuk cek ulang", "Tap to recheck"),
+                            text = stringResource(R.string.home_root_tap_recheck),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                             ),
@@ -1893,7 +1883,7 @@ private fun RootCompactCard(
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
-                text = homeLocalizedLabel("Akses Root", "Root Access"),
+                text = stringResource(R.string.home_root_title),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1903,11 +1893,13 @@ private fun RootCompactCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = when {
-                    checking -> homeLocalizedLabel("Memeriksa...", "Checking...")
-                    granted -> homeLocalizedLabel("Diizinkan", "Granted")
-                    else -> homeLocalizedLabel("Ditolak", "Denied")
-                },
+                text = stringResource(
+                    when {
+                        checking -> R.string.home_root_checking
+                        granted -> R.string.home_root_granted_short
+                        else -> R.string.home_root_denied_short
+                    }
+                ),
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1973,7 +1965,7 @@ private fun UptimeConnectedRow(
                     .background(scheme.secondary.copy(alpha = pulseAlpha))
             )
             Text(
-                text = homeLocalizedLabel("Waktu aktif", "Device uptime"),
+                text = stringResource(R.string.home_uptime_label),
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontWeight = FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -2391,7 +2383,7 @@ private fun PowerMenuMorphDialog(
                         ) {
                             TextButton(onClick = onDismiss) {
                                 Text(
-                                    text = homeLocalizedLabel("Tutup", "Close"),
+                                    text = stringResource(R.string.action_close),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }

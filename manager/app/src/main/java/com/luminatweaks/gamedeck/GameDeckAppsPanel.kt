@@ -2,6 +2,8 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.content.pm.ApplicationInfo
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -136,7 +138,7 @@ internal fun DeckAppsPickerPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = deckLabel("Pintasan aplikasi", "App shortcuts"),
+                text = stringResource(R.string.deck_apps_title),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     platformStyle = noPad
@@ -188,7 +190,7 @@ internal fun DeckAppsPickerPanel(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = deckLabel("Tutup", "Close"),
+                    contentDescription = stringResource(R.string.action_close),
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp)
                 )
@@ -221,7 +223,7 @@ internal fun DeckAppsPickerPanel(
                 ) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = deckLabel("Cari aplikasi...", "Search apps..."),
+                            text = stringResource(R.string.deck_apps_search_hint),
                             style = MaterialTheme.typography.bodySmall.copy(platformStyle = noPad),
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
@@ -244,7 +246,7 @@ internal fun DeckAppsPickerPanel(
                 if (searchQuery.isNotEmpty()) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = deckLabel("Hapus pencarian", "Clear search"),
+                        contentDescription = stringResource(R.string.deck_apps_clear_search),
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier
                             .size(16.dp)
@@ -279,11 +281,13 @@ internal fun DeckAppsPickerPanel(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (searchQuery.isNotBlank()) {
-                                deckLabel("Aplikasi tidak ditemukan", "No apps found")
-                            } else {
-                                deckLabel("Tidak ada aplikasi tersedia", "No apps available")
-                            },
+                            text = stringResource(
+                                if (searchQuery.isNotBlank()) {
+                                    R.string.deck_apps_empty_search
+                                } else {
+                                    R.string.deck_apps_empty_none
+                                }
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
                         )

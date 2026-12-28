@@ -179,15 +179,6 @@ private data class SettingsSheetOption<T>(
 )
 
 @Composable
-private fun settingsLocalizedLabel(id: String, en: String): String {
-    val isIndonesian = remember {
-        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
-        lang == "in" || lang == "id"
-    }
-    return if (isIndonesian) id else en
-}
-
-@Composable
 fun SettingsScreen(
     onNavigateToAbout: (() -> Unit)? = null,
     onNavigateToPersonalisasi: (() -> Unit)? = null,
@@ -412,13 +403,13 @@ fun SettingsScreen(
 
                         DeviceSpecsOverviewTile(
                             modifier = Modifier.weight(0.65f),
-                            deviceLabel = settingsLocalizedLabel("Model perangkat", "Device model"),
+                            deviceLabel = stringResource(R.string.home_spec_device_model),
                             deviceValue = deviceModel,
-                            packageLabel = settingsLocalizedLabel("Nama paket", "Package name"),
+                            packageLabel = stringResource(R.string.settings_spec_package_name),
                             packageValue = packageName,
-                            versionLabel = settingsLocalizedLabel("Versi manajer", "Manager version"),
+                            versionLabel = stringResource(R.string.home_spec_manager_version),
                             versionValue = versionSummary,
-                            uptimeLabel = settingsLocalizedLabel("Waktu aktif perangkat", "Device uptime")
+                            uptimeLabel = stringResource(R.string.settings_spec_device_uptime)
                         )
                     }
 
@@ -441,15 +432,17 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Description,
                         title = if (isGeneratingLog) {
-                            settingsLocalizedLabel("Menyimpan...", "Bundling...")
+                            stringResource(R.string.settings_save_log_short_bundling)
                         } else {
                             stringResource(R.string.settings_save_log)
                         },
-                        subtitle = if (isGeneratingLog) {
-                            settingsLocalizedLabel("Mengemas log", "Packing logs")
-                        } else {
-                            settingsLocalizedLabel("Ekspor diagnostik", "Export diagnostics")
-                        },
+                        subtitle = stringResource(
+                            if (isGeneratingLog) {
+                                R.string.settings_save_log_short_packing
+                            } else {
+                                R.string.settings_save_log_short_desc
+                            }
+                        ),
                         accentColor = scheme.primary,
                         enabled = !isGeneratingLog,
                         onClick = {
@@ -462,7 +455,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.AutoFixHigh,
                         title = stringResource(R.string.settings_setup_wizard),
-                        subtitle = settingsLocalizedLabel("Panduan awal", "Initial guide"),
+                        subtitle = stringResource(R.string.settings_setup_wizard_short_desc),
                         accentColor = scheme.primary,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -482,10 +475,7 @@ fun SettingsScreen(
                             count = 5,
                             icon = Icons.Rounded.Notifications,
                             title = stringResource(R.string.settings_toast_notifications),
-                            subtitle = settingsLocalizedLabel(
-                                "Tampilkan pop-up singkat saat ganti profil & fitur",
-                                "Show brief pop-up on profile & feature switches"
-                            ),
+                            subtitle = stringResource(R.string.settings_toast_notif_short_desc),
                             checked = isToastNotifications,
                             onCheckedChange = { enabled ->
                                 toastTouchedByUser = true
@@ -502,14 +492,8 @@ fun SettingsScreen(
                             index = 1,
                             count = 5,
                             icon = Icons.Rounded.NotificationsActive,
-                            title = settingsLocalizedLabel(
-                                "Notifikasi Profil Aktif",
-                                "Active Profile Notifications"
-                            ),
-                            subtitle = settingsLocalizedLabel(
-                                "Tampilkan status profil aktif di panel notifikasi",
-                                "Show active profile status in notification shade"
-                            ),
+                            title = stringResource(R.string.settings_profile_notif_title),
+                            subtitle = stringResource(R.string.settings_profile_notif_desc),
                             checked = isProfileNotifications,
                             onCheckedChange = { enabled ->
                                 profileTouchedByUser = true
@@ -526,14 +510,8 @@ fun SettingsScreen(
                             index = 2,
                             count = 5,
                             icon = Icons.Rounded.Timer,
-                            title = settingsLocalizedLabel(
-                                "Grace Profile",
-                                "Grace Profile"
-                            ),
-                            subtitle = settingsLocalizedLabel(
-                                "Tahan profil 30 detik saat keluar aplikasi",
-                                "Keep active profile for 30s after leaving"
-                            ),
+                            title = stringResource(R.string.settings_grace_profile_title),
+                            subtitle = stringResource(R.string.settings_grace_profile_desc),
                             checked = isBackgroundGrace,
                             onCheckedChange = { enabled ->
                                 graceTouchedByUser = true

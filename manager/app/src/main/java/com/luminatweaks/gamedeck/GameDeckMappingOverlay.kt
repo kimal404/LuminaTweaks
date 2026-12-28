@@ -1,5 +1,7 @@
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -2120,10 +2122,10 @@ private fun MappingEditToolbarPill(
     val discardSrc = remember { MutableInteractionSource() }
     val saveSrc = remember { MutableInteractionSource() }
     val doneSrc = remember { MutableInteractionSource() }
-    val lblButtons = deckLabel("Tombol", "Buttons")
-    val lblDiscard = deckLabel("Batal", "Discard")
-    val lblSave = deckLabel("Simpan", "Save")
-    val lblDone = deckLabel("Selesai", "Done")
+    val lblButtons = stringResource(R.string.deck_map_buttons)
+    val lblDiscard = stringResource(R.string.deck_map_discard)
+    val lblSave = stringResource(R.string.deck_map_save)
+    val lblDone = stringResource(R.string.action_done)
 
     Surface(
         shape = CircleShape,
@@ -2318,7 +2320,7 @@ private fun MappingEditListDrawer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = deckLabel("Kelola tombol", "Manage buttons"),
+                    text = stringResource(R.string.deck_map_manage_buttons),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = overlayNoFontPadding
@@ -2342,7 +2344,7 @@ private fun MappingEditListDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = deckLabel("Tutup", "Close"),
+                        contentDescription = stringResource(R.string.action_close),
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
@@ -2363,10 +2365,10 @@ private fun MappingEditListDrawer(
                         ButtonMode.TAP -> "Tap"
                         ButtonMode.TURBO -> "Repeat tap"
                         ButtonMode.MACRO -> macros.firstOrNull { it.id == btn.macroId }?.name
-                            ?: deckLabel("Makro", "Macro")
+                            ?: stringResource(R.string.deck_map_macro)
                     }
                     val subtitle = when (btn.mode) {
-                        ButtonMode.TURBO -> "${if (btn.repeatTriggerMode == RepeatTriggerMode.TOGGLE) "Toggle" else deckLabel("Tahan", "Hold")} · ${btn.repeatIntervalMs}ms · ${btn.repeatHoldMs}ms · ${btn.repeatRadiusPct}%"
+                        ButtonMode.TURBO -> "${if (btn.repeatTriggerMode == RepeatTriggerMode.TOGGLE) "Toggle" else stringResource(R.string.deck_map_hold)} · ${btn.repeatIntervalMs}ms · ${btn.repeatHoldMs}ms · ${btn.repeatRadiusPct}%"
                         ButtonMode.TAP, ButtonMode.MACRO -> "${triggerChipHeightDp(btn.size)}dp · ${(btn.opacity * 100f).roundToInt()}%"
                     }
                     val isSel = btn.id == selectedId
@@ -2469,7 +2471,7 @@ private fun MappingEditListDrawer(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = deckLabel("Tambah tombol", "Add button"),
+                    text = stringResource(R.string.deck_map_add_button),
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = overlayNoFontPadding
@@ -2513,7 +2515,7 @@ private fun MacroSettingsSection(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = deckLabel("Nama makro", "Macro name"),
+                text = stringResource(R.string.deck_map_macro_name),
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     platformStyle = overlayNoFontPadding
@@ -2536,7 +2538,7 @@ private fun MacroSettingsSection(
                 ) {
                     if (draftName.isEmpty()) {
                         Text(
-                            text = deckLabel("Misal: R1 jual item freeze", "e.g. R1 swap freeze"),
+                            text = stringResource(R.string.deck_map_macro_name_hint),
                             style = MaterialTheme.typography.bodySmall.copy(platformStyle = overlayNoFontPadding),
                             color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
                             maxLines = 1,
@@ -2576,7 +2578,7 @@ private fun MacroSettingsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = deckLabel("Simpan", "Save"),
+                        text = stringResource(R.string.deck_map_save),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = overlayNoFontPadding
@@ -2588,7 +2590,7 @@ private fun MacroSettingsSection(
             }
 
             DeckConnectedSelector(
-                labels = listOf(deckLabel("Sekali", "Once"), "Loop"),
+                labels = listOf(stringResource(R.string.deck_map_once), "Loop"),
                 selectedIndex = if (macro.repeat) 1 else 0,
                 onSelect = { idx ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2598,7 +2600,7 @@ private fun MacroSettingsSection(
                 fontSize = 11.sp
             )
             DeckConnectedSelector(
-                labels = listOf(deckLabel("Asli", "Raw"), "Turbo"),
+                labels = listOf(stringResource(R.string.deck_map_raw), "Turbo"),
                 selectedIndex = if (macro.trimIdle) 1 else 0,
                 onSelect = { idx ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2608,7 +2610,7 @@ private fun MacroSettingsSection(
                 fontSize = 11.sp
             )
             DeckSteppedSlider(
-                label = deckLabel("Kecepatan", "Speed"),
+                label = stringResource(R.string.deck_map_speed),
                 leadingIcon = Icons.Rounded.Speed,
                 valueText = formatSpeed2(draftSpeed),
                 value = draftSpeed,
@@ -2672,7 +2674,7 @@ private fun MappingEditMacroOnlyDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = deckLabel("Kembali", "Back"),
+                        contentDescription = stringResource(R.string.action_back),
                         tint = scheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
@@ -2732,7 +2734,7 @@ private fun MappingEditMacroOnlyDrawer(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = deckLabel("Pasang ke layar", "Add to screen"),
+                        text = stringResource(R.string.deck_map_add_to_screen),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = overlayNoFontPadding
@@ -2758,7 +2760,7 @@ private fun MappingEditMacroOnlyDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = deckLabel("Hapus makro", "Delete macro"),
+                        contentDescription = stringResource(R.string.deck_map_delete_macro_cd),
                         tint = scheme.onErrorContainer,
                         modifier = Modifier.size(18.dp)
                     )
@@ -2847,9 +2849,9 @@ private fun MappingEditDetailDrawer(
     val titleText = "$displayCode · " + (button.name?.takeIf { it.isNotBlank() } ?: when (button.mode) {
         ButtonMode.TAP -> "Tap"
         ButtonMode.TURBO -> "Repeat tap"
-        ButtonMode.MACRO -> boundMacro?.name ?: deckLabel("Makro", "Macro")
+        ButtonMode.MACRO -> boundMacro?.name ?: stringResource(R.string.deck_map_macro)
     })
-    val switchDesc = deckLabel("Aktifkan $displayCode", "Enable $displayCode")
+    val switchDesc = stringResource(R.string.deck_map_enable_item_cd, displayCode)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -2884,7 +2886,7 @@ private fun MappingEditDetailDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = deckLabel("Kembali", "Back"),
+                        contentDescription = stringResource(R.string.action_back),
                         tint = scheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
@@ -2927,7 +2929,7 @@ private fun MappingEditDetailDrawer(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 DeckConnectedSelector(
-                    labels = listOf("Tap", "Repeat", deckLabel("Makro", "Macro")),
+                    labels = listOf("Tap", "Repeat", stringResource(R.string.deck_map_macro)),
                     selectedIndex = button.mode.ordinal,
                     onSelect = { idx ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2958,7 +2960,7 @@ private fun MappingEditDetailDrawer(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = deckLabel("Mode pemicu", "Trigger mode"),
+                                text = stringResource(R.string.deck_map_trigger_mode),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     platformStyle = overlayNoFontPadding
@@ -2966,7 +2968,7 @@ private fun MappingEditDetailDrawer(
                                 color = scheme.primary
                             )
                             DeckConnectedSelector(
-                                labels = listOf("Toggle", deckLabel("Tahan", "Hold")),
+                                labels = listOf("Toggle", stringResource(R.string.deck_map_hold)),
                                 selectedIndex = if (button.repeatTriggerMode == RepeatTriggerMode.TOGGLE) 0 else 1,
                                 onSelect = { idx ->
                                     onUpdateButton(
@@ -2981,7 +2983,7 @@ private fun MappingEditDetailDrawer(
                                 fontSize = 11.sp
                             )
                             DeckStepperRow(
-                                label = deckLabel("Jeda mulai", "Start delay"),
+                                label = stringResource(R.string.deck_map_start_delay),
                                 valueText = "${liveStartDelayMs}ms",
                                 canDecrement = liveStartDelayMs > 0L,
                                 canIncrement = liveStartDelayMs < MAX_REPEAT_START_DELAY_MS,
@@ -3029,7 +3031,7 @@ private fun MappingEditDetailDrawer(
                                 onCommit = commitRepeat
                             )
                             DeckStepperRow(
-                                label = deckLabel("Durasi sentuh", "Tap duration"),
+                                label = stringResource(R.string.deck_map_tap_duration),
                                 valueText = "${liveHoldMs}ms",
                                 canDecrement = liveHoldMs > MIN_REPEAT_HOLD_MS,
                                 canIncrement = liveHoldMs < maxHoldMs,
@@ -3056,7 +3058,7 @@ private fun MappingEditDetailDrawer(
                                 onCommit = commitRepeat
                             )
                             DeckStepperRow(
-                                label = deckLabel("Area acak", "Radius"),
+                                label = stringResource(R.string.deck_map_radius),
                                 valueText = "${liveRadiusPct}%",
                                 canDecrement = liveRadiusPct > 0,
                                 canIncrement = liveRadiusPct < 100,
@@ -3134,7 +3136,7 @@ private fun MappingEditDetailDrawer(
                 )
 
                 DeckContinuousSlider(
-                    label = deckLabel("Opasitas", "Opacity"),
+                    label = stringResource(R.string.deck_ch_opacity),
                     leadingIcon = Icons.Rounded.Opacity,
                     valueText = "${(draftOpacity * 100f).roundToInt()}%",
                     value = draftOpacity,
@@ -3177,7 +3179,7 @@ private fun MappingEditDetailDrawer(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = deckLabel("Duplikat", "Duplicate"),
+                        text = stringResource(R.string.deck_map_duplicate),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = overlayNoFontPadding
@@ -3203,7 +3205,7 @@ private fun MappingEditDetailDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.RestartAlt,
-                        contentDescription = "Reset",
+                        contentDescription = stringResource(R.string.action_reset),
                         tint = scheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
@@ -3225,7 +3227,7 @@ private fun MappingEditDetailDrawer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = deckLabel("Hapus tombol", "Delete button"),
+                        contentDescription = stringResource(R.string.deck_map_delete_button_cd),
                         tint = scheme.onErrorContainer,
                         modifier = Modifier.size(18.dp)
                     )
@@ -3284,7 +3286,7 @@ private fun MappingRecordFloatingPill(
             )
             if (!isRecording) {
                 Text(
-                    text = deckLabel("Siap", "Ready"),
+                    text = stringResource(R.string.deck_map_ready),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.ExtraBold,
                         platformStyle = overlayNoFontPadding
@@ -3315,7 +3317,7 @@ private fun MappingRecordFloatingPill(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = deckLabel("Mulai", "Start"),
+                        text = stringResource(R.string.deck_mode_start),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = overlayNoFontPadding
@@ -3341,7 +3343,7 @@ private fun MappingRecordFloatingPill(
                     color = if (tapCount > 0) scheme.primaryContainer else scheme.surfaceContainerHighest
                 ) {
                     Text(
-                        text = "$tapCount ${deckLabel("aksi", "acts")}",
+                        text = "$tapCount ${stringResource(R.string.deck_map_acts)}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
@@ -3374,7 +3376,7 @@ private fun MappingRecordFloatingPill(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = deckLabel("Simpan", "Save"),
+                        text = stringResource(R.string.deck_map_save),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = overlayNoFontPadding
@@ -3399,7 +3401,7 @@ private fun MappingRecordFloatingPill(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = deckLabel("Batal", "Cancel"),
+                    contentDescription = stringResource(R.string.action_cancel),
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(14.dp)
                 )

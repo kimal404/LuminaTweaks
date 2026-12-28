@@ -1,26 +1,15 @@
-/*
- * Copyright (C) 2026 kimal
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 @file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 
 package com.luminatweaks.ui.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,7 +37,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -55,10 +49,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -209,6 +207,9 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
     var route by remember { mutableStateOf<BenchmarkRoute>(BenchmarkRoute.History) }
     var compareMode by remember { mutableStateOf(false) }
     var compareSelection by remember { mutableStateOf<List<String>>(emptyList()) }
+    var deleteMode by remember { mutableStateOf(false) }
+    var deleteSelection by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     fun refresh(showSpinner: Boolean = sessions.isEmpty()) {
         scope.launch {
@@ -226,7 +227,7 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
         refresh(showSpinner = sessions.isEmpty())
     }
 
-    BackHandler(enabled = route !is BenchmarkRoute.History || compareMode) {
+    BackHandler(enabled = route !is BenchmarkRoute.History || compareMode || deleteMode) {
         when (val current = route) {
             is BenchmarkRoute.Compare -> {
                 route = current.returnToDetail?.let { BenchmarkRoute.Detail(it) } ?: BenchmarkRoute.History
@@ -235,8 +236,13 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
             }
             is BenchmarkRoute.Detail -> route = BenchmarkRoute.History
             BenchmarkRoute.History -> {
-                compareMode = false
-                compareSelection = emptyList()
+                if (deleteMode) {
+                    deleteMode = false
+                    deleteSelection = emptySet()
+                } else {
+                    compareMode = false
+                    compareSelection = emptyList()
+                }
             }
         }
     }
@@ -296,34 +302,86 @@ internal fun BenchmarkScreen(onBack: () -> Unit) {
                     isLoading = isLoading,
                     compareMode = compareMode,
                     compareSelection = compareSelection,
+                    deleteMode = deleteMode,
+                    deleteSelection = deleteSelection,
                     onToggleCompareMode = {
+                        deleteMode = false
+                        deleteSelection = emptySet()
                         compareMode = !compareMode
                         compareSelection = emptyList()
                     },
+                    onToggleDeleteMode = {
+                        compareMode = false
+                        compareSelection = emptyList()
+                        deleteMode = !deleteMode
+                        deleteSelection = emptySet()
+                    },
+                    onToggleSelectAll = {
+                        deleteSelection = if (deleteSelection.size == sessions.size) {
+                            emptySet()
+                        } else {
+                            sessions.map { it.id }.toSet()
+                        }
+                    },
+                    onRequestDeleteSelected = {
+                        if (deleteSelection.isNotEmpty()) {
+                            showDeleteConfirm = true
+                        }
+                    },
                     onRefresh = { refresh(showSpinner = true) },
                     onSessionClick = { session ->
-                        if (compareMode) {
-                            val next = if (session.id in compareSelection) {
-                                compareSelection - session.id
-                            } else {
-                                (compareSelection + session.id).take(2)
-                            }
-                            compareSelection = next
-                            if (next.size == 2) {
-                                val first = sessions.firstOrNull { it.id == next[0] }
-                                val second = sessions.firstOrNull { it.id == next[1] }
-                                if (first != null && second != null) {
-                                    route = BenchmarkRoute.Compare(first, second)
+                        when {
+                            deleteMode -> {
+                                deleteSelection = if (session.id in deleteSelection) {
+                                    deleteSelection - session.id
+                                } else {
+                                    deleteSelection + session.id
                                 }
                             }
-                        } else {
-                            route = BenchmarkRoute.Detail(session)
+                            compareMode -> {
+                                val next = if (session.id in compareSelection) {
+                                    compareSelection - session.id
+                                } else {
+                                    (compareSelection + session.id).take(2)
+                                }
+                                compareSelection = next
+                                if (next.size == 2) {
+                                    val first = sessions.firstOrNull { it.id == next[0] }
+                                    val second = sessions.firstOrNull { it.id == next[1] }
+                                    if (first != null && second != null) {
+                                        route = BenchmarkRoute.Compare(first, second)
+                                    }
+                                }
+                            }
+                            else -> {
+                                route = BenchmarkRoute.Detail(session)
+                            }
                         }
                     },
                     onBack = onBack
                 )
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        val count = deleteSelection.size
+        val idsToDelete = deleteSelection.toList()
+        DeleteSelectedSessionsSheet(
+            count = count,
+            onDismiss = { showDeleteConfirm = false },
+            onConfirm = {
+                showDeleteConfirm = false
+                deleteMode = false
+                deleteSelection = emptySet()
+                scope.launch {
+                    idsToDelete.forEach { id ->
+                        BenchmarkRepository.deleteSession(id)
+                    }
+                    sessions = BenchmarkRepository.loadSessions()
+                }
+            }
+        )
     }
 }
 
@@ -333,7 +391,12 @@ private fun BenchmarkHistoryView(
     isLoading: Boolean,
     compareMode: Boolean,
     compareSelection: List<String>,
+    deleteMode: Boolean,
+    deleteSelection: Set<String>,
     onToggleCompareMode: () -> Unit,
+    onToggleDeleteMode: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onRequestDeleteSelected: () -> Unit,
     onRefresh: () -> Unit,
     onSessionClick: (BenchmarkSession) -> Unit,
     onBack: () -> Unit
@@ -344,6 +407,7 @@ private fun BenchmarkHistoryView(
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hazeState = remember { HazeState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val allSelected = sessions.isNotEmpty() && deleteSelection.size == sessions.size
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -360,19 +424,26 @@ private fun BenchmarkHistoryView(
                 LargeFlexibleTopAppBar(
                     navigationIcon = {
                         LuminaBackButton(
-                            onBack = if (compareMode) onToggleCompareMode else onBack,
+                            onBack = when {
+                                deleteMode -> onToggleDeleteMode
+                                compareMode -> onToggleCompareMode
+                                else -> onBack
+                            },
                             contentDescription = stringResource(R.string.action_back)
                         )
                     },
                     title = {
                         Text(
-                            text = if (compareMode) {
-                                localizedLabel(
-                                    "Pilih 2 Sesi (${compareSelection.size}/2)",
-                                    "Select 2 Sessions (${compareSelection.size}/2)"
+                            text = when {
+                                deleteMode -> stringResource(
+                                    R.string.bench_history_selected_count,
+                                    deleteSelection.size
                                 )
-                            } else {
-                                localizedLabel("Benchmark Game", "Game Benchmark")
+                                compareMode -> stringResource(
+                                    R.string.bench_history_select_two,
+                                    compareSelection.size
+                                )
+                                else -> stringResource(R.string.bench_history_title)
                             },
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -380,32 +451,94 @@ private fun BenchmarkHistoryView(
                         )
                     },
                     actions = {
-                        if (sessions.size >= 2) {
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleCompareMode()
+                        when {
+                            deleteMode -> {
+                                TextButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleSelectAll()
+                                    }
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (allSelected) {
+                                                R.string.bench_history_deselect_all
+                                            } else {
+                                                R.string.bench_history_select_all
+                                            }
+                                        ),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.primary
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = if (compareMode) Icons.Rounded.Close else Icons.Rounded.CompareArrows,
-                                    contentDescription = "Compare",
-                                    tint = if (compareMode) scheme.primary else scheme.onSurface
-                                )
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleDeleteMode()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.action_cancel),
+                                        tint = scheme.onSurface
+                                    )
+                                }
                             }
-                        }
-                        if (!compareMode) {
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onRefresh()
+                            compareMode -> {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleCompareMode()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.bench_action_compare),
+                                        tint = scheme.primary
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = LuminaRefreshIcon,
-                                    contentDescription = "Refresh",
-                                    tint = scheme.onSurface
-                                )
+                            }
+                            else -> {
+                                if (sessions.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleDeleteMode()
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = stringResource(R.string.bench_action_delete),
+                                            tint = scheme.onSurface
+                                        )
+                                    }
+                                }
+                                if (sessions.size >= 2) {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleCompareMode()
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CompareArrows,
+                                            contentDescription = stringResource(R.string.bench_action_compare),
+                                            tint = scheme.onSurface
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onRefresh()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = LuminaRefreshIcon,
+                                        contentDescription = stringResource(R.string.apps_refresh),
+                                        tint = scheme.onSurface
+                                    )
+                                }
                             }
                         }
                     },
@@ -419,101 +552,149 @@ private fun BenchmarkHistoryView(
             }
         }
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = hazeState),
-            contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 4.dp,
-                bottom = 28.dp + navInset,
-                start = 16.dp,
-                end = 16.dp
-            )
-        ) {
-            if (isLoading) {
-                item(key = "loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 56.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularWavyProgressIndicator(color = scheme.primary)
-                    }
-                }
-            } else if (sessions.isEmpty()) {
-                item(key = "empty") {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(LocalCornerRadius.current),
-                        color = scheme.surfaceContainerLow
-                    ) {
-                        Column(
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = hazeState),
+                contentPadding = PaddingValues(
+                    top = innerPadding.calculateTopPadding() + 4.dp,
+                    bottom = (if (deleteMode) 96.dp else 28.dp) + navInset,
+                    start = 16.dp,
+                    end = 16.dp
+                )
+            ) {
+                if (isLoading) {
+                    item(key = "loading") {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(vertical = 56.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
+                            CircularWavyProgressIndicator(color = scheme.primary)
+                        }
+                    }
+                } else if (sessions.isEmpty()) {
+                    item(key = "empty") {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(LocalCornerRadius.current),
+                            color = scheme.surfaceContainerLow
+                        ) {
+                            Column(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(scheme.primary.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = LuminaBenchmarkIcon,
-                                    contentDescription = null,
-                                    tint = scheme.primary,
-                                    modifier = Modifier.size(26.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(scheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = LuminaBenchmarkIcon,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.bench_history_empty_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.bench_history_empty_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
                                 )
                             }
-                            Text(
-                                text = localizedLabel("Belum ada data benchmark", "No benchmark sessions yet"),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface
-                            )
-                            Text(
-                                text = localizedLabel(
-                                    "Aktifkan Rekam Benchmark di profil game pada menu Aplikasi, atau ketuk angka FPS di Floating HUD saat bermain.",
-                                    "Enable Record Benchmark inside a game profile in Apps, or tap the FPS pill in Floating HUD while playing."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
                         }
                     }
-                }
-            } else {
-                item(key = "history_header") {
-                    BenchSectionHeader(
-                        title = localizedLabel("Riwayat Sesi", "Session History"),
-                        badge = sessions.size.toString()
-                    )
-                }
+                } else {
+                    item(key = "history_header") {
+                        BenchSectionHeader(
+                            title = stringResource(R.string.bench_history_section_title),
+                            badge = sessions.size.toString()
+                        )
+                    }
 
-                itemsIndexed(sessions, key = { _, item -> item.id }) { index, session ->
-                    val isSelected = session.id in compareSelection
-                    val appLabel = remember(session.packageName) {
-                        resolveBenchAppLabel(context, session.packageName)
-                    }
-                    if (index > 0) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
-                    BenchmarkHistoryRow(
-                        session = session,
-                        appLabel = appLabel,
-                        shape = connectedContainerShape(index = index, count = sessions.size),
-                        compareMode = compareMode,
-                        selected = isSelected,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSessionClick(session)
+                    itemsIndexed(sessions, key = { _, item -> item.id }) { index, session ->
+                        val isSelected = when {
+                            deleteMode -> session.id in deleteSelection
+                            compareMode -> session.id in compareSelection
+                            else -> false
                         }
+                        val appLabel = remember(session.packageName) {
+                            resolveBenchAppLabel(context, session.packageName)
+                        }
+                        if (index > 0) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
+                        BenchmarkHistoryRow(
+                            session = session,
+                            appLabel = appLabel,
+                            shape = connectedContainerShape(index = index, count = sessions.size),
+                            selectionMode = compareMode || deleteMode,
+                            destructiveSelection = deleteMode,
+                            selected = isSelected,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSessionClick(session)
+                            }
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = deleteMode,
+                enter = slideInVertically { it } + fadeIn(tween(180)),
+                exit = slideOutVertically { it } + fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .navigationBarsPadding()
+            ) {
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onRequestDeleteSelected()
+                    },
+                    enabled = deleteSelection.isNotEmpty(),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError,
+                        disabledContainerColor = scheme.surfaceContainerHighest,
+                        disabledContentColor = scheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        text = if (deleteSelection.isNotEmpty()) {
+                            "${stringResource(R.string.bench_action_delete)} (${deleteSelection.size})"
+                        } else {
+                            stringResource(R.string.bench_action_delete)
+                        },
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -526,18 +707,24 @@ private fun BenchmarkHistoryRow(
     session: BenchmarkSession,
     appLabel: String,
     shape: Shape,
-    compareMode: Boolean,
+    selectionMode: Boolean,
+    destructiveSelection: Boolean,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
+    val activeAccent = if (destructiveSelection) scheme.error else scheme.primary
     val bgColor by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
+        targetValue = when {
+            selected && destructiveSelection -> scheme.errorContainer.copy(alpha = 0.45f)
+            selected -> scheme.secondaryContainer.copy(alpha = 0.55f)
+            else -> scheme.surfaceContainerLow
+        },
         animationSpec = tween(180),
         label = "benchHistoryBg"
     )
-    val borderMod = if (selected) Modifier.border(1.5.dp, scheme.primary, shape) else Modifier
+    val borderMod = if (selected) Modifier.border(1.5.dp, activeAccent, shape) else Modifier
 
     Row(
         modifier = Modifier
@@ -557,20 +744,29 @@ private fun BenchmarkHistoryRow(
     ) {
         Box(contentAlignment = Alignment.BottomEnd) {
             BenchAppIcon(packageName = session.packageName, size = 46.dp)
-            if (compareMode && selected) {
+            if (selectionMode) {
                 Box(
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(20.dp)
                         .clip(CircleShape)
-                        .background(scheme.primary),
+                        .background(
+                            if (selected) activeAccent else scheme.surfaceContainerHighest
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = if (selected) activeAccent else scheme.outline,
+                            shape = CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = scheme.onPrimary,
-                        modifier = Modifier.size(12.dp)
-                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = if (destructiveSelection) scheme.onError else scheme.onPrimary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                 }
             }
         }
@@ -652,6 +848,72 @@ private fun BenchmarkHistoryRow(
                 color = scheme.onSurfaceVariant,
                 maxLines = 1
             )
+        }
+    }
+}
+
+@Composable
+private fun DeleteSelectedSessionsSheet(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState()
+    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = scheme.surfaceContainerLow,
+        shape = sheetShape,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.bench_history_delete_selected_title, count),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.bench_history_delete_selected_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+                Button(
+                    onClick = onConfirm,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text(stringResource(R.string.bench_action_delete))
+                }
+            }
         }
     }
 }

@@ -105,15 +105,6 @@ import com.luminatweaks.ui.theme.LocalCornerRadius
 import com.luminatweaks.ui.theme.LocalFloatingNavBar
 import java.util.Locale
 
-@Composable
-private fun textureLocalizedLabel(id: String, en: String): String {
-    val isIndonesian = remember {
-        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
-        lang == "in" || lang == "id"
-    }
-    return if (isIndonesian) id else en
-}
-
 private fun renderFallbackIconBitmap(): Bitmap {
     val size = 256
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -241,7 +232,7 @@ fun TextureComparisonPreview(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = textureLocalizedLabel("Pratinjau Tekstur", "Texture Preview"),
+                    text = stringResource(R.string.texture_preview_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -302,7 +293,7 @@ fun TextureComparisonPreview(
                             color = MaterialTheme.colorScheme.surfaceContainerHighest
                         ) {
                             Text(
-                                text = textureLocalizedLabel("Asli", "Original"),
+                                text = stringResource(R.string.texture_preview_original),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -353,11 +344,9 @@ fun TextureComparisonPreview(
                             }
                         ) {
                             Text(
-                                text = if (isActive) {
-                                    textureLocalizedLabel("Hasil", "Result")
-                                } else {
-                                    textureLocalizedLabel("Standar", "Default")
-                                },
+                                text = stringResource(
+                                    if (isActive) R.string.texture_preview_result else R.string.texture_preview_default
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isActive) {
@@ -451,10 +440,7 @@ fun TeksturRinganScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = textureLocalizedLabel(
-                                    "ROM ini tidak mendukung ANGLE. Pengaturan tekstur tetap tersimpan tetapi tidak akan mengubah tampilan game.",
-                                    "This ROM does not support ANGLE. Texture settings are saved but will not change the game's rendering."
-                                ),
+                                text = stringResource(R.string.texture_angle_unsupported_warning),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -482,10 +468,10 @@ fun TeksturRinganScreen(
                 }
 
                 val tierCaptions = listOf(
-                    1 to textureLocalizedLabel("Ringan", "Light"),
-                    2 to textureLocalizedLabel("Sedang", "Medium"),
-                    3 to textureLocalizedLabel("Tinggi", "High"),
-                    4 to textureLocalizedLabel("Ekstrem", "Ultra")
+                    1 to stringResource(R.string.texture_tier_light),
+                    2 to stringResource(R.string.texture_tier_medium),
+                    3 to stringResource(R.string.texture_tier_high),
+                    4 to stringResource(R.string.texture_tier_ultra)
                 )
 
                 Surface(
@@ -637,7 +623,7 @@ fun TeksturRinganScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = textureLocalizedLabel("Mode Filter", "Filter Mode"),
+                                text = stringResource(R.string.texture_filter_mode_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface

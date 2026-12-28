@@ -168,22 +168,15 @@ private const val DYNAMIC_SEED = 0
 private data class SwatchKey(val seed: Int, val isDark: Boolean)
 
 @Composable
-private fun persLocalizedLabel(id: String, en: String): String {
-    val isIndonesian = remember {
-        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
-        lang == "in" || lang == "id"
-    }
-    return if (isIndonesian) id else en
-}
-
-@Composable
 private fun accentIntensityDisplayName(intensity: AccentIntensity): String {
-    return when (intensity) {
-        AccentIntensity.Neutral -> persLocalizedLabel("Netral", "Neutral")
-        AccentIntensity.Balanced -> persLocalizedLabel("Seimbang", "Balanced")
-        AccentIntensity.Bright -> persLocalizedLabel("Cerah", "Bright")
-        AccentIntensity.Vibrant -> persLocalizedLabel("Bersemangat", "Vibrant")
-    }
+    return stringResource(
+        when (intensity) {
+            AccentIntensity.Neutral -> R.string.pers_accent_neutral
+            AccentIntensity.Balanced -> R.string.pers_accent_balanced
+            AccentIntensity.Bright -> R.string.pers_accent_bright
+            AccentIntensity.Vibrant -> R.string.pers_accent_vibrant
+        }
+    )
 }
 
 @Composable
@@ -369,11 +362,13 @@ fun PersonalisasiScreen(
                                     }
                                 ) {
                                     Text(
-                                        text = if (spec == ColorEngine.MaterialYou) {
-                                            persLocalizedLabel("Materi Anda", "Material You")
-                                        } else {
-                                            persLocalizedLabel("Ekspresif Materi", "Material Expressive")
-                                        },
+                                        text = stringResource(
+                                            if (spec == ColorEngine.MaterialYou) {
+                                                R.string.personalization_engine_material_you
+                                            } else {
+                                                R.string.personalization_engine_expressive
+                                            }
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -487,7 +482,7 @@ fun PersonalisasiScreen(
 
                 item(key = "custom_artwork_section") {
                     Text(
-                        text = persLocalizedLabel("Ilustrasi Header", "Header Artwork"),
+                        text = stringResource(R.string.pers_section_header_artwork),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -533,7 +528,7 @@ fun PersonalisasiScreen(
 
                 item(key = "haptic_feedback_section") {
                     Text(
-                        text = persLocalizedLabel("Umpan Balik Haptik", "Haptic Feedback"),
+                        text = stringResource(R.string.pers_section_haptic_feedback),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -571,7 +566,7 @@ fun PersonalisasiScreen(
 
                 item(key = "appearance_and_nav") {
                     Text(
-                        text = persLocalizedLabel("Tampilan & Navigasi", "Appearance & Navigation"),
+                        text = stringResource(R.string.pers_section_appearance_nav),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -707,7 +702,7 @@ private fun HeaderBannerStudioCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = persLocalizedLabel("Banner Header Beranda", "Home Header Banner"),
+                    text = stringResource(R.string.pers_artwork_banner_title),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -718,10 +713,7 @@ private fun HeaderBannerStudioCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = persLocalizedLabel(
-                        "Mendukung foto maupun video HD di balik header beranda",
-                        "Supports photos and HD videos behind the home header"
-                    ),
+                    text = stringResource(R.string.pers_artwork_banner_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     maxLines = 2,
@@ -783,11 +775,13 @@ private fun HeaderBannerStudioCard(
                         }
                     ) {
                         Text(
-                            text = if (style == ArtworkBannerStyle.Backdrop) {
-                                "Backdrop"
-                            } else {
-                                persLocalizedLabel("Kartu Banner", "Card Banner")
-                            },
+                            text = stringResource(
+                                if (style == ArtworkBannerStyle.Backdrop) {
+                                    R.string.artwork_style_backdrop
+                                } else {
+                                    R.string.artwork_style_card
+                                }
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -831,11 +825,13 @@ private fun HeaderBannerStudioCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (state.hasImage) {
-                        persLocalizedLabel("Ganti media", "Change media")
-                    } else {
-                        persLocalizedLabel("Pilih media", "Pick media")
-                    },
+                    text = stringResource(
+                        if (state.hasImage) {
+                            R.string.pers_artwork_change_media
+                        } else {
+                            R.string.pers_artwork_pick_media
+                        }
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSecondaryContainer
@@ -859,7 +855,7 @@ private fun HeaderBannerStudioCard(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = persLocalizedLabel("Atur Header", "Adjust Header"),
+                        text = stringResource(R.string.pers_artwork_adjust_header),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface
@@ -876,7 +872,7 @@ private fun HeaderBannerStudioCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = persLocalizedLabel("Hapus media", "Remove media"),
+                        contentDescription = stringResource(R.string.pers_artwork_remove_media),
                         tint = scheme.error,
                         modifier = Modifier.size(19.dp)
                     )
@@ -1187,7 +1183,7 @@ private fun AccentIntensityCard(
             PersSquircleIcon(icon = Icons.Filled.Tune)
             Spacer(modifier = Modifier.width(12.dp))
             Text(
-                text = persLocalizedLabel("Intensitas aksen", "Accent intensity"),
+                text = stringResource(R.string.personalization_accent_intensity),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1311,7 +1307,7 @@ private fun PersGlassBlurRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = persLocalizedLabel("Efek kaca buram", "Glass blur effect"),
+                    text = stringResource(R.string.pers_glass_blur_title),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1321,10 +1317,7 @@ private fun PersGlassBlurRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = persLocalizedLabel(
-                        "Aktifkan efek buram kaca pada dialog, bilah bawah, dan header",
-                        "Enable frosted glass blur on dialogs, bottom bar, and headers"
-                    ),
+                    text = stringResource(R.string.pers_glass_blur_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -1368,7 +1361,7 @@ private fun PersGlassBlurRow(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = persLocalizedLabel("Radius buram", "Blur radius"),
+                            text = stringResource(R.string.pers_glass_blur_radius),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
@@ -1418,7 +1411,7 @@ private fun PersGlassBlurRow(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = persLocalizedLabel("Opasitas kaca", "Glass opacity"),
+                            text = stringResource(R.string.pers_glass_blur_opacity),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
@@ -1668,7 +1661,7 @@ private fun PersHapticFeedbackCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = persLocalizedLabel("Getaran UI Global", "Global UI Haptics"),
+                    text = stringResource(R.string.pers_haptic_global_title),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1678,10 +1671,7 @@ private fun PersHapticFeedbackCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = persLocalizedLabel(
-                        "Terapkan toggle & kekuatan getaran ke seluruh layar",
-                        "Apply toggle & strength across all screens"
-                    ),
+                    text = stringResource(R.string.pers_haptic_global_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -1723,7 +1713,7 @@ private fun PersHapticFeedbackCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = persLocalizedLabel("Kekuatan getaran", "Haptic strength"),
+                    text = stringResource(R.string.pers_haptic_strength),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)

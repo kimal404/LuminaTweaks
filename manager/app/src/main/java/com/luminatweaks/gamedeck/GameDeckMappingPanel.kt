@@ -2,6 +2,8 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -229,11 +231,8 @@ internal fun DeckMappingPanel(
     val outerCorner = cornerRadiusDp.coerceIn(12, 28).dp
     val innerCorner = (outerCorner * (4f / 26f)).coerceIn(2.dp, 6.dp)
     val scrollState = rememberScrollState()
-    val msgSavedFmt = deckLabel(
-        "Tersimpan: Download/LuminaTweaks/%s",
-        "Saved: Download/LuminaTweaks/%s"
-    )
-    val msgSaveErr = deckLabel("Gagal menyimpan preset", "Failed to save preset")
+    val msgSavedFmt = stringResource(R.string.deck_map_saved_fmt)
+    val msgSaveErr = stringResource(R.string.deck_map_save_err)
     val existingMacroIds = remember(config.macros) { config.macros.map { it.id }.toSet() }
     val standaloneTriggers = remember(config.buttons, existingMacroIds) {
         config.buttons.mapIndexedNotNull { idx, btn ->
@@ -265,7 +264,7 @@ internal fun DeckMappingPanel(
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             DeckSubpageHeader(
-                title = deckLabel("Mapping & Makro", "Mapping & Macro"),
+                title = stringResource(R.string.deck_map_title),
                 onBack = {
                     renameTarget = null
                     onBack()
@@ -281,10 +280,7 @@ internal fun DeckMappingPanel(
                 verticalArrangement = Arrangement.spacedBy(gap)
             ) {
                 val bannerText = errorNotice ?: if (!rootReady) {
-                    deckLabel(
-                        "Root helper belum tersambung. Pastikan izin root aktif.",
-                        "Root helper not connected. Make sure root access is granted."
-                    )
+                    stringResource(R.string.deck_map_root_error)
                 } else {
                     null
                 }
@@ -323,8 +319,8 @@ internal fun DeckMappingPanel(
                     badgeContainer = scheme.primaryContainer,
                     badgeContent = scheme.onPrimaryContainer,
                     badgeSize = 40.dp,
-                    title = deckLabel("Rekam makro", "Record macro"),
-                    subtitle = deckLabel("Siap rekam sentuhan", "Ready for first tap"),
+                    title = stringResource(R.string.deck_map_record_macro),
+                    subtitle = stringResource(R.string.deck_map_ready_tap),
                     shape = RoundedCornerShape(outerCorner),
                     compact = compact,
                     enabled = true,
@@ -346,7 +342,7 @@ internal fun DeckMappingPanel(
                                 .background(scheme.primary)
                         )
                         Text(
-                            text = deckLabel("Rekam", "Record"),
+                            text = stringResource(R.string.deck_mode_sr_record),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 platformStyle = noFontPadding
@@ -363,11 +359,8 @@ internal fun DeckMappingPanel(
                         badgeContainer = scheme.surfaceContainerHigh,
                         badgeContent = if (canAdd) scheme.onSurface else scheme.onSurfaceVariant,
                         badgeSize = 38.dp,
-                        title = deckLabel("Trigger tap", "Tap trigger"),
-                        subtitle = deckLabel(
-                            "${config.buttons.size}/$MAX_BUTTONS slot terpakai",
-                            "${config.buttons.size}/$MAX_BUTTONS slots used"
-                        ),
+                        title = stringResource(R.string.deck_map_tap_trigger),
+                        subtitle = stringResource(R.string.deck_map_slots_used, config.buttons.size, MAX_BUTTONS),
                         shape = mpGroupedShape(0, 2, outerCorner, innerCorner),
                         compact = compact,
                         enabled = true,
@@ -420,7 +413,7 @@ internal fun DeckMappingPanel(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.FolderOpen,
-                                    contentDescription = deckLabel("Impor preset", "Import preset"),
+                                    contentDescription = stringResource(R.string.deck_map_import_preset),
                                     tint = scheme.onSurface,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -433,11 +426,11 @@ internal fun DeckMappingPanel(
                         badgeContainer = scheme.surfaceContainerHigh,
                         badgeContent = if (editEnabled) scheme.onSurface else scheme.onSurfaceVariant,
                         badgeSize = 38.dp,
-                        title = deckLabel("Atur di layar", "Adjust on screen"),
+                        title = stringResource(R.string.deck_map_adjust_on_screen),
                         subtitle = if (editEnabled) {
-                            deckLabel("Geser tombol & target", "Move triggers & targets")
+                            stringResource(R.string.deck_map_move_triggers)
                         } else {
-                            deckLabel("Tambah trigger dulu", "Add a trigger first")
+                            stringResource(R.string.deck_map_add_trigger_first)
                         },
                         shape = mpGroupedShape(1, 2, outerCorner, innerCorner),
                         compact = compact,
@@ -468,7 +461,7 @@ internal fun DeckMappingPanel(
                 if (config.macros.isNotEmpty()) {
                     MappingGroupHeader(
                         icon = VideocamOutlinedIcon,
-                        title = deckLabel("Makro tersimpan", "Saved macros"),
+                        title = stringResource(R.string.deck_map_saved_macros),
                         countText = "${config.macros.size}"
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -484,7 +477,7 @@ internal fun DeckMappingPanel(
                             }
                             val active = boundButton?.enabled == true
                             val canToggleOn = boundButton != null || config.buttons.size < MAX_BUTTONS
-                            val modeWord = if (macro.repeat) "Loop" else deckLabel("Sekali", "Once")
+                            val modeWord = if (macro.repeat) "Loop" else stringResource(R.string.deck_map_once)
                             val turboPart = if (macro.trimIdle) " · Turbo" else ""
                             val subtitle = "${formatDurationSec(estimatedMacroDurationMs(macro))} · ${formatSpeed2(macro.speed)} · $modeWord$turboPart"
                             val itemKey = "macro:${macro.id}"
@@ -657,16 +650,16 @@ internal fun DeckMappingPanel(
                 if (standaloneTriggers.isNotEmpty()) {
                     MappingGroupHeader(
                         icon = Icons.Rounded.TouchApp,
-                        title = deckLabel("Trigger overlay", "Overlay triggers"),
+                        title = stringResource(R.string.deck_map_overlay_triggers),
                         countText = "${standaloneTriggers.size}/$MAX_BUTTONS"
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         standaloneTriggers.forEachIndexed { listIdx, (btnIdx, button) ->
                             val code = resolvedTriggerLabel(button, btnIdx + 1)
                             val defaultTitle = when (button.mode) {
-                                ButtonMode.TAP -> deckLabel("Sentuh target", "Target tap")
+                                ButtonMode.TAP -> stringResource(R.string.deck_map_target_tap)
                                 ButtonMode.TURBO -> "Repeat tap"
-                                ButtonMode.MACRO -> deckLabel("Slot makro", "Macro slot")
+                                ButtonMode.MACRO -> stringResource(R.string.deck_map_macro_slot)
                             }
                             val title = button.name?.takeIf { it.isNotBlank() } ?: defaultTitle
                             val subtitle = if (button.mode == ButtonMode.TURBO) {
@@ -847,16 +840,13 @@ private fun MappingRenameOverlay(
     val isAmoled = scheme.surfaceContainerLowest == Color.Black
     val scrimColor = if (isAmoled) Color.Black.copy(alpha = 0.50f) else scheme.scrim.copy(alpha = 0.32f)
     val title = if (isMacro) {
-        deckLabel("Ganti nama makro", "Rename macro")
+        stringResource(R.string.deck_map_rename_macro)
     } else {
-        deckLabel("Ganti nama trigger", "Rename trigger")
+        stringResource(R.string.deck_map_rename_trigger)
     }
     val placeholder = when (target) {
-        is RenameTarget.MacroItem -> deckLabel("Misal: Combo skill 1", "e.g. Skill combo 1")
-        is RenameTarget.TriggerItem -> deckLabel(
-            "Default (${target.fallbackTitle})",
-            "Default (${target.fallbackTitle})"
-        )
+        is RenameTarget.MacroItem -> stringResource(R.string.deck_map_rename_macro_hint)
+        is RenameTarget.TriggerItem -> stringResource(R.string.deck_map_rename_default_hint, target.fallbackTitle)
     }
     val inputDesc = title
     val cleaned = fieldValue.text.trim().take(maxLen)
@@ -982,7 +972,7 @@ private fun MappingRenameOverlay(
                     }
                     if (fieldValue.text.isNotEmpty()) {
                         val clearSrc = remember { MutableInteractionSource() }
-                        val clearDesc = deckLabel("Kosongkan teks", "Clear text")
+                        val clearDesc = stringResource(R.string.deck_map_clear_text_cd)
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
@@ -1006,10 +996,7 @@ private fun MappingRenameOverlay(
 
                 if (!isMacro) {
                     Text(
-                        text = deckLabel(
-                            "Kosongkan untuk kembali ke nama bawaan. Nama tombol overlay tetap.",
-                            "Leave empty to restore the default name. The overlay label stays unchanged."
-                        ),
+                        text = stringResource(R.string.deck_map_rename_trigger_desc),
                         style = MaterialTheme.typography.bodySmall.copy(platformStyle = noFontPadding),
                         color = scheme.onSurfaceVariant
                     )
@@ -1029,7 +1016,7 @@ private fun MappingRenameOverlay(
                         modifier = Modifier.height(38.dp)
                     ) {
                         Text(
-                            text = deckLabel("Batal", "Cancel"),
+                            text = stringResource(R.string.action_cancel),
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 platformStyle = noFontPadding
@@ -1049,7 +1036,7 @@ private fun MappingRenameOverlay(
                         modifier = Modifier.height(38.dp)
                     ) {
                         Text(
-                            text = deckLabel("Simpan", "Save"),
+                            text = stringResource(R.string.deck_map_save),
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.Bold,
                                 platformStyle = noFontPadding
@@ -1139,7 +1126,7 @@ private fun MappingEmptyState(outerCorner: Dp) {
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                text = deckLabel("Belum ada makro atau trigger", "No macros or triggers yet"),
+                text = stringResource(R.string.deck_map_empty_title),
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontWeight = FontWeight.Bold,
                     platformStyle = noFontPadding
@@ -1148,10 +1135,7 @@ private fun MappingEmptyState(outerCorner: Dp) {
                 textAlign = TextAlign.Center
             )
             Text(
-                text = deckLabel(
-                    "Rekam urutan sentuhan atau tambah trigger tap di atas.",
-                    "Record a tap sequence or add a tap trigger above."
-                ),
+                text = stringResource(R.string.deck_map_empty_desc),
                 style = MaterialTheme.typography.bodySmall.copy(platformStyle = noFontPadding),
                 color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -1312,11 +1296,11 @@ private fun MacroItemCard(
         mutableFloatStateOf(boundButton?.opacity ?: DEFAULT_TRIGGER_OPACITY)
     }
 
-    val toggleDesc = deckLabel("Aktifkan ${macro.name}", "Enable ${macro.name}")
+    val toggleDesc = stringResource(R.string.deck_map_enable_item_cd, macro.name)
     val chevronDesc = if (expanded) {
-        deckLabel("Tutup kontrol", "Collapse controls")
+        stringResource(R.string.deck_map_collapse_cd)
     } else {
-        deckLabel("Buka kontrol", "Expand controls")
+        stringResource(R.string.deck_map_expand_cd)
     }
 
     Surface(
@@ -1467,7 +1451,7 @@ private fun MacroItemCard(
 
                     if (boundButton != null) {
                         ExpressiveCapsuleSlider(
-                            label = deckLabel("Ukuran $badgeLabel", "$badgeLabel size"),
+                            label = stringResource(R.string.deck_map_item_size_fmt, badgeLabel),
                             valueText = "${triggerChipHeightDp(draftSize)}dp",
                             value = draftSize,
                             valueRange = 0.2f..1f,
@@ -1482,7 +1466,7 @@ private fun MacroItemCard(
                             }
                         )
                         ExpressiveCapsuleSlider(
-                            label = deckLabel("Opasitas", "Opacity"),
+                            label = stringResource(R.string.deck_ch_opacity),
                             valueText = "${(draftOpacity * 100f).roundToInt()}%",
                             value = draftOpacity,
                             valueRange = 0.2f..1f,
@@ -1499,7 +1483,7 @@ private fun MacroItemCard(
                     }
 
                     ExpressiveCapsuleSlider(
-                        label = deckLabel("Kecepatan", "Speed"),
+                        label = stringResource(R.string.deck_map_speed),
                         valueText = formatSpeed2(draftSpeed),
                         value = draftSpeed,
                         valueRange = 1f..5f,
@@ -1518,8 +1502,8 @@ private fun MacroItemCard(
 
             ItemActionRow(
                 confirmDelete = confirmDelete,
-                confirmLabel = deckLabel("Hapus makro ini?", "Delete this macro?"),
-                renameDesc = deckLabel("Ganti nama makro", "Rename macro"),
+                confirmLabel = stringResource(R.string.deck_map_delete_macro_confirm),
+                renameDesc = stringResource(R.string.deck_map_rename_macro),
                 editSrc = editSrc,
                 renameSrc = renameSrc,
                 saveSrc = saveSrc,
@@ -1590,11 +1574,11 @@ private fun TriggerItemCard(
         mutableFloatStateOf(button.opacity)
     }
 
-    val toggleDesc = deckLabel("Aktifkan $badgeLabel", "Enable $badgeLabel")
+    val toggleDesc = stringResource(R.string.deck_map_enable_item_cd, badgeLabel)
     val chevronDesc = if (expanded) {
-        deckLabel("Tutup kontrol", "Collapse controls")
+        stringResource(R.string.deck_map_collapse_cd)
     } else {
-        deckLabel("Buka kontrol", "Expand controls")
+        stringResource(R.string.deck_map_expand_cd)
     }
 
     Surface(
@@ -1730,7 +1714,7 @@ private fun TriggerItemCard(
                     )
 
                     ExpressiveCapsuleSlider(
-                        label = deckLabel("Ukuran $badgeLabel", "$badgeLabel size"),
+                        label = stringResource(R.string.deck_map_item_size_fmt, badgeLabel),
                         valueText = "${triggerChipHeightDp(draftSize)}dp",
                         value = draftSize,
                         valueRange = 0.2f..1f,
@@ -1746,7 +1730,7 @@ private fun TriggerItemCard(
                     )
 
                     ExpressiveCapsuleSlider(
-                        label = deckLabel("Opasitas", "Opacity"),
+                        label = stringResource(R.string.deck_ch_opacity),
                         valueText = "${(draftOpacity * 100f).roundToInt()}%",
                         value = draftOpacity,
                         valueRange = 0.2f..1f,
@@ -1765,8 +1749,8 @@ private fun TriggerItemCard(
 
             ItemActionRow(
                 confirmDelete = confirmDelete,
-                confirmLabel = deckLabel("Hapus trigger ini?", "Delete this trigger?"),
-                renameDesc = deckLabel("Ganti nama trigger", "Rename trigger"),
+                confirmLabel = stringResource(R.string.deck_map_delete_trigger_confirm),
+                renameDesc = stringResource(R.string.deck_map_rename_trigger),
                 editSrc = editSrc,
                 renameSrc = renameSrc,
                 saveSrc = null,
@@ -1803,8 +1787,8 @@ private fun ItemActionRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val saveDesc = deckLabel("Simpan preset", "Save preset")
-    val deleteDesc = deckLabel("Hapus", "Delete")
+    val saveDesc = stringResource(R.string.deck_map_save_preset_cd)
+    val deleteDesc = stringResource(R.string.deck_map_delete)
 
     AnimatedContent(
         targetState = confirmDelete,
@@ -1842,7 +1826,7 @@ private fun ItemActionRow(
                     modifier = Modifier.height(40.dp)
                 ) {
                     Text(
-                        text = deckLabel("Batal", "Cancel"),
+                        text = stringResource(R.string.action_cancel),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = noFontPadding
@@ -1864,7 +1848,7 @@ private fun ItemActionRow(
                     modifier = Modifier.height(40.dp)
                 ) {
                     Text(
-                        text = deckLabel("Hapus", "Delete"),
+                        text = stringResource(R.string.deck_map_delete),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = noFontPadding
@@ -1902,7 +1886,7 @@ private fun ItemActionRow(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = deckLabel("Edit", "Edit"),
+                        text = stringResource(R.string.deck_map_edit),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = noFontPadding
@@ -1995,7 +1979,7 @@ private fun SlotSelectorRow(
     val motion = MaterialTheme.motionScheme
     val haptic = LocalHapticFeedback.current
     val resetSrc = remember { MutableInteractionSource() }
-    val resetDesc = deckLabel("Reset kontrol", "Reset controls")
+    val resetDesc = stringResource(R.string.deck_map_reset_controls_cd)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2089,7 +2073,7 @@ private fun MacroPlaybackRow(
     val motion = MaterialTheme.motionScheme
     val haptic = LocalHapticFeedback.current
     val turboSrc = remember { MutableInteractionSource() }
-    val turboDesc = deckLabel("Mode turbo", "Turbo mode")
+    val turboDesc = stringResource(R.string.deck_map_turbo_mode_cd)
     val turboBg by animateColorAsState(
         targetValue = if (trimIdle) scheme.primaryContainer else scheme.surfaceContainerHighest,
         animationSpec = motion.fastEffectsSpec<Color>(),
@@ -2106,7 +2090,7 @@ private fun MacroPlaybackRow(
         label = "turboCorner"
     )
     val options = listOf(
-        false to deckLabel("Sekali", "Once"),
+        false to stringResource(R.string.deck_map_once),
         true to "Loop"
     )
 
@@ -2226,8 +2210,8 @@ internal fun DeckStepperRow(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val descDec = deckLabel("Kurangi", "Decrease")
-    val descInc = deckLabel("Tambah", "Increase")
+    val descDec = stringResource(R.string.deck_map_decrease_cd)
+    val descInc = stringResource(R.string.deck_map_increase_cd)
 
     Row(
         modifier = modifier.fillMaxWidth(),

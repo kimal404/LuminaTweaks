@@ -2,6 +2,8 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -183,7 +185,7 @@ internal fun DeckFpsMeterPanel(
         ?: state.tempLabel.takeIf { it.isNotBlank() && it != "--" }
         ?: "38.1°C"
     val dotColor = scheme.outlineVariant.copy(alpha = 0.28f)
-    val resetDesc = deckLabel("Pulihkan pengaturan default", "Restore default settings")
+    val resetDesc = stringResource(R.string.deck_fps_restore_cd)
 
     Column(
         modifier = modifier
@@ -230,7 +232,7 @@ internal fun DeckFpsMeterPanel(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = deckLabel("Pulihkan", "Restore"),
+                        text = stringResource(R.string.deck_fps_restore),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = fpsNoFontPadding
@@ -310,8 +312,8 @@ internal fun DeckFpsMeterPanel(
                     ) {
                         FpsQuickActionPill(
                             icon = Icons.Rounded.Visibility,
-                            title = deckLabel("Overlay", "Overlay"),
-                            subtitle = if (config.enabled) deckLabel("Aktif", "On") else deckLabel("Mati", "Off"),
+                            title = stringResource(R.string.hud_overlay_label),
+                            subtitle = stringResource(if (config.enabled) R.string.opt_active else R.string.opt_off),
                             active = config.enabled,
                             accent = true,
                             compact = true,
@@ -323,8 +325,8 @@ internal fun DeckFpsMeterPanel(
                         )
                         FpsQuickActionPill(
                             icon = Icons.Rounded.SportsEsports,
-                            title = deckLabel("Hanya di game", "Games only"),
-                            subtitle = if (config.autoGame) deckLabel("Otomatis", "Auto") else deckLabel("Semua layar", "All screens"),
+                            title = stringResource(R.string.hud_games_only_title),
+                            subtitle = stringResource(if (config.autoGame) R.string.hud_games_only_on_desc else R.string.hud_games_only_off_desc),
                             active = config.autoGame,
                             accent = false,
                             compact = true,
@@ -340,7 +342,7 @@ internal fun DeckFpsMeterPanel(
 
             FpsMeterGroupHeader(
                 icon = Icons.Rounded.ViewQuilt,
-                title = deckLabel("Gaya layout", "Layout style")
+                title = stringResource(R.string.hud_section_layout)
             )
             FpsLayoutStyleGallery(
                 selectedStyle = config.layoutStyle,
@@ -353,8 +355,8 @@ internal fun DeckFpsMeterPanel(
 
             FpsMeterGroupHeader(
                 icon = Icons.Rounded.Insights,
-                title = deckLabel("Metrik overlay", "Overlay metrics"),
-                trailing = "$activeCount " + deckLabel("aktif", "active")
+                title = stringResource(R.string.hud_section_metrics),
+                trailing = stringResource(R.string.hud_active_count_format, activeCount)
             )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -386,7 +388,7 @@ internal fun DeckFpsMeterPanel(
                 ) {
                     FpsMetricBentoTile(
                         icon = Icons.Rounded.Memory,
-                        title = deckLabel("Load CPU", "CPU load"),
+                        title = stringResource(R.string.hud_metric_cpu_load),
                         valueText = displayCpuLoad,
                         checked = config.showCpuLoad,
                         compact = true,
@@ -395,7 +397,7 @@ internal fun DeckFpsMeterPanel(
                     )
                     FpsMetricBentoTile(
                         icon = Icons.Rounded.Bolt,
-                        title = deckLabel("Clock CPU", "CPU clock"),
+                        title = stringResource(R.string.hud_metric_cpu_clock),
                         valueText = "3.3GHz",
                         checked = config.showCpuCluster,
                         compact = true,
@@ -409,7 +411,7 @@ internal fun DeckFpsMeterPanel(
                 ) {
                     FpsMetricBentoTile(
                         icon = Icons.Rounded.GraphicEq,
-                        title = deckLabel("Load GPU", "GPU load"),
+                        title = stringResource(R.string.hud_metric_gpu_load),
                         valueText = displayGpuLoad,
                         checked = config.showGpuLoad,
                         compact = true,
@@ -418,7 +420,7 @@ internal fun DeckFpsMeterPanel(
                     )
                     FpsMetricBentoTile(
                         icon = Icons.Rounded.Tune,
-                        title = deckLabel("Profil", "Profile"),
+                        title = stringResource(R.string.home_profile),
                         valueText = displayProfile,
                         checked = config.showProfile,
                         compact = true,
@@ -454,7 +456,7 @@ internal fun DeckFpsMeterPanel(
 
             FpsMeterGroupHeader(
                 icon = Icons.Rounded.Tune,
-                title = deckLabel("Tampilan", "Appearance")
+                title = stringResource(R.string.hud_section_appearance)
             )
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -466,7 +468,7 @@ internal fun DeckFpsMeterPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     DeckContinuousSlider(
-                        label = deckLabel("Ukuran", "Scale"),
+                        label = stringResource(R.string.hud_scale_label),
                         valueText = "${(scaleDraft * 100f).roundToInt()}%",
                         value = scaleDraft,
                         valueRange = scaleRange,
@@ -479,7 +481,7 @@ internal fun DeckFpsMeterPanel(
                         }
                     )
                     DeckContinuousSlider(
-                        label = deckLabel("Opasitas", "Opacity"),
+                        label = stringResource(R.string.hud_opacity_label),
                         valueText = "${(alphaDraft * 100f).roundToInt()}%",
                         value = alphaDraft,
                         valueRange = alphaRange,

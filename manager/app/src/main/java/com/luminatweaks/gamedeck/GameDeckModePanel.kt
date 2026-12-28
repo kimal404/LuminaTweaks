@@ -2,6 +2,8 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -386,7 +388,7 @@ private fun WidgetEditorButton(
             modifier = Modifier.size(15.dp)
         )
         Text(
-            text = deckLabel("Atur widget", "Edit widgets"),
+            text = stringResource(R.string.deck_mode_edit_widgets),
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.SemiBold,
                 platformStyle = mdNoFontPadding
@@ -1437,7 +1439,7 @@ private fun ModeTiles(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = deckLabel("Performa", "Performance"),
+                    text = stringResource(R.string.deck_mode_perf),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = mdNoFontPadding
@@ -1479,7 +1481,7 @@ private fun ModeTiles(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = deckLabel(opt.labelId, opt.labelEn),
+                        text = stringResource(when (opt.key) { "eco" -> R.string.deck_mode_eco; "performance" -> R.string.deck_mode_perf; else -> R.string.deck_mode_balanced }),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                             platformStyle = mdNoFontPadding
@@ -1595,7 +1597,7 @@ private fun BentoGroup(
                 "charge_hold" -> ToggleTile(
                     icon = Icons.Rounded.BatteryChargingFull,
                     title = "ChargeHold",
-                    description = deckLabel("Tahan pengisian daya saat bermain", "Hold charging while gaming"),
+                    description = stringResource(R.string.deck_mode_charge_hold_desc),
                     checked = state.chargeHoldEnabled,
                     shape = cardShape,
                     compact = compact,
@@ -1604,7 +1606,7 @@ private fun BentoGroup(
                 "fps_monitor" -> ToggleTile(
                     icon = Icons.Rounded.Insights,
                     title = "FPS Monitor",
-                    description = deckLabel("Tampilkan overlay FPS di layar", "Show live FPS overlay on screen"),
+                    description = stringResource(R.string.deck_mode_fps_mon_desc),
                     checked = state.floatingHud.enabled,
                     shape = cardShape,
                     compact = compact,
@@ -1750,8 +1752,8 @@ private fun ScreenRecordCard(
     val badgeFg by animateColorAsState(targetBadgeFg, motion.fastEffectsSpec<Color>(), label = "srBadgeFg")
 
     val subtitle = when {
-        isSaving -> deckLabel("Menyimpan video...", "Saving video...")
-        paused -> "${deckLabel("Dijeda", "Paused")} · ${formatRecordDuration(elapsedSec)}"
+        isSaving -> stringResource(R.string.deck_mode_sr_saving_video)
+        paused -> "${stringResource(R.string.deck_mode_sr_paused)} · ${formatRecordDuration(elapsedSec)}"
         live -> formatRecordDuration(elapsedSec)
         else -> "${config.quality.localizedLabel()} · ${config.fps} FPS"
     }
@@ -1805,7 +1807,7 @@ private fun ScreenRecordCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = deckLabel("Rekam layar", "Screen record"),
+                    text = stringResource(R.string.deck_mode_sr_title),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = mdNoFontPadding
@@ -1832,7 +1834,7 @@ private fun ScreenRecordCard(
                     color = scheme.secondary.copy(alpha = 0.16f)
                 ) {
                     Text(
-                        text = deckLabel("Simpan...", "Saving..."),
+                        text = stringResource(R.string.deck_mode_sr_saving_short),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = mdNoFontPadding
@@ -1854,11 +1856,7 @@ private fun ScreenRecordCard(
                         scheme.error.copy(alpha = 0.16f)
                     }
                     val pauseFg = if (paused) scheme.onTertiaryContainer else scheme.onErrorContainer
-                    val pauseDesc = if (paused) {
-                        deckLabel("Lanjutkan rekaman", "Resume recording")
-                    } else {
-                        deckLabel("Jeda rekaman", "Pause recording")
-                    }
+                    val pauseDesc = stringResource(if (paused) R.string.deck_mode_sr_resume_cd else R.string.deck_mode_sr_pause_cd)
                     Box(
                         modifier = Modifier
                             .size(34.dp)
@@ -1895,7 +1893,7 @@ private fun ScreenRecordCard(
                     )
                 }
                 else -> RecordActionPill(
-                    label = deckLabel("Rekam", "Record"),
+                    label = stringResource(R.string.deck_mode_sr_record),
                     icon = Icons.Rounded.FiberManualRecord,
                     containerColor = scheme.primary,
                     contentColor = scheme.onPrimary,
@@ -1944,7 +1942,7 @@ private fun RecordFpsCard(
     val subtitle = when {
         isRecording && currentFps > 0 -> "${formatRecordDuration(elapsedSec)} · $currentFps FPS"
         isRecording -> formatRecordDuration(elapsedSec)
-        else -> deckLabel("Catat performa FPS saat bermain", "Record FPS data while gaming")
+        else -> stringResource(R.string.deck_mode_fps_rec_desc)
     }
 
     Surface(
@@ -1993,7 +1991,7 @@ private fun RecordFpsCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = deckLabel("Rekam FPS", "Record FPS"),
+                    text = stringResource(R.string.deck_mode_fps_rec_title),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = mdNoFontPadding
@@ -2024,7 +2022,7 @@ private fun RecordFpsCard(
                 )
             } else {
                 RecordActionPill(
-                    label = deckLabel("Mulai", "Start"),
+                    label = stringResource(R.string.deck_mode_start),
                     icon = Icons.Rounded.PlayArrow,
                     containerColor = scheme.primaryContainer,
                     contentColor = scheme.onPrimaryContainer,
@@ -2288,7 +2286,7 @@ internal fun DeckTogglePreview(key: String, state: GameDeckUiState, modifier: Mo
             "charge_hold" -> ToggleTile(
                 icon = Icons.Rounded.BatteryChargingFull,
                 title = "ChargeHold",
-                description = deckLabel("Tahan pengisian daya saat bermain", "Hold charging while gaming"),
+                description = stringResource(R.string.deck_mode_charge_hold_desc),
                 checked = state.chargeHoldEnabled,
                 shape = previewShape,
                 compact = compact,
@@ -2298,7 +2296,7 @@ internal fun DeckTogglePreview(key: String, state: GameDeckUiState, modifier: Mo
             "fps_monitor" -> ToggleTile(
                 icon = Icons.Rounded.Insights,
                 title = "FPS Monitor",
-                description = deckLabel("Tampilkan overlay FPS di layar", "Show live FPS overlay on screen"),
+                description = stringResource(R.string.deck_mode_fps_mon_desc),
                 checked = state.floatingHud.enabled,
                 shape = previewShape,
                 compact = compact,

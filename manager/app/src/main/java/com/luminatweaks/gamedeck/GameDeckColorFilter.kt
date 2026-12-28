@@ -2,6 +2,8 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,10 +100,12 @@ enum class ColorFilterPreset(
     CUSTOM("custom", 1000, 1000, 1000, 1000);
 
     @Composable
-    fun localizedLabel(): String = when (this) {
-        DEFAULT -> deckLabel("Normal", "Default")
-        CUSTOM -> deckLabel("Kustom", "Custom")
-    }
+    fun localizedLabel(): String = stringResource(
+        when (this) {
+            DEFAULT -> R.string.deck_cf_preset_default
+            CUSTOM -> R.string.deck_cf_preset_custom
+        }
+    )
 
     companion object {
         fun fromKey(raw: String?): ColorFilterPreset =
@@ -438,7 +442,7 @@ internal fun DeckColorFilterPanel(
     }
 
     val canReset = config.enabled || satDraft.roundToInt() != defaultValue
-    val resetDesc = deckLabel("Reset skema warna", "Reset color filter")
+    val resetDesc = stringResource(R.string.deck_cf_reset_cd)
 
     val commitSaturation: (Int) -> Unit = { sat ->
         val safeSat = sat.coerceIn(
@@ -466,7 +470,7 @@ internal fun DeckColorFilterPanel(
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
         DeckSubpageHeader(
-            title = deckLabel("Skema warna", "Color filter"),
+            title = stringResource(R.string.deck_cf_title),
             onBack = onBack,
             trailing = {
                 Row(
@@ -500,7 +504,7 @@ internal fun DeckColorFilterPanel(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Reset",
+                        text = stringResource(R.string.action_reset),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = cfNoFontPadding
@@ -531,7 +535,7 @@ internal fun DeckColorFilterPanel(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SaturationCapsuleSlider(
-                        label = deckLabel("Saturasi", "Saturation"),
+                        label = stringResource(R.string.deck_cf_saturation),
                         value = satDraft,
                         height = if (compact) 44.dp else 48.dp,
                         onValueChange = { raw -> satDraft = snapChannelValue(raw).toFloat() },
@@ -583,8 +587,8 @@ internal fun DeckColorFilterPanel(
 
             ColorFilterToggleRow(
                 icon = Icons.Rounded.RestartAlt,
-                title = deckLabel("Pulihkan saat panel mati", "Restore when panel closes"),
-                subtitle = deckLabel("Kembali normal saat GameDeck ditutup", "Reset colors when GameDeck closes"),
+                title = stringResource(R.string.deck_cf_restore_title),
+                subtitle = stringResource(R.string.deck_cf_restore_desc),
                 checked = config.autoRestoreOnExit,
                 shape = deckGroupedShape(1, 2, outerCorner, innerCorner),
                 onCheckedChange = { next ->

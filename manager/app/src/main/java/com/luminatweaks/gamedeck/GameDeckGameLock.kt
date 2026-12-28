@@ -1,5 +1,7 @@
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
@@ -474,7 +476,7 @@ internal fun DeckGameLockPanel(
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
         DeckSubpageHeader(
-            title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
+            title = stringResource(R.string.deck_gl_title),
             onBack = onBack
         )
 
@@ -497,18 +499,15 @@ internal fun DeckGameLockPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = deckLabel(
-                            "Cegah sentuhan tak sengaja di tepi kiri dan kanan layar saat bermain.",
-                            "Prevent accidental touches along the left and right edges while playing."
-                        ),
+                        text = stringResource(R.string.deck_gl_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )
 
                     DeckContinuousSlider(
-                        label = deckLabel("Anti-Sentuh Tepi", "Edge Anti-Touch"),
+                        label = stringResource(R.string.deck_gl_edge_label),
                         valueText = if (edgeVal.roundToInt() == 0) {
-                            deckLabel("Mati", "Off")
+                            stringResource(R.string.opt_off)
                         } else {
                             "${edgeVal.roundToInt()} dp"
                         },

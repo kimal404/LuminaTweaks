@@ -1,5 +1,7 @@
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -25,12 +27,14 @@ enum class ScreenRecordAudioMode(val key: String, val label: String) {
     INTERNAL_AND_MIC("both", "Semua");
 
     @androidx.compose.runtime.Composable
-    fun localizedLabel(): String = when (this) {
-        OFF -> deckLabel("Mati", "Off")
-        INTERNAL -> deckLabel("Internal", "Internal")
-        MIC -> deckLabel("Mic", "Mic")
-        INTERNAL_AND_MIC -> deckLabel("Semua", "Both")
-    }
+    fun localizedLabel(): String = stringResource(
+        when (this) {
+            OFF -> R.string.opt_off
+            INTERNAL -> R.string.deck_audio_internal
+            MIC -> R.string.deck_audio_mic
+            INTERNAL_AND_MIC -> R.string.deck_audio_both
+        }
+    )
 
     val needsRecordAudioPermission: Boolean
         get() = this != OFF

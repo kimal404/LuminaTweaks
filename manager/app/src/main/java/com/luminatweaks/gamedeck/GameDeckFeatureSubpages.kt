@@ -22,6 +22,8 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -285,7 +287,7 @@ private fun DeckSubpageScaffold(
                     navigationIcon = {
                         LuminaBackButton(
                             onBack = onBack,
-                            contentDescription = deckLabel("Kembali", "Back")
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     },
                     actions = actions,
@@ -365,14 +367,8 @@ internal fun ScreenRecordSettingsSubpage(
         val reasons = unsupportedFps.mapNotNull { it.reason }.distinct()
         val listStr = unsupportedFps.joinToString("/") { "${it.fps}" }
         when {
-            reasons.size == 1 -> deckLabel(
-                "$listStr FPS tidak didukung (${reasons.first()})",
-                "$listStr FPS unavailable (${reasons.first()})"
-            )
-            reasons.isEmpty() -> deckLabel(
-                "$listStr FPS tidak didukung",
-                "$listStr FPS unavailable"
-            )
+            reasons.size == 1 -> stringResource(R.string.deck_sr_fps_unavail_reason, listStr, reasons.first())
+            reasons.isEmpty() -> stringResource(R.string.deck_sr_fps_unavail, listStr)
             else -> unsupportedFps.joinToString(" · ") { opt ->
                 if (opt.reason.isNullOrBlank()) "${opt.fps} FPS" else "${opt.fps}: ${opt.reason}"
             }
@@ -407,7 +403,7 @@ internal fun ScreenRecordSettingsSubpage(
     }
 
     DeckSubpageScaffold(
-        title = deckLabel("Rekam layar", "Screen record"),
+        title = stringResource(R.string.deck_mode_sr_title),
         navBottomInset = navBottomInset,
         onBack = onBack
     ) {
@@ -446,16 +442,10 @@ internal fun ScreenRecordSettingsSubpage(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = when {
-                                session.isSaving -> deckLabel("Menyimpan video...", "Saving video...")
-                                session.isRecording && session.isPaused -> deckLabel(
-                                    "Dijeda · %1\$s",
-                                    "Paused · %1\$s"
-                                ).format(formatRecordDuration(session.elapsedSec))
-                                session.isRecording -> deckLabel(
-                                    "Merekam · %1\$s",
-                                    "Recording · %1\$s"
-                                ).format(formatRecordDuration(session.elapsedSec))
-                                else -> deckLabel("Siap merekam", "Ready to record")
+                                session.isSaving -> stringResource(R.string.deck_mode_sr_saving_video)
+                                session.isRecording && session.isPaused -> stringResource(R.string.deck_sr_paused_fmt, formatRecordDuration(session.elapsedSec))
+                                session.isRecording -> stringResource(R.string.deck_sr_recording_fmt, formatRecordDuration(session.elapsedSec))
+                                else -> stringResource(R.string.deck_sr_ready)
                             },
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold,
@@ -466,15 +456,9 @@ internal fun ScreenRecordSettingsSubpage(
                         )
                         Text(
                             text = when {
-                                session.isSaving -> deckLabel("Menggabungkan audio ke MP4", "Muxing audio into MP4")
-                                session.isRecording -> deckLabel(
-                                    "Pengaturan video terkunci selama merekam",
-                                    "Video options are locked while recording"
-                                )
-                                else -> deckLabel(
-                                    "Mulai dari Side Panel saat bermain game",
-                                    "Start from Side Panel while gaming"
-                                )
+                                session.isSaving -> stringResource(R.string.deck_sr_muxing)
+                                session.isRecording -> stringResource(R.string.deck_sr_locked_desc)
+                                else -> stringResource(R.string.deck_sr_start_hint)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = heroFg.copy(alpha = 0.78f)
@@ -489,7 +473,7 @@ internal fun ScreenRecordSettingsSubpage(
                     DeckInfoChip(config.quality.localizedLabel(), heroFg)
                     DeckInfoChip("$effectiveFps FPS", heroFg)
                     DeckInfoChip(config.audioMode.localizedLabel(), heroFg)
-                    DeckInfoChip(deckLabel("~$estMbPerMin MB/mnt", "~$estMbPerMin MB/min"), heroFg)
+                    DeckInfoChip(stringResource(R.string.deck_sr_mb_per_min, estMbPerMin), heroFg)
                 }
 
                 if (session.isRecording && !session.isSaving) {
@@ -498,9 +482,9 @@ internal fun ScreenRecordSettingsSubpage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val pauseLabel = if (session.isPaused) {
-                            deckLabel("Lanjutkan", "Resume")
+                            stringResource(R.string.deck_sr_resume)
                         } else {
-                            deckLabel("Jeda", "Pause")
+                            stringResource(R.string.deck_sr_pause)
                         }
                         Button(
                             onClick = {
@@ -534,7 +518,7 @@ internal fun ScreenRecordSettingsSubpage(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(deckLabel("Berhenti", "Stop"))
+                            Text(stringResource(R.string.deck_sr_stop))
                         }
                     }
                 }
@@ -545,14 +529,14 @@ internal fun ScreenRecordSettingsSubpage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.Movie,
-                    title = deckLabel("Video", "Video")
+                    title = stringResource(R.string.deck_sr_video)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DeckConnectedOptionChipsRow(
                         index = 0,
                         count = 3,
                         icon = Icons.Rounded.AspectRatio,
-                        title = deckLabel("Resolusi", "Resolution"),
+                        title = stringResource(R.string.deck_sr_resolution),
                         trailingLabel = "${targetSize.first}×${targetSize.second}",
                         options = ScreenRecordQuality.entries.map { it to it.localizedLabel() },
                         selected = config.quality,
@@ -567,7 +551,7 @@ internal fun ScreenRecordSettingsSubpage(
                         index = 1,
                         count = 3,
                         icon = Icons.Rounded.Speed,
-                        title = deckLabel("Frame rate", "Frame rate"),
+                        title = stringResource(R.string.deck_sr_frame_rate),
                         trailingLabel = "$effectiveFps FPS",
                         caption = unsupportedText,
                         options = fpsOptions.map { it.fps to "${it.fps}" },
@@ -586,10 +570,7 @@ internal fun ScreenRecordSettingsSubpage(
                         icon = Icons.Rounded.HighQuality,
                         title = "Bitrate",
                         trailingLabel = "${config.bitrateMbps} Mbps",
-                        caption = deckLabel(
-                            "Perkiraan ukuran ~$estMbPerMin MB per menit",
-                            "Estimated size ~$estMbPerMin MB per minute"
-                        ),
+                        caption = stringResource(R.string.deck_sr_size_est, estMbPerMin),
                         options = RECORD_BITRATE_OPTIONS.map { it to "${it}M" },
                         selected = config.bitrateMbps,
                         enabled = !locked,
@@ -606,22 +587,19 @@ internal fun ScreenRecordSettingsSubpage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.GraphicEq,
-                    title = deckLabel("Audio", "Audio")
+                    title = stringResource(R.string.deck_sr_audio)
                 )
                 DeckConnectedOptionChipsRow(
                     index = 0,
                     count = 1,
                     icon = audioIcon,
-                    title = deckLabel("Sumber audio", "Audio source"),
+                    title = stringResource(R.string.deck_sr_audio_source),
                     caption = when {
-                        !internalSupported -> deckLabel(
-                            "Audio internal memerlukan Android 10 atau lebih baru",
-                            "Internal audio requires Android 10 or newer"
-                        )
-                        config.audioMode == ScreenRecordAudioMode.OFF -> deckLabel("Video tanpa suara", "Video without audio")
-                        config.audioMode == ScreenRecordAudioMode.INTERNAL -> deckLabel("Rekam audio internal game", "Record internal game audio")
-                        config.audioMode == ScreenRecordAudioMode.MIC -> deckLabel("Rekam suara dari mikrofon", "Record audio from microphone")
-                        else -> deckLabel("Gabung audio game dan mikrofon", "Mix game audio and microphone")
+                        !internalSupported -> stringResource(R.string.deck_sr_audio_a10)
+                        config.audioMode == ScreenRecordAudioMode.OFF -> stringResource(R.string.deck_sr_audio_off_desc)
+                        config.audioMode == ScreenRecordAudioMode.INTERNAL -> stringResource(R.string.deck_sr_audio_int_desc)
+                        config.audioMode == ScreenRecordAudioMode.MIC -> stringResource(R.string.deck_sr_audio_mic_desc)
+                        else -> stringResource(R.string.deck_sr_audio_both_desc)
                     },
                     options = ScreenRecordAudioMode.entries.map { it to it.localizedLabel() },
                     enabledOptions = ScreenRecordAudioMode.entries.map { !it.usesInternal || internalSupported },
@@ -639,18 +617,15 @@ internal fun ScreenRecordSettingsSubpage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.Settings,
-                    title = deckLabel("Preferensi", "Preferences")
+                    title = stringResource(R.string.settings_section_preferences)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DeckConnectedSwitchRow(
                         index = 0,
                         count = 2,
                         icon = Icons.Rounded.Visibility,
-                        title = deckLabel("Tutup panel otomatis", "Auto-collapse panel"),
-                        subtitle = deckLabel(
-                            "Sembunyikan Side Panel begitu rekaman dimulai",
-                            "Hide Side Panel as soon as recording starts"
-                        ),
+                        title = stringResource(R.string.deck_sr_auto_collapse),
+                        subtitle = stringResource(R.string.deck_sr_auto_collapse_desc),
                         checked = config.autoCollapse,
                         onCheckedChange = { next ->
                             onTick()
@@ -662,7 +637,7 @@ internal fun ScreenRecordSettingsSubpage(
                         index = 1,
                         count = 2,
                         icon = Icons.Rounded.Folder,
-                        title = deckLabel("Lokasi simpan", "Save location"),
+                        title = stringResource(R.string.deck_sr_save_location),
                         subtitle = "Movies/LuminaTweaks · MP4 H.264",
                         enabled = false,
                         showChevron = false,
@@ -723,7 +698,7 @@ internal fun ColorFilterSettingsSubpage(
     }
 
     DeckSubpageScaffold(
-        title = deckLabel("Skema warna", "Color filter"),
+        title = stringResource(R.string.deck_cf_title),
         navBottomInset = navBottomInset,
         onBack = onBack,
         actions = {
@@ -735,7 +710,7 @@ internal fun ColorFilterSettingsSubpage(
                     commitSat(defaultVal)
                 }
             ) {
-                Text("Reset")
+                Text(stringResource(R.string.action_reset))
             }
         }
     ) {
@@ -767,19 +742,16 @@ internal fun ColorFilterSettingsSubpage(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (config.enabled) {
-                            deckLabel("Filter aktif", "Filter active")
+                            stringResource(R.string.deck_cf_active)
                         } else {
-                            deckLabel("Warna normal", "Default colors")
+                            stringResource(R.string.deck_cf_default)
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = fg
                     )
                     Text(
-                        text = deckLabel(
-                            "Mengatur saturasi layar lewat SurfaceFlinger",
-                            "Adjusts display saturation via SurfaceFlinger"
-                        ),
+                        text = stringResource(R.string.deck_cf_sub_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = fg.copy(alpha = 0.78f)
                     )
@@ -800,22 +772,19 @@ internal fun ColorFilterSettingsSubpage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.Palette,
-                    title = deckLabel("Penyesuaian", "Adjustment")
+                    title = stringResource(R.string.deck_cf_adjustment)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DeckConnectedFloatSliderRow(
                         index = 0,
                         count = 2,
                         icon = Icons.Rounded.Palette,
-                        title = deckLabel("Saturasi", "Saturation"),
+                        title = stringResource(R.string.deck_cf_saturation),
                         value = satDraft,
                         valueRange = ColorFilterConfig.MIN_CHANNEL_VALUE.toFloat()..ColorFilterConfig.MAX_CHANNEL_VALUE.toFloat(),
                         hapticStep = 100f,
                         valueLabel = { "${(it / 10f).roundToInt()}%" },
-                        caption = deckLabel(
-                            "0% abu-abu · 100% normal · 200% maksimal (SurfaceFlinger 1015)",
-                            "0% grayscale · 100% default · 200% max (SurfaceFlinger 1015)"
-                        ),
+                        caption = stringResource(R.string.deck_cf_sat_caption),
                         onDraftChange = { satDraft = snapChannel(it).toFloat() },
                         onCommit = {
                             val snapped = snapChannel(satDraft)
@@ -828,11 +797,8 @@ internal fun ColorFilterSettingsSubpage(
                         index = 1,
                         count = 2,
                         icon = Icons.Rounded.RestartAlt,
-                        title = deckLabel("Pulihkan saat panel mati", "Restore when panel closes"),
-                        subtitle = deckLabel(
-                            "Kembalikan warna normal otomatis saat Side Panel tertutup",
-                            "Reset display colors automatically when Side Panel closes"
-                        ),
+                        title = stringResource(R.string.deck_cf_restore_title),
+                        subtitle = stringResource(R.string.deck_cf_restore_sub_desc),
                         checked = config.autoRestoreOnExit,
                         onCheckedChange = { next ->
                             onTick()
@@ -941,7 +907,7 @@ internal fun CrosshairSettingsSubpage(
                 onTick()
                 showResetDialog = true
             }) {
-                Text("Reset")
+                Text(stringResource(R.string.action_reset))
             }
         }
     ) {
@@ -961,16 +927,16 @@ internal fun CrosshairSettingsSubpage(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = deckLabel("Aktifkan crosshair", "Enable crosshair"),
+                            text = stringResource(R.string.deck_ch_enable_cd),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = scheme.onSurface
                         )
                         Text(
                             text = if (config.enabled) {
-                                deckLabel("Tampil di tengah layar saat bermain", "Shown at screen center while gaming")
+                                stringResource(R.string.deck_ch_enabled_sub)
                             } else {
-                                deckLabel("Nonaktif", "Turned off")
+                                stringResource(R.string.status_off)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
@@ -1027,7 +993,7 @@ internal fun CrosshairSettingsSubpage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.Palette,
-                    title = deckLabel("Tampilan", "Appearance")
+                    title = stringResource(R.string.deck_ch_appearance)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Column(
@@ -1039,7 +1005,7 @@ internal fun CrosshairSettingsSubpage(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = deckLabel("Bentuk", "Shape"),
+                            text = stringResource(R.string.deck_ch_shape),
                             style = MaterialTheme.typography.bodyLarge,
                             color = scheme.onSurface
                         )
@@ -1113,7 +1079,7 @@ internal fun CrosshairSettingsSubpage(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = deckLabel("Warna", "Color"),
+                                text = stringResource(R.string.deck_ch_color),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = scheme.onSurface,
                                 modifier = Modifier.weight(1f)
@@ -1174,7 +1140,7 @@ internal fun CrosshairSettingsSubpage(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = deckLabel("Tambah warna kustom", "Add custom color"),
+                                    contentDescription = stringResource(R.string.deck_ch_add_custom_color),
                                     tint = if (showWheel) scheme.onPrimaryContainer else scheme.onSurface,
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -1263,7 +1229,7 @@ internal fun CrosshairSettingsSubpage(
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(onClick = { showWheel = false }) {
-                                        Text(deckLabel("Batal", "Cancel"))
+                                        Text(stringResource(R.string.action_cancel))
                                     }
                                     Button(onClick = {
                                         onTick()
@@ -1273,7 +1239,7 @@ internal fun CrosshairSettingsSubpage(
                                         onChange(latestConfig.copy(colorArgb = pickedArgb, customColors = updatedColors))
                                         showWheel = false
                                     }) {
-                                        Text(deckLabel("Tambah", "Add"))
+                                        Text(stringResource(R.string.deck_ch_add))
                                     }
                                 }
                             }
@@ -1287,14 +1253,14 @@ internal fun CrosshairSettingsSubpage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.Tune,
-                    title = deckLabel("Penyesuaian", "Tuning")
+                    title = stringResource(R.string.deck_ch_tuning)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DeckConnectedFloatSliderRow(
                         index = 0,
                         count = 5,
                         icon = Icons.Rounded.OpenInFull,
-                        title = deckLabel("Ukuran", "Size"),
+                        title = stringResource(R.string.deck_ch_size),
                         value = sizeDraft,
                         valueRange = 12f..64f,
                         hapticStep = 4f,
@@ -1306,12 +1272,12 @@ internal fun CrosshairSettingsSubpage(
                         }
                     )
 
-                    val nativeThicknessLabel = deckLabel("Asli", "Native")
+                    val nativeThicknessLabel = stringResource(R.string.deck_ch_native)
                     DeckConnectedFloatSliderRow(
                         index = 1,
                         count = 5,
                         icon = Icons.Rounded.Tune,
-                        title = deckLabel("Tebal", "Thickness"),
+                        title = stringResource(R.string.deck_ch_thickness),
                         value = thicknessDraft,
                         valueRange = 0f..3f,
                         hapticStep = 0.25f,
@@ -1330,7 +1296,7 @@ internal fun CrosshairSettingsSubpage(
                         index = 2,
                         count = 5,
                         icon = Icons.Rounded.Opacity,
-                        title = deckLabel("Opasitas", "Opacity"),
+                        title = stringResource(R.string.deck_ch_opacity),
                         value = alphaDraft,
                         valueRange = 0.25f..1f,
                         hapticStep = 0.05f,
@@ -1346,7 +1312,7 @@ internal fun CrosshairSettingsSubpage(
                         index = 3,
                         count = 5,
                         icon = Icons.Rounded.RotateRight,
-                        title = deckLabel("Rotasi", "Rotation"),
+                        title = stringResource(R.string.deck_ch_rotation),
                         value = rotationDraft,
                         valueRange = 0f..360f,
                         hapticStep = 15f,
@@ -1369,7 +1335,7 @@ internal fun CrosshairSettingsSubpage(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = deckLabel("Posisi", "Position"),
+                                text = stringResource(R.string.deck_ch_position),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = scheme.onSurface
                             )
@@ -1382,21 +1348,21 @@ internal fun CrosshairSettingsSubpage(
                                 color = scheme.onSurfaceVariant
                             )
                         }
-                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowLeft, deckLabel("Geser kiri", "Move left"), onTick) {
+                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowLeft, stringResource(R.string.deck_ch_move_left), onTick) {
                             onChange(latestConfig.copy(offsetXDp = (latestConfig.offsetXDp - 1).coerceIn(-60, 60)))
                         }
-                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowUp, deckLabel("Geser atas", "Move up"), onTick) {
+                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.deck_ch_move_up), onTick) {
                             onChange(latestConfig.copy(offsetYDp = (latestConfig.offsetYDp - 1).coerceIn(-60, 60)))
                         }
-                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowDown, deckLabel("Geser bawah", "Move down"), onTick) {
+                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.deck_ch_move_down), onTick) {
                             onChange(latestConfig.copy(offsetYDp = (latestConfig.offsetYDp + 1).coerceIn(-60, 60)))
                         }
-                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowRight, deckLabel("Geser kanan", "Move right"), onTick) {
+                        ManagerNudgeButton(Icons.Rounded.KeyboardArrowRight, stringResource(R.string.deck_ch_move_right), onTick) {
                             onChange(latestConfig.copy(offsetXDp = (latestConfig.offsetXDp + 1).coerceIn(-60, 60)))
                         }
                         ManagerNudgeButton(
                             icon = Icons.Rounded.RestartAlt,
-                            contentDescription = deckLabel("Pusatkan posisi", "Center position"),
+                            contentDescription = stringResource(R.string.deck_ch_center_pos),
                             onTick = onTick,
                             repeatable = false
                         ) {
@@ -1411,11 +1377,8 @@ internal fun CrosshairSettingsSubpage(
     if (showResetDialog) {
         DeckConfirmDialog(
             icon = Icons.Rounded.RestartAlt,
-            title = deckLabel("Reset crosshair?", "Reset crosshair?"),
-            body = deckLabel(
-                "Bentuk, warna aktif, ukuran, ketebalan, opasitas, rotasi, dan posisi kembali ke bawaan. Warna kustom tetap tersimpan.",
-                "Shape, active color, size, thickness, opacity, rotation, and position reset to defaults. Saved custom colors stay kept."
-            ),
+            title = stringResource(R.string.deck_ch_reset_title),
+            body = stringResource(R.string.deck_ch_reset_body),
             confirmLabel = "Reset",
             onDismiss = { showResetDialog = false },
             onConfirm = {
@@ -1772,11 +1735,11 @@ internal fun GameLockSettingsSubpage(
     val badgeText = when {
         currentDp > 0 -> "$currentDp dp · $sidePctText"
         navBlockActive -> "Nav ${GameLockOverlay.NAV_SIDE_DP}/${GameLockOverlay.NAV_BOTTOM_DP} dp"
-        else -> deckLabel("Mati", "Off")
+        else -> stringResource(R.string.opt_off)
     }
 
     DeckSubpageScaffold(
-        title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
+        title = stringResource(R.string.deck_gl_title),
         navBottomInset = navBottomInset,
         onBack = onBack,
         actions = {
@@ -1786,7 +1749,7 @@ internal fun GameLockSettingsSubpage(
                     edgeDraft = 0f
                     onChange(config.copy(edgeAntiTouchDp = 0))
                 }) {
-                    Text(deckLabel("Matikan", "Turn off"))
+                    Text(stringResource(R.string.deck_gl_turn_off))
                 }
             }
         }
@@ -1806,7 +1769,7 @@ internal fun GameLockSettingsSubpage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = deckLabel("Pratinjau proporsional", "Proportional preview"),
+                        text = stringResource(R.string.deck_gl_preview),
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.onSurfaceVariant
                     )
@@ -1993,7 +1956,7 @@ internal fun GameLockSettingsSubpage(
                             color = scheme.surfaceContainerHigh.copy(alpha = 0.90f)
                         ) {
                             Text(
-                                text = deckLabel("Proteksi nonaktif", "Protection off"),
+                                text = stringResource(R.string.deck_gl_protection_off),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Medium,
                                     platformStyle = subpageNoFontPadding
@@ -2022,9 +1985,9 @@ internal fun GameLockSettingsSubpage(
                         )
                         Text(
                             text = if (effectiveSideDp > 0) {
-                                deckLabel("Tepi ($effectiveSideDp dp)", "Edges ($effectiveSideDp dp)")
+                                stringResource(R.string.deck_gl_edges_fmt, effectiveSideDp)
                             } else {
-                                deckLabel("Area tepi", "Edge zone")
+                                stringResource(R.string.deck_gl_edge_zone)
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFeatureSettings = "tnum",
@@ -2045,7 +2008,7 @@ internal fun GameLockSettingsSubpage(
                                     .background(scheme.tertiary.copy(alpha = 0.45f))
                             )
                             Text(
-                                text = deckLabel("Blokir nav (${bottomGuardDp} dp)", "Nav block (${bottomGuardDp} dp)"),
+                                text = stringResource(R.string.deck_gl_nav_block_fmt, bottomGuardDp),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFeatureSettings = "tnum",
                                     platformStyle = subpageNoFontPadding
@@ -2066,7 +2029,7 @@ internal fun GameLockSettingsSubpage(
                                     .background(scheme.primary)
                             )
                             Text(
-                                text = deckLabel("Handle", "Handle"),
+                                text = stringResource(R.string.deck_gl_handle),
                                 style = MaterialTheme.typography.labelSmall.copy(platformStyle = subpageNoFontPadding),
                                 color = scheme.onSurfaceVariant
                             )
@@ -2080,14 +2043,14 @@ internal fun GameLockSettingsSubpage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.Shield,
-                    title = deckLabel("Proteksi tepi layar", "Edge protection")
+                    title = stringResource(R.string.deck_gl_edge_protection)
                 )
-                val offWidthLabel = deckLabel("Mati", "Off")
+                val offWidthLabel = stringResource(R.string.opt_off)
                 DeckConnectedFloatSliderRow(
                     index = 0,
                     count = 1,
                     icon = Icons.Rounded.TouchApp,
-                    title = deckLabel("Lebar anti-sentuh tepi", "Edge anti-touch width"),
+                    title = stringResource(R.string.deck_gl_edge_width),
                     value = edgeDraft,
                     valueRange = 0f..maxDp.toFloat(),
                     hapticStep = 4f,
@@ -2096,15 +2059,9 @@ internal fun GameLockSettingsSubpage(
                         if (v == 0) offWidthLabel else "$v dp"
                     },
                     caption = if (navBlockActive) {
-                        deckLabel(
-                            "Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang. Blokir nav aktif (min ${GameLockOverlay.NAV_SIDE_DP}/${GameLockOverlay.NAV_BOTTOM_DP} dp).",
-                            "Active on all 4 edges in landscape with an automatic cutout for the Side Panel handle. Pauses in portrait so typing is never blocked. Nav block is on (min ${GameLockOverlay.NAV_SIDE_DP}/${GameLockOverlay.NAV_BOTTOM_DP} dp)."
-                        )
+                        stringResource(R.string.deck_gl_caption_nav, GameLockOverlay.NAV_SIDE_DP, GameLockOverlay.NAV_BOTTOM_DP)
                     } else {
-                        deckLabel(
-                            "Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang.",
-                            "Active on all 4 edges in landscape with an automatic cutout for the Side Panel handle. Pauses in portrait so typing is never blocked."
-                        )
+                        stringResource(R.string.deck_gl_caption)
                     },
                     onDraftChange = { edgeDraft = it.roundToInt().coerceIn(0, maxDp).toFloat() },
                     onCommit = {
@@ -2153,21 +2110,15 @@ internal fun MappingSettingsSubpage(
     val importOrigin = rememberDialogOrigin()
     var importOriginPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
 
-    val savedMsgFmt = deckLabel("Tersimpan: Download/LuminaTweaks/%s", "Saved: Download/LuminaTweaks/%s")
-    val saveErrMsg = deckLabel("Gagal menyimpan preset", "Failed to save preset")
-    val importOkFmt = deckLabel(
-        "Diimpor: %1\$d makro, %2\$d trigger",
-        "Imported: %1\$d macros, %2\$d triggers"
-    )
-    val importDropFmt = deckLabel(
-        "Diimpor: %1\$d makro, %2\$d trigger (%3\$d dilewati)",
-        "Imported: %1\$d macros, %2\$d triggers (%3\$d skipped)"
-    )
+    val savedMsgFmt = stringResource(R.string.deck_map_saved_fmt)
+    val saveErrMsg = stringResource(R.string.deck_map_save_err)
+    val importOkFmt = stringResource(R.string.deck_mp_imported_ok)
+    val importDropFmt = stringResource(R.string.deck_mp_imported_drop)
 
     val hasItems = config.macros.isNotEmpty() || standaloneTriggers.isNotEmpty()
 
     DeckSubpageScaffold(
-        title = deckLabel("Mapping & makro", "Mapping & macro"),
+        title = stringResource(R.string.deck_map_title),
         navBottomInset = navBottomInset,
         onBack = onBack
     ) {
@@ -2213,7 +2164,7 @@ internal fun MappingSettingsSubpage(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = deckLabel("Impor preset", "Import preset"),
+                        text = stringResource(R.string.deck_map_import_preset),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = subpageNoFontPadding
@@ -2223,10 +2174,7 @@ internal fun MappingSettingsSubpage(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = deckLabel(
-                            "Tempel kode LUMINA-MACRO atau pilih file .json",
-                            "Paste a LUMINA-MACRO code or pick a .json file"
-                        ),
+                        text = stringResource(R.string.deck_mp_import_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
                         maxLines = 2,
@@ -2277,17 +2225,14 @@ internal fun MappingSettingsSubpage(
                         )
                     }
                     Text(
-                        text = deckLabel("Belum ada makro atau trigger", "No macros or triggers yet"),
+                        text = stringResource(R.string.deck_map_empty_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = deckLabel(
-                            "Rekam makro dari Side Panel saat bermain, atau impor preset lewat kartu di atas.",
-                            "Record a macro from Side Panel while gaming, or import a preset above."
-                        ),
+                        text = stringResource(R.string.deck_mp_empty_sub_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -2301,10 +2246,7 @@ internal fun MappingSettingsSubpage(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     DeckGroupHeader(
                         icon = Icons.Rounded.Gesture,
-                        title = deckLabel(
-                            "Makro tersimpan (%1\$d)",
-                            "Saved macros (%1\$d)"
-                        ).format(config.macros.size)
+                        title = stringResource(R.string.deck_mp_saved_macros_cnt, config.macros.size)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         config.macros.forEachIndexed { idx, macro ->
@@ -2319,7 +2261,7 @@ internal fun MappingSettingsSubpage(
                             }
                             val key = "macro:${macro.id}"
                             val expanded = expandedKey == key
-                            val modeLabel = if (macro.repeat) "Loop" else deckLabel("Sekali", "Once")
+                            val modeLabel = if (macro.repeat) "Loop" else stringResource(R.string.deck_map_once)
                             val turboLabel = if (macro.trimIdle) " · Turbo" else ""
                             val sub = "${String.format(Locale.US, "%.1fs", estimatedMacroDurationMs(macro) / 1000f)} · ${formatSpeed2(macro.speed)} · $modeLabel$turboLabel"
 
@@ -2402,18 +2344,15 @@ internal fun MappingSettingsSubpage(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     DeckGroupHeader(
                         icon = Icons.Rounded.TouchApp,
-                        title = deckLabel(
-                            "Trigger overlay (%1\$d/%2\$d)",
-                            "Overlay triggers (%1\$d/%2\$d)"
-                        ).format(standaloneTriggers.size, MAX_BUTTONS)
+                        title = stringResource(R.string.deck_mp_overlay_triggers_cnt, standaloneTriggers.size, MAX_BUTTONS)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         standaloneTriggers.forEachIndexed { listIdx, (btnIdx, btn) ->
                             val code = resolvedTriggerLabel(btn, btnIdx + 1)
                             val fallbackTitle = when (btn.mode) {
-                                ButtonMode.TAP -> deckLabel("Sentuh target", "Target tap")
+                                ButtonMode.TAP -> stringResource(R.string.deck_map_target_tap)
                                 ButtonMode.TURBO -> "Repeat tap"
-                                ButtonMode.MACRO -> deckLabel("Slot makro", "Macro slot")
+                                ButtonMode.MACRO -> stringResource(R.string.deck_map_macro_slot)
                             }
                             val title = btn.name?.takeIf { it.isNotBlank() } ?: fallbackTitle
                             val sub = if (btn.mode == ButtonMode.TURBO) {
@@ -2509,22 +2448,16 @@ internal fun MappingSettingsSubpage(
         DeckConfirmDialog(
             icon = Icons.Rounded.DeleteOutline,
             title = if (isMacro) {
-                deckLabel("Hapus makro?", "Delete macro?")
+                stringResource(R.string.deck_mp_delete_macro_title)
             } else {
-                deckLabel("Hapus trigger?", "Delete trigger?")
+                stringResource(R.string.deck_mp_delete_trigger_title)
             },
             body = if (isMacro) {
-                deckLabel(
-                    "Makro %1\$s beserta tombol pemicunya akan dihapus dari perangkat.",
-                    "Macro %1\$s and its trigger button will be removed from this device."
-                ).format(name)
+                stringResource(R.string.deck_mp_delete_macro_body, name)
             } else {
-                deckLabel(
-                    "Trigger %1\$s akan dihapus dari tata letak overlay.",
-                    "Trigger %1\$s will be removed from the overlay layout."
-                ).format(name)
+                stringResource(R.string.deck_mp_delete_trigger_body, name)
             },
-            confirmLabel = deckLabel("Hapus", "Delete"),
+            confirmLabel = stringResource(R.string.deck_map_delete),
             destructive = true,
             onDismiss = { deleteTarget = null },
             onConfirm = {
@@ -2625,9 +2558,9 @@ private fun ManagerImportPresetDialog(
     val payload = decoded?.getOrNull()
     val errorMsg = fileError ?: decoded?.exceptionOrNull()?.message
 
-    val unreadableFileMsg = deckLabel("File tidak dapat dibaca", "Unable to read file")
-    val readFileErrMsg = deckLabel("Gagal membaca file preset", "Failed to read preset file")
-    val clipboardEmptyMsg = deckLabel("Clipboard kosong", "Clipboard is empty")
+    val unreadableFileMsg = stringResource(R.string.deck_mp_unreadable_file)
+    val readFileErrMsg = stringResource(R.string.deck_mp_read_file_err)
+    val clipboardEmptyMsg = stringResource(R.string.deck_mp_clipboard_empty)
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -2672,16 +2605,13 @@ private fun ManagerImportPresetDialog(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = deckLabel("Impor preset makro", "Import macro preset"),
+                        text = stringResource(R.string.deck_mp_import_macro_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface
                     )
                     Text(
-                        text = deckLabel(
-                            "Tempel kode atau muat file .json",
-                            "Paste a code or load a .json file"
-                        ),
+                        text = stringResource(R.string.deck_mp_import_macro_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )
@@ -2716,7 +2646,7 @@ private fun ManagerImportPresetDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(deckLabel("Tempel", "Paste"), maxLines = 1)
+                    Text(stringResource(R.string.deck_mp_paste), maxLines = 1)
                 }
 
                 FilledTonalButton(
@@ -2732,7 +2662,7 @@ private fun ManagerImportPresetDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(deckLabel("Pilih file", "Pick file"), maxLines = 1)
+                    Text(stringResource(R.string.deck_mp_pick_file), maxLines = 1)
                 }
             }
 
@@ -2770,10 +2700,7 @@ private fun ManagerImportPresetDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = deckLabel(
-                            "Siap diimpor: %1\$d makro · %2\$d trigger",
-                            "Ready to import: %1\$d macros · %2\$d triggers"
-                        ).format(payload.macros.size, payload.buttons.size),
+                        text = stringResource(R.string.deck_mp_ready_import, payload.macros.size, payload.buttons.size),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onPrimaryContainer,
@@ -2807,8 +2734,8 @@ private fun ManagerImportPresetDialog(
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     listOf(
-                        false to deckLabel("Gabung", "Merge"),
-                        true to deckLabel("Ganti semua", "Replace all")
+                        false to stringResource(R.string.deck_mp_merge),
+                        true to stringResource(R.string.deck_mp_replace_all)
                     ).forEach { (isReplace, lbl) ->
                         val selected = replaceAll == isReplace
                         Box(
@@ -2841,7 +2768,7 @@ private fun ManagerImportPresetDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
             ) {
                 TextButton(onClick = onDismiss) {
-                    Text(deckLabel("Batal", "Cancel"))
+                    Text(stringResource(R.string.action_cancel))
                 }
                 Button(
                     enabled = payload != null,
@@ -2850,7 +2777,7 @@ private fun ManagerImportPresetDialog(
                         payload?.let { onImport(it, hasExisting && replaceAll) }
                     }
                 ) {
-                    Text(deckLabel("Impor", "Import"))
+                    Text(stringResource(R.string.deck_mp_import))
                 }
             }
         }
@@ -3008,7 +2935,7 @@ private fun ManagerMacroRow(
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        listOf(false to deckLabel("Sekali", "Once"), true to "Loop").forEach { (isLoop, lbl) ->
+                        listOf(false to stringResource(R.string.deck_map_once), true to "Loop").forEach { (isLoop, lbl) ->
                             val selected = macro.repeat == isLoop
                             Box(
                                 modifier = Modifier
@@ -3069,7 +2996,7 @@ private fun ManagerMacroRow(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ManagerInlineSliderLabel(deckLabel("Kecepatan", "Speed"), formatSpeed2(speedDraft))
+                    ManagerInlineSliderLabel(stringResource(R.string.deck_map_speed), formatSpeed2(speedDraft))
                     DeckExpressiveSlider(
                         value = speedDraft,
                         valueRange = 1f..5f,
@@ -3085,7 +3012,7 @@ private fun ManagerMacroRow(
 
                 if (boundButton != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ManagerInlineSliderLabel(deckLabel("Ukuran $badgeLabel", "$badgeLabel size"), "${triggerChipHeightDp(sizeDraft)} dp")
+                        ManagerInlineSliderLabel(stringResource(R.string.deck_map_item_size_fmt, badgeLabel), "${triggerChipHeightDp(sizeDraft)} dp")
                         DeckExpressiveSlider(
                             value = sizeDraft,
                             valueRange = 0.2f..1f,
@@ -3096,7 +3023,7 @@ private fun ManagerMacroRow(
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ManagerInlineSliderLabel(deckLabel("Opasitas", "Opacity"), "${(opacityDraft * 100f).roundToInt()}%")
+                        ManagerInlineSliderLabel(stringResource(R.string.deck_ch_opacity), "${(opacityDraft * 100f).roundToInt()}%")
                         DeckExpressiveSlider(
                             value = opacityDraft,
                             valueRange = 0.2f..1f,
@@ -3124,7 +3051,7 @@ private fun ManagerMacroRow(
                             }
                         }
                     ) {
-                        Text("Reset")
+                        Text(stringResource(R.string.action_reset))
                     }
                     Spacer(Modifier.weight(1f))
                     Box(
@@ -3139,7 +3066,7 @@ private fun ManagerMacroRow(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Edit, deckLabel("Ganti nama makro", "Rename macro"), tint = scheme.onSurface, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Edit, stringResource(R.string.deck_map_rename_macro), tint = scheme.onSurface, modifier = Modifier.size(18.dp))
                     }
                     Box(
                         modifier = Modifier
@@ -3153,7 +3080,7 @@ private fun ManagerMacroRow(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.FileDownload, deckLabel("Simpan preset", "Save preset"), tint = scheme.onSurface, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.FileDownload, stringResource(R.string.deck_map_save_preset_cd), tint = scheme.onSurface, modifier = Modifier.size(18.dp))
                     }
                     Box(
                         modifier = Modifier
@@ -3167,7 +3094,7 @@ private fun ManagerMacroRow(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, deckLabel("Hapus makro", "Delete macro"), tint = scheme.onErrorContainer, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.deck_map_delete_macro_cd), tint = scheme.onErrorContainer, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -3303,7 +3230,7 @@ private fun ManagerTriggerRow(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ManagerInlineSliderLabel(deckLabel("Ukuran $badgeLabel", "$badgeLabel size"), "${triggerChipHeightDp(sizeDraft)} dp")
+                    ManagerInlineSliderLabel(stringResource(R.string.deck_map_item_size_fmt, badgeLabel), "${triggerChipHeightDp(sizeDraft)} dp")
                     DeckExpressiveSlider(
                         value = sizeDraft,
                         valueRange = 0.2f..1f,
@@ -3315,7 +3242,7 @@ private fun ManagerTriggerRow(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ManagerInlineSliderLabel(deckLabel("Opasitas", "Opacity"), "${(opacityDraft * 100f).roundToInt()}%")
+                    ManagerInlineSliderLabel(stringResource(R.string.deck_ch_opacity), "${(opacityDraft * 100f).roundToInt()}%")
                     DeckExpressiveSlider(
                         value = opacityDraft,
                         valueRange = 0.2f..1f,
@@ -3338,7 +3265,7 @@ private fun ManagerTriggerRow(
                             onUpdateButton(button.copy(size = MANAGER_DEFAULT_TRIGGER_SIZE, opacity = MANAGER_DEFAULT_TRIGGER_OPACITY))
                         }
                     ) {
-                        Text("Reset")
+                        Text(stringResource(R.string.action_reset))
                     }
                     Spacer(Modifier.weight(1f))
                     Box(
@@ -3353,7 +3280,7 @@ private fun ManagerTriggerRow(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Edit, deckLabel("Ganti nama trigger", "Rename trigger"), tint = scheme.onSurface, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Edit, stringResource(R.string.deck_map_rename_trigger), tint = scheme.onSurface, modifier = Modifier.size(18.dp))
                     }
                     Box(
                         modifier = Modifier
@@ -3367,7 +3294,7 @@ private fun ManagerTriggerRow(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, deckLabel("Hapus trigger", "Delete trigger"), tint = scheme.onErrorContainer, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.deck_map_delete_button_cd), tint = scheme.onErrorContainer, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -3521,9 +3448,9 @@ private fun ManagerRenameDialog(
                 ) {
                     Text(
                         text = if (isMacro) {
-                            deckLabel("Ganti nama makro", "Rename macro")
+                            stringResource(R.string.deck_map_rename_macro)
                         } else {
-                            deckLabel("Ganti nama trigger", "Rename trigger")
+                            stringResource(R.string.deck_map_rename_trigger)
                         },
                         style = MaterialTheme.typography.headlineSmall,
                         color = scheme.onSurface
@@ -3541,7 +3468,7 @@ private fun ManagerRenameDialog(
                         Box(modifier = Modifier.weight(1f)) {
                             if (fieldValue.text.isEmpty()) {
                                 val hint = when (target) {
-                                    is ManagerRenameTarget.MacroItem -> deckLabel("Misal: Combo skill", "e.g. Skill combo")
+                                    is ManagerRenameTarget.MacroItem -> stringResource(R.string.deck_map_rename_macro_hint)
                                     is ManagerRenameTarget.TriggerItem -> target.fallbackTitle
                                 }
                                 Text(
@@ -3573,10 +3500,10 @@ private fun ManagerRenameDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text(deckLabel("Batal", "Cancel"))
+                            Text(stringResource(R.string.action_cancel))
                         }
                         Button(onClick = commit, enabled = canSave) {
-                            Text(deckLabel("Simpan", "Save"))
+                            Text(stringResource(R.string.deck_map_save))
                         }
                     }
                 }

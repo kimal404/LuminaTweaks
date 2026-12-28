@@ -2,6 +2,8 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
+import com.luminatweaks.R
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -421,10 +423,10 @@ internal fun DeckMusicCard(
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val noPad = remember { PlatformTextStyle(includeFontPadding = false) }
-    val openAppDesc = deckLabel("Buka aplikasi musik", "Open music app")
-    val prevDesc = deckLabel("Lagu sebelumnya", "Previous track")
-    val playPauseDesc = if (info.playing) deckLabel("Jeda", "Pause") else deckLabel("Putar", "Play")
-    val nextDesc = deckLabel("Lagu berikutnya", "Next track")
+    val openAppDesc = stringResource(R.string.deck_music_open_app_cd)
+    val prevDesc = stringResource(R.string.deck_music_prev_cd)
+    val playPauseDesc = stringResource(if (info.playing) R.string.deck_music_pause_cd else R.string.deck_music_play_cd)
+    val nextDesc = stringResource(R.string.deck_music_next_cd)
     val duration = info.durationMs
     val frac = if (duration > 0L) (pos.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val artSrc = remember { MutableInteractionSource() }
@@ -479,7 +481,7 @@ internal fun DeckMusicCard(
                     verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Text(
-                        text = info.title.ifBlank { if (preview) deckLabel("Tidak ada musik", "No music") else "-" },
+                        text = info.title.ifBlank { if (preview) stringResource(R.string.deck_music_empty) else "-" },
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = noPad

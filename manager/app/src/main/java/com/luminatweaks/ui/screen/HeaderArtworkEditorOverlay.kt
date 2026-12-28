@@ -143,11 +143,6 @@ private enum class FloatingEditorTool {
     Blur
 }
 
-private fun studioLabel(id: String, en: String): String {
-    val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
-    return if (lang == "in" || lang == "id") id else en
-}
-
 private fun formatClipSeconds(ms: Long): String {
     val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
     val min = totalSec / 60
@@ -529,11 +524,13 @@ fun HeaderArtworkEditorOverlay(
                             }
                         ) {
                             Text(
-                                text = if (style == ArtworkBannerStyle.Backdrop) {
-                                    "Backdrop"
-                                } else {
-                                    studioLabel("Kartu Banner", "Card Banner")
-                                },
+                                text = stringResource(
+                                    if (style == ArtworkBannerStyle.Backdrop) {
+                                        R.string.artwork_style_backdrop
+                                    } else {
+                                        R.string.artwork_style_card
+                                    }
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -550,7 +547,7 @@ fun HeaderArtworkEditorOverlay(
                     CompactTransformChip(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.RotateRight,
-                        label = studioLabel("Putar", "Rotate"),
+                        label = stringResource(R.string.artwork_action_rotate),
                         active = rotationDegrees != 0,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -560,7 +557,7 @@ fun HeaderArtworkEditorOverlay(
                     CompactTransformChip(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Flip,
-                        label = "Flip H",
+                        label = stringResource(R.string.artwork_action_flip_h),
                         active = flipHorizontal,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -571,7 +568,7 @@ fun HeaderArtworkEditorOverlay(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Flip,
                         iconRotation = 90f,
-                        label = "Flip V",
+                        label = stringResource(R.string.artwork_action_flip_v),
                         active = flipVertical,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -581,7 +578,7 @@ fun HeaderArtworkEditorOverlay(
                     CompactTransformChip(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Filled.Restore,
-                        label = "Reset",
+                        label = stringResource(R.string.action_reset),
                         active = false,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -646,14 +643,14 @@ fun HeaderArtworkEditorOverlay(
                             }
                         )
                         FloatingEditorTool.Opacity -> FloatingSliderRow(
-                            label = studioLabel("Opasitas", "Opacity"),
+                            label = stringResource(R.string.artwork_tool_opacity),
                             valueText = "${(alpha * 100f).roundToInt()}%",
                             value = alpha,
                             range = LuminaArtworkManager.MIN_ALPHA..LuminaArtworkManager.MAX_ALPHA,
                             onValueChange = { alpha = it }
                         )
                         FloatingEditorTool.Fade -> FloatingSliderRow(
-                            label = studioLabel("Pudar Bawah", "Bottom Fade"),
+                            label = stringResource(R.string.artwork_tool_fade_bottom),
                             valueText = "${(fadeStrength * 100f).roundToInt()}%",
                             value = fadeStrength,
                             range = LuminaArtworkManager.MIN_FADE..LuminaArtworkManager.MAX_FADE,
@@ -666,7 +663,7 @@ fun HeaderArtworkEditorOverlay(
                                 bannerHeightDp.roundToInt()
                             }
                             FloatingSliderRow(
-                                label = studioLabel("Tinggi Area", "Header Height"),
+                                label = stringResource(R.string.artwork_tool_header_height),
                                 valueText = "$displayedDp dp",
                                 value = bannerHeightDp,
                                 range = LuminaArtworkManager.MIN_HEIGHT_DP..LuminaArtworkManager.MAX_HEIGHT_DP,
@@ -674,7 +671,7 @@ fun HeaderArtworkEditorOverlay(
                             )
                         }
                         FloatingEditorTool.Blur -> FloatingSliderRow(
-                            label = "Blur",
+                            label = stringResource(R.string.artwork_tool_blur),
                             valueText = "${blurDp.roundToInt()} dp",
                             value = blurDp,
                             range = LuminaArtworkManager.MIN_BLUR_DP..LuminaArtworkManager.MAX_BLUR_DP,
@@ -697,13 +694,15 @@ fun HeaderArtworkEditorOverlay(
                             FloatingEditorTool.Height -> Icons.Rounded.Height
                             FloatingEditorTool.Blur -> Icons.Rounded.Deblur
                         }
-                        val toolLabel = when (tool) {
-                            FloatingEditorTool.Clip -> studioLabel("Klip", "Clip")
-                            FloatingEditorTool.Opacity -> studioLabel("Opasitas", "Opacity")
-                            FloatingEditorTool.Fade -> studioLabel("Pudar", "Fade")
-                            FloatingEditorTool.Height -> studioLabel("Tinggi", "Height")
-                            FloatingEditorTool.Blur -> "Blur"
-                        }
+                        val toolLabel = stringResource(
+                            when (tool) {
+                                FloatingEditorTool.Clip -> R.string.artwork_tool_clip
+                                FloatingEditorTool.Opacity -> R.string.artwork_tool_opacity
+                                FloatingEditorTool.Fade -> R.string.artwork_tool_fade
+                                FloatingEditorTool.Height -> R.string.artwork_tool_height
+                                FloatingEditorTool.Blur -> R.string.artwork_tool_blur
+                            }
+                        )
 
                         ToggleButton(
                             checked = activeTool == tool,
@@ -875,7 +874,7 @@ fun HeaderArtworkEditorOverlay(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Apply",
+                            text = stringResource(R.string.artwork_action_apply),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = scheme.onPrimary
@@ -1118,7 +1117,7 @@ private fun EditorHomePreviewCards(
 ) {
     val scheme = MaterialTheme.colorScheme
     val cleanPid = daemonPid?.takeIf { it.all(Char::isDigit) }
-    val statusSubtitle = if (cleanPid != null) "PID: $cleanPid" else studioLabel("Layanan aktif", "Service active")
+    val statusSubtitle = if (cleanPid != null) "PID: $cleanPid" else stringResource(R.string.artwork_preview_service_active)
 
     val tempCelsius = remember(batteryTemp) {
         val normalized = batteryTemp.replace(',', '.')
@@ -1130,11 +1129,13 @@ private fun EditorHomePreviewCards(
         tempCelsius >= 40f -> scheme.tertiary
         else -> scheme.primary
     }
-    val thermalStateLabel = when {
-        tempCelsius >= 44f -> studioLabel("Tinggi", "High")
-        tempCelsius >= 40f -> studioLabel("Hangat", "Warm")
-        else -> "Normal"
-    }
+    val thermalStateLabel = stringResource(
+        when {
+            tempCelsius >= 44f -> R.string.artwork_preview_temp_high
+            tempCelsius >= 40f -> R.string.artwork_preview_temp_warm
+            else -> R.string.artwork_preview_temp_normal
+        }
+    )
 
     val ramValueText = remember(telemetry.ramUsedGb, telemetry.ramTotalGb) {
         String.format(Locale.US, "%.1f / %.1f GB", telemetry.ramUsedGb, telemetry.ramTotalGb)
@@ -1145,11 +1146,13 @@ private fun EditorHomePreviewCards(
         telemetry.batteryPercent <= 20 -> scheme.error
         else -> scheme.secondary
     }
-    val batteryMeta = remember(telemetry.isCharging, telemetry.batteryVoltageV) {
+    val chargingLabel = stringResource(R.string.artwork_preview_charging)
+    val dischargingLabel = stringResource(R.string.artwork_preview_discharging)
+    val batteryMeta = remember(telemetry.isCharging, telemetry.batteryVoltageV, chargingLabel, dischargingLabel) {
         when {
             telemetry.batteryVoltageV > 0f -> String.format(Locale.US, "%.2f V", telemetry.batteryVoltageV)
-            telemetry.isCharging -> "Charging"
-            else -> "Discharging"
+            telemetry.isCharging -> chargingLabel
+            else -> dischargingLabel
         }
     }
 
@@ -1271,7 +1274,7 @@ private fun EditorHomePreviewCards(
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
-                            text = studioLabel("Suhu", "Thermal"),
+                            text = stringResource(R.string.home_temp_label),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1411,7 +1414,7 @@ private fun EditorHomePreviewCards(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = studioLabel("Baterai", "Battery"),
+                                text = stringResource(R.string.battery_title),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1592,11 +1595,13 @@ private fun VideoClipTrimPanel(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (audioEnabled) {
-                        studioLabel("Suara On", "Audio On")
-                    } else {
-                        studioLabel("Bisu", "Muted")
-                    },
+                    text = stringResource(
+                        if (audioEnabled) {
+                            R.string.artwork_clip_audio_on
+                        } else {
+                            R.string.artwork_clip_audio_muted
+                        }
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = audioFg

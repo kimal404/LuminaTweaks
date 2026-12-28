@@ -1,5 +1,6 @@
 package com.luminatweaks.gamedeck
 
+import com.luminatweaks.R
 import android.content.Context
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -99,7 +100,7 @@ internal object GameDeckCodecHelper {
                 fps > maxHz -> ScreenRecordFpsOption(
                     fps = fps,
                     supported = false,
-                    reason = deckText(context, "Layar ${maxHz}Hz", "Display ${maxHz}Hz")
+                    reason = context.getString(R.string.deck_codec_display_hz_format, maxHz)
                 )
                 fps > maxEncoderFps -> ScreenRecordFpsOption(
                     fps = fps,

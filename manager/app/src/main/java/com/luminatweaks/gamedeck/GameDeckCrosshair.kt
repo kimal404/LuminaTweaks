@@ -2,6 +2,7 @@
 
 package com.luminatweaks.gamedeck
 
+import androidx.compose.ui.res.stringResource
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
@@ -130,7 +131,7 @@ enum class CrosshairStyle(
     @Composable
     fun localizedLabel(): String {
         val idx = ordinal + 1
-        return deckLabel("Gaya $idx", "Style $idx")
+        return stringResource(R.string.deck_ch_style_format, idx)
     }
 
     companion object {
@@ -386,12 +387,12 @@ internal fun DeckCrosshairPanel(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.RestartAlt,
-                        contentDescription = deckLabel("Reset crosshair", "Reset crosshair"),
+                        contentDescription = stringResource(R.string.deck_ch_reset_cd),
                         tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Reset",
+                        text = stringResource(R.string.action_reset),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = chNoFontPadding
@@ -419,7 +420,7 @@ internal fun DeckCrosshairPanel(
 
             CrosshairGroupHeader(
                 icon = Icons.Rounded.Palette,
-                title = deckLabel("Tampilan", "Appearance")
+                title = stringResource(R.string.deck_ch_appearance)
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -433,7 +434,7 @@ internal fun DeckCrosshairPanel(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = deckLabel("Bentuk", "Shape"),
+                            text = stringResource(R.string.deck_ch_shape),
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 platformStyle = chNoFontPadding
@@ -514,7 +515,7 @@ internal fun DeckCrosshairPanel(
 
             CrosshairGroupHeader(
                 icon = Icons.Rounded.Tune,
-                title = deckLabel("Penyesuaian", "Tuning")
+                title = stringResource(R.string.deck_ch_tuning)
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -528,7 +529,7 @@ internal fun DeckCrosshairPanel(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         DeckContinuousSlider(
-                            label = deckLabel("Ukuran", "Size"),
+                            label = stringResource(R.string.deck_ch_size),
                             valueText = "${sizeDraft.roundToInt().coerceIn(12, 64)} dp",
                             value = sizeDraft,
                             valueRange = 12f..64f,
@@ -544,9 +545,9 @@ internal fun DeckCrosshairPanel(
                             }
                         )
                         DeckContinuousSlider(
-                            label = deckLabel("Tebal", "Thickness"),
+                            label = stringResource(R.string.deck_ch_thickness),
                             valueText = if (thicknessDraft <= 0.01f) {
-                                deckLabel("Asli", "Native")
+                                stringResource(R.string.deck_ch_native)
                             } else {
                                 String.format(Locale.US, "+%.2f dp", thicknessDraft)
                             },
@@ -564,7 +565,7 @@ internal fun DeckCrosshairPanel(
                             }
                         )
                         DeckContinuousSlider(
-                            label = deckLabel("Opasitas", "Opacity"),
+                            label = stringResource(R.string.deck_ch_opacity),
                             valueText = "${(alphaDraft * 100f).roundToInt()}%",
                             value = alphaDraft,
                             valueRange = 0.25f..1f,
@@ -580,7 +581,7 @@ internal fun DeckCrosshairPanel(
                             }
                         )
                         DeckContinuousSlider(
-                            label = deckLabel("Rotasi", "Rotation"),
+                            label = stringResource(R.string.deck_ch_rotation),
                             valueText = "${rotationDraft.roundToInt().mod(360)}°",
                             value = rotationDraft,
                             valueRange = 0f..360f,
@@ -688,7 +689,7 @@ private fun CrosshairColorCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = deckLabel("Warna", "Color"),
+                    text = stringResource(R.string.deck_ch_color),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = chNoFontPadding
@@ -761,7 +762,7 @@ private fun CrosshairColorCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = deckLabel("Tambah warna", "Add color"),
+                        contentDescription = stringResource(R.string.deck_ch_add_color_cd),
                         tint = addFg,
                         modifier = Modifier.size(18.dp)
                     )
@@ -830,7 +831,7 @@ private fun CrosshairColorCard(
                     )
 
                     DeckContinuousSlider(
-                        label = deckLabel("Kecerahan", "Brightness"),
+                        label = stringResource(R.string.deck_ch_brightness),
                         valueText = "${(wheelVal * 100f).roundToInt()}%",
                         value = wheelVal,
                         valueRange = 0.05f..1f,
@@ -868,7 +869,7 @@ private fun CrosshairColorCard(
                             modifier = Modifier.height(34.dp)
                         ) {
                             Text(
-                                text = deckLabel("Batal", "Cancel"),
+                                text = stringResource(R.string.action_cancel),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.SemiBold,
                                     platformStyle = chNoFontPadding
@@ -890,7 +891,7 @@ private fun CrosshairColorCard(
                             modifier = Modifier.height(34.dp)
                         ) {
                             Text(
-                                text = deckLabel("Tambah", "Add"),
+                                text = stringResource(R.string.deck_ch_add),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     platformStyle = chNoFontPadding
@@ -1006,7 +1007,7 @@ private fun CrosshairPositionCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = deckLabel("Posisi", "Position"),
+                    text = stringResource(R.string.deck_ch_position),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         platformStyle = chNoFontPadding
@@ -1026,19 +1027,19 @@ private fun CrosshairPositionCard(
                 )
             }
 
-            NudgeButton(Icons.Rounded.KeyboardArrowLeft, deckLabel("Kiri", "Left")) {
+            NudgeButton(Icons.Rounded.KeyboardArrowLeft, stringResource(R.string.deck_ch_left)) {
                 latestOnChange(latestX - 1, latestY)
             }
-            NudgeButton(Icons.Rounded.KeyboardArrowUp, deckLabel("Atas", "Up")) {
+            NudgeButton(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.deck_ch_up)) {
                 latestOnChange(latestX, latestY - 1)
             }
-            NudgeButton(Icons.Rounded.KeyboardArrowDown, deckLabel("Bawah", "Down")) {
+            NudgeButton(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.deck_ch_down)) {
                 latestOnChange(latestX, latestY + 1)
             }
-            NudgeButton(Icons.Rounded.KeyboardArrowRight, deckLabel("Kanan", "Right")) {
+            NudgeButton(Icons.Rounded.KeyboardArrowRight, stringResource(R.string.deck_ch_right)) {
                 latestOnChange(latestX + 1, latestY)
             }
-            NudgeButton(Icons.Rounded.RestartAlt, deckLabel("Reset posisi", "Reset position"), repeatable = false) {
+            NudgeButton(Icons.Rounded.RestartAlt, stringResource(R.string.deck_ch_reset_pos), repeatable = false) {
                 latestOnChange(0, 0)
             }
         }
@@ -1128,7 +1129,7 @@ private fun CrosshairPreviewCard(
             ?.asImageBitmap()
     }
     val innerRadius = (outerCorner - 6.dp).coerceAtLeast(12.dp)
-    val toggleDesc = deckLabel("Aktifkan crosshair", "Enable crosshair")
+    val toggleDesc = stringResource(R.string.deck_ch_enable_cd)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1149,7 +1150,7 @@ private fun CrosshairPreviewCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = deckLabel("Pratinjau crosshair", "Crosshair preview"),
+                        text = stringResource(R.string.deck_ch_preview_title),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             platformStyle = chNoFontPadding
@@ -1160,9 +1161,9 @@ private fun CrosshairPreviewCard(
                     )
                     Text(
                         text = if (config.enabled) {
-                            deckLabel("Tampil langsung di game", "Shows live in-game")
+                            stringResource(R.string.deck_ch_preview_on)
                         } else {
-                            deckLabel("Crosshair nonaktif", "Crosshair off")
+                            stringResource(R.string.deck_ch_preview_off)
                         },
                         style = MaterialTheme.typography.bodySmall.copy(platformStyle = chNoFontPadding),
                         color = scheme.onSurfaceVariant,
