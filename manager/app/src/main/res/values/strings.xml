@@ -814,9 +814,9 @@ Features on this page are only active when the system is in the Performance prof
     <string name="deck_ch_preview_off">Crosshair off</string>
     <string name="deck_fps_restore_cd">Restore default settings</string>
     <string name="deck_fps_restore">Restore</string>
-    <string name="deck_gl_title">Edge touch guard</string>
-    <string name="deck_gl_desc">Prevent accidental touches along the left and right edges while playing.</string>
-    <string name="deck_gl_edge_label">Edge Anti-Touch</string>
+    <string name="deck_gl_title">EdgeGuard</string>
+    <string name="deck_gl_desc">Prevent accidental touches along screen edges while playing.</string>
+    <string name="deck_gl_edge_label">EdgeGuard</string>
     <string name="deck_mode_edit_widgets">Edit widgets</string>
     <string name="deck_mode_eco">Eco</string>
     <string name="deck_mode_balanced">Balanced</string>
@@ -946,8 +946,8 @@ Features on this page are only active when the system is in the Performance prof
     <string name="deck_gl_edge_zone">Edge zone</string>
     <string name="deck_gl_nav_block_fmt">Nav block (%1$d dp)</string>
     <string name="deck_gl_handle">Handle</string>
-    <string name="deck_gl_edge_protection">Edge protection</string>
-    <string name="deck_gl_edge_width">Edge anti-touch width</string>
+    <string name="deck_gl_edge_protection">EdgeGuard zone</string>
+    <string name="deck_gl_edge_width">EdgeGuard width</string>
     <string name="deck_gl_caption_nav">Active on all 4 edges in landscape with an automatic cutout for the Side Panel handle. Pauses in portrait so typing is never blocked. Nav block is on (min %1$d/%2$d dp).</string>
     <string name="deck_gl_caption">Active on all 4 edges in landscape with an automatic cutout for the Side Panel handle. Pauses in portrait so typing is never blocked.</string>
     <string name="deck_mp_imported_ok">Imported: %1$d macros, %2$d triggers</string>

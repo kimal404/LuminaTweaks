@@ -696,7 +696,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                         index = 5,
                                         count = 6,
                                         icon = Icons.Rounded.Shield,
-                                        title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
+                                        title = "EdgeGuard",
                                         subtitle = if (gameLock.edgeAntiTouchDp > 0) {
                                             deckLabel(
                                                 "Aktif · %1\$d dp di keempat sisi",

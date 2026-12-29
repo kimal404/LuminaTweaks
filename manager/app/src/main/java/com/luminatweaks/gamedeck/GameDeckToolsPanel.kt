@@ -437,11 +437,11 @@ internal fun DeckToolsPanel(
 
                     ToolsUniformFeatureRow(
                         icon = Icons.Rounded.Shield,
-                        title = deckLabel("Anti sentuh tepi", "Edge touch guard"),
+                        title = "EdgeGuard",
                         subtitle = if (edgeAntiTouchOn) {
-                            "${deckLabel("Anti-sentuh tepi", "Edge anti-touch")} · ${edgeAntiTouchDp} dp"
+                            "${deckLabel("Aktif", "Active")} · ${edgeAntiTouchDp} dp"
                         } else {
-                            deckLabel("Anti-sentuh tepi layar", "Screen edge anti-touch")
+                            deckLabel("Proteksi sentuhan tepi", "Screen edge protection")
                         },
                         pillText = if (edgeAntiTouchOn) "${edgeAntiTouchDp}dp" else null,
                         active = edgeAntiTouchOn,

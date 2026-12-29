@@ -47,7 +47,7 @@
 - **In-Game Overlay** — Customizable side panel with native blur, quick profile & refresh-rate toggles, media controls, and floating app shortcuts.
 - **Built-in Screen Recorder** — Record gameplay with pause/resume, internal audio, and 30/60/90 FPS options.
 - **Touch Mapping & Macro** — Record and replay touch macros with adjustable speed, repeat-tap, and preset import/export.
-- **Edge Anti-Touch, Crosshair & Color Filter** — 4-side edge touch protection with handle cutout and portrait auto-pause.
+- **EdgeGuard, Crosshair & Color Filter** — 4-side edge touch protection with handle cutout and portrait auto-pause.
 
 ### Battery & Charging
 - **ChargeHold & Cut Charging** — Bypass charging with per-app control and node calibration.

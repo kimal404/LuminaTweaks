@@ -10,7 +10,7 @@
 - Redesigned GameDeck Mode, Tools, Apps, and Settings panels with Material 3 Expressive styling, native blur, and customizable modular dashboard widgets
 - Added built-in **MediaProjection Screen Recorder** with pause/resume, audio capture, 30/60/90 FPS options, and a compact floating record pill
 - Added **Touch Mapping & Macro** recorder/player with passive `getevent` capture, standby recording, playback speed control, drift-free repeat-tap scheduler, and preset import/export
-- Added 4-side **Edge Anti-Touch** protection with handle cutout and automatic pause in portrait orientation
+- Added 4-side **EdgeGuard** protection with handle cutout and automatic pause in portrait orientation
 - Added upgraded **FPS Meter & Overlay** studio UI with 3 layout styles, CPU/GPU load metrics, and selectable thermal sensor source (`Off` / `Battery` / `CPU` / `GPU` / `Skin`)
 - Added **Crosshair** and **Color Filter** tools in GameDeck
 - Fixed GameDeck DND toggle to route through daemon binder IPC first

@@ -1526,95 +1526,24 @@ internal fun LandscapePhonePreview(
     screenOverlay: DrawScope.(left: Float, top: Float, width: Float, height: Float) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bezelColor = if (scheme.surfaceContainerLowest == Color.Black) Color.Black else scheme.scrim
-    val rimLight = scheme.outlineVariant.copy(alpha = 0.85f)
-    val rimMid = scheme.onSurfaceVariant.copy(alpha = 0.42f)
-    val buttonColor = scheme.outlineVariant.copy(alpha = 0.72f)
-    val screenTop = scheme.surfaceContainerLow
-    val screenBottom = scheme.surfaceContainer
-    val dotColor = scheme.outlineVariant.copy(alpha = 0.22f)
-    val gestureColor = scheme.onSurfaceVariant.copy(alpha = 0.34f)
-    val lensHighlight = scheme.outlineVariant.copy(alpha = 0.24f)
-    val innerRimColor = scheme.outlineVariant.copy(alpha = 0.24f)
+    val frameBg = scheme.surfaceContainerLowest
+    val frameBorder = scheme.outlineVariant.copy(alpha = 0.65f)
+    val dotColor = scheme.outlineVariant.copy(alpha = 0.20f)
+    val gestureColor = scheme.onSurfaceVariant.copy(alpha = 0.28f)
     val screenPath = remember { Path() }
+    val _unused = cutoutOnRight
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(2.08f)
+            .aspectRatio(2.15f)
     ) {
-        val btnThick = 2.4.dp.toPx()
-        val btnGap = 1.dp.toPx()
-        val padV = btnThick + btnGap
-        val padH = 2.dp.toPx()
-        val bodyLeft = padH
-        val bodyTop = padV
-        val bodyW = (size.width - padH * 2f).coerceAtLeast(1f)
-        val bodyH = (size.height - padV * 2f).coerceAtLeast(1f)
-        val outerR = (bodyH * 0.20f).coerceIn(16.dp.toPx(), 28.dp.toPx())
-        val btnR = CornerRadius(btnThick * 0.5f, btnThick * 0.5f)
-
-        val powerW = bodyW * 0.11f
-        val volTinyW = bodyW * 0.045f
-        val volW = bodyW * 0.082f
-        val volGap = bodyW * 0.022f
-
-        val topBtnY = bodyTop - btnThick + 0.5.dp.toPx()
-        val bottomBtnY = bodyTop + bodyH - 0.5.dp.toPx()
-
-        if (!cutoutOnRight) {
-            val powerX = bodyLeft + bodyW * 0.27f
-            drawRoundRect(buttonColor, Offset(powerX, topBtnY), Size(powerW, btnThick), btnR)
-
-            val actionX = bodyLeft + bodyW * 0.17f
-            val vol1X = actionX + volTinyW + volGap * 1.4f
-            val vol2X = vol1X + volW + volGap
-            drawRoundRect(buttonColor, Offset(actionX, bottomBtnY), Size(volTinyW, btnThick), btnR)
-            drawRoundRect(buttonColor, Offset(vol1X, bottomBtnY), Size(volW, btnThick), btnR)
-            drawRoundRect(buttonColor, Offset(vol2X, bottomBtnY), Size(volW, btnThick), btnR)
-        } else {
-            val actionX = bodyLeft + bodyW * 0.83f - volTinyW
-            val vol1X = actionX - volGap * 1.4f - volW
-            val vol2X = vol1X - volGap - volW
-            drawRoundRect(buttonColor, Offset(actionX, topBtnY), Size(volTinyW, btnThick), btnR)
-            drawRoundRect(buttonColor, Offset(vol1X, topBtnY), Size(volW, btnThick), btnR)
-            drawRoundRect(buttonColor, Offset(vol2X, topBtnY), Size(volW, btnThick), btnR)
-
-            val powerX = bodyLeft + bodyW * 0.73f - powerW
-            drawRoundRect(buttonColor, Offset(powerX, bottomBtnY), Size(powerW, btnThick), btnR)
-        }
-
-        val rimBrush = Brush.linearGradient(
-            colors = listOf(rimLight, rimMid, rimLight),
-            start = Offset(bodyLeft, bodyTop),
-            end = Offset(bodyLeft + bodyW, bodyTop + bodyH)
-        )
-        drawRoundRect(
-            brush = rimBrush,
-            topLeft = Offset(bodyLeft, bodyTop),
-            size = Size(bodyW, bodyH),
-            cornerRadius = CornerRadius(outerR, outerR)
-        )
-
-        val metalThick = 2.dp.toPx()
-        val bezelLeft = bodyLeft + metalThick
-        val bezelTop = bodyTop + metalThick
-        val bezelW = (bodyW - metalThick * 2f).coerceAtLeast(1f)
-        val bezelH = (bodyH - metalThick * 2f).coerceAtLeast(1f)
-        val bezelR = (outerR - metalThick).coerceAtLeast(10.dp.toPx())
-        drawRoundRect(
-            color = bezelColor,
-            topLeft = Offset(bezelLeft, bezelTop),
-            size = Size(bezelW, bezelH),
-            cornerRadius = CornerRadius(bezelR, bezelR)
-        )
-
-        val screenInset = 4.dp.toPx()
-        val sLeft = bezelLeft + screenInset
-        val sTop = bezelTop + screenInset
-        val sW = (bezelW - screenInset * 2f).coerceAtLeast(1f)
-        val sH = (bezelH - screenInset * 2f).coerceAtLeast(1f)
-        val sR = (bezelR - screenInset).coerceAtLeast(7.dp.toPx())
+        val pad = 1.dp.toPx()
+        val sLeft = pad
+        val sTop = pad
+        val sW = (size.width - pad * 2f).coerceAtLeast(1f)
+        val sH = (size.height - pad * 2f).coerceAtLeast(1f)
+        val sR = 20.dp.toPx()
 
         screenPath.reset()
         screenPath.addRoundRect(
@@ -1629,21 +1558,17 @@ internal fun LandscapePhonePreview(
 
         clipPath(screenPath) {
             drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(screenTop, screenBottom),
-                    startY = sTop,
-                    endY = sTop + sH
-                ),
+                color = frameBg,
                 topLeft = Offset(sLeft, sTop),
                 size = Size(sW, sH)
             )
 
             val dotStep = 14.dp.toPx()
-            val dotR = 0.85.dp.toPx()
-            var gy = sTop + dotStep * 0.6f
-            while (gy < sTop + sH - dotStep * 0.3f) {
-                var gx = sLeft + dotStep * 0.6f
-                while (gx < sLeft + sW - dotStep * 0.3f) {
+            val dotR = 0.8.dp.toPx()
+            var gy = sTop + dotStep * 0.7f
+            while (gy < sTop + sH - dotStep * 0.4f) {
+                var gx = sLeft + dotStep * 0.7f
+                while (gx < sLeft + sW - dotStep * 0.4f) {
                     drawCircle(dotColor, dotR, Offset(gx, gy))
                     gx += dotStep
                 }
@@ -1652,42 +1577,22 @@ internal fun LandscapePhonePreview(
 
             screenOverlay(sLeft, sTop, sW, sH)
 
-            val gestW = sW * 0.24f
-            val gestH = 2.4.dp.toPx()
+            val gestW = sW * 0.20f
+            val gestH = 2.5.dp.toPx()
             drawRoundRect(
                 color = gestureColor,
-                topLeft = Offset(sLeft + (sW - gestW) / 2f, sTop + sH - 5.5.dp.toPx()),
+                topLeft = Offset(sLeft + (sW - gestW) / 2f, sTop + sH - 6.dp.toPx()),
                 size = Size(gestW, gestH),
                 cornerRadius = CornerRadius(gestH / 2f, gestH / 2f)
-            )
-
-            val pillW = 6.dp.toPx()
-            val pillH = (sH * 0.22f).coerceIn(20.dp.toPx(), 30.dp.toPx())
-            val pillX = if (cutoutOnRight) {
-                sLeft + sW - pillW - 4.5.dp.toPx()
-            } else {
-                sLeft + 4.5.dp.toPx()
-            }
-            val pillY = sTop + (sH - pillH) / 2f
-            drawRoundRect(
-                color = bezelColor,
-                topLeft = Offset(pillX, pillY),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
-            )
-            drawCircle(
-                color = lensHighlight,
-                radius = 1.6.dp.toPx(),
-                center = Offset(pillX + pillW / 2f, pillY + pillH * 0.3f)
             )
         }
 
         drawRoundRect(
-            color = innerRimColor,
+            color = frameBorder,
             topLeft = Offset(sLeft, sTop),
             size = Size(sW, sH),
             cornerRadius = CornerRadius(sR, sR),
-            style = Stroke(width = 0.75.dp.toPx())
+            style = Stroke(width = 1.dp.toPx())
         )
     }
 }
@@ -1716,6 +1621,21 @@ internal fun GameLockSettingsSubpage(
     val topGuardDp = currentDp
     val effectiveSideDp = maxOf(if (navBlockActive) GameLockOverlay.NAV_SIDE_DP else 0, currentDp)
     val bottomGuardDp = maxOf(if (navBlockActive) GameLockOverlay.NAV_BOTTOM_DP else 0, currentDp)
+    val animTopDp by animateFloatAsState(
+        targetValue = topGuardDp.toFloat(),
+        animationSpec = motion.defaultEffectsSpec<Float>(),
+        label = "egTopDp"
+    )
+    val animSideDp by animateFloatAsState(
+        targetValue = effectiveSideDp.toFloat(),
+        animationSpec = motion.defaultEffectsSpec<Float>(),
+        label = "egSideDp"
+    )
+    val animBottomDp by animateFloatAsState(
+        targetValue = bottomGuardDp.toFloat(),
+        animationSpec = motion.defaultEffectsSpec<Float>(),
+        label = "egBottomDp"
+    )
     val screenCfg = LocalConfiguration.current
     val realLongSideDp = maxOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(640)
     val realShortSideDp = minOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(320)
@@ -1726,10 +1646,10 @@ internal fun GameLockSettingsSubpage(
     )
     val primary = scheme.primary
     val tertiary = scheme.tertiary
-    val safeTickColor = scheme.onSurfaceVariant.copy(alpha = 0.24f)
+    val safeCardBg = scheme.surfaceContainerLow.copy(alpha = 0.72f)
+    val safeCardBorder = scheme.outlineVariant.copy(alpha = 0.40f)
     val handleVisible = handleStyle != GameDeckHandleStyle.HIDDEN
-    val stripPath = remember { Path() }
-    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(7f, 5f), 0f) }
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f) }
 
     val badgeActive = effectiveSideDp > 0 || bottomGuardDp > 0
     val badgeText = when {
@@ -1759,7 +1679,7 @@ internal fun GameLockSettingsSubpage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
-                    .background(scheme.surfaceContainerLow)
+                    .background(scheme.surfaceContainer)
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1797,77 +1717,69 @@ internal fun GameLockSettingsSubpage(
                     LandscapePhonePreview(
                         cutoutOnRight = panelSide == GameDeckSide.LEFT
                     ) { sLeft, sTop, sW, sH ->
-                        val stripW = if (effectiveSideDp > 0) {
-                            ((effectiveSideDp.toFloat() / realLongSideDp.toFloat()) * sW)
+                        val stripW = if (animSideDp > 0.2f) {
+                            ((animSideDp / realLongSideDp.toFloat()) * sW)
                                 .coerceIn(3.dp.toPx(), sW * 0.14f)
                         } else {
                             0f
                         }
-                        val bottomH = if (bottomGuardDp > 0) {
-                            ((bottomGuardDp.toFloat() / realShortSideDp.toFloat()) * sH)
+                        val bottomH = if (animBottomDp > 0.2f) {
+                            ((animBottomDp / realShortSideDp.toFloat()) * sH)
                                 .coerceIn(4.dp.toPx(), sH * 0.14f)
                         } else {
                             0f
                         }
-
-                        // Subtle corner brackets marking the remaining playable area
-                        val safeLeft = sLeft + stripW + 6.dp.toPx()
-                        val safeRight = sLeft + sW - stripW - 6.dp.toPx()
-                        val topH = if (topGuardDp > 0) {
-                            ((topGuardDp.toFloat() / realShortSideDp.toFloat()) * sH)
+                        val topH = if (animTopDp > 0.2f) {
+                            ((animTopDp / realShortSideDp.toFloat()) * sH)
                                 .coerceIn(3.dp.toPx(), sH * 0.14f)
                         } else {
                             0f
                         }
-                        val safeTop = sTop + topH + 6.dp.toPx()
-                        val safeBottom = sTop + sH - bottomH - 6.dp.toPx()
+
+                        val safeLeft = sLeft + stripW + 5.dp.toPx()
+                        val safeRight = sLeft + sW - stripW - 5.dp.toPx()
+                        val safeTop = sTop + topH + 5.dp.toPx()
+                        val safeBottom = sTop + sH - bottomH - 5.dp.toPx()
                         if (safeRight - safeLeft > 24.dp.toPx() && safeBottom - safeTop > 24.dp.toPx()) {
-                            val bLen = 8.dp.toPx()
-                            val bStroke = 1.dp.toPx()
-                            drawLine(safeTickColor, Offset(safeLeft, safeTop), Offset(safeLeft + bLen, safeTop), bStroke, StrokeCap.Round)
-                            drawLine(safeTickColor, Offset(safeLeft, safeTop), Offset(safeLeft, safeTop + bLen), bStroke, StrokeCap.Round)
-                            drawLine(safeTickColor, Offset(safeRight, safeTop), Offset(safeRight - bLen, safeTop), bStroke, StrokeCap.Round)
-                            drawLine(safeTickColor, Offset(safeRight, safeTop), Offset(safeRight, safeTop + bLen), bStroke, StrokeCap.Round)
-                            drawLine(safeTickColor, Offset(safeLeft, safeBottom), Offset(safeLeft + bLen, safeBottom), bStroke, StrokeCap.Round)
-                            drawLine(safeTickColor, Offset(safeLeft, safeBottom), Offset(safeLeft, safeBottom - bLen), bStroke, StrokeCap.Round)
-                            drawLine(safeTickColor, Offset(safeRight, safeBottom), Offset(safeRight - bLen, safeBottom), bStroke, StrokeCap.Round)
-                            drawLine(safeTickColor, Offset(safeRight, safeBottom), Offset(safeRight, safeBottom - bLen), bStroke, StrokeCap.Round)
+                            val safeR = 12.dp.toPx()
+                            drawRoundRect(
+                                color = safeCardBg,
+                                topLeft = Offset(safeLeft, safeTop),
+                                size = Size(safeRight - safeLeft, safeBottom - safeTop),
+                                cornerRadius = CornerRadius(safeR, safeR)
+                            )
+                            drawRoundRect(
+                                color = safeCardBorder,
+                                topLeft = Offset(safeLeft, safeTop),
+                                size = Size(safeRight - safeLeft, safeBottom - safeTop),
+                                cornerRadius = CornerRadius(safeR, safeR),
+                                style = Stroke(width = 0.8.dp.toPx())
+                            )
                         }
 
-                        val borderColor = primary.copy(alpha = 0.90f)
-                        val hatchColor = primary.copy(alpha = 0.34f)
-                        val hatchStep = 6.dp.toPx()
+                        val zoneColor = primary.copy(alpha = 0.20f)
+                        val borderColor = primary.copy(alpha = 0.72f)
 
                         if (topH > 0f) {
-                            val topBrush = Brush.verticalGradient(
-                                colors = listOf(primary.copy(alpha = 0.42f), primary.copy(alpha = 0.16f)),
-                                startY = sTop,
-                                endY = sTop + topH
-                            )
-                            drawRect(topBrush, Offset(sLeft, sTop), Size(sW, topH))
+                            drawRect(zoneColor, Offset(sLeft, sTop), Size(sW, topH))
                             drawLine(
                                 color = borderColor,
                                 start = Offset(sLeft, sTop + topH),
                                 end = Offset(sLeft + sW, sTop + topH),
-                                strokeWidth = 1.1.dp.toPx(),
+                                strokeWidth = 1.dp.toPx(),
                                 pathEffect = dashEffect
                             )
                         }
 
                         if (bottomH > 0f) {
                             val by = sTop + sH - bottomH
-                            val bottomColor = if (currentDp > 0) primary else tertiary
-                            val bottomBrush = Brush.verticalGradient(
-                                colors = listOf(bottomColor.copy(alpha = 0.16f), bottomColor.copy(alpha = 0.42f)),
-                                startY = by,
-                                endY = sTop + sH
-                            )
-                            drawRect(bottomBrush, Offset(sLeft, by), Size(sW, bottomH))
+                            val bottomBase = if (currentDp > 0) primary else tertiary
+                            drawRect(bottomBase.copy(alpha = 0.20f), Offset(sLeft, by), Size(sW, bottomH))
                             drawLine(
-                                color = bottomColor.copy(alpha = 0.90f),
+                                color = bottomBase.copy(alpha = 0.72f),
                                 start = Offset(sLeft, by),
                                 end = Offset(sLeft + sW, by),
-                                strokeWidth = 1.1.dp.toPx(),
+                                strokeWidth = 1.dp.toPx(),
                                 pathEffect = dashEffect
                             )
                         }
@@ -1875,7 +1787,7 @@ internal fun GameLockSettingsSubpage(
                         if (stripW > 0f) {
                             val midTop = sTop + topH
                             val midBottom = (sTop + sH - bottomH).coerceAtLeast(midTop)
-                            val handleHPreview = (sH * 0.13f).coerceIn(14.dp.toPx(), 24.dp.toPx())
+                            val handleHPreview = (sH * 0.14f).coerceIn(14.dp.toPx(), 24.dp.toPx())
                             val gapPad = 4.dp.toPx()
                             val gapTop = ((sTop + sH / 2f) - handleHPreview / 2f - gapPad).coerceIn(midTop, midBottom)
                             val gapBottom = ((sTop + sH / 2f) + handleHPreview / 2f + gapPad).coerceIn(midTop, midBottom)
@@ -1889,38 +1801,19 @@ internal fun GameLockSettingsSubpage(
                                 } else {
                                     listOf(midTop to midBottom)
                                 }
-                                val gradBrush = Brush.horizontalGradient(
-                                    colors = if (isStart) {
-                                        listOf(primary.copy(alpha = 0.44f), primary.copy(alpha = 0.18f))
-                                    } else {
-                                        listOf(primary.copy(alpha = 0.18f), primary.copy(alpha = 0.44f))
-                                    },
-                                    startX = x0,
-                                    endX = x0 + stripW
-                                )
                                 val innerEdgeX = if (isStart) x0 + stripW else x0
                                 segments.forEach { (segTop, segBottom) ->
                                     if (segBottom <= segTop) return@forEach
-                                    stripPath.reset()
-                                    stripPath.addRect(androidx.compose.ui.geometry.Rect(x0, segTop, x0 + stripW, segBottom))
-                                    drawPath(stripPath, gradBrush)
-                                    clipPath(stripPath) {
-                                        var hx = x0 - sH
-                                        while (hx < x0 + stripW + sH) {
-                                            drawLine(
-                                                color = hatchColor,
-                                                start = Offset(hx, segBottom),
-                                                end = Offset(hx + (segBottom - segTop), segTop),
-                                                strokeWidth = 0.9.dp.toPx()
-                                            )
-                                            hx += hatchStep
-                                        }
-                                    }
+                                    drawRect(
+                                        color = zoneColor,
+                                        topLeft = Offset(x0, segTop),
+                                        size = Size(stripW, segBottom - segTop)
+                                    )
                                     drawLine(
                                         color = borderColor,
                                         start = Offset(innerEdgeX, segTop),
                                         end = Offset(innerEdgeX, segBottom),
-                                        strokeWidth = 1.1.dp.toPx(),
+                                        strokeWidth = 1.dp.toPx(),
                                         pathEffect = dashEffect
                                     )
                                 }
@@ -1929,12 +1822,12 @@ internal fun GameLockSettingsSubpage(
 
                         if (handleVisible) {
                             val isLine = handleStyle == GameDeckHandleStyle.LINE
-                            val hw = (if (isLine) 2.5f else 4.2f).dp.toPx()
-                            val hh = (sH * 0.13f).coerceIn(14.dp.toPx(), 24.dp.toPx())
+                            val hw = (if (isLine) 2.5f else 4f).dp.toPx()
+                            val hh = (sH * 0.14f).coerceIn(14.dp.toPx(), 24.dp.toPx())
                             val hx = if (panelSide == GameDeckSide.LEFT) {
-                                sLeft + 1.5.dp.toPx()
+                                sLeft + 2.dp.toPx()
                             } else {
-                                sLeft + sW - hw - 1.5.dp.toPx()
+                                sLeft + sW - hw - 2.dp.toPx()
                             }
                             val hy = sTop + (sH - hh) / 2f
                             drawRoundRect(

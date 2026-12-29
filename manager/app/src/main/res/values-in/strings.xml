@@ -812,9 +812,9 @@ Fitur di halaman ini hanya aktif ketika sistem berada pada profil Performance. P
     <string name="deck_ch_preview_off">Crosshair nonaktif</string>
     <string name="deck_fps_restore_cd">Pulihkan pengaturan default</string>
     <string name="deck_fps_restore">Pulihkan</string>
-    <string name="deck_gl_title">Anti sentuh tepi</string>
-    <string name="deck_gl_desc">Cegah sentuhan tak sengaja di tepi kiri dan kanan layar saat bermain.</string>
-    <string name="deck_gl_edge_label">Anti-Sentuh Tepi</string>
+    <string name="deck_gl_title">EdgeGuard</string>
+    <string name="deck_gl_desc">Cegah sentuhan tak sengaja di tepi layar saat bermain.</string>
+    <string name="deck_gl_edge_label">EdgeGuard</string>
     <string name="deck_mode_edit_widgets">Atur widget</string>
     <string name="deck_mode_eco">Eco</string>
     <string name="deck_mode_balanced">Balance</string>
@@ -944,8 +944,8 @@ Fitur di halaman ini hanya aktif ketika sistem berada pada profil Performance. P
     <string name="deck_gl_edge_zone">Area tepi</string>
     <string name="deck_gl_nav_block_fmt">Blokir nav (%1$d dp)</string>
     <string name="deck_gl_handle">Handle</string>
-    <string name="deck_gl_edge_protection">Proteksi tepi layar</string>
-    <string name="deck_gl_edge_width">Lebar anti-sentuh tepi</string>
+    <string name="deck_gl_edge_protection">Area EdgeGuard</string>
+    <string name="deck_gl_edge_width">Lebar EdgeGuard</string>
     <string name="deck_gl_caption_nav">Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang. Blokir nav aktif (min %1$d/%2$d dp).</string>
     <string name="deck_gl_caption">Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang.</string>
     <string name="deck_mp_imported_ok">Diimpor: %1$d makro, %2$d trigger</string>
