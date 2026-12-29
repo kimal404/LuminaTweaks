@@ -1,7 +1,7 @@
 id=luminatweaks
 name=LuminaTweaks
-version=v2.3
-versionCode=230
+version=v2.4
+versionCode=240
 author=kimal
 description=Event-driven gaming performance optimizer and hardware governor daemon.
 banner=banner.png

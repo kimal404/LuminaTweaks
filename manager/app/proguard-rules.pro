@@ -1,2 +1,5 @@
 -keep class com.luminatweaks.model.DiagnosticLogEntry { *; }
 -keep class com.luminatweaks.model.HardwareDiagnosticState { *; }
+-keep class com.luminatweaks.gamedeck.GameDeckRecordRootEngine { *; }
+-keep class com.luminatweaks.gamedeck.GameDeckRecordRootEngine$* { *; }
+-keep class com.luminatweaks.gamedeck.RecordRootIpc { *; }

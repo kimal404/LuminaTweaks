@@ -2,7 +2,7 @@ name: Build & Sign Release
 
 on:
   push:
-    branches: [ main, Astaroth ]
+    branches: [ main, dev, Astaroth ]
     tags:
       - 'v*'
   workflow_dispatch:

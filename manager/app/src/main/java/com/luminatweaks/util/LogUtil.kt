@@ -153,7 +153,7 @@ object LogUtil {
 
             # 3. Ambil logcat, log fitur Lumina, & dmesg terbaru (ukuran tetap ringan)
             logcat -d -t 4000 > ${d}TMP_DIR/system/logcat_recent.txt 2>/dev/null
-            logcat -d -v threadtime 2>/dev/null | grep -iE "GameDeckRecord|GameDeckAudio|GameDeckService|FloatingFpsService|MediaCodec|CCodec|ACodec|OMX|MediaRecorder|MediaMuxer|VirtualDisplay|MediaProjection|AudioRecord|AudioPlaybackCapture|SurfaceFlinger|BufferQueue|screenrecord" | tail -n 1500 > ${d}TMP_DIR/system/lumina_features.log 2>/dev/null
+            logcat -d -v threadtime 2>/dev/null | grep -iE "GameDeckRecord|GameDeckRecordRoot|LuminaRoot|GameDeckAudio|GameDeckService|FloatingFpsService|MediaCodec|CCodec|ACodec|OMX|MediaRecorder|MediaMuxer|VirtualDisplay|MediaProjection|AudioRecord|AudioPlaybackCapture|SurfaceFlinger|BufferQueue|screenrecord" | tail -n 1500 > ${d}TMP_DIR/system/lumina_features.log 2>/dev/null
             dmesg | tail -n 300 > ${d}TMP_DIR/system/dmesg_recent.txt 2>/dev/null
 
             # Ambil log root manager terbaru (dibatasi 300 baris terakhir)

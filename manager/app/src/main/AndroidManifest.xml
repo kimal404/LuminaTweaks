@@ -143,6 +143,11 @@
             android:authorities="${applicationId}.freeform.bridge"
             android:exported="true" />
 
+        <provider
+            android:name=".gamedeck.GameDeckRecordProvider"
+            android:authorities="${applicationId}.record.bridge"
+            android:exported="true" />
+
         <service
             android:name=".gamedeck.LuminaMediaListenerService"
             android:exported="true"

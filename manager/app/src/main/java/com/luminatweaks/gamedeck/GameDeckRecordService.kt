@@ -193,6 +193,7 @@ class GameDeckRecordService : Service() {
     }
 
     private enum class RecordBackend {
+        ROOT_ENGINE,
         ROOT_SCREENRECORD,
         MEDIACODEC_PROJECTION
     }
@@ -210,6 +211,8 @@ class GameDeckRecordService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var activeBackend = RecordBackend.MEDIACODEC_PROJECTION
+    private val rootEngineClient by lazy { GameDeckRecordRootClient(this) }
+    private var rootEngineOutputPath = ""
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -304,14 +307,8 @@ class GameDeckRecordService : Service() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        val effectiveAudio = if (requestedAudio.needsRecordAudioPermission && !hasAudioPerm) {
+        val effectiveAudio = if (!rootOnly && requestedAudio.needsRecordAudioPermission && !hasAudioPerm) {
             ScreenRecordAudioMode.OFF
-        } else if (rootOnly && requestedAudio.usesInternal) {
-            if (requestedAudio == ScreenRecordAudioMode.INTERNAL_AND_MIC && hasAudioPerm) {
-                ScreenRecordAudioMode.MIC
-            } else {
-                ScreenRecordAudioMode.OFF
-            }
         } else {
             requestedAudio
         }
@@ -401,20 +398,79 @@ class GameDeckRecordService : Service() {
                     videoSamplesWritten = 0L
                     audioSamplesWritten = 0L
 
-                    val rootAvailable = isRootScreenRecordAvailable()
                     var started = false
+                    val rootAvailable = isRootScreenRecordAvailable()
                     if (rootAvailable) {
+                        val engineOut = "$ROOT_TMP_DIR/lumina_eng_${System.currentTimeMillis()}.mp4"
+                        rootEngineOutputPath = engineOut
+                        val engineRes = rootEngineClient.startSession(
+                            width = targetWidth,
+                            height = targetHeight,
+                            fps = requestedFps,
+                            bitrateBps = bitrateBps,
+                            audioModeKey = effectiveAudio.key,
+                            outputPath = engineOut
+                        )
+                        if (engineRes.ok) {
+                            activeBackend = RecordBackend.ROOT_ENGINE
+                            activeFps = engineRes.actualFps.coerceAtLeast(30)
+                            started = true
+                            Log.i(
+                                TAG,
+                                "backend=ROOT_ENGINE encoder=${engineRes.encoderName} size=${targetWidth}x${targetHeight} fps=$activeFps internalOk=${engineRes.internalAudioOk} micOk=${engineRes.micAudioOk}"
+                            )
+                            if (effectiveAudio.usesInternal && !engineRes.internalAudioOk) {
+                                Log.w(TAG, "ROOT_ENGINE internal audio unavailable on this ROM")
+                                emitNotice(
+                                    deckText(
+                                        this@GameDeckRecordService,
+                                        "Audio internal tidak didukung ROM ini",
+                                        "Internal audio unavailable on this ROM"
+                                    ),
+                                    "info"
+                                )
+                            } else if (activeFps < requestedFps) {
+                                emitNotice(
+                                    deckText(
+                                        this@GameDeckRecordService,
+                                        "${requestedFps} FPS tidak didukung · Pakai ${activeFps} FPS",
+                                        "${requestedFps} FPS unsupported · Using ${activeFps} FPS"
+                                    ),
+                                    "info"
+                                )
+                            }
+                        } else {
+                            Log.w(TAG, "ROOT_ENGINE unavailable (${engineRes.error}); falling back to ROOT_SCREENRECORD")
+                            rootEngineOutputPath = ""
+                            runCatching { rootEngineClient.shutdown() }
+                        }
+                    }
+
+                    if (!started && rootAvailable) {
+                        val srAudio = if (projection == null && effectiveAudio.usesInternal) {
+                            if (effectiveAudio == ScreenRecordAudioMode.INTERNAL_AND_MIC && hasAudioPerm) {
+                                ScreenRecordAudioMode.MIC
+                            } else {
+                                ScreenRecordAudioMode.OFF
+                            }
+                        } else {
+                            effectiveAudio
+                        }
                         started = startRootScreenRecord(
                             targetWidth = targetWidth,
                             targetHeight = targetHeight,
                             bitrateBps = bitrateBps,
-                            effectiveAudio = effectiveAudio,
+                            effectiveAudio = srAudio,
                             projection = projection
                         )
+                        if (started) {
+                            Log.i(TAG, "backend=ROOT_SCREENRECORD size=${targetWidth}x${targetHeight} audio=$srAudio")
+                        }
                     }
+
                     if (!started) {
                         if (projection != null) {
-                            Log.w(TAG, "Root screenrecord unavailable or failed; falling back to MediaCodec+VirtualDisplay")
+                            Log.w(TAG, "Root backends unavailable or failed; falling back to MEDIACODEC_PROJECTION")
                             cleanupRootArtifacts()
                             startMediaCodecProjection(
                                 projection = projection,
@@ -428,9 +484,10 @@ class GameDeckRecordService : Service() {
                                 effectiveAudio = effectiveAudio,
                                 outFile = outFile
                             )
+                            Log.i(TAG, "backend=MEDIACODEC_PROJECTION size=${targetWidth}x${targetHeight} fps=$activeFps")
                             started = true
                         } else {
-                            throw IllegalStateException("Root screenrecord failed")
+                            throw IllegalStateException("Root screen record failed")
                         }
                     }
 
@@ -446,12 +503,12 @@ class GameDeckRecordService : Service() {
                                 elapsedSec = 0
                             )
                         }
-                        val backendLabel = if (activeBackend == RecordBackend.ROOT_SCREENRECORD) "native" else "${activeFps} FPS"
+                        val notifDetail = if (activeBackend == RecordBackend.ROOT_SCREENRECORD) "$activeQualityLabel" else "$activeQualityLabel · $activeFps FPS"
                         updateNotification(
                             deckText(
                                 this@GameDeckRecordService,
-                                "Merekam $activeQualityLabel · $backendLabel",
-                                "Recording $activeQualityLabel · $backendLabel"
+                                "Merekam $notifDetail",
+                                "Recording $notifDetail"
                             )
                         )
                         startTimerLoop()
@@ -1378,7 +1435,11 @@ class GameDeckRecordService : Service() {
             paused = true
             audioCapture?.setPaused(true)
             accumulatedMs += (now - segmentStartMs).coerceAtLeast(0L)
-            if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
+            if (activeBackend == RecordBackend.ROOT_ENGINE) {
+                serviceScope.launch {
+                    rootEngineClient.setPaused(true)
+                }
+            } else if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
                 serviceScope.launch {
                     synchronized(rootLock) {
                         if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
@@ -1401,7 +1462,29 @@ class GameDeckRecordService : Service() {
                 )
             )
         } else {
-            if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
+            if (activeBackend == RecordBackend.ROOT_ENGINE) {
+                serviceScope.launch {
+                    val resumed = rootEngineClient.setPaused(false)
+                    if (resumed) {
+                        segmentStartMs = SystemClock.elapsedRealtime()
+                        paused = false
+                        _sessionState.update { it.copy(isPaused = false) }
+                        updateNotification(
+                            deckText(
+                                this@GameDeckRecordService,
+                                "Merekam $activeQualityLabel · $activeFps FPS",
+                                "Recording $activeQualityLabel · $activeFps FPS"
+                            )
+                        )
+                    } else if (recordingActive && !stopping.get()) {
+                        emitNotice(
+                            deckText(this@GameDeckRecordService, "Gagal melanjutkan rekaman", "Failed to resume recording"),
+                            "error"
+                        )
+                        stopAndSaveRecording()
+                    }
+                }
+            } else if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
                 serviceScope.launch {
                     var resumed = false
                     synchronized(rootLock) {
@@ -1423,8 +1506,8 @@ class GameDeckRecordService : Service() {
                         updateNotification(
                             deckText(
                                 this@GameDeckRecordService,
-                                "Merekam $activeQualityLabel · native",
-                                "Recording $activeQualityLabel · native"
+                                "Merekam $activeQualityLabel",
+                                "Recording $activeQualityLabel"
                             )
                         )
                     } else if (recordingActive && !stopping.get()) {
@@ -1512,7 +1595,42 @@ class GameDeckRecordService : Service() {
             val outFile = tempOutputFile
             var saved = false
             try {
-                if (backend == RecordBackend.ROOT_SCREENRECORD) {
+                if (backend == RecordBackend.ROOT_ENGINE) {
+                    val stopRes = rootEngineClient.stopSession()
+                    val remoteOut = rootEngineOutputPath
+                    rootEngineOutputPath = ""
+                    runCatching { rootEngineClient.shutdown() }
+                    Log.i(
+                        TAG,
+                        "ROOT_ENGINE stopped ok=${stopRes.ok} videoFrames=${stopRes.videoFrames} audioFrames=${stopRes.audioFrames} bytes=${stopRes.bytes} rot=${stopRes.rotation} err=${stopRes.error}"
+                    )
+                    if (stopRes.ok && outFile != null && remoteOut.isNotEmpty()) {
+                        val appUid = Process.myUid()
+                        val moveCmd = "if [ -s '$remoteOut' ]; then " +
+                            "mv -f '$remoteOut' '${outFile.absolutePath}' && " +
+                            "chown $appUid:$appUid '${outFile.absolutePath}' && " +
+                            "chmod 600 '${outFile.absolutePath}' && " +
+                            "restorecon '${outFile.absolutePath}' 2>/dev/null || true; " +
+                            "fi"
+                        runCatching {
+                            val p = ProcessBuilder("su", "-c", moveCmd).redirectErrorStream(true).start()
+                            if (!p.waitFor(10, TimeUnit.SECONDS)) p.destroyForcibly()
+                        }
+                        if (outFile.exists() && outFile.length() > 1024L) {
+                            saved = saveToMovies(outFile)
+                            Log.i(TAG, "ROOT_ENGINE recording saved=$saved bytes=${outFile.length()}")
+                        } else {
+                            Log.w(TAG, "ROOT_ENGINE output missing after move: $remoteOut")
+                        }
+                    } else if (remoteOut.isNotEmpty()) {
+                        runCatching {
+                            ProcessBuilder("su", "-c", "rm -f '$remoteOut'")
+                                .redirectErrorStream(true)
+                                .start()
+                                .waitFor(3, TimeUnit.SECONDS)
+                        }
+                    }
+                } else if (backend == RecordBackend.ROOT_SCREENRECORD) {
                     runCatching { audioCapture?.stop() }
                     audioCapture = null
 
@@ -1676,6 +1794,20 @@ class GameDeckRecordService : Service() {
         recordingActive = false
         paused = false
         stopRequested.set(true)
+        val pendingRootOut = rootEngineOutputPath
+        rootEngineOutputPath = ""
+        if (pendingRootOut.isNotEmpty()) {
+            serviceScope.launch {
+                runCatching { rootEngineClient.stopSession() }
+                runCatching { rootEngineClient.shutdown() }
+                runCatching {
+                    ProcessBuilder("su", "-c", "rm -f '$pendingRootOut'")
+                        .redirectErrorStream(true)
+                        .start()
+                        .waitFor(3, TimeUnit.SECONDS)
+                }
+            }
+        }
         synchronized(rootLock) {
             stopCurrentRootSegmentLocked(pullSegment = false)
         }
