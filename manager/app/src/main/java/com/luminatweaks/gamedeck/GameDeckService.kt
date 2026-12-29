@@ -2523,13 +2523,31 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         } else {
             screenRecordConfig
         }
+        val launchRecord = {
+            if (!effectiveConfig.audioMode.usesInternal) {
+                serviceScope.launch(Dispatchers.IO) {
+                    val hasRootSr = GameDeckRecordService.isRootScreenRecordAvailable()
+                    if (hasRootSr) {
+                        withContext(Dispatchers.Main) {
+                            GameDeckRecordService.startRecordingRootOnly(this@GameDeckService, effectiveConfig)
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            GameDeckRecordPermissionActivity.launch(this@GameDeckService, effectiveConfig)
+                        }
+                    }
+                }
+            } else {
+                GameDeckRecordPermissionActivity.launch(this, effectiveConfig)
+            }
+        }
         if (effectiveConfig.autoCollapse && isExpanded) {
             setExpanded(false)
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                GameDeckRecordPermissionActivity.launch(this, effectiveConfig)
+                launchRecord()
             }, 220L)
         } else {
-            GameDeckRecordPermissionActivity.launch(this, effectiveConfig)
+            launchRecord()
         }
     }
 

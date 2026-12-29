@@ -48,6 +48,7 @@ import android.os.IBinder
 import android.os.Process
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -105,11 +106,13 @@ data class LiveFpsTelemetry(
 class FloatingFpsService : Service() {
 
     companion object {
+        private const val TAG = "FloatingFpsService"
         private const val CHANNEL_ID = "lumina_floating_fps_channel"
         private const val NOTIFICATION_ID = 4041
         private const val PUBLIC_FPS_PATH = "/data/local/tmp/lumina.fps"
         private const val FEED_MAX_AGE_MS = 3_000L
-        private const val GAME_STALE_GRACE_MS = 2_000L
+        private const val GAME_STALE_GRACE_MS = 3_000L
+        private const val NON_GAME_CONFIRM_TICKS = 3
         private const val HUD_LEASE_SECONDS = 1800
         private const val HUD_LEASE_RENEW_MS = 10 * 60 * 1000L
 
@@ -197,6 +200,7 @@ class FloatingFpsService : Service() {
     private var previewBurstJob: Job? = null
     private var burstUntilMs = 0L
     private var isOverlayAttached = false
+    private var isDraggingOverlay = false
     private var previewLease = false
     private var lastLeaseRequestMs = 0L
 
@@ -341,6 +345,8 @@ class FloatingFpsService : Service() {
         if (telemetryJob?.isActive == true) return
         telemetryJob = serviceScope.launch {
             var lastGameSeenMs = 0L
+            var nonGameStreak = 0
+            var lastZeroFpsLogMs = 0L
 
             while (isActive) {
                 val cfg = activeConfig
@@ -363,11 +369,18 @@ class FloatingFpsService : Service() {
                 val (feed, fgState) = withContext(Dispatchers.IO) {
                     val f = readFeed()
                     val feedFresh = f != null && now - f.epochMs <= FEED_MAX_AGE_MS
+                    val daemonPkg = if (feedFresh) f?.packageName else null
+                    val usableDaemonPkg = daemonPkg?.takeIf {
+                        it.isNotBlank() &&
+                            it != packageName &&
+                            it != "android" &&
+                            it != "com.android.systemui" &&
+                            !it.contains("permissioncontroller", ignoreCase = true)
+                    }
                     val state = if (!cfg.autoGame || !screenAwake) {
                         ForegroundGameState.UNKNOWN
-                    } else if (feedFresh && f != null && !f.packageName.isNullOrBlank()) {
-                        val daemonPkg = f.packageName
-                        cachedFgState = if (isGamePackage(daemonPkg)) {
+                    } else if (usableDaemonPkg != null) {
+                        cachedFgState = if (isGamePackage(usableDaemonPkg)) {
                             ForegroundGameState.GAME
                         } else {
                             ForegroundGameState.NON_GAME
@@ -397,21 +410,30 @@ class FloatingFpsService : Service() {
                 }
                 if (detectedGame) {
                     lastGameSeenMs = now
+                    nonGameStreak = 0
                 } else if (fgState == ForegroundGameState.NON_GAME) {
-                    lastGameSeenMs = 0L
+                    nonGameStreak++
+                    if (nonGameStreak >= NON_GAME_CONFIRM_TICKS &&
+                        lastGameSeenMs > 0L &&
+                        now - lastGameSeenMs > GAME_STALE_GRACE_MS &&
+                        !isDraggingOverlay
+                    ) {
+                        lastGameSeenMs = 0L
+                    }
                 }
 
-                val show = screenAwake && (inBurst || (cfg.enabled && (
+                val show = screenAwake && (isDraggingOverlay || inBurst || (cfg.enabled && (
                     !cfg.autoGame ||
                         detectedGame ||
                         (lastGameSeenMs > 0L && now - lastGameSeenMs <= GAME_STALE_GRACE_MS)
                     )))
 
-                val needLease = screenAwake && (inBurst || (cfg.enabled && (!cfg.autoGame || detectedGame)))
+                val needLease = screenAwake && (inBurst || (cfg.enabled && (!cfg.autoGame || detectedGame || isDraggingOverlay)))
                 setHudLease(needLease, now)
 
                 if (!show) {
                     if (isOverlayAttached) {
+                        Log.i(TAG, "Detaching overlay autoGame=${cfg.autoGame} fg=$fgState pkg=$feedPkg streak=$nonGameStreak")
                         detachOverlay()
                     }
                     if (lastNotifShownState != false) {
@@ -431,6 +453,13 @@ class FloatingFpsService : Service() {
                 } else {
                     fps = 0f
                     frametime = 0f
+                    if (cfg.showFps && now - lastZeroFpsLogMs >= 10_000L) {
+                        lastZeroFpsLogMs = now
+                        Log.w(
+                            TAG,
+                            "FPS unavailable fresh=$fresh feedFps=${feed?.fps} pkg=$feedPkg gameActive=${feed?.gameActive} fg=$fgState lease=$previewLease"
+                        )
+                    }
                 }
 
                 if (now - sensorStampMs >= 1_000L) {
@@ -495,6 +524,7 @@ class FloatingFpsService : Service() {
 
                 val justAttached = !isOverlayAttached
                 if (justAttached) {
+                    Log.i(TAG, "Attaching overlay autoGame=${cfg.autoGame} fg=$fgState pkg=$feedPkg burst=$inBurst")
                     attachOverlay()
                 }
                 if (lastNotifShownState != isOverlayAttached) {
@@ -503,7 +533,7 @@ class FloatingFpsService : Service() {
                 if (justAttached || telemetryChanged) {
                     lastAppliedConfig = cfg
                     overlayView?.applyState(cfg, liveTelemetry, availableMaxWidthPx())
-                    if (!justAttached) {
+                    if (!justAttached && !isDraggingOverlay) {
                         applyLayoutParamsUpdate()
                     }
                 }
@@ -839,14 +869,24 @@ class FloatingFpsService : Service() {
                 }
             }
             onDragStart = {
+                isDraggingOverlay = true
                 val lp = this@FloatingFpsService.layoutParams
                 if (lp != null) {
                     dragStartX = lp.x
                     dragStartY = lp.y
                 }
             }
+            onDragEnd = {
+                isDraggingOverlay = false
+                val lp = this@FloatingFpsService.layoutParams
+                if (lp != null) {
+                    FloatingFpsPrefs.savePosition(this@FloatingFpsService, lp.x, lp.y)
+                }
+            }
             onSizeChangedCallback = {
-                applyLayoutParamsUpdate()
+                if (!isDraggingOverlay) {
+                    applyLayoutParamsUpdate()
+                }
             }
             onDrag = drag@{ totalDx, totalDy ->
                 val lp = this@FloatingFpsService.layoutParams ?: return@drag
@@ -860,7 +900,6 @@ class FloatingFpsService : Service() {
                 if (targetX != lp.x || targetY != lp.y) {
                     lp.x = targetX
                     lp.y = targetY
-                    FloatingFpsPrefs.savePosition(this@FloatingFpsService, targetX, targetY)
                     runCatching { wm.updateViewLayout(this, lp) }
                 }
             }
@@ -886,6 +925,7 @@ class FloatingFpsService : Service() {
         overlayView = null
         layoutParams = null
         isOverlayAttached = false
+        isDraggingOverlay = false
     }
 
     private fun createLayoutParams(initW: Int, initH: Int): WindowManager.LayoutParams {
@@ -1080,6 +1120,7 @@ private class FpsOverlayView(context: Context) : View(context) {
 
     var onDragStart: (() -> Unit)? = null
     var onDrag: ((Float, Float) -> Unit)? = null
+    var onDragEnd: (() -> Unit)? = null
     var onTapToggleBench: (() -> Unit)? = null
     var onSizeChangedCallback: (() -> Unit)? = null
 
@@ -1782,12 +1823,19 @@ private class FpsOverlayView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (!dragging) performClick()
-                dragging = false
+                if (dragging) {
+                    dragging = false
+                    onDragEnd?.invoke()
+                } else {
+                    performClick()
+                }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                dragging = false
+                if (dragging) {
+                    dragging = false
+                    onDragEnd?.invoke()
+                }
                 return true
             }
         }

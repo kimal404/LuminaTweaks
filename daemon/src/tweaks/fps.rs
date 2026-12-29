@@ -1770,8 +1770,21 @@ fn sampler_loop(rx: Receiver<Request>, stopped: Arc<Mutex<bool>>) {
                     }
                     source = next;
                     slow = false;
-                    if source == Source::Unavailable {
+                    if next == Source::Unavailable {
+                        log!(
+                            "[FPS] all sources unavailable for {} (pid={}), retrying in {}s",
+                            target,
+                            pid,
+                            RETRY_SOURCE_AFTER.as_secs()
+                        );
                         unavailable_at = Some(Instant::now());
+                    } else {
+                        log!(
+                            "[FPS] fallback for {} (pid={}) -> {}",
+                            target,
+                            pid,
+                            next.as_str()
+                        );
                     }
                     write_idle(game_active, package.as_deref());
                 }

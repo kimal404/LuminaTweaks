@@ -127,10 +127,33 @@ object LogUtil {
             echo "  [Active System Properties]" >> "${d}INFO_FILE"
             getprop | grep -iE "lumina|fpsgo|ged" >> "${d}INFO_FILE" 2>/dev/null
             echo "" >> "${d}INFO_FILE"
+            echo "  [Display & Brightness Diagnostics]" >> "${d}INFO_FILE"
+            echo "    wm size        : ${d}(wm size 2>/dev/null | tr '\n' ' ')" >> "${d}INFO_FILE"
+            echo "    wm density     : ${d}(wm density 2>/dev/null | tr '\n' ' ')" >> "${d}INFO_FILE"
+            echo "    bright_mode    : ${d}(settings get system screen_brightness_mode 2>/dev/null)" >> "${d}INFO_FILE"
+            echo "    bright_int     : ${d}(settings get system screen_brightness 2>/dev/null)" >> "${d}INFO_FILE"
+            echo "    bright_float   : ${d}(settings get system screen_brightness_float 2>/dev/null)" >> "${d}INFO_FILE"
+            echo "    cmd_brightness : ${d}(cmd display get-brightness 2>/dev/null)" >> "${d}INFO_FILE"
+            echo "    media_vol      : ${d}(cmd media_session volume --stream 3 --get 2>/dev/null | tr '\n' ' ')" >> "${d}INFO_FILE"
+            echo "    -- dumpsys display --" >> "${d}INFO_FILE"
+            dumpsys display 2>/dev/null | grep -E "mDisplayInfo|mCurrentOrientation|mBaseDisplayInfo|mActiveModeId" | head -n 12 >> "${d}INFO_FILE"
+            echo "" >> "${d}INFO_FILE"
+            echo "  [Screen Recorder & Audio Diagnostics]" >> "${d}INFO_FILE"
+            echo "    screenrecord   : ${d}(ls -l /system/bin/screenrecord 2>&1)" >> "${d}INFO_FILE"
+            echo "    -- screenrecord --help --" >> "${d}INFO_FILE"
+            /system/bin/screenrecord --help 2>&1 | head -n 30 >> "${d}INFO_FILE"
+            echo "    -- dumpsys media_projection --" >> "${d}INFO_FILE"
+            dumpsys media_projection 2>/dev/null | head -n 25 >> "${d}INFO_FILE"
+            echo "    -- audio_flinger summary --" >> "${d}INFO_FILE"
+            dumpsys media.audio_flinger 2>/dev/null | grep -iE "Standby|Sample rate|HAL" | head -n 15 >> "${d}INFO_FILE"
+            echo "    -- Movies/LuminaTweaks --" >> "${d}INFO_FILE"
+            ls -lh /storage/emulated/0/Movies/LuminaTweaks 2>/dev/null | tail -n 20 >> "${d}INFO_FILE"
+            echo "" >> "${d}INFO_FILE"
             echo "================================================================" >> "${d}INFO_FILE"
 
-            # 3. Ambil logcat & dmesg terbaru (tanpa menimbun data usang puluhan MB)
-            logcat -d -t 1000 > ${d}TMP_DIR/system/logcat_recent.txt 2>/dev/null
+            # 3. Ambil logcat, log fitur Lumina, & dmesg terbaru (ukuran tetap ringan)
+            logcat -d -t 4000 > ${d}TMP_DIR/system/logcat_recent.txt 2>/dev/null
+            logcat -d -v threadtime 2>/dev/null | grep -iE "GameDeckRecord|GameDeckAudio|GameDeckService|FloatingFpsService|MediaCodec|CCodec|ACodec|OMX|MediaRecorder|MediaMuxer|VirtualDisplay|MediaProjection|AudioRecord|AudioPlaybackCapture|SurfaceFlinger|BufferQueue|screenrecord" | tail -n 1500 > ${d}TMP_DIR/system/lumina_features.log 2>/dev/null
             dmesg | tail -n 300 > ${d}TMP_DIR/system/dmesg_recent.txt 2>/dev/null
 
             # Ambil log root manager terbaru (dibatasi 300 baris terakhir)

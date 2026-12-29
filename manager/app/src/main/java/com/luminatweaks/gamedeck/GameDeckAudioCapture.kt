@@ -59,7 +59,7 @@ enum class ScreenRecordAudioMode(val key: String, val label: String) {
 }
 
 internal class GameDeckAudioCapture(
-    private val mediaProjection: MediaProjection,
+    private val mediaProjection: MediaProjection?,
     private val mode: ScreenRecordAudioMode,
     private val onFormatReady: (MediaFormat) -> Unit,
     private val onEncodedSample: (ByteArray, Long) -> Unit
@@ -139,8 +139,12 @@ internal class GameDeckAudioCapture(
     @SuppressLint("MissingPermission")
     private fun setupSystemAudioRecord() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val projection = mediaProjection ?: run {
+            Log.w(TAG, "System audio requested without MediaProjection; skipping internal capture")
+            return
+        }
         try {
-            val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+            val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)

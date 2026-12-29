@@ -15,6 +15,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaScannerConnection
@@ -26,6 +27,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
@@ -46,11 +48,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -80,6 +85,8 @@ class GameDeckRecordService : Service() {
         private const val VIDEO_EOS_TIMEOUT_MS = 2_500L
         private const val MAX_PENDING_VIDEO_SAMPLES = 240
         private const val MIN_PTS_STEP_US = 1_000L
+        private const val ROOT_SEGMENT_LIMIT_SEC = 175
+        private const val ROOT_TMP_DIR = "/data/local/tmp"
 
         const val ACTION_START = "com.luminatweaks.gamedeck.RECORD_START"
         const val ACTION_TOGGLE_PAUSE = "com.luminatweaks.gamedeck.RECORD_TOGGLE_PAUSE"
@@ -87,6 +94,7 @@ class GameDeckRecordService : Service() {
 
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_RESULT_DATA = "extra_result_data"
+        private const val EXTRA_ROOT_ONLY = "extra_root_only"
         private const val EXTRA_QUALITY = "extra_quality"
         private const val EXTRA_FPS = "extra_fps"
         private const val EXTRA_BITRATE = "extra_bitrate"
@@ -94,6 +102,22 @@ class GameDeckRecordService : Service() {
 
         private val _sessionState = MutableStateFlow(GameDeckRecordSessionState())
         internal val sessionState: StateFlow<GameDeckRecordSessionState> = _sessionState.asStateFlow()
+
+        internal fun isRootScreenRecordAvailable(): Boolean {
+            return try {
+                val proc = ProcessBuilder("su", "-c", "test -x /system/bin/screenrecord && echo ok")
+                    .redirectErrorStream(true)
+                    .start()
+                if (!proc.waitFor(2, TimeUnit.SECONDS)) {
+                    proc.destroyForcibly()
+                    return false
+                }
+                val out = proc.inputStream.bufferedReader().use { it.readText() }.trim()
+                proc.exitValue() == 0 && out == "ok"
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         internal fun startRecording(
             context: Context,
@@ -105,6 +129,22 @@ class GameDeckRecordService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_RESULT_DATA, resultData)
+                putExtra(EXTRA_ROOT_ONLY, false)
+                putExtra(EXTRA_QUALITY, config.quality.key)
+                putExtra(EXTRA_FPS, config.fps)
+                putExtra(EXTRA_BITRATE, config.bitrateMbps)
+                putExtra(EXTRA_AUDIO, config.audioMode.key)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        internal fun startRecordingRootOnly(
+            context: Context,
+            config: ScreenRecordConfig
+        ) {
+            val intent = Intent(context, GameDeckRecordService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_ROOT_ONLY, true)
                 putExtra(EXTRA_QUALITY, config.quality.key)
                 putExtra(EXTRA_FPS, config.fps)
                 putExtra(EXTRA_BITRATE, config.bitrateMbps)
@@ -142,6 +182,11 @@ class GameDeckRecordService : Service() {
         }
     }
 
+    private enum class RecordBackend {
+        ROOT_SCREENRECORD,
+        MEDIACODEC_PROJECTION
+    }
+
     private sealed interface MuxEvent {
         data class VideoFormat(val format: MediaFormat) : MuxEvent
         data class AudioFormat(val format: MediaFormat) : MuxEvent
@@ -154,6 +199,7 @@ class GameDeckRecordService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private var activeBackend = RecordBackend.MEDIACODEC_PROJECTION
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -164,6 +210,21 @@ class GameDeckRecordService : Service() {
     private var muxerThread: Thread? = null
     private var muxerQueue: LinkedBlockingQueue<MuxEvent>? = null
 
+    private val rootLock = Any()
+    private val rootLocalSegments = CopyOnWriteArrayList<File>()
+    private var rootSessionId = ""
+    private var rootSegmentIndex = 0
+    private var rootUseSizeFlag = true
+    private var rootTargetWidth = 0
+    private var rootTargetHeight = 0
+    private var rootBitrateBps = 8_000_000
+    private var rootRemotePidFile = ""
+    private var rootCurrentRemotePath = ""
+    private var rootCurrentProcess: java.lang.Process? = null
+    private var rootSupervisorThread: Thread? = null
+    private var tempAudioFile: File? = null
+    private var rootAudioMuxStarted = false
+
     private var tempOutputFile: File? = null
     private var timerJob: Job? = null
     private var accumulatedMs = 0L
@@ -171,6 +232,7 @@ class GameDeckRecordService : Service() {
     private var activeQualityLabel = "1080p"
     private var activeFps = 60
 
+    private val starting = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
     private val muxWriteFailed = AtomicBoolean(false)
@@ -208,8 +270,9 @@ class GameDeckRecordService : Service() {
     }
 
     private fun handleStart(intent: Intent) {
-        if (recordingActive || _sessionState.value.isSaving) return
+        if (recordingActive || _sessionState.value.isSaving || !starting.compareAndSet(false, true)) return
 
+        val rootOnly = intent.getBooleanExtra(EXTRA_ROOT_ONLY, false)
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -217,7 +280,8 @@ class GameDeckRecordService : Service() {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(EXTRA_RESULT_DATA)
         }
-        if (resultCode == 0 || resultData == null) {
+        if (!rootOnly && (resultCode == 0 || resultData == null)) {
+            starting.set(false)
             stopSelf()
             return
         }
@@ -232,6 +296,12 @@ class GameDeckRecordService : Service() {
         ) == PackageManager.PERMISSION_GRANTED
         val effectiveAudio = if (requestedAudio.needsRecordAudioPermission && !hasAudioPerm) {
             ScreenRecordAudioMode.OFF
+        } else if (rootOnly && requestedAudio.usesInternal) {
+            if (requestedAudio == ScreenRecordAudioMode.INTERNAL_AND_MIC && hasAudioPerm) {
+                ScreenRecordAudioMode.MIC
+            } else {
+                ScreenRecordAudioMode.OFF
+            }
         } else {
             requestedAudio
         }
@@ -239,135 +309,711 @@ class GameDeckRecordService : Service() {
         try {
             val notification = buildNotification(deckText(this, "Menyiapkan rekaman...", "Preparing recording..."))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                var fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                if (effectiveAudio != ScreenRecordAudioMode.OFF && hasAudioPerm) {
-                    fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                val fgType = if (rootOnly) {
+                    when {
+                        effectiveAudio.usesMic && hasAudioPerm -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        else -> 0
+                    }
+                } else {
+                    var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    if (effectiveAudio != ScreenRecordAudioMode.OFF && hasAudioPerm) {
+                        type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    }
+                    type
                 }
-                startForeground(NOTIFICATION_ID, notification, fgType)
+                if (fgType != 0) {
+                    startForeground(NOTIFICATION_ID, notification, fgType)
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
 
-            val mpManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val projection = mpManager.getMediaProjection(resultCode, resultData)
-            if (projection == null) {
-                emitNotice(deckText(this, "Gagal memulai izin rekam layar", "Failed to start screen record permission"), "error")
-                cleanupAndStop()
-                return
-            }
-            mediaProjection = projection
-
-            val callback = object : MediaProjection.Callback() {
-                override fun onStop() {
-                    if (recordingActive && !stopping.get()) {
-                        stopAndSaveRecording()
-                    }
+            val projection: MediaProjection? = if (!rootOnly && resultData != null) {
+                val mpManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                val mp = mpManager.getMediaProjection(resultCode, resultData)
+                if (mp == null) {
+                    emitNotice(deckText(this, "Gagal memulai izin rekam layar", "Failed to start screen record permission"), "error")
+                    cleanupAndStop()
+                    return
                 }
-            }
-            projectionCallback = callback
-            projection.registerCallback(callback, Handler(Looper.getMainLooper()))
-
-            val (targetWidth, targetHeight) = GameDeckCodecHelper.resolveTargetSize(this, quality.maxShortSide)
-            val densityDpi = resources.displayMetrics.densityDpi
-            val bitrateBps = bitrateMbps * 1_000_000
-            val outFile = File(cacheDir, "lumina_rec_${System.currentTimeMillis()}.mp4")
-            if (outFile.exists()) outFile.delete()
-            tempOutputFile = outFile
-
-            val (codec, surface, actualFps) = prepareVideoEncoder(
-                width = targetWidth,
-                height = targetHeight,
-                preferredFps = requestedFps,
-                bitrateBps = bitrateBps
-            )
-            videoCodec = codec
-            inputSurface = surface
-            activeQualityLabel = quality.label
-            activeFps = actualFps
-
-            Log.i(
-                TAG,
-                "Starting record encoder=${codec.name} size=${targetWidth}x${targetHeight} fps=$actualFps bitrate=${bitrateMbps}Mbps audio=$effectiveAudio"
-            )
-
-            stopRequested.set(false)
-            stopping.set(false)
-            muxWriteFailed.set(false)
-            muxStartedWithVideo = false
-            paused = false
-            awaitingResumeKeyFrame = false
-            videoSamplesWritten = 0L
-            audioSamplesWritten = 0L
-
-            val queue = LinkedBlockingQueue<MuxEvent>(320)
-            muxerQueue = queue
-            val expectAudio = effectiveAudio != ScreenRecordAudioMode.OFF
-
-            startMuxerWriter(queue, outFile, expectAudio)
-
-            // Start the encoder before creating the VirtualDisplay so early frames land on an active input surface.
-            codec.start()
-
-            startVideoDrainThread(codec, queue, actualFps)
-
-            var audioStarted = false
-            if (expectAudio) {
-                val capture = GameDeckAudioCapture(
-                    mediaProjection = projection,
-                    mode = effectiveAudio,
-                    onFormatReady = { fmt ->
-                        queue.offer(MuxEvent.AudioFormat(fmt))
-                    },
-                    onEncodedSample = { data, _ ->
-                        if (!stopRequested.get()) {
-                            queue.offer(MuxEvent.AudioSample(data), 50L, TimeUnit.MILLISECONDS)
+                mediaProjection = mp
+                val callback = object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        if (recordingActive && !stopping.get()) {
+                            stopAndSaveRecording()
                         }
                     }
-                )
-                audioStarted = capture.start()
-                if (audioStarted) {
-                    audioCapture = capture
-                } else {
-                    Log.w(TAG, "Audio capture unavailable; continuing video-only")
-                    queue.offer(MuxEvent.AudioUnavailable)
+                }
+                projectionCallback = callback
+                mp.registerCallback(callback, Handler(Looper.getMainLooper()))
+                mp
+            } else {
+                null
+            }
+
+            serviceScope.launch {
+                try {
+                    // Let translucent permission activity finish dismissing so display.rotation matches the game.
+                    delay(if (rootOnly) 80L else 220L)
+
+                    val (targetWidth, targetHeight) = GameDeckCodecHelper.resolveTargetSize(
+                        this@GameDeckRecordService,
+                        quality.maxShortSide
+                    )
+                    val densityDpi = resources.displayMetrics.densityDpi
+                    val bitrateBps = bitrateMbps * 1_000_000
+                    val outFile = File(cacheDir, "lumina_rec_${System.currentTimeMillis()}.mp4")
+                    if (outFile.exists()) outFile.delete()
+                    tempOutputFile = outFile
+                    activeQualityLabel = quality.label
+                    activeFps = requestedFps
+
+                    Log.i(
+                        TAG,
+                        "Preparing record rootOnly=$rootOnly ${GameDeckCodecHelper.describeDisplay(this@GameDeckRecordService)} target=${targetWidth}x${targetHeight} fps=$requestedFps bitrate=${bitrateMbps}Mbps audio=$effectiveAudio"
+                    )
+
+                    stopRequested.set(false)
+                    stopping.set(false)
+                    muxWriteFailed.set(false)
+                    muxStartedWithVideo = false
+                    paused = false
+                    awaitingResumeKeyFrame = false
+                    videoSamplesWritten = 0L
+                    audioSamplesWritten = 0L
+
+                    val rootAvailable = isRootScreenRecordAvailable()
+                    var started = false
+                    if (rootAvailable) {
+                        started = startRootScreenRecord(
+                            targetWidth = targetWidth,
+                            targetHeight = targetHeight,
+                            bitrateBps = bitrateBps,
+                            effectiveAudio = effectiveAudio,
+                            projection = projection
+                        )
+                    }
+                    if (!started) {
+                        if (projection != null) {
+                            Log.w(TAG, "Root screenrecord unavailable or failed; falling back to MediaCodec+VirtualDisplay")
+                            cleanupRootArtifacts()
+                            startMediaCodecProjection(
+                                projection = projection,
+                                quality = quality,
+                                targetWidth = targetWidth,
+                                targetHeight = targetHeight,
+                                densityDpi = densityDpi,
+                                requestedFps = requestedFps,
+                                bitrateMbps = bitrateMbps,
+                                bitrateBps = bitrateBps,
+                                effectiveAudio = effectiveAudio,
+                                outFile = outFile
+                            )
+                            started = true
+                        } else {
+                            throw IllegalStateException("Root screenrecord failed")
+                        }
+                    }
+
+                    if (started) {
+                        accumulatedMs = 0L
+                        segmentStartMs = SystemClock.elapsedRealtime()
+                        recordingActive = true
+                        _sessionState.update {
+                            it.copy(
+                                isRecording = true,
+                                isPaused = false,
+                                isSaving = false,
+                                elapsedSec = 0
+                            )
+                        }
+                        val backendLabel = if (activeBackend == RecordBackend.ROOT_SCREENRECORD) "native" else "${activeFps} FPS"
+                        updateNotification(
+                            deckText(
+                                this@GameDeckRecordService,
+                                "Merekam $activeQualityLabel · $backendLabel",
+                                "Recording $activeQualityLabel · $backendLabel"
+                            )
+                        )
+                        startTimerLoop()
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to start screen recording", e)
+                    emitNotice(
+                        deckText(
+                            this@GameDeckRecordService,
+                            "Gagal mulai rekam: ${(e.message ?: "error").take(38)}",
+                            "Failed to start recording: ${(e.message ?: "error").take(38)}"
+                        ),
+                        "error"
+                    )
+                    cleanupAndStop()
+                } finally {
+                    starting.set(false)
+                }
+            }
+        } catch (e: Exception) {
+            starting.set(false)
+            Log.e(TAG, "Failed to initialize foreground service", e)
+            emitNotice(
+                deckText(
+                    this,
+                    "Gagal mulai rekam: ${(e.message ?: "error").take(38)}",
+                    "Failed to start recording: ${(e.message ?: "error").take(38)}"
+                ),
+                "error"
+            )
+            cleanupAndStop()
+        }
+    }
+
+    private fun startMediaCodecProjection(
+        projection: MediaProjection,
+        quality: ScreenRecordQuality,
+        targetWidth: Int,
+        targetHeight: Int,
+        densityDpi: Int,
+        requestedFps: Int,
+        bitrateMbps: Int,
+        bitrateBps: Int,
+        effectiveAudio: ScreenRecordAudioMode,
+        outFile: File
+    ) {
+        activeBackend = RecordBackend.MEDIACODEC_PROJECTION
+        val (codec, surface, actualFps) = prepareVideoEncoder(
+            width = targetWidth,
+            height = targetHeight,
+            preferredFps = requestedFps,
+            bitrateBps = bitrateBps
+        )
+        videoCodec = codec
+        inputSurface = surface
+        activeQualityLabel = quality.label
+        activeFps = actualFps
+
+        Log.i(
+            TAG,
+            "Starting MediaCodec record encoder=${codec.name} size=${targetWidth}x${targetHeight} fps=$actualFps bitrate=${bitrateMbps}Mbps audio=$effectiveAudio"
+        )
+
+        val queue = LinkedBlockingQueue<MuxEvent>(320)
+        muxerQueue = queue
+        val expectAudio = effectiveAudio != ScreenRecordAudioMode.OFF
+
+        startMuxerWriter(queue, outFile, expectAudio)
+        // Start the encoder before creating the VirtualDisplay so early frames land on an active input surface.
+        codec.start()
+        startVideoDrainThread(codec, queue, actualFps)
+
+        if (expectAudio) {
+            val capture = GameDeckAudioCapture(
+                mediaProjection = projection,
+                mode = effectiveAudio,
+                onFormatReady = { fmt ->
+                    queue.offer(MuxEvent.AudioFormat(fmt))
+                },
+                onEncodedSample = { data, _ ->
+                    if (!stopRequested.get()) {
+                        queue.offer(MuxEvent.AudioSample(data), 50L, TimeUnit.MILLISECONDS)
+                    }
+                }
+            )
+            if (capture.start()) {
+                audioCapture = capture
+            } else {
+                Log.w(TAG, "Audio capture unavailable; continuing video-only")
+                queue.offer(MuxEvent.AudioUnavailable)
+            }
+        }
+
+        virtualDisplay = projection.createVirtualDisplay(
+            "LuminaGameDeckRecord",
+            targetWidth,
+            targetHeight,
+            densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            surface,
+            null,
+            null
+        )
+        if (virtualDisplay == null) {
+            throw IllegalStateException("VirtualDisplay unavailable")
+        }
+
+        if (actualFps < requestedFps) {
+            emitNotice(
+                deckText(
+                    this,
+                    "${requestedFps} FPS tidak didukung · Pakai ${actualFps} FPS",
+                    "${requestedFps} FPS unsupported · Using ${actualFps} FPS"
+                ),
+                "info"
+            )
+        }
+    }
+
+    private fun startRootScreenRecord(
+        targetWidth: Int,
+        targetHeight: Int,
+        bitrateBps: Int,
+        effectiveAudio: ScreenRecordAudioMode,
+        projection: MediaProjection?
+    ): Boolean {
+        activeBackend = RecordBackend.ROOT_SCREENRECORD
+        rootSessionId = System.currentTimeMillis().toString()
+        rootSegmentIndex = 0
+        rootLocalSegments.clear()
+        rootTargetWidth = targetWidth
+        rootTargetHeight = targetHeight
+        rootBitrateBps = bitrateBps
+        rootUseSizeFlag = true
+        rootRemotePidFile = "$ROOT_TMP_DIR/lumina_sr_${rootSessionId}.pid"
+        rootAudioMuxStarted = false
+
+        // Attempt segment 0 with --size first; if the ROM rejects --size, retry once without it.
+        var ok = startRootSegmentLocked(useSize = true)
+        if (ok) {
+            Thread.sleep(900L)
+            if (!isRootSegmentHealthyLocked()) {
+                Log.w(TAG, "Root screenrecord --size ${targetWidth}x${targetHeight} exited early; retrying without --size")
+                stopCurrentRootSegmentLocked(pullSegment = false)
+                rootUseSizeFlag = false
+                ok = startRootSegmentLocked(useSize = false)
+                if (ok) {
+                    Thread.sleep(700L)
+                    if (!isRootSegmentHealthyLocked()) {
+                        Log.w(TAG, "Root screenrecord retry without --size also failed")
+                        stopCurrentRootSegmentLocked(pullSegment = false)
+                        ok = false
+                    }
+                }
+            }
+        }
+        if (!ok) return false
+
+        Log.i(
+            TAG,
+            "Root screenrecord started session=$rootSessionId useSize=$rootUseSizeFlag size=${targetWidth}x${targetHeight} bitrate=$bitrateBps audio=$effectiveAudio"
+        )
+
+        // Start audio capture alongside root video (no VirtualDisplay is created on MediaProjection).
+        val expectAudio = effectiveAudio != ScreenRecordAudioMode.OFF
+        if (expectAudio) {
+            val aFile = File(cacheDir, "lumina_aud_${rootSessionId}.m4a")
+            if (aFile.exists()) aFile.delete()
+            tempAudioFile = aFile
+            val queue = LinkedBlockingQueue<MuxEvent>(320)
+            muxerQueue = queue
+            startAudioFileMuxer(queue, aFile)
+
+            val capture = GameDeckAudioCapture(
+                mediaProjection = projection,
+                mode = effectiveAudio,
+                onFormatReady = { fmt ->
+                    queue.offer(MuxEvent.AudioFormat(fmt))
+                },
+                onEncodedSample = { data, _ ->
+                    if (!stopRequested.get()) {
+                        queue.offer(MuxEvent.AudioSample(data), 50L, TimeUnit.MILLISECONDS)
+                    }
+                }
+            )
+            if (capture.start()) {
+                audioCapture = capture
+            } else {
+                Log.w(TAG, "Audio capture unavailable in root screenrecord mode; continuing video-only")
+                queue.offer(MuxEvent.Finish)
+                runCatching { muxerThread?.join(1_000L) }
+                muxerThread = null
+                muxerQueue = null
+                runCatching { aFile.delete() }
+                tempAudioFile = null
+            }
+        }
+
+        startRootSupervisorLocked()
+        return true
+    }
+
+    private fun startRootSegmentLocked(useSize: Boolean): Boolean {
+        val segPath = "$ROOT_TMP_DIR/lumina_sr_${rootSessionId}_seg_${rootSegmentIndex}.mp4"
+        rootCurrentRemotePath = segPath
+        val sizeArg = if (useSize) "--size ${rootTargetWidth}x${rootTargetHeight} " else ""
+        val cmd = "rm -f '$segPath' '$rootRemotePidFile'; " +
+            "/system/bin/screenrecord --bit-rate $rootBitrateBps ${sizeArg}--time-limit $ROOT_SEGMENT_LIMIT_SEC '$segPath' & " +
+            "SR_PID=\$!; echo \$SR_PID > '$rootRemotePidFile'; wait \$SR_PID"
+        return try {
+            val proc = ProcessBuilder("su", "-c", cmd)
+                .redirectErrorStream(true)
+                .start()
+            rootCurrentProcess = proc
+            Thread({
+                runCatching {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            Log.w(TAG, "[screenrecord] $line")
+                        }
+                    }
+                }
+            }, "Lumina-SrLog").apply {
+                isDaemon = true
+                start()
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to spawn root screenrecord", e)
+            rootCurrentProcess = null
+            false
+        }
+    }
+
+    private fun isRootSegmentHealthyLocked(): Boolean {
+        val proc = rootCurrentProcess ?: return false
+        if (!proc.isAlive) {
+            val code = runCatching { proc.exitValue() }.getOrDefault(-1)
+            Log.w(TAG, "screenrecord exited early code=$code path=$rootCurrentRemotePath")
+            return false
+        }
+        return true
+    }
+
+    private fun startRootSupervisorLocked() {
+        val proc = rootCurrentProcess ?: return
+        val remotePath = rootCurrentRemotePath
+        val segIdx = rootSegmentIndex
+        rootSupervisorThread = Thread({
+            val exitCode = runCatching { proc.waitFor() }.getOrDefault(-1)
+            Log.i(TAG, "Root segment $segIdx exited code=$exitCode path=$remotePath")
+            if (recordingActive && !paused && !stopRequested.get() && !stopping.get()) {
+                synchronized(rootLock) {
+                    if (rootCurrentProcess === proc && recordingActive && !paused && !stopRequested.get() && !stopping.get()) {
+                        rootCurrentProcess = null
+                        pullRootSegmentLocked(remotePath, segIdx)
+                        rootSegmentIndex++
+                        if (startRootSegmentLocked(rootUseSizeFlag)) {
+                            startRootSupervisorLocked()
+                        } else {
+                            Log.e(TAG, "Failed to continue next root screenrecord segment")
+                        }
+                    }
+                }
+            }
+        }, "Lumina-SrSupervisor").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun stopCurrentRootSegmentLocked(pullSegment: Boolean) {
+        val proc = rootCurrentProcess
+        val remotePath = rootCurrentRemotePath
+        val segIdx = rootSegmentIndex
+        val pidFile = rootRemotePidFile
+        rootCurrentProcess = null
+        if (proc != null) {
+            runCatching {
+                val killCmd = "PID=\$(cat '$pidFile' 2>/dev/null); " +
+                    "if [ -n \"\$PID\" ]; then " +
+                    "kill -INT \"\$PID\" 2>/dev/null; " +
+                    "i=0; while kill -0 \"\$PID\" 2>/dev/null && [ \$i -lt 50 ]; do sleep 0.1; i=\$((i+1)); done; " +
+                    "if kill -0 \"\$PID\" 2>/dev/null; then kill -TERM \"\$PID\" 2>/dev/null; sleep 0.5; fi; " +
+                    "if kill -0 \"\$PID\" 2>/dev/null; then kill -KILL \"\$PID\" 2>/dev/null; fi; " +
+                    "fi"
+                ProcessBuilder("su", "-c", killCmd)
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor(7, TimeUnit.SECONDS)
+            }
+            if (!proc.waitFor(2, TimeUnit.SECONDS)) {
+                runCatching { proc.destroyForcibly() }
+            }
+        }
+        if (pullSegment && remotePath.isNotEmpty()) {
+            pullRootSegmentLocked(remotePath, segIdx)
+        }
+    }
+
+    private fun pullRootSegmentLocked(remotePath: String, segIdx: Int) {
+        if (remotePath.isEmpty()) return
+        if (rootCurrentRemotePath == remotePath) {
+            rootCurrentRemotePath = ""
+        }
+        val localFile = File(cacheDir, "lumina_sr_${rootSessionId}_seg_${segIdx}.mp4")
+        if (localFile.exists()) localFile.delete()
+        val appUid = Process.myUid()
+        val moveCmd = "if [ -s '$remotePath' ]; then " +
+            "mv -f '$remotePath' '${localFile.absolutePath}' && " +
+            "chown $appUid:$appUid '${localFile.absolutePath}' && " +
+            "chmod 600 '${localFile.absolutePath}' && " +
+            "restorecon '${localFile.absolutePath}' 2>/dev/null || true; " +
+            "fi"
+        runCatching {
+            val p = ProcessBuilder("su", "-c", moveCmd).redirectErrorStream(true).start()
+            if (!p.waitFor(10, TimeUnit.SECONDS)) p.destroyForcibly()
+        }
+        if (localFile.exists() && localFile.length() > 1024L) {
+            rootLocalSegments.add(localFile)
+            Log.i(TAG, "Pulled root segment $segIdx bytes=${localFile.length()}")
+        } else {
+            Log.w(TAG, "Root segment $segIdx missing or empty at $remotePath")
+            runCatching { localFile.delete() }
+        }
+    }
+
+    private fun cleanupRootArtifacts() {
+        val sid = rootSessionId
+        if (sid.isNotEmpty()) {
+            runCatching {
+                ProcessBuilder("su", "-c", "rm -f $ROOT_TMP_DIR/lumina_sr_${sid}*")
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor(3, TimeUnit.SECONDS)
+            }
+        }
+        rootLocalSegments.forEach { runCatching { it.delete() } }
+        rootLocalSegments.clear()
+        runCatching { tempAudioFile?.delete() }
+        tempAudioFile = null
+        rootAudioMuxStarted = false
+        rootSessionId = ""
+    }
+
+    private fun startAudioFileMuxer(
+        queue: LinkedBlockingQueue<MuxEvent>,
+        outputFile: File
+    ) {
+        muxerThread = Thread({
+            val activeMuxer = try {
+                MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            } catch (e: Exception) {
+                Log.e(TAG, "Audio MediaMuxer init failed", e)
+                return@Thread
+            }
+            var audioTrack = -1
+            var started = false
+            var audioFramesWritten = 0L
+            val info = MediaCodec.BufferInfo()
+            var writeBuf = ByteBuffer.allocateDirect(128 * 1024)
+
+            try {
+                while (true) {
+                    val event = queue.poll(100L, TimeUnit.MILLISECONDS) ?: continue
+                    when (event) {
+                        is MuxEvent.AudioFormat -> {
+                            if (audioTrack < 0 && !started) {
+                                audioTrack = activeMuxer.addTrack(event.format)
+                                activeMuxer.start()
+                                started = true
+                                rootAudioMuxStarted = true
+                            }
+                        }
+                        is MuxEvent.AudioSample -> {
+                            if (started && audioTrack >= 0) {
+                                val pts = (audioFramesWritten * AAC_SAMPLES_PER_FRAME * 1_000_000L) /
+                                    GameDeckAudioCapture.SAMPLE_RATE.toLong()
+                                audioFramesWritten++
+                                if (writeBuf.capacity() < event.data.size) {
+                                    writeBuf = ByteBuffer.allocateDirect(event.data.size)
+                                }
+                                writeBuf.clear()
+                                writeBuf.put(event.data)
+                                writeBuf.flip()
+                                info.set(0, event.data.size, pts, 0)
+                                runCatching {
+                                    activeMuxer.writeSampleData(audioTrack, writeBuf, info)
+                                    audioSamplesWritten++
+                                }.onFailure { err ->
+                                    Log.w(TAG, "Audio file mux write failed: ${err.message}")
+                                }
+                            }
+                        }
+                        MuxEvent.Finish -> break
+                        else -> Unit
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Audio file muxer error", e)
+            } finally {
+                if (started) {
+                    runCatching { activeMuxer.stop() }
+                        .onFailure { Log.w(TAG, "Audio MediaMuxer.stop() warning: ${it.message}") }
+                }
+                runCatching { activeMuxer.release() }
+                Log.i(TAG, "Audio temp file closed started=$started audioFrames=$audioSamplesWritten bytes=${outputFile.length()}")
+            }
+        }, "Lumina-AudioMux").apply {
+            start()
+        }
+    }
+
+    private fun remuxRootSegmentsAndAudio(
+        segments: List<File>,
+        audioFile: File?,
+        outFile: File
+    ): Boolean {
+        val validSegments = segments.filter { it.exists() && it.length() > 1024L }
+        if (validSegments.isEmpty()) return false
+        val hasAudio = audioFile != null && audioFile.exists() && audioFile.length() > 512L && rootAudioMuxStarted
+
+        // Single video-only segment needs no remux.
+        if (validSegments.size == 1 && !hasAudio) {
+            return runCatching {
+                validSegments[0].inputStream().use { input ->
+                    outFile.outputStream().use { out -> input.copyTo(out) }
+                }
+                outFile.exists() && outFile.length() > 1024L
+            }.getOrDefault(false)
+        }
+
+        val firstExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var audioExtractor: MediaExtractor? = null
+        return try {
+            firstExtractor.setDataSource(validSegments[0].absolutePath)
+            var videoFormat: MediaFormat? = null
+            var rotation = 0
+            for (i in 0 until firstExtractor.trackCount) {
+                val fmt = firstExtractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("video/")) {
+                    videoFormat = fmt
+                    if (fmt.containsKey(MediaFormat.KEY_ROTATION)) {
+                        rotation = runCatching { fmt.getInteger(MediaFormat.KEY_ROTATION) }.getOrDefault(0)
+                    }
+                    break
+                }
+            }
+            firstExtractor.release()
+            if (videoFormat == null) return false
+
+            var audioFormat: MediaFormat? = null
+            var audioSrcTrack = -1
+            if (hasAudio && audioFile != null) {
+                val ae = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
+                audioExtractor = ae
+                for (i in 0 until ae.trackCount) {
+                    val fmt = ae.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                    if (mime.startsWith("audio/")) {
+                        audioFormat = fmt
+                        audioSrcTrack = i
+                        break
+                    }
                 }
             }
 
-            virtualDisplay = projection.createVirtualDisplay(
-                "LuminaGameDeckRecord",
-                targetWidth,
-                targetHeight,
-                densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                surface,
-                null,
-                null
+            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (rotation != 0) {
+                runCatching { muxer.setOrientationHint(rotation) }
+            }
+            val outVideoTrack = muxer.addTrack(videoFormat)
+            val outAudioTrack = if (audioFormat != null) muxer.addTrack(audioFormat) else -1
+            muxer.start()
+
+            val info = MediaCodec.BufferInfo()
+            var buf = ByteBuffer.allocateDirect(2 * 1024 * 1024)
+            var lastVideoPtsUs = -1L
+            var totalVideoFrames = 0L
+
+            for (segFile in validSegments) {
+                val segExtractor = MediaExtractor()
+                try {
+                    segExtractor.setDataSource(segFile.absolutePath)
+                    var segVideoTrack = -1
+                    for (i in 0 until segExtractor.trackCount) {
+                        val mime = segExtractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: ""
+                        if (mime.startsWith("video/")) {
+                            segVideoTrack = i
+                            break
+                        }
+                    }
+                    if (segVideoTrack < 0) continue
+                    segExtractor.selectTrack(segVideoTrack)
+                    var segBasePtsUs: Long? = null
+                    val offsetUs = if (lastVideoPtsUs >= 0L) lastVideoPtsUs + 16_667L else 0L
+
+                    while (true) {
+                        val sampleSize = segExtractor.readSampleData(buf, 0)
+                        if (sampleSize < 0) break
+                        if (sampleSize > buf.capacity()) {
+                            buf = ByteBuffer.allocateDirect(sampleSize)
+                            continue
+                        }
+                        val rawPts = segExtractor.sampleTime
+                        val base = segBasePtsUs ?: rawPts.also { segBasePtsUs = it }
+                        var pts = (rawPts - base + offsetUs).coerceAtLeast(0L)
+                        if (pts <= lastVideoPtsUs) {
+                            pts = lastVideoPtsUs + MIN_PTS_STEP_US
+                        }
+                        lastVideoPtsUs = pts
+                        val flags = if ((segExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        } else {
+                            0
+                        }
+                        info.set(0, sampleSize, pts, flags)
+                        buf.position(0)
+                        buf.limit(sampleSize)
+                        muxer.writeSampleData(outVideoTrack, buf, info)
+                        totalVideoFrames++
+                        segExtractor.advance()
+                    }
+                } finally {
+                    runCatching { segExtractor.release() }
+                }
+            }
+
+            var totalAudioFrames = 0L
+            if (outAudioTrack >= 0 && audioExtractor != null && audioSrcTrack >= 0) {
+                audioExtractor.selectTrack(audioSrcTrack)
+                var lastAudioPtsUs = -1L
+                while (true) {
+                    val sampleSize = audioExtractor.readSampleData(buf, 0)
+                    if (sampleSize < 0) break
+                    var pts = audioExtractor.sampleTime.coerceAtLeast(0L)
+                    if (pts <= lastAudioPtsUs) {
+                        pts = lastAudioPtsUs + MIN_PTS_STEP_US
+                    }
+                    lastAudioPtsUs = pts
+                    info.set(0, sampleSize, pts, 0)
+                    buf.position(0)
+                    buf.limit(sampleSize)
+                    muxer.writeSampleData(outAudioTrack, buf, info)
+                    totalAudioFrames++
+                    audioExtractor.advance()
+                }
+            }
+
+            muxer.stop()
+            muxer.release()
+            muxer = null
+            Log.i(
+                TAG,
+                "Remuxed root segments=${validSegments.size} videoFrames=$totalVideoFrames audioFrames=$totalAudioFrames rot=$rotation bytes=${outFile.length()}"
             )
-            if (virtualDisplay == null) {
-                throw IllegalStateException("VirtualDisplay unavailable")
-            }
-
-            accumulatedMs = 0L
-            segmentStartMs = SystemClock.elapsedRealtime()
-            recordingActive = true
-
-            _sessionState.update {
-                it.copy(
-                    isRecording = true,
-                    isPaused = false,
-                    isSaving = false,
-                    elapsedSec = 0
-                )
-            }
-            if (actualFps < requestedFps) {
-                emitNotice(deckText(this, "${requestedFps} FPS tidak didukung · Pakai ${actualFps} FPS", "${requestedFps} FPS unsupported · Using ${actualFps} FPS"), "info")
-            }
-            updateNotification(deckText(this, "Merekam $activeQualityLabel · $activeFps FPS", "Recording $activeQualityLabel · $activeFps FPS"))
-            startTimerLoop()
+            totalVideoFrames > 0L && outFile.exists() && outFile.length() > 1024L
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start screen recording", e)
-            emitNotice(deckText(this, "Gagal mulai rekam: ${(e.message ?: "error").take(38)}", "Failed to start recording: ${(e.message ?: "error").take(38)}"), "error")
-            cleanupAndStop()
+            Log.e(TAG, "Root remux failed", e)
+            runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+            // Fallback to first video-only segment if muxing audio failed.
+            if (validSegments.isNotEmpty()) {
+                runCatching {
+                    validSegments[0].inputStream().use { input ->
+                        outFile.outputStream().use { out -> input.copyTo(out) }
+                    }
+                }
+                outFile.exists() && outFile.length() > 1024L
+            } else {
+                false
+            }
+        } finally {
+            runCatching { firstExtractor.release() }
+            runCatching { audioExtractor?.release() }
         }
     }
 
@@ -716,6 +1362,15 @@ class GameDeckRecordService : Service() {
             paused = true
             audioCapture?.setPaused(true)
             accumulatedMs += (now - segmentStartMs).coerceAtLeast(0L)
+            if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
+                serviceScope.launch {
+                    synchronized(rootLock) {
+                        if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
+                            stopCurrentRootSegmentLocked(pullSegment = true)
+                        }
+                    }
+                }
+            }
             _sessionState.update {
                 it.copy(
                     isPaused = true,
@@ -730,20 +1385,56 @@ class GameDeckRecordService : Service() {
                 )
             )
         } else {
-            awaitingResumeKeyFrame = true
-            videoCodec?.let { codec ->
-                runCatching {
-                    val sync = Bundle().apply {
-                        putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            if (activeBackend == RecordBackend.ROOT_SCREENRECORD) {
+                serviceScope.launch {
+                    var resumed = false
+                    synchronized(rootLock) {
+                        if (activeBackend == RecordBackend.ROOT_SCREENRECORD && recordingActive && !stopRequested.get() && !stopping.get()) {
+                            rootSegmentIndex++
+                            resumed = startRootSegmentLocked(rootUseSizeFlag)
+                            if (resumed) {
+                                startRootSupervisorLocked()
+                            } else {
+                                Log.e(TAG, "Failed to resume root screenrecord segment")
+                            }
+                        }
                     }
-                    codec.setParameters(sync)
+                    if (resumed) {
+                        audioCapture?.setPaused(false)
+                        segmentStartMs = SystemClock.elapsedRealtime()
+                        paused = false
+                        _sessionState.update { it.copy(isPaused = false) }
+                        updateNotification(
+                            deckText(
+                                this@GameDeckRecordService,
+                                "Merekam $activeQualityLabel · native",
+                                "Recording $activeQualityLabel · native"
+                            )
+                        )
+                    } else if (recordingActive && !stopping.get()) {
+                        emitNotice(
+                            deckText(this@GameDeckRecordService, "Gagal melanjutkan rekaman", "Failed to resume recording"),
+                            "error"
+                        )
+                        stopAndSaveRecording()
+                    }
                 }
+            } else {
+                awaitingResumeKeyFrame = true
+                videoCodec?.let { codec ->
+                    runCatching {
+                        val sync = Bundle().apply {
+                            putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+                        }
+                        codec.setParameters(sync)
+                    }
+                }
+                audioCapture?.setPaused(false)
+                segmentStartMs = now
+                paused = false
+                _sessionState.update { it.copy(isPaused = false) }
+                updateNotification(deckText(this, "Merekam $activeQualityLabel · $activeFps FPS", "Recording $activeQualityLabel · $activeFps FPS"))
             }
-            audioCapture?.setPaused(false)
-            segmentStartMs = now
-            paused = false
-            _sessionState.update { it.copy(isPaused = false) }
-            updateNotification(deckText(this, "Merekam $activeQualityLabel · $activeFps FPS", "Recording $activeQualityLabel · $activeFps FPS"))
         }
     }
 
@@ -774,6 +1465,7 @@ class GameDeckRecordService : Service() {
     private fun stopAndSaveRecording() {
         if (!stopping.compareAndSet(false, true)) return
         val wasPaused = paused
+        val backend = activeBackend
         val totalActiveMs = if (wasPaused) {
             accumulatedMs
         } else {
@@ -801,56 +1493,93 @@ class GameDeckRecordService : Service() {
 
             stopRequested.set(true)
 
-            runCatching { virtualDisplay?.release() }
-            virtualDisplay = null
-
-            runCatching { audioCapture?.stop() }
-            audioCapture = null
-
-            runCatching { videoDrainThread?.join(VIDEO_EOS_TIMEOUT_MS + 1_500L) }
-            videoDrainThread = null
-
-            muxerQueue?.let { q ->
-                runCatching { q.put(MuxEvent.Finish) }
-            }
-            runCatching { muxerThread?.join(3_000L) }
-            muxerThread = null
-            muxerQueue = null
-
-            runCatching { videoCodec?.stop() }
-            runCatching { videoCodec?.release() }
-            videoCodec = null
-
-            runCatching { inputSurface?.release() }
-            inputSurface = null
-
-            projectionCallback?.let { cb ->
-                runCatching { mediaProjection?.unregisterCallback(cb) }
-            }
-            projectionCallback = null
-            runCatching { mediaProjection?.stop() }
-            mediaProjection = null
-
             val outFile = tempOutputFile
             var saved = false
             try {
-                if (
-                    muxStartedWithVideo &&
-                    !muxWriteFailed.get() &&
-                    outFile != null &&
-                    outFile.exists() &&
-                    outFile.length() > 1024L
-                ) {
-                    saved = saveToMovies(outFile)
-                    Log.i(TAG, "Recording saved=$saved bytes=${outFile.length()}")
+                if (backend == RecordBackend.ROOT_SCREENRECORD) {
+                    runCatching { audioCapture?.stop() }
+                    audioCapture = null
+
+                    muxerQueue?.let { q -> runCatching { q.put(MuxEvent.Finish) } }
+                    runCatching { muxerThread?.join(3_000L) }
+                    muxerThread = null
+                    muxerQueue = null
+
+                    synchronized(rootLock) {
+                        stopCurrentRootSegmentLocked(pullSegment = true)
+                    }
+                    runCatching { rootSupervisorThread?.join(2_000L) }
+                    rootSupervisorThread = null
+
+                    projectionCallback?.let { cb ->
+                        runCatching { mediaProjection?.unregisterCallback(cb) }
+                    }
+                    projectionCallback = null
+                    runCatching { mediaProjection?.stop() }
+                    mediaProjection = null
+
+                    val segmentsSnapshot = rootLocalSegments.toList()
+                    val audioFile = tempAudioFile
+                    if (outFile != null && segmentsSnapshot.isNotEmpty()) {
+                        val remuxOk = remuxRootSegmentsAndAudio(segmentsSnapshot, audioFile, outFile)
+                        if (remuxOk && outFile.exists() && outFile.length() > 1024L) {
+                            saved = saveToMovies(outFile)
+                            Log.i(TAG, "Root recording saved=$saved segments=${segmentsSnapshot.size} bytes=${outFile.length()}")
+                        } else {
+                            Log.w(TAG, "Root remux produced invalid file segments=${segmentsSnapshot.size} bytes=${outFile.length()}")
+                        }
+                    } else {
+                        Log.w(TAG, "Root recording had no valid segments (count=${segmentsSnapshot.size})")
+                    }
                 } else {
-                    Log.w(
-                        TAG,
-                        "Skipping save: started=$muxStartedWithVideo failed=${muxWriteFailed.get()} bytes=${outFile?.length() ?: 0L}"
-                    )
+                    runCatching { virtualDisplay?.release() }
+                    virtualDisplay = null
+
+                    runCatching { audioCapture?.stop() }
+                    audioCapture = null
+
+                    runCatching { videoDrainThread?.join(VIDEO_EOS_TIMEOUT_MS + 1_500L) }
+                    videoDrainThread = null
+
+                    muxerQueue?.let { q ->
+                        runCatching { q.put(MuxEvent.Finish) }
+                    }
+                    runCatching { muxerThread?.join(3_000L) }
+                    muxerThread = null
+                    muxerQueue = null
+
+                    runCatching { videoCodec?.stop() }
+                    runCatching { videoCodec?.release() }
+                    videoCodec = null
+
+                    runCatching { inputSurface?.release() }
+                    inputSurface = null
+
+                    projectionCallback?.let { cb ->
+                        runCatching { mediaProjection?.unregisterCallback(cb) }
+                    }
+                    projectionCallback = null
+                    runCatching { mediaProjection?.stop() }
+                    mediaProjection = null
+
+                    if (
+                        muxStartedWithVideo &&
+                        !muxWriteFailed.get() &&
+                        outFile != null &&
+                        outFile.exists() &&
+                        outFile.length() > 1024L
+                    ) {
+                        saved = saveToMovies(outFile)
+                        Log.i(TAG, "MediaCodec recording saved=$saved bytes=${outFile.length()}")
+                    } else {
+                        Log.w(
+                            TAG,
+                            "Skipping save: started=$muxStartedWithVideo failed=${muxWriteFailed.get()} bytes=${outFile?.length() ?: 0L}"
+                        )
+                    }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error finalizing recording", e)
+                Log.e(TAG, "Error finalizing recording backend=$backend", e)
             } finally {
                 cleanupTempFiles()
                 _sessionState.update { it.copy(isSaving = false) }
@@ -931,6 +1660,11 @@ class GameDeckRecordService : Service() {
         recordingActive = false
         paused = false
         stopRequested.set(true)
+        synchronized(rootLock) {
+            stopCurrentRootSegmentLocked(pullSegment = false)
+        }
+        runCatching { rootSupervisorThread?.join(1_000L) }
+        rootSupervisorThread = null
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         runCatching { audioCapture?.stop() }
@@ -961,6 +1695,7 @@ class GameDeckRecordService : Service() {
     }
 
     private fun cleanupTempFiles() {
+        cleanupRootArtifacts()
         runCatching { tempOutputFile?.delete() }
         tempOutputFile = null
     }

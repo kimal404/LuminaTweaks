@@ -92,6 +92,7 @@
 
         <activity
             android:name=".gamedeck.GameDeckRecordPermissionActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
@@ -100,7 +101,11 @@
         <service
             android:name=".gamedeck.GameDeckRecordService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection|microphone" />
+            android:foregroundServiceType="mediaProjection|microphone|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Screen recording via privileged display capture" />
+        </service>
 
         <receiver
             android:name=".gamedeck.GameDeckBootReceiver"
