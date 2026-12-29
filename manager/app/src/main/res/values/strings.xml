@@ -948,8 +948,8 @@ Features on this page are only active when the system is in the Performance prof
     <string name="deck_gl_handle">Handle</string>
     <string name="deck_gl_edge_protection">EdgeGuard zone</string>
     <string name="deck_gl_edge_width">EdgeGuard width</string>
-    <string name="deck_gl_caption_nav">Active on all edges in landscape and pauses in portrait. Nav block is on (min %1$d/%2$d dp).</string>
-    <string name="deck_gl_caption">Active on all edges in landscape and pauses in portrait so typing stays unobstructed.</string>
+    <string name="deck_gl_caption_nav">Protects all screen edges in landscape and pauses in portrait (nav block min %1$d/%2$d dp).</string>
+    <string name="deck_gl_caption">Protects all screen edges in landscape and pauses automatically in portrait.</string>
     <string name="deck_mp_imported_ok">Imported: %1$d macros, %2$d triggers</string>
     <string name="deck_mp_imported_drop">Imported: %1$d macros, %2$d triggers (%3$d skipped)</string>
     <string name="deck_mp_import_desc">Paste a LUMINA-MACRO code or pick a .json file</string>
