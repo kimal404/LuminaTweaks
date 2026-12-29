@@ -5,7 +5,7 @@
 <h1 align="center">LuminaTweaks</h1>
 
 <p align="center">
-  A modern Android root runtime tweak suite powered by a lightweight <b>Rust</b> daemon and a <b>Kotlin</b> Material 3 Expressive Manager.
+  Dynamic Android performance module &amp; GameDeck suite built with a lightweight <b>Rust</b> daemon and a <b>Kotlin</b> Material 3 Expressive Manager.
 </p>
 
 <p align="center">
@@ -24,68 +24,61 @@
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-v2.3.0-informational?style=flat-square&logo=readthedocs&logoColor=white" alt="Changelog"></a>
   <a href="https://github.com/kimal404/LuminaTweaks/releases"><img src="https://img.shields.io/github/downloads/kimal404/LuminaTweaks/total?style=flat-square&logo=github&label=Downloads" alt="GitHub Downloads"></a>
   <a href="https://t.me/LuminaArchID"><img src="https://img.shields.io/badge/Telegram-Channel-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram Channel"></a>
+  <a href="https://sociabuzz.com/kimal404"><img src="https://img.shields.io/badge/SociaBuzz-Donate-FF5722?style=flat-square&logo=ko-fi&logoColor=white" alt="Donate on SociaBuzz"></a>
 </p>
 
 ---
 
-## What is LuminaTweaks?
+## About
 
-**LuminaTweaks** is a modular Android root performance suite built with a native **Rust system daemon** (`luminad`) and a **Material Design 3 Expressive** Jetpack Compose manager app. It dynamically detects active game sessions via Binder/system observers to tune CPU/GPU scheduling, refresh rate, and charging behavior—then cleanly restores stock defaults when you leave the game.
-
----
-
-## Architecture & Tech Stack
-
-| Component | Stack | Role |
-| :--- | :--- | :--- |
-| **Daemon (`luminad`)** | **Rust**, Binder IPC, TraceFS, Sysfs | Event-driven process detection, profile enforcement, zero-`su` telemetry (`sys.lumina.telemetry`), TraceFS FPS & benchmark recording |
-| **Manager & GameDeck** | **Kotlin**, **Jetpack Compose (M3E)** | Per-app profiles, hardware diagnostics, ChargeHold calibration, floating GameDeck side panel & overlays |
-| **Root Module** | **Magisk / KernelSU / APatch** | Boot service scripts, SELinux-clean IPC, and `action.sh` status integration |
+**LuminaTweaks** is an open-source Android root performance suite combining a native **Rust** background daemon with a **Material 3 Expressive** manager app. It automatically detects when you launch a game, applies your preferred performance, display, and charging rules, and restores balanced defaults the moment you exit.
 
 ---
 
 ## Key Features
 
-### Performance & System Tuning
-- **Adaptive Profiles** — Automatic switching between *Eco*, *Balanced*, *Performance*, and *Performance Lite* with per-app overrides, optional 30s Background Grace, and automatic restoration on exit.
-- **Refresh Rate & Display** — Global and per-app refresh rate mode selection.
-- **Memory, ZRAM & Texture** — ZRAM size/compression tuning, bidirectional Texture LOD (`-3` to `+3`), and Native/ANGLE driver toggle.
-- **Power & Background Control** — Thermal throttling bypass toggle, GMS Battery Limiter, and Aggressive Doze.
+### Performance & System
+- **Adaptive Profiles** — Automatic switching between *Eco*, *Balanced*, *Performance*, and *Performance Lite* with per-app overrides.
+- **Refresh Rate & Display** — Global and per-app refresh rate control.
+- **Memory, ZRAM & Texture** — ZRAM tuning, Texture LOD (`-3` to `+3`), and Native/ANGLE driver switching.
+- **Power Saving** — Thermal throttling bypass toggle, GMS Battery Limiter, and Aggressive Doze.
 
-### GameDeck Side Panel & Overlays
-- **Modular M3E Side Panel** — Native blur, customizable dashboard cards, quick profile & refresh-rate toggles, wavy media controls, and freeform app shortcuts.
-- **Built-in Screen Recorder** — MediaProjection capture with pause/resume, audio support, 30/60/90 FPS presets, and a compact floating record pill.
-- **Touch Mapping & Macro** — Passive `getevent` macro capture, standby recording, playback speed control, drift-free repeat-tap scheduler, and preset import/export.
-- **Edge Anti-Touch, Crosshair & Color Filter** — 4-side edge protection with handle cutout and portrait auto-pause.
+### GameDeck Side Panel
+- **In-Game Overlay** — Customizable side panel with native blur, quick profile & refresh-rate toggles, media controls, and floating app shortcuts.
+- **Built-in Screen Recorder** — Record gameplay with pause/resume, internal audio, and 30/60/90 FPS options.
+- **Touch Mapping & Macro** — Record and replay touch macros with adjustable speed, repeat-tap, and preset import/export.
+- **Edge Anti-Touch, Crosshair & Color Filter** — 4-side edge touch protection with handle cutout and portrait auto-pause.
 
 ### Battery & Charging
-- **ChargeHold & Cut Charging** — Bypass charging with session lock, per-app override, and single-node calibration.
-- **Fast Charging & Thermal Limit** — Conditional fast charging with battery temperature limit and cooldown hysteresis (works smoothly on Xiaomi devices).
+- **ChargeHold & Cut Charging** — Bypass charging with per-app control and node calibration.
+- **Fast Charging** — Conditional fast charging with battery temperature protection (works smoothly on Xiaomi devices).
 
 ### Live Monitoring & Diagnostics
-- **FPS Meter Overlay** — 3 layout styles with live FPS, CPU/GPU load, and selectable thermal sensor source (`Off` / `Battery` / `CPU` / `GPU` / `Skin`).
-- **Game Benchmark & History** — Native TraceFS frame recording with fast cached session history and multi-select cleanup.
-- **Hardware Diagnostics** — Battery cycle/health checks, storage integrity, and kernel/daemon logs.
+- **FPS Meter Overlay** — 3 layout styles showing live FPS, CPU/GPU load, and selectable temperature sensors (*Battery*, *CPU*, *GPU*, or *Skin*).
+- **Game Benchmark** — Record gameplay sessions and review FPS & thermal history.
+- **Hardware Diagnostics** — Check battery health/cycles, storage status, and system logs.
 
 ---
 
 ## Installation
 
-Compatible with **Android 11+** on:
+Supports **Android 11+** on **Magisk**, **KernelSU / KernelSU Next**, and **APatch**.
 
-- **KernelSU / KernelSU Next**
-- **APatch**
-- **Magisk**
+1. Download the latest ZIP from [Releases](https://github.com/kimal404/LuminaTweaks/releases).
+2. Flash it in your root manager and **reboot** your device.
+3. Open **Lumina Manager**, grant root access, and customize your setup.
 
-1. Download the latest release ZIP from [Releases](https://github.com/kimal404/LuminaTweaks/releases).
-2. Flash the module in your root manager and **reboot** your device.
-3. Open **Lumina Manager**, grant root access, and configure your apps or **GameDeck**.
+See [CHANGELOG.md](CHANGELOG.md) for the full v2.3.0 release notes.
 
 ---
 
-## Changelog
+## Support & Community
 
-See [CHANGELOG.md](CHANGELOG.md) for the full v2.3.0 release notes.
+LuminaTweaks is free and open source. If you enjoy using it, consider supporting the project:
+
+- **Star this repo** on [GitHub](https://github.com/kimal404/LuminaTweaks) to help others discover it.
+- **Support the developer** on [SociaBuzz](https://sociabuzz.com/kimal404).
+- **Join our Telegram** for updates and discussions: [Channel](https://t.me/LuminaArchID) · [Community Group](https://t.me/LuminaChatID)
 
 ---
 
@@ -96,13 +89,6 @@ See [CHANGELOG.md](CHANGELOG.md) for the full v2.3.0 release notes.
 - [AZenith](https://github.com/Liliya2727/AZenith) — ColorEngine theme system and UI/UX references.
 
 See [NOTICE.md](NOTICE.md) for full third-party licenses and attributions.
-
----
-
-## Community & Links
-
-- [GitHub Repository](https://github.com/kimal404/LuminaTweaks)
-- [Telegram Channel](https://t.me/LuminaArchID)
 
 ---
 
