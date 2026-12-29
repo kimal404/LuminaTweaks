@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="LuminaTweaks v2.3 Banner" width="100%">
+</p>
+
 # Changelog
 
 ## v2.3.0
