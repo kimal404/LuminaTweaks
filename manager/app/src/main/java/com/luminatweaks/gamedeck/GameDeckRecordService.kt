@@ -303,10 +303,22 @@ class GameDeckRecordService : Service() {
         val requestedFps = intent.getIntExtra(EXTRA_FPS, 60).let { if (it in RECORD_FPS_OPTIONS) it else 60 }
         val bitrateMbps = intent.getIntExtra(EXTRA_BITRATE, 8).coerceIn(4, 16)
         val requestedAudio = ScreenRecordAudioMode.fromKey(intent.getStringExtra(EXTRA_AUDIO))
-        val hasAudioPerm = ContextCompat.checkSelfPermission(
+        var hasAudioPerm = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+        if (rootOnly && requestedAudio.needsRecordAudioPermission && !hasAudioPerm) {
+            runCatching {
+                ProcessBuilder("su", "-c", "pm grant $packageName android.permission.RECORD_AUDIO")
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor(2, TimeUnit.SECONDS)
+            }
+            hasAudioPerm = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        }
         val effectiveAudio = if (!rootOnly && requestedAudio.needsRecordAudioPermission && !hasAudioPerm) {
             ScreenRecordAudioMode.OFF
         } else {

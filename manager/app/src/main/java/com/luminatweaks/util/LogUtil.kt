@@ -36,12 +36,35 @@ object LogUtil {
             val process = ProcessBuilder("su", "-c", cmd)
                 .redirectErrorStream(true)
                 .start()
-            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+            val tail = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            if (tail.length > 1024) {
+                                tail.delete(0, tail.length - 512)
+                            }
+                            tail.append(line).append('\n')
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            if (!process.waitFor(45, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
+                android.util.Log.e("LogUtil", "dumpDiagnosticLogs timed out: $tail")
                 return false
             }
-            process.exitValue() == 0
+            readerThread.join(1_000L)
+            val exit = process.exitValue()
+            if (exit != 0) {
+                android.util.Log.e("LogUtil", "dumpDiagnosticLogs exit=$exit output=$tail")
+            }
+            exit == 0
         } catch (e: Exception) {
+            android.util.Log.e("LogUtil", "dumpDiagnosticLogs exception", e)
             false
         }
     }
@@ -136,44 +159,44 @@ object LogUtil {
             echo "    cmd_brightness : ${d}(cmd display get-brightness 2>/dev/null)" >> "${d}INFO_FILE"
             echo "    media_vol      : ${d}(cmd media_session volume --stream 3 --get 2>/dev/null | tr '\n' ' ')" >> "${d}INFO_FILE"
             echo "    -- dumpsys display --" >> "${d}INFO_FILE"
-            dumpsys display 2>/dev/null | grep -E "mDisplayInfo|mCurrentOrientation|mBaseDisplayInfo|mActiveModeId" | head -n 12 >> "${d}INFO_FILE"
+            timeout 3 dumpsys display 2>/dev/null | grep -E "mDisplayInfo|mCurrentOrientation|mBaseDisplayInfo|mActiveModeId" | head -n 12 >> "${d}INFO_FILE" || true
             echo "" >> "${d}INFO_FILE"
             echo "  [Screen Recorder & Audio Diagnostics]" >> "${d}INFO_FILE"
             echo "    screenrecord   : ${d}(ls -l /system/bin/screenrecord 2>&1)" >> "${d}INFO_FILE"
             echo "    -- screenrecord --help --" >> "${d}INFO_FILE"
-            /system/bin/screenrecord --help 2>&1 | head -n 30 >> "${d}INFO_FILE"
+            timeout 3 /system/bin/screenrecord --help 2>&1 | head -n 30 >> "${d}INFO_FILE" || true
             echo "    -- dumpsys media_projection --" >> "${d}INFO_FILE"
-            dumpsys media_projection 2>/dev/null | head -n 25 >> "${d}INFO_FILE"
+            timeout 3 dumpsys media_projection 2>/dev/null | head -n 25 >> "${d}INFO_FILE" || true
             echo "    -- audio_flinger summary --" >> "${d}INFO_FILE"
-            dumpsys media.audio_flinger 2>/dev/null | grep -iE "Standby|Sample rate|HAL" | head -n 15 >> "${d}INFO_FILE"
+            timeout 3 dumpsys media.audio_flinger 2>/dev/null | grep -iE "Standby|Sample rate|HAL" | head -n 15 >> "${d}INFO_FILE" || true
             echo "    -- Movies/LuminaTweaks --" >> "${d}INFO_FILE"
-            ls -lh /storage/emulated/0/Movies/LuminaTweaks 2>/dev/null | tail -n 20 >> "${d}INFO_FILE"
+            ls -lh /storage/emulated/0/Movies/LuminaTweaks 2>/dev/null | tail -n 20 >> "${d}INFO_FILE" || true
             echo "" >> "${d}INFO_FILE"
             echo "================================================================" >> "${d}INFO_FILE"
 
             # 3. Ambil logcat, log fitur Lumina, & dmesg terbaru (ukuran tetap ringan)
-            logcat -d -t 4000 > ${d}TMP_DIR/system/logcat_recent.txt 2>/dev/null
-            logcat -d -v threadtime 2>/dev/null | grep -iE "GameDeckRecord|GameDeckRecordRoot|LuminaRoot|GameDeckAudio|GameDeckService|FloatingFpsService|MediaCodec|CCodec|ACodec|OMX|MediaRecorder|MediaMuxer|VirtualDisplay|MediaProjection|AudioRecord|AudioPlaybackCapture|SurfaceFlinger|BufferQueue|screenrecord" | tail -n 1500 > ${d}TMP_DIR/system/lumina_features.log 2>/dev/null
-            dmesg | tail -n 300 > ${d}TMP_DIR/system/dmesg_recent.txt 2>/dev/null
+            timeout 5 logcat -d -t 4000 > ${d}TMP_DIR/system/logcat_recent.txt 2>/dev/null || true
+            timeout 5 logcat -d -t 4000 -v threadtime 2>/dev/null | grep -iE "GameDeckRecord|GameDeckRecordRoot|LuminaRoot|GameDeckAudio|GameDeckService|FloatingFpsService|MediaCodec|CCodec|ACodec|OMX|MediaRecorder|MediaMuxer|VirtualDisplay|MediaProjection|AudioRecord|AudioPlaybackCapture|SurfaceFlinger|BufferQueue|screenrecord" | tail -n 1500 > ${d}TMP_DIR/system/lumina_features.log 2>/dev/null || true
+            dmesg 2>/dev/null | tail -n 300 > ${d}TMP_DIR/system/dmesg_recent.txt 2>/dev/null || true
 
             # Ambil log root manager terbaru (dibatasi 300 baris terakhir)
-            [ -f /data/adb/ksu/log/logcat.log ] && tail -n 300 /data/adb/ksu/log/logcat.log > ${d}TMP_DIR/system/ksu.log 2>/dev/null
-            [ -f /data/adb/ap/log/logcat.log ] && tail -n 300 /data/adb/ap/log/logcat.log > ${d}TMP_DIR/system/apatch.log 2>/dev/null
-            [ -f /data/adb/magisk.log ] && tail -n 300 /data/adb/magisk.log > ${d}TMP_DIR/system/magisk.log 2>/dev/null
+            [ -f /data/adb/ksu/log/logcat.log ] && tail -n 300 /data/adb/ksu/log/logcat.log > ${d}TMP_DIR/system/ksu.log 2>/dev/null || true
+            [ -f /data/adb/ap/log/logcat.log ] && tail -n 300 /data/adb/ap/log/logcat.log > ${d}TMP_DIR/system/apatch.log 2>/dev/null || true
+            [ -f /data/adb/magisk.log ] && tail -n 300 /data/adb/magisk.log > ${d}TMP_DIR/system/magisk.log 2>/dev/null || true
 
             # 4. Arsipkan ke format tar.gz
-            cd /data/local/tmp
-            tar -czf "$fileName" -C lumina_logs_tmp .
+            cd /data/local/tmp || exit 1
+            tar -czf "$fileName" -C lumina_logs_tmp . || exit 2
 
             mkdir -p "${d}(dirname "$targetPath")"
-            cp -f "$fileName" "$targetPath"
+            cp -f "$fileName" "$targetPath" || exit 3
 
             if [ "$saveToDownloads" = "true" ]; then
-                chmod 666 "$targetPath"
+                chmod 666 "$targetPath" 2>/dev/null || true
             else
-                chown $appUid:$appUid "$targetPath"
-                chmod 600 "$targetPath"
-                restorecon "$targetPath" 2>/dev/null
+                chown $appUid:$appUid "$targetPath" 2>/dev/null || true
+                chmod 600 "$targetPath" 2>/dev/null || true
+                restorecon "$targetPath" 2>/dev/null || true
             fi
 
             rm -rf lumina_logs_tmp
@@ -183,7 +206,7 @@ object LogUtil {
         val success = runSu(script)
         val finalFile = File(targetPath)
 
-        if (success && finalFile.exists()) {
+        if (success && finalFile.exists() && finalFile.length() > 0L) {
             if (saveToDownloads) {
                 MediaScannerConnection.scanFile(context, arrayOf(finalFile.absolutePath), null, null)
             }

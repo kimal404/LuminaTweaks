@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.AttributionSource
 import android.content.Context
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -34,9 +36,9 @@ import kotlin.system.exitProcess
 
 /**
  * Privileged screen recording engine launched via `app_process` from the APK.
- * Uses SurfaceControl/DisplayControl display mirroring directly into MediaCodec (H.264)
- * with optional privileged audio capture (REMOTE_SUBMIX + MIC) and a single MediaMuxer,
- * avoiding MediaProjection dialogs and VirtualDisplay(AUTO_MIRROR) artifacts.
+ * Uses SurfaceControl/DisplayControl display mirroring (or privileged DisplayManager
+ * VirtualDisplay on Android 14-16) directly into MediaCodec (H.264) with optional
+ * privileged audio capture (REMOTE_SUBMIX + MIC) and a single MediaMuxer.
  */
 @Keep
 object GameDeckRecordRootEngine {
@@ -65,7 +67,8 @@ object GameDeckRecordRootEngine {
         val width: Int,
         val height: Int,
         val rotation: Int,
-        val layerStack: Int
+        val layerStack: Int,
+        val densityDpi: Int
     )
 
     private var systemContext: Context? = null
@@ -75,6 +78,7 @@ object GameDeckRecordRootEngine {
     private class ActiveSession(
         val outputFile: File,
         val displayToken: IBinder?,
+        val virtualDisplay: VirtualDisplay?,
         val videoCodec: MediaCodec,
         val inputSurface: Surface,
         val audioCodec: MediaCodec?,
@@ -239,6 +243,8 @@ object GameDeckRecordRootEngine {
         var inputSurface: Surface? = null
         var displayToken: IBinder? = null
         var displayTokenIsControl = false
+        var virtualDisplay: VirtualDisplay? = null
+        var mirrorMethod = "none"
         var sysRec: AudioRecord? = null
         var micRec: AudioRecord? = null
         var audioCodec: MediaCodec? = null
@@ -250,7 +256,7 @@ object GameDeckRecordRootEngine {
             val actualFps = prepared.third
             val encoderName = runCatching { videoCodec.name }.getOrDefault("avc")
 
-            // Create display mirror via SurfaceControl (or DisplayControl fallback on Android 14+).
+            // Tier 1/2: SurfaceControl or DisplayControl mirror display.
             val created = createMirrorDisplay(
                 surface = inputSurface,
                 layerStack = displayInfo.layerStack,
@@ -261,8 +267,22 @@ object GameDeckRecordRootEngine {
             )
             displayToken = created.first
             displayTokenIsControl = created.second
-            if (displayToken == null) {
-                throw IllegalStateException("SurfaceControl display unavailable")
+            if (displayToken != null) {
+                mirrorMethod = if (displayTokenIsControl) "DisplayControl" else "SurfaceControl"
+            } else {
+                // Tier 3 (Android 14-16 where SurfaceControl.createDisplay was removed):
+                // Create a privileged VirtualDisplay via system DisplayManager (no MediaProjection popup).
+                virtualDisplay = createPrivilegedVirtualDisplay(
+                    targetW = targetW,
+                    targetH = targetH,
+                    dpi = displayInfo.densityDpi,
+                    surface = inputSurface
+                )
+                if (virtualDisplay != null) {
+                    mirrorMethod = "DisplayManagerVD"
+                } else {
+                    throw IllegalStateException("Mirror display unavailable (SurfaceControl/DisplayControl/DisplayManager)")
+                }
             }
 
             // Audio setup without MediaProjection.
@@ -286,6 +306,7 @@ object GameDeckRecordRootEngine {
             val session = ActiveSession(
                 outputFile = outFile,
                 displayToken = displayToken,
+                virtualDisplay = virtualDisplay,
                 displayTokenIsControl = displayTokenIsControl,
                 videoCodec = videoCodec,
                 inputSurface = inputSurface,
@@ -312,7 +333,7 @@ object GameDeckRecordRootEngine {
 
             activeSession = session
             System.out.println(
-                "Started engine=$encoderName size=${targetW}x${targetH}@${actualFps}fps br=$safeBitrate rot=${displayInfo.rotation} stack=${displayInfo.layerStack} internal=$internalOk mic=$micOk"
+                "Started mirror=$mirrorMethod engine=$encoderName size=${targetW}x${targetH}@${actualFps}fps br=$safeBitrate rot=${displayInfo.rotation} stack=${displayInfo.layerStack} internal=$internalOk mic=$micOk"
             )
             RecordRootStartResult(
                 ok = true,
@@ -325,6 +346,7 @@ object GameDeckRecordRootEngine {
             val cause = (t as? InvocationTargetException)?.targetException ?: t
             val msg = "${cause.javaClass.simpleName}: ${cause.message}"
             System.err.println("Start failed: $msg")
+            runCatching { virtualDisplay?.release() }
             if (displayToken != null) {
                 destroyMirrorDisplay(displayToken, displayTokenIsControl)
             }
@@ -369,6 +391,7 @@ object GameDeckRecordRootEngine {
         session.stopRequested.set(true)
         session.paused.set(false)
 
+        runCatching { session.virtualDisplay?.release() }
         if (session.displayToken != null) {
             destroyMirrorDisplay(session.displayToken, session.displayTokenIsControl)
         }
@@ -479,27 +502,28 @@ object GameDeckRecordRootEngine {
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(AUDIO_FRAME_SAMPLES * OUTPUT_CHANNELS * 2 * 2)
             val bufferSize = max(minBuf * 2, AUDIO_FRAME_SAMPLES * OUTPUT_CHANNELS * 2 * 4)
-            val rec = AudioRecord(
-                MediaRecorder.AudioSource.REMOTE_SUBMIX,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_STEREO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize
+            val rec = buildPrivilegedAudioRecord(
+                source = MediaRecorder.AudioSource.REMOTE_SUBMIX,
+                channelMask = AudioFormat.CHANNEL_IN_STEREO,
+                bufferSize = bufferSize
             )
             if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                val st = rec.state
                 rec.release()
-                System.err.println("REMOTE_SUBMIX AudioRecord not initialized")
+                System.err.println("REMOTE_SUBMIX AudioRecord not initialized (state=$st)")
                 return null
             }
             rec.startRecording()
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                val rst = rec.recordingState
                 rec.release()
-                System.err.println("REMOTE_SUBMIX AudioRecord not recording")
+                System.err.println("REMOTE_SUBMIX AudioRecord not recording (recState=$rst)")
                 return null
             }
+            System.out.println("REMOTE_SUBMIX AudioRecord ready (buf=$bufferSize)")
             rec
         } catch (t: Throwable) {
-            System.err.println("REMOTE_SUBMIX unavailable: ${t.message}")
+            System.err.println("REMOTE_SUBMIX unavailable: ${t.javaClass.simpleName}: ${t.message}")
             null
         }
     }
@@ -513,29 +537,55 @@ object GameDeckRecordRootEngine {
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(AUDIO_FRAME_SAMPLES * 2 * 2)
             val bufferSize = max(minBuf * 2, AUDIO_FRAME_SAMPLES * 2 * 4)
-            val rec = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize
+            val rec = buildPrivilegedAudioRecord(
+                source = MediaRecorder.AudioSource.MIC,
+                channelMask = AudioFormat.CHANNEL_IN_MONO,
+                bufferSize = bufferSize
             )
             if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                val st = rec.state
                 rec.release()
-                System.err.println("MIC AudioRecord not initialized")
+                System.err.println("MIC AudioRecord not initialized (state=$st)")
                 return null
             }
             rec.startRecording()
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                val rst = rec.recordingState
                 rec.release()
-                System.err.println("MIC AudioRecord not recording")
+                System.err.println("MIC AudioRecord not recording (recState=$rst)")
                 return null
             }
+            System.out.println("MIC AudioRecord ready (buf=$bufferSize)")
             rec
         } catch (t: Throwable) {
-            System.err.println("MIC unavailable: ${t.message}")
+            System.err.println("MIC unavailable: ${t.javaClass.simpleName}: ${t.message}")
             null
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun buildPrivilegedAudioRecord(
+        source: Int,
+        channelMask: Int,
+        bufferSize: Int
+    ): AudioRecord {
+        val builder = AudioRecord.Builder()
+            .setAudioSource(source)
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(channelMask)
+                    .build()
+            )
+            .setBufferSizeInBytes(bufferSize)
+        val ctx = systemContext
+        if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                builder.javaClass.getMethod("setContext", Context::class.java).invoke(builder, ctx)
+            }
+        }
+        return builder.build()
     }
 
     private fun startVideoDrainThread(session: ActiveSession) {
@@ -921,9 +971,47 @@ object GameDeckRecordRootEngine {
             val h = cls.getField("logicalHeight").getInt(info).coerceAtLeast(320)
             val rot = cls.getField("rotation").getInt(info)
             val stack = runCatching { cls.getField("layerStack").getInt(info) }.getOrDefault(0)
-            DisplayInfoSnapshot(w, h, rot, stack)
+            val dpi = runCatching { cls.getField("logicalDensityDpi").getInt(info) }.getOrDefault(420).coerceAtLeast(120)
+            DisplayInfoSnapshot(w, h, rot, stack, dpi)
         }.getOrElse {
-            DisplayInfoSnapshot(1080, 2400, 0, 0)
+            DisplayInfoSnapshot(1080, 2400, 0, 0, 420)
+        }
+    }
+
+    private fun createPrivilegedVirtualDisplay(
+        targetW: Int,
+        targetH: Int,
+        dpi: Int,
+        surface: Surface
+    ): VirtualDisplay? {
+        val ctx = systemContext ?: run {
+            System.err.println("createPrivilegedVirtualDisplay: systemContext null")
+            return null
+        }
+        val dm = ctx.getSystemService(DisplayManager::class.java) ?: run {
+            System.err.println("createPrivilegedVirtualDisplay: DisplayManager null")
+            return null
+        }
+        return try {
+            val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+            val vd = dm.createVirtualDisplay(
+                "lumina_rec",
+                targetW,
+                targetH,
+                dpi.coerceAtLeast(120),
+                surface,
+                flags
+            )
+            if (vd == null) {
+                System.err.println("createPrivilegedVirtualDisplay returned null")
+            } else {
+                System.out.println("createPrivilegedVirtualDisplay ok size=${targetW}x${targetH} dpi=$dpi")
+            }
+            vd
+        } catch (t: Throwable) {
+            System.err.println("createPrivilegedVirtualDisplay failed: ${t.javaClass.simpleName}: ${t.message}")
+            null
         }
     }
 
