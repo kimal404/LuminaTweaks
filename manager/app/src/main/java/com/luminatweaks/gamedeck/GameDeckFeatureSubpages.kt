@@ -1529,8 +1529,8 @@ internal fun GameLockSettingsSubpage(
     panelSide: GameDeckSide = GameDeckSide.LEFT,
     handleStyle: GameDeckHandleStyle = GameDeckHandleStyle.PILL
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
+    val _unusedSide = panelSide
+    val _unusedStyle = handleStyle
     val maxDp = GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP
     var edgeDraft by remember { mutableFloatStateOf(config.edgeAntiTouchDp.coerceIn(0, maxDp).toFloat()) }
 
@@ -1538,41 +1538,7 @@ internal fun GameLockSettingsSubpage(
         edgeDraft = config.edgeAntiTouchDp.coerceIn(0, maxDp).toFloat()
     }
 
-    val currentDp = edgeDraft.roundToInt().coerceIn(0, maxDp)
     val navBlockActive = config.blockNav
-    val topGuardDp = currentDp
-    val effectiveSideDp = maxOf(if (navBlockActive) GameLockOverlay.NAV_SIDE_DP else 0, currentDp)
-    val bottomGuardDp = maxOf(if (navBlockActive) GameLockOverlay.NAV_BOTTOM_DP else 0, currentDp)
-    val animTopDp by animateFloatAsState(
-        targetValue = topGuardDp.toFloat(),
-        animationSpec = motion.defaultEffectsSpec<Float>(),
-        label = "egTopDp"
-    )
-    val animSideDp by animateFloatAsState(
-        targetValue = effectiveSideDp.toFloat(),
-        animationSpec = motion.defaultEffectsSpec<Float>(),
-        label = "egSideDp"
-    )
-    val animBottomDp by animateFloatAsState(
-        targetValue = bottomGuardDp.toFloat(),
-        animationSpec = motion.defaultEffectsSpec<Float>(),
-        label = "egBottomDp"
-    )
-    val screenCfg = LocalConfiguration.current
-    val realLongSideDp = maxOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(640)
-    val realShortSideDp = minOf(screenCfg.screenWidthDp, screenCfg.screenHeightDp).coerceAtLeast(320)
-    val sidePctText = String.format(
-        java.util.Locale.US,
-        "%.1f%%",
-        (effectiveSideDp * 100f / realLongSideDp).coerceIn(0f, 100f)
-    )
-    val primary = scheme.primary
-    val tertiary = scheme.tertiary
-    val safeCardBg = scheme.surfaceContainerLow.copy(alpha = 0.85f)
-    val cardBg = scheme.surfaceContainerHigh
-    val frameBg = scheme.surfaceContainerLowest
-    val frameBorder = scheme.outlineVariant.copy(alpha = 0.50f)
-    val handleVisible = handleStyle != GameDeckHandleStyle.HIDDEN
     val offWidthLabel = stringResource(R.string.opt_off)
 
     DeckSubpageScaffold(
@@ -1591,238 +1557,36 @@ internal fun GameLockSettingsSubpage(
             }
         }
     ) {
-        item(key = "gl_expressive_group") {
+        item(key = "gl_controls") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 DeckGroupHeader(
                     icon = Icons.Rounded.Shield,
                     title = stringResource(R.string.deck_gl_edge_protection)
                 )
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    // Top card: Title, description, large numeric readout + right M3E miniature preview
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(deckGroupedShape(index = 0, count = 2, outer = 26.dp, inner = 4.dp))
-                            .background(cardBg)
-                            .padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(124.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = stringResource(R.string.deck_gl_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        platformStyle = subpageNoFontPadding
-                                    ),
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = stringResource(R.string.deck_gl_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Text(
-                                text = if (currentDp == 0) offWidthLabel else "$currentDp dp",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum",
-                                    platformStyle = subpageNoFontPadding
-                                ),
-                                color = scheme.onSurface,
-                                maxLines = 1
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(114.dp)
-                                .height(124.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(frameBg)
-                        ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val sLeft = 8.dp.toPx()
-                                val sTop = 20.dp.toPx()
-                                val sW = (size.width - sLeft * 2f).coerceAtLeast(1f)
-                                val sH = (size.height - sTop * 2f).coerceAtLeast(1f)
-                                val vpR = 12.dp.toPx()
-
-                                drawRoundRect(
-                                    color = safeCardBg,
-                                    topLeft = Offset(sLeft, sTop),
-                                    size = Size(sW, sH),
-                                    cornerRadius = CornerRadius(vpR, vpR)
-                                )
-
-                                val stripW = if (animSideDp > 0.2f) {
-                                    ((animSideDp / maxDp.toFloat()) * (sW * 0.22f))
-                                        .coerceIn(3.dp.toPx(), sW * 0.22f)
-                                } else {
-                                    0f
-                                }
-                                val topH = if (animTopDp > 0.2f) {
-                                    ((animTopDp / maxDp.toFloat()) * (sH * 0.20f))
-                                        .coerceIn(3.dp.toPx(), sH * 0.20f)
-                                } else {
-                                    0f
-                                }
-                                val bottomH = if (animBottomDp > 0.2f) {
-                                    ((animBottomDp / maxDp.toFloat()) * (sH * 0.20f))
-                                        .coerceIn(3.dp.toPx(), sH * 0.20f)
-                                } else {
-                                    0f
-                                }
-
-                                val zoneColor = primary.copy(alpha = 0.28f)
-                                val edgeStroke = primary.copy(alpha = 0.80f)
-
-                                if (topH > 0f) {
-                                    drawRect(zoneColor, Offset(sLeft, sTop), Size(sW, topH))
-                                    drawLine(edgeStroke, Offset(sLeft, sTop + topH), Offset(sLeft + sW, sTop + topH), 1.dp.toPx())
-                                }
-                                if (bottomH > 0f) {
-                                    val by = sTop + sH - bottomH
-                                    val bColor = if (currentDp > 0) primary else tertiary
-                                    drawRect(bColor.copy(alpha = 0.28f), Offset(sLeft, by), Size(sW, bottomH))
-                                    drawLine(bColor.copy(alpha = 0.80f), Offset(sLeft, by), Offset(sLeft + sW, by), 1.dp.toPx())
-                                }
-                                if (stripW > 0f) {
-                                    val midTop = sTop + topH
-                                    val midBottom = (sTop + sH - bottomH).coerceAtLeast(midTop)
-                                    val hh = (sH * 0.26f).coerceIn(12.dp.toPx(), 20.dp.toPx())
-                                    val gapPad = 3.dp.toPx()
-                                    val gapTop = ((sTop + sH / 2f) - hh / 2f - gapPad).coerceIn(midTop, midBottom)
-                                    val gapBottom = ((sTop + sH / 2f) + hh / 2f + gapPad).coerceIn(midTop, midBottom)
-
-                                    listOf(true, false).forEach { isStart ->
-                                        val x0 = if (isStart) sLeft else sLeft + sW - stripW
-                                        val isHandleSide = (isStart && panelSide == GameDeckSide.LEFT) ||
-                                            (!isStart && panelSide == GameDeckSide.RIGHT)
-                                        val segments = if (isHandleSide && handleVisible) {
-                                            listOf(midTop to gapTop, gapBottom to midBottom)
-                                        } else {
-                                            listOf(midTop to midBottom)
-                                        }
-                                        val innerX = if (isStart) x0 + stripW else x0
-                                        segments.forEach { (segTop, segBottom) ->
-                                            if (segBottom <= segTop) return@forEach
-                                            drawRect(zoneColor, Offset(x0, segTop), Size(stripW, segBottom - segTop))
-                                            drawLine(edgeStroke, Offset(innerX, segTop), Offset(innerX, segBottom), 1.dp.toPx())
-                                        }
-                                    }
-                                }
-
-                                if (handleVisible) {
-                                    val hw = (if (handleStyle == GameDeckHandleStyle.LINE) 2.2f else 3.5f).dp.toPx()
-                                    val hh = (sH * 0.26f).coerceIn(12.dp.toPx(), 20.dp.toPx())
-                                    val hx = if (panelSide == GameDeckSide.LEFT) {
-                                        sLeft + 2.dp.toPx()
-                                    } else {
-                                        sLeft + sW - hw - 2.dp.toPx()
-                                    }
-                                    val hy = sTop + (sH - hh) / 2f
-                                    drawRoundRect(
-                                        color = primary,
-                                        topLeft = Offset(hx, hy),
-                                        size = Size(hw, hh),
-                                        cornerRadius = CornerRadius(hw / 2f, hw / 2f)
-                                    )
-                                }
-
-                                drawRoundRect(
-                                    color = frameBorder,
-                                    topLeft = Offset(sLeft, sTop),
-                                    size = Size(sW, sH),
-                                    cornerRadius = CornerRadius(vpR, vpR),
-                                    style = Stroke(width = 1.dp.toPx())
-                                )
-                            }
-                            // Soft bottom fade matching Personalisasi M3E preview cards
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(34.dp)
-                                    .align(Alignment.BottomCenter)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, cardBg.copy(alpha = 0.88f))
-                                        )
-                                    )
-                            )
-                        }
-                    }
-
-                    // Bottom card: Wavy expressive slider + min/max labels
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(deckGroupedShape(index = 1, count = 2, outer = 26.dp, inner = 4.dp))
-                            .background(cardBg)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        DeckExpressiveSlider(
-                            value = edgeDraft,
-                            valueRange = 0f..maxDp.toFloat(),
-                            hapticDetentStep = 4f,
-                            onValueChange = { edgeDraft = it.roundToInt().coerceIn(0, maxDp).toFloat() },
-                            onValueChangeFinished = {
-                                val next = edgeDraft.roundToInt().coerceIn(0, maxDp)
-                                if (next != config.edgeAntiTouchDp) {
-                                    onChange(config.copy(edgeAntiTouchDp = next))
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = offWidthLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "$maxDp dp",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFeatureSettings = "tnum",
-                                    platformStyle = subpageNoFontPadding
-                                ),
-                                color = scheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = if (navBlockActive) {
+                DeckConnectedFloatSliderRow(
+                    index = 0,
+                    count = 1,
+                    icon = Icons.Rounded.TouchApp,
+                    title = stringResource(R.string.deck_gl_edge_width),
+                    value = edgeDraft,
+                    valueRange = 0f..maxDp.toFloat(),
+                    hapticStep = 4f,
+                    valueLabel = {
+                        val v = it.roundToInt().coerceIn(0, maxDp)
+                        if (v == 0) offWidthLabel else "$v dp"
+                    },
+                    caption = if (navBlockActive) {
                         stringResource(R.string.deck_gl_caption_nav, GameLockOverlay.NAV_SIDE_DP, GameLockOverlay.NAV_BOTTOM_DP)
                     } else {
                         stringResource(R.string.deck_gl_caption)
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp)
+                    onDraftChange = { edgeDraft = it.roundToInt().coerceIn(0, maxDp).toFloat() },
+                    onCommit = {
+                        val next = edgeDraft.roundToInt().coerceIn(0, maxDp)
+                        if (next != config.edgeAntiTouchDp) {
+                            onChange(config.copy(edgeAntiTouchDp = next))
+                        }
+                    }
                 )
             }
         }
