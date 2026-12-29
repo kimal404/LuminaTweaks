@@ -10,12 +10,10 @@ import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.util.Log
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
@@ -63,11 +61,12 @@ enum class ScreenRecordAudioMode(val key: String, val label: String) {
 internal class GameDeckAudioCapture(
     private val mediaProjection: MediaProjection,
     private val mode: ScreenRecordAudioMode,
-    private val outputFile: File
+    private val onFormatReady: (MediaFormat) -> Unit,
+    private val onEncodedSample: (ByteArray, Long) -> Unit
 ) {
     companion object {
         private const val TAG = "GameDeckAudioCapture"
-        private const val SAMPLE_RATE = 48_000
+        const val SAMPLE_RATE = 48_000
         private const val OUTPUT_CHANNELS = 2
         private const val FRAME_SAMPLES = 960
         private const val AUDIO_BITRATE = 192_000
@@ -76,10 +75,8 @@ internal class GameDeckAudioCapture(
     private var systemAudioRecord: AudioRecord? = null
     private var micAudioRecord: AudioRecord? = null
     private var encoder: MediaCodec? = null
-    private var muxer: MediaMuxer? = null
 
-    private var audioTrackIndex = -1
-    private var muxerStarted = false
+    private var formatEmitted = false
     private var captureThread: Thread? = null
 
     private val running = AtomicBoolean(false)
@@ -95,7 +92,6 @@ internal class GameDeckAudioCapture(
     fun start(): Boolean {
         if (mode == ScreenRecordAudioMode.OFF || running.get()) return false
         return try {
-            outputFile.parentFile?.mkdirs()
             setupAudioRecords()
             if (!systemCaptureAvailable && !microphoneAvailable) {
                 Log.w(TAG, "No audio source initialized for mode=$mode")
@@ -106,6 +102,7 @@ internal class GameDeckAudioCapture(
             running.set(true)
             paused.set(false)
             stopped.set(false)
+            Log.i(TAG, "Audio capture started mode=$mode sys=$systemCaptureAvailable mic=$microphoneAvailable")
             captureThread = Thread({ captureLoop() }, "Lumina-AudioCapture").apply {
                 priority = Thread.NORM_PRIORITY + 1
                 start()
@@ -241,9 +238,7 @@ internal class GameDeckAudioCapture(
             configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             start()
         }
-        muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        audioTrackIndex = -1
-        muxerStarted = false
+        formatEmitted = false
     }
 
     private fun captureLoop() {
@@ -422,11 +417,9 @@ internal class GameDeckAudioCapture(
                     if (!endOfStream || sawEndOfStream || ++tryAgainCount >= 60) break
                 }
                 outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (!muxerStarted) {
-                        val currentMuxer = muxer ?: continue
-                        audioTrackIndex = currentMuxer.addTrack(codec.outputFormat)
-                        currentMuxer.start()
-                        muxerStarted = true
+                    if (!formatEmitted) {
+                        formatEmitted = true
+                        onFormatReady(codec.outputFormat)
                     }
                 }
                 outputIndex >= 0 -> {
@@ -434,12 +427,14 @@ internal class GameDeckAudioCapture(
                     if (outputBuffer != null) {
                         if (
                             bufferInfo.size > 0 &&
-                            muxerStarted &&
+                            formatEmitted &&
                             (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
                         ) {
                             outputBuffer.position(bufferInfo.offset)
                             outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer?.writeSampleData(audioTrackIndex, outputBuffer, bufferInfo)
+                            val packet = ByteArray(bufferInfo.size)
+                            outputBuffer.get(packet)
+                            onEncodedSample(packet, bufferInfo.presentationTimeUs)
                         }
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             sawEndOfStream = true
@@ -469,12 +464,6 @@ internal class GameDeckAudioCapture(
         runCatching { encoder?.stop() }
         runCatching { encoder?.release() }
         encoder = null
-        runCatching {
-            if (muxerStarted) muxer?.stop()
-        }
-        runCatching { muxer?.release() }
-        muxer = null
-        muxerStarted = false
-        audioTrackIndex = -1
+        formatEmitted = false
     }
 }

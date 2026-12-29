@@ -232,7 +232,7 @@ fun GameDeckRoot(
     onSetAutoMode: (Boolean) -> Unit,
     onRefreshRateSelected: (Int?) -> Unit,
     onBrightnessChanged: (Int, Boolean) -> Unit,
-    onVolumeChanged: (Int) -> Unit,
+    onVolumeChanged: (Int, Boolean) -> Unit,
     onToggleMute: () -> Unit,
     onMusicPlayPause: () -> Unit = {},
     onMusicNext: () -> Unit = {},
@@ -375,7 +375,7 @@ private fun GameDeckRailStage(
     onMusicSeek: (Long) -> Unit = {},
     onOpenMusicApp: () -> Unit = {},
     onBrightnessChanged: (Int, Boolean) -> Unit = { _, _ -> },
-    onVolumeChanged: (Int) -> Unit = {},
+    onVolumeChanged: (Int, Boolean) -> Unit = { _, _ -> },
     onToggleMute: () -> Unit = {},
     onToggleKeepScreenOn: () -> Unit = {},
     onToggleDnd: () -> Unit = {},
@@ -421,6 +421,7 @@ private fun GameDeckRailStage(
     var activeTab by remember { mutableStateOf(DeckTab.MODE) }
     var lastMainTab by remember { mutableStateOf(DeckTab.MODE) }
     var toolsInSubpage by remember { mutableStateOf(false) }
+    var sliderDragging by remember { mutableStateOf(false) }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     var lastSyncedPage by remember { mutableStateOf(pagerState.currentPage) }
     val appsOpen = activeTab == DeckTab.APPS
@@ -666,7 +667,7 @@ private fun GameDeckRailStage(
                             HorizontalPager(
                                 state = pagerState,
                                 beyondViewportPageCount = 1,
-                                userScrollEnabled = !appsOpen && !(pagerState.settledPage == 1 && toolsInSubpage),
+                                userScrollEnabled = !appsOpen && !sliderDragging && !(pagerState.settledPage == 1 && toolsInSubpage),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer { alpha = pagerAlpha }
@@ -687,6 +688,7 @@ private fun GameDeckRailStage(
                                         onBrightnessChanged = onBrightnessChanged,
                                         onVolumeChanged = onVolumeChanged,
                                         onToggleMute = onToggleMute,
+                                        onSliderDragStateChanged = { sliderDragging = it },
                                         onToggleScreenRecord = onToggleScreenRecord,
                                         onTogglePauseScreenRecord = onTogglePauseScreenRecord,
                                         onToggleBenchmarkRecord = onToggleBenchmarkRecord,

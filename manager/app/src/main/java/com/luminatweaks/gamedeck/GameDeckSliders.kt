@@ -11,9 +11,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,11 +55,13 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -69,8 +70,9 @@ internal fun DeckSlidersCard(
     volumePercent: Int,
     volumeMuted: Boolean,
     onBrightnessChanged: (Int, Boolean) -> Unit,
-    onVolumeChanged: (Int) -> Unit,
+    onVolumeChanged: (Int, Boolean) -> Unit,
     onToggleMute: () -> Unit,
+    onDragStateChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     cornerRadiusDp: Int = 22,
     compact: Boolean = true,
@@ -111,6 +113,7 @@ internal fun DeckSlidersCard(
                 onTrackColor = scheme.onSurfaceVariant,
                 interactive = interactive,
                 compact = compact,
+                onDragStateChanged = onDragStateChanged,
                 onBadgeClick = { cur ->
                     val next = when {
                         cur < 30 -> 30
@@ -135,8 +138,9 @@ internal fun DeckSlidersCard(
                 onTrackColor = scheme.onSurfaceVariant,
                 interactive = interactive,
                 compact = compact,
+                onDragStateChanged = onDragStateChanged,
                 onIconClick = onToggleMute,
-                onPercentChange = { pct, _ -> onVolumeChanged(pct) }
+                onPercentChange = onVolumeChanged
             )
         }
     }
@@ -153,7 +157,7 @@ internal fun DeckSlidersPreview(
             volumePercent = state.volumePercent,
             volumeMuted = state.volumeMuted,
             onBrightnessChanged = { _, _ -> },
-            onVolumeChanged = {},
+            onVolumeChanged = { _, _ -> },
             onToggleMute = {},
             cornerRadiusDp = state.cornerRadiusDp,
             compact = state.density == GameDeckDensity.COMPACT,
@@ -184,15 +188,22 @@ private fun ExpressivePillSlider(
     onTrackColor: Color,
     interactive: Boolean,
     compact: Boolean,
+    onDragStateChanged: (Boolean) -> Unit = {},
     onIconClick: (() -> Unit)? = null,
     onBadgeClick: ((Int) -> Unit)? = null,
     onPercentChange: (Int, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val leftHotspotPx = with(density) { 42.dp.toPx() }
+    val rightHotspotPx = with(density) { 58.dp.toPx() }
     var dragging by remember { mutableStateOf(false) }
     var localPct by remember { mutableIntStateOf(percent.coerceIn(minPercent, 100)) }
     val currentOnPercentChange by rememberUpdatedState(onPercentChange)
+    val currentOnDragStateChanged by rememberUpdatedState(onDragStateChanged)
+    val currentOnIconClick by rememberUpdatedState(onIconClick)
+    val currentOnBadgeClick by rememberUpdatedState(onBadgeClick)
 
     LaunchedEffect(percent, dragging) {
         if (!dragging) {
@@ -208,8 +219,6 @@ private fun ExpressivePillSlider(
     )
     val valueText = if (muted) deckLabel("Mati", "Mute") else "$localPct%"
     val sliderDesc = "$title $valueText"
-    val iconDesc = deckLabel("Bisukan atau nyalakan suara", "Toggle mute")
-    val badgeDesc = deckLabel("Ubah preset kecerahan", "Cycle brightness preset")
     val barHeight = if (compact) 40.dp else 44.dp
 
     fun updateFromFraction(frac: Float, finished: Boolean) {
@@ -229,40 +238,71 @@ private fun ExpressivePillSlider(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
-            .semantics { contentDescription = sliderDesc }
+            .semantics {
+                role = Role.Button
+                contentDescription = sliderDesc
+            }
             .clip(CircleShape)
             .background(trackColor)
             .then(
                 if (interactive) {
-                    Modifier
-                        .pointerInput(minPercent) {
-                            detectTapGestures { offset ->
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val frac = (offset.x / w).coerceIn(0f, 1f)
-                                updateFromFraction(frac, true)
+                    Modifier.pointerInput(minPercent, leftHotspotPx, rightHotspotPx) {
+                        val slop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val downX = down.position.x
+                            val downY = down.position.y
+                            val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                            val inLeftZone = currentOnIconClick != null && downX <= leftHotspotPx
+                            val inRightZone = currentOnBadgeClick != null && downX >= (widthPx - rightHotspotPx)
+                            var movedBeyondSlop = !(inLeftZone || inRightZone)
+                            dragging = true
+                            currentOnDragStateChanged(true)
+                            try {
+                                if (movedBeyondSlop) {
+                                    updateFromFraction((downX / widthPx).coerceIn(0f, 1f), false)
+                                }
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    change.consume()
+                                    if (!movedBeyondSlop) {
+                                        val dx = abs(change.position.x - downX)
+                                        val dy = abs(change.position.y - downY)
+                                        if (dx > slop || dy > slop) {
+                                            movedBeyondSlop = true
+                                        }
+                                    }
+                                    if (movedBeyondSlop) {
+                                        updateFromFraction((change.position.x / widthPx).coerceIn(0f, 1f), false)
+                                    }
+                                }
+                                if (!movedBeyondSlop) {
+                                    if (inLeftZone) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnIconClick?.invoke()
+                                    } else if (inRightZone) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnBadgeClick?.invoke(localPct)
+                                    } else {
+                                        updateFromFraction((downX / widthPx).coerceIn(0f, 1f), true)
+                                    }
+                                } else {
+                                    currentOnPercentChange(localPct, true)
+                                }
+                            } finally {
+                                dragging = false
+                                currentOnDragStateChanged(false)
                             }
                         }
-                        .pointerInput(minPercent) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    dragging = true
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    updateFromFraction((offset.x / w).coerceIn(0f, 1f), false)
-                                },
-                                onDragEnd = {
-                                    dragging = false
-                                    currentOnPercentChange(localPct, true)
-                                },
-                                onDragCancel = {
-                                    dragging = false
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    updateFromFraction((change.position.x / w).coerceIn(0f, 1f), false)
-                                }
-                            )
-                        }
+                    }
                 } else {
                     Modifier
                 }
@@ -301,38 +341,6 @@ private fun ExpressivePillSlider(
                         clipRect(right = size.width * animatedFrac) {
                             this@drawWithContent.drawContent()
                         }
-                    }
-            )
-        }
-
-        // Invisible tap hotspots for icon mute & percentage preset cycling
-        if (interactive && onIconClick != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(width = 40.dp, height = barHeight)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = iconDesc
-                    }
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onIconClick()
-                    }
-            )
-        }
-        if (interactive && onBadgeClick != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(width = 56.dp, height = barHeight)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = badgeDesc
-                    }
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBadgeClick(localPct)
                     }
             )
         }

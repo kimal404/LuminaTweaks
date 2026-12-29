@@ -20,6 +20,7 @@ import android.widget.ImageView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -649,6 +651,51 @@ object LuminaArtworkManager {
     }
 }
 
+data class FullBleedLayout(
+    val childWidthPx: Float,
+    val childHeightPx: Float,
+    val maxPanX: Float,
+    val maxPanY: Float
+)
+
+fun computeFullBleedLayout(
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    mediaWidth: Int,
+    mediaHeight: Int,
+    rotationDegrees: Int,
+    zoom: Float
+): FullBleedLayout {
+    if (containerWidthPx <= 0f || containerHeightPx <= 0f || mediaWidth <= 0 || mediaHeight <= 0) {
+        return FullBleedLayout(
+            childWidthPx = containerWidthPx.coerceAtLeast(1f),
+            childHeightPx = containerHeightPx.coerceAtLeast(1f),
+            maxPanX = 0f,
+            maxPanY = 0f
+        )
+    }
+    val rotated = (((rotationDegrees % 360) + 360) % 360) % 180 != 0
+    val effW = if (rotated) mediaHeight.toFloat() else mediaWidth.toFloat()
+    val effH = if (rotated) mediaWidth.toFloat() else mediaHeight.toFloat()
+    val coverScale = maxOf(containerWidthPx / effW, containerHeightPx / effH)
+
+    // Size the child to its native unclipped aspect ratio so graphicsLayer pan/zoom/rotate never exposes cropped gaps.
+    val childWidthPx = mediaWidth.toFloat() * coverScale
+    val childHeightPx = mediaHeight.toFloat() * coverScale
+
+    val safeZoom = zoom.coerceAtLeast(1f)
+    val scaledEffW = effW * coverScale * safeZoom
+    val scaledEffH = effH * coverScale * safeZoom
+    val maxPanX = ((scaledEffW - containerWidthPx) * 0.5f).coerceAtLeast(0f)
+    val maxPanY = ((scaledEffH - containerHeightPx) * 0.5f).coerceAtLeast(0f)
+    return FullBleedLayout(
+        childWidthPx = childWidthPx,
+        childHeightPx = childHeightPx,
+        maxPanX = maxPanX,
+        maxPanY = maxPanY
+    )
+}
+
 fun computeFullBleedPanRange(
     containerWidthPx: Float,
     containerHeightPx: Float,
@@ -657,30 +704,15 @@ fun computeFullBleedPanRange(
     rotationDegrees: Int,
     zoom: Float
 ): Pair<Float, Float> {
-    if (containerWidthPx <= 0f || containerHeightPx <= 0f || mediaWidth <= 0 || mediaHeight <= 0) {
-        return 0f to 0f
-    }
-    val rotated = (((rotationDegrees % 360) + 360) % 360) % 180 != 0
-    val effW = if (rotated) mediaHeight.toFloat() else mediaWidth.toFloat()
-    val effH = if (rotated) mediaWidth.toFloat() else mediaHeight.toFloat()
-    val mediaAspect = effW / effH
-    val boxAspect = containerWidthPx / containerHeightPx
-
-    val baseW: Float
-    val baseH: Float
-    if (mediaAspect > boxAspect) {
-        baseH = containerHeightPx
-        baseW = containerHeightPx * mediaAspect
-    } else {
-        baseW = containerWidthPx
-        baseH = containerWidthPx / mediaAspect
-    }
-
-    val scaledW = baseW * zoom.coerceAtLeast(1f)
-    val scaledH = baseH * zoom.coerceAtLeast(1f)
-    val maxPanX = ((scaledW - containerWidthPx) * 0.5f).coerceAtLeast(0f)
-    val maxPanY = ((scaledH - containerHeightPx) * 0.5f).coerceAtLeast(0f)
-    return maxPanX to maxPanY
+    val layout = computeFullBleedLayout(
+        containerWidthPx = containerWidthPx,
+        containerHeightPx = containerHeightPx,
+        mediaWidth = mediaWidth,
+        mediaHeight = mediaHeight,
+        rotationDegrees = rotationDegrees,
+        zoom = zoom
+    )
+    return layout.maxPanX to layout.maxPanY
 }
 
 @Composable
@@ -699,7 +731,10 @@ fun FullBleedArtworkLayer(
 ) {
     val density = LocalDensity.current
 
-    BoxWithConstraints(modifier = modifier) {
+    BoxWithConstraints(
+        modifier = modifier.clipToBounds(),
+        contentAlignment = Alignment.Center
+    ) {
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
 
@@ -709,8 +744,8 @@ fun FullBleedArtworkLayer(
             is ArtworkMediaSource.LoopingVideo -> media.width to media.height
         }
 
-        val (maxPanX, maxPanY) = remember(boxW, boxH, mediaW, mediaH, rotationDegrees, zoom) {
-            computeFullBleedPanRange(
+        val layout = remember(boxW, boxH, mediaW, mediaH, rotationDegrees, zoom) {
+            computeFullBleedLayout(
                 containerWidthPx = boxW,
                 containerHeightPx = boxH,
                 mediaWidth = mediaW,
@@ -719,31 +754,19 @@ fun FullBleedArtworkLayer(
                 zoom = zoom
             )
         }
-
-        val rotated = (((rotationDegrees % 360) + 360) % 360) % 180 != 0
-        val baseExtraScale = if (rotated && boxW > 0f && boxH > 0f && mediaW > 0 && mediaH > 0) {
-            val origAspect = mediaW.toFloat() / mediaH.toFloat()
-            val rotAspect = mediaH.toFloat() / mediaW.toFloat()
-            val boxAspect = boxW / boxH
-            val origW = if (origAspect > boxAspect) boxH * origAspect else boxW
-            val origH = if (origAspect > boxAspect) boxH else boxW / origAspect
-            val targetW = if (rotAspect > boxAspect) boxH * rotAspect else boxW
-            val targetH = if (rotAspect > boxAspect) boxH else boxW / rotAspect
-            maxOf(targetW / origH, targetH / origW).coerceAtLeast(1f)
-        } else {
-            1f
-        }
+        val childWidthDp = with(density) { layout.childWidthPx.toDp() }
+        val childHeightDp = with(density) { layout.childHeightPx.toDp() }
+        val safeZoom = zoom.coerceAtLeast(1f)
 
         val transformModifier = Modifier
-            .fillMaxSize()
+            .requiredSize(width = childWidthDp, height = childHeightDp)
             .then(if (blurDp > 0.5f) Modifier.blur(blurDp.dp) else Modifier)
             .graphicsLayer {
-                val totalScale = zoom * baseExtraScale
-                scaleX = if (flipHorizontal) -totalScale else totalScale
-                scaleY = if (flipVertical) -totalScale else totalScale
+                scaleX = if (flipHorizontal) -safeZoom else safeZoom
+                scaleY = if (flipVertical) -safeZoom else safeZoom
                 rotationZ = rotationDegrees.toFloat()
-                translationX = offsetX.coerceIn(-1f, 1f) * maxPanX
-                translationY = offsetY.coerceIn(-1f, 1f) * maxPanY
+                translationX = offsetX.coerceIn(-1f, 1f) * layout.maxPanX
+                translationY = offsetY.coerceIn(-1f, 1f) * layout.maxPanY
                 alpha = effectiveAlpha.coerceIn(0f, 1f)
             }
 
@@ -752,7 +775,7 @@ fun FullBleedArtworkLayer(
                 Image(
                     bitmap = media.bitmap,
                     contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.FillBounds,
                     alignment = Alignment.Center,
                     modifier = transformModifier
                 )

@@ -162,8 +162,9 @@ internal fun DeckModePanel(
     onMusicSeek: (Long) -> Unit = {},
     onOpenMusicApp: () -> Unit = {},
     onBrightnessChanged: (Int, Boolean) -> Unit = { _, _ -> },
-    onVolumeChanged: (Int) -> Unit = {},
+    onVolumeChanged: (Int, Boolean) -> Unit = { _, _ -> },
     onToggleMute: () -> Unit = {},
+    onSliderDragStateChanged: (Boolean) -> Unit = {},
     onToggleScreenRecord: () -> Unit = {},
     onTogglePauseScreenRecord: () -> Unit = {},
     onToggleBenchmarkRecord: () -> Unit = {}
@@ -326,7 +327,8 @@ internal fun DeckModePanel(
                             compact = isCompact,
                             onBrightnessChanged = onBrightnessChanged,
                             onVolumeChanged = onVolumeChanged,
-                            onToggleMute = onToggleMute
+                            onToggleMute = onToggleMute,
+                            onDragStateChanged = onSliderDragStateChanged
                         )
                         else -> BentoGroup(
                             keys = listOf(block.key),

@@ -35,6 +35,7 @@ import java.util.Date
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import android.view.Choreographer
 import android.view.Display
 import android.view.Gravity
@@ -274,6 +275,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var lastSliderInteractionMs = 0L
     private var lastNonZeroVolumePct = 50
     private var brightnessApplyJob: Job? = null
+    private var volumeApplyJob: Job? = null
     private var lastValidFps = 0
     private var lastValidFpsMs = 0L
     private var lastCpuPercent = 0
@@ -570,9 +572,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                         selectedRrHz = snapshot.selectedRrHz,
                         rrPerApp = snapshot.rrPerApp,
                         gamePackage = snapshot.gamePackage,
-                        brightnessPercent = if (now - lastSliderInteractionMs > 1_200L) snapshot.brightnessPercent else uiState.value.brightnessPercent,
-                        volumePercent = if (now - lastSliderInteractionMs > 1_200L) snapshot.volumePercent else uiState.value.volumePercent,
-                        volumeMuted = if (now - lastSliderInteractionMs > 1_200L) snapshot.volumeMuted else uiState.value.volumeMuted,
+                        brightnessPercent = if (now - lastSliderInteractionMs > 1_800L) snapshot.brightnessPercent else uiState.value.brightnessPercent,
+                        volumePercent = if (now - lastSliderInteractionMs > 1_800L) snapshot.volumePercent else uiState.value.volumePercent,
+                        volumeMuted = if (now - lastSliderInteractionMs > 1_800L) snapshot.volumeMuted else uiState.value.volumeMuted,
                         dndEnabled = snapshot.dndEnabled,
                         autoBrightnessLocked = snapshot.autoBrightnessLocked,
                         rotationLocked = snapshot.rotationLocked,
@@ -736,10 +738,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val profileProp = DeviceUtil.readSystemProperty("sys.lumina.profile") ?: "Balanced"
         val overrideProp = DeviceUtil.readSystemProperty("sys.lumina.profile_override") ?: "Auto"
 
-        val rawBrightness = runCatching {
-            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
-        }.getOrDefault(128)
-        val brightnessPct = ((rawBrightness * 100f) / 255f).roundToInt().coerceIn(5, 100)
+        val brightnessPct = readSystemBrightnessPercent()
 
         val am = getSystemService(AudioManager::class.java)
         val maxVol = am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
@@ -1637,33 +1636,98 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
     }
 
+    private fun resolveMaxBrightnessInt(): Int {
+        val resId = resources.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
+        val resMax = if (resId != 0) {
+            runCatching { resources.getInteger(resId) }.getOrDefault(255)
+        } else {
+            255
+        }
+        return resMax.coerceAtLeast(255)
+    }
+
+    private fun readSystemBrightnessPercent(): Int {
+        val floatVal = runCatching {
+            Settings.System.getFloat(contentResolver, "screen_brightness_float", -1f)
+        }.getOrDefault(-1f)
+        if (floatVal in 0f..1f) {
+            return (floatVal * 100f).roundToInt().coerceIn(5, 100)
+        }
+        val maxInt = resolveMaxBrightnessInt()
+        val raw = runCatching {
+            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, maxInt / 2)
+        }.getOrDefault(maxInt / 2)
+        return ((raw.toFloat() / maxInt.toFloat()) * 100f).roundToInt().coerceIn(5, 100)
+    }
+
     private fun setBrightnessPercent(percent: Int, commit: Boolean) {
         val clamped = percent.coerceIn(5, 100)
         lastSliderInteractionMs = System.currentTimeMillis()
-        uiState.value = uiState.value.copy(brightnessPercent = clamped)
+        val fraction = (clamped / 100f).coerceIn(0.05f, 1f)
+        val fracStr = String.format(Locale.US, "%.4f", fraction)
+        val maxInt = resolveMaxBrightnessInt()
+        val minInt = (maxInt * 0.02f).roundToInt().coerceAtLeast(1)
+        val sysVal = (fraction * maxInt.toFloat()).roundToInt().coerceIn(minInt, maxInt)
+        val hasFloatSetting = runCatching {
+            Settings.System.getFloat(contentResolver, "screen_brightness_float", -1f) in 0f..1f
+        }.getOrDefault(false)
+        val isAutoBrightness = runCatching {
+            Settings.System.getInt(
+                contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        }.getOrDefault(false)
 
-        val fraction = clamped / 100f
-        val sysVal = (fraction * 255f).roundToInt().coerceIn(10, 255)
-        runCatching {
-            if (Settings.System.canWrite(this)) {
-                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, sysVal)
+        uiState.value = uiState.value.copy(
+            brightnessPercent = clamped,
+            autoBrightnessLocked = if (isAutoBrightness) true else uiState.value.autoBrightnessLocked
+        )
+
+        val wroteDirect = runCatching {
+            if (!Settings.System.canWrite(this)) return@runCatching false
+            if (isAutoBrightness) {
+                Settings.System.putInt(
+                    contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
             }
+            if (hasFloatSetting) {
+                Settings.System.putFloat(contentResolver, "screen_brightness_float", fraction)
+            }
+            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, sysVal)
+        }.getOrElse { err ->
+            Log.w("GameDeckService", "Direct brightness write failed: ${err.message}")
+            false
         }
 
+        if (wroteDirect && !isAutoBrightness && !commit) return
+
         brightnessApplyJob?.cancel()
-        if (commit) {
-            serviceScope.launch(Dispatchers.IO) {
-                runCatching { RootUtil.runAsRoot("cmd display set-brightness $fraction") }
+        brightnessApplyJob = serviceScope.launch(Dispatchers.IO) {
+            if (!commit) delay(28L)
+            lastSliderInteractionMs = System.currentTimeMillis()
+            val modePrefix = if (isAutoBrightness) {
+                "settings put --user current system screen_brightness_mode 0; "
+            } else {
+                ""
             }
-        } else {
-            brightnessApplyJob = serviceScope.launch(Dispatchers.IO) {
-                delay(35L)
-                runCatching { RootUtil.runAsRoot("cmd display set-brightness $fraction") }
+            val floatFallback = if (hasFloatSetting) {
+                "settings put --user current system screen_brightness_float $fracStr; "
+            } else {
+                ""
+            }
+            val cmd = "${modePrefix}cmd display set-brightness $fracStr 2>/dev/null || " +
+                "(${floatFallback}settings put --user current system screen_brightness $sysVal)"
+            val ok = runCatching { RootUtil.runAsRoot(cmd) }.getOrDefault(false)
+            if (!ok) {
+                Log.w("GameDeckService", "Root brightness fallback failed for $clamped% (wroteDirect=$wroteDirect)")
             }
         }
     }
 
-    private fun setVolumePercent(percent: Int) {
+    private fun setVolumePercent(percent: Int, commit: Boolean) {
         val clamped = percent.coerceIn(0, 100)
         lastSliderInteractionMs = System.currentTimeMillis()
         if (clamped > 0) {
@@ -1676,17 +1740,39 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         val am = getSystemService(AudioManager::class.java) ?: return
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val targetVol = ((clamped / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
-        runCatching {
+        val directOk = runCatching {
+            if (targetVol > 0 && am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            }
             am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+            val actual = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            actual == targetVol && (targetVol == 0 || !am.isStreamMute(AudioManager.STREAM_MUSIC))
+        }.getOrElse { err ->
+            Log.w("GameDeckService", "Direct volume write failed: ${err.message}")
+            false
+        }
+
+        if (!directOk) {
+            volumeApplyJob?.cancel()
+            volumeApplyJob = serviceScope.launch(Dispatchers.IO) {
+                if (!commit) delay(28L)
+                lastSliderInteractionMs = System.currentTimeMillis()
+                val cmd = "cmd media_session volume --stream 3 --set $targetVol 2>/dev/null || " +
+                    "media volume --stream 3 --set $targetVol 2>/dev/null"
+                val ok = runCatching { RootUtil.runAsRoot(cmd) }.getOrDefault(false)
+                if (!ok) {
+                    Log.w("GameDeckService", "Root volume fallback failed for targetVol=$targetVol")
+                }
+            }
         }
     }
 
     private fun toggleVolumeMute() {
         val currentlyMuted = uiState.value.volumeMuted || uiState.value.volumePercent == 0
         if (currentlyMuted) {
-            setVolumePercent(lastNonZeroVolumePct.coerceIn(15, 100))
+            setVolumePercent(lastNonZeroVolumePct.coerceIn(15, 100), true)
         } else {
-            setVolumePercent(0)
+            setVolumePercent(0, true)
         }
     }
 

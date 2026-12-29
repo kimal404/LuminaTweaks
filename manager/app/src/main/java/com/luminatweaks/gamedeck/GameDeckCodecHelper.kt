@@ -2,10 +2,12 @@ package com.luminatweaks.gamedeck
 
 import com.luminatweaks.R
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 import kotlin.math.roundToInt
 
@@ -19,19 +21,36 @@ internal object GameDeckCodecHelper {
     val FPS_CHOICES = listOf(30, 60, 90, 120)
 
     fun resolveTargetSize(context: Context, maxShortSide: Int?): Pair<Int, Int> {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        val (rawW, rawH) = if (wm != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val b = wm.currentWindowMetrics.bounds
-                b.width() to b.height()
-            } else {
+        val dm = DisplayMetrics()
+        val gotRealDisplay = runCatching {
+            val dispMgr = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            val disp = dispMgr?.getDisplay(Display.DEFAULT_DISPLAY)
+            if (disp != null) {
                 @Suppress("DEPRECATION")
-                val dm = DisplayMetrics().also { wm.defaultDisplay.getRealMetrics(it) }
-                dm.widthPixels to dm.heightPixels
+                disp.getRealMetrics(dm)
+                dm.widthPixels > 0 && dm.heightPixels > 0
+            } else {
+                false
             }
-        } else {
-            val dm = context.resources.displayMetrics
+        }.getOrDefault(false)
+
+        val (rawW, rawH) = if (gotRealDisplay) {
             dm.widthPixels to dm.heightPixels
+        } else {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            if (wm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val b = wm.maximumWindowMetrics.bounds
+                    b.width() to b.height()
+                } else {
+                    @Suppress("DEPRECATION")
+                    wm.defaultDisplay.getRealMetrics(dm)
+                    dm.widthPixels to dm.heightPixels
+                }
+            } else {
+                val resDm = context.resources.displayMetrics
+                resDm.widthPixels to resDm.heightPixels
+            }
         }
 
         val w = rawW.coerceAtLeast(320)
@@ -45,8 +64,8 @@ internal object GameDeckCodecHelper {
             shortSide
         }
         val scale = targetShortRaw.toFloat() / shortSide.toFloat()
-        val alignedShort = align16(targetShortRaw)
-        val alignedLong = align16((longSide * scale).roundToInt()).coerceAtLeast(alignedShort)
+        val alignedShort = alignDown16(targetShortRaw)
+        val alignedLong = alignDown16((longSide * scale).roundToInt()).coerceAtLeast(alignedShort)
 
         return if (w >= h) alignedLong to alignedShort else alignedShort to alignedLong
     }
@@ -112,8 +131,6 @@ internal object GameDeckCodecHelper {
         }
     }
 
-    private fun align16(value: Int): Int {
-        val rounded = ((value + 8) / 16) * 16
-        return rounded.coerceAtLeast(16)
-    }
+    private fun alignDown16(value: Int): Int =
+        (value and 15.inv()).coerceAtLeast(320)
 }

@@ -14,19 +14,22 @@ import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
-import android.media.MediaExtractor
+import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.media.MediaRecorder
 import android.media.MediaScannerConnection
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.luminatweaks.MainActivity
@@ -48,6 +51,8 @@ import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class GameDeckRecordNotice(
@@ -70,6 +75,11 @@ class GameDeckRecordService : Service() {
         private const val TAG = "GameDeckRecordService"
         private const val NOTIFICATION_ID = 4072
         private const val CHANNEL_ID = "lumina_gamedeck_record"
+        private const val AAC_SAMPLES_PER_FRAME = 1024L
+        private const val AUDIO_FORMAT_TIMEOUT_MS = 1_200L
+        private const val VIDEO_EOS_TIMEOUT_MS = 2_500L
+        private const val MAX_PENDING_VIDEO_SAMPLES = 240
+        private const val MIN_PTS_STEP_US = 1_000L
 
         const val ACTION_START = "com.luminatweaks.gamedeck.RECORD_START"
         const val ACTION_TOGGLE_PAUSE = "com.luminatweaks.gamedeck.RECORD_TOGGLE_PAUSE"
@@ -132,18 +142,29 @@ class GameDeckRecordService : Service() {
         }
     }
 
+    private sealed interface MuxEvent {
+        data class VideoFormat(val format: MediaFormat) : MuxEvent
+        data class AudioFormat(val format: MediaFormat) : MuxEvent
+        data class VideoSample(val data: ByteArray, val ptsUs: Long, val isKeyFrame: Boolean) : MuxEvent
+        data class AudioSample(val data: ByteArray) : MuxEvent
+        data object AudioUnavailable : MuxEvent
+        data object CheckStart : MuxEvent
+        data object Finish : MuxEvent
+    }
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var mediaRecorder: MediaRecorder? = null
+    private var videoCodec: MediaCodec? = null
+    private var inputSurface: Surface? = null
     private var audioCapture: GameDeckAudioCapture? = null
+    private var videoDrainThread: Thread? = null
+    private var muxerThread: Thread? = null
+    private var muxerQueue: LinkedBlockingQueue<MuxEvent>? = null
 
-    private var tempVideoFile: File? = null
-    private var tempAudioFile: File? = null
-    private var tempFinalFile: File? = null
-
+    private var tempOutputFile: File? = null
     private var timerJob: Job? = null
     private var accumulatedMs = 0L
     private var segmentStartMs = 0L
@@ -151,6 +172,8 @@ class GameDeckRecordService : Service() {
     private var activeFps = 60
 
     private val stopping = AtomicBoolean(false)
+    private val stopRequested = AtomicBoolean(false)
+    private val muxWriteFailed = AtomicBoolean(false)
 
     @Volatile
     private var recordingActive = false
@@ -159,7 +182,19 @@ class GameDeckRecordService : Service() {
     private var paused = false
 
     @Volatile
+    private var awaitingResumeKeyFrame = false
+
+    @Volatile
+    private var muxStartedWithVideo = false
+
+    @Volatile
     private var destroyed = false
+
+    @Volatile
+    private var videoSamplesWritten = 0L
+
+    @Volatile
+    private var audioSamplesWritten = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -230,29 +265,73 @@ class GameDeckRecordService : Service() {
                 }
             }
             projectionCallback = callback
-            projection.registerCallback(callback, null)
+            projection.registerCallback(callback, Handler(Looper.getMainLooper()))
 
             val (targetWidth, targetHeight) = GameDeckCodecHelper.resolveTargetSize(this, quality.maxShortSide)
             val densityDpi = resources.displayMetrics.densityDpi
             val bitrateBps = bitrateMbps * 1_000_000
-            val stamp = System.currentTimeMillis()
-            val videoFile = File(cacheDir, "lumina_rec_v_$stamp.mp4")
-            val audioFile = File(cacheDir, "lumina_rec_a_$stamp.mp4")
-            val finalFile = File(cacheDir, "lumina_rec_f_$stamp.mp4")
-            tempVideoFile = videoFile
-            tempAudioFile = audioFile
-            tempFinalFile = finalFile
+            val outFile = File(cacheDir, "lumina_rec_${System.currentTimeMillis()}.mp4")
+            if (outFile.exists()) outFile.delete()
+            tempOutputFile = outFile
 
-            val (recorder, actualFps) = prepareRecorderWithFallback(
+            val (codec, surface, actualFps) = prepareVideoEncoder(
                 width = targetWidth,
                 height = targetHeight,
                 preferredFps = requestedFps,
-                bitrateBps = bitrateBps,
-                outputFile = videoFile
+                bitrateBps = bitrateBps
             )
-            mediaRecorder = recorder
+            videoCodec = codec
+            inputSurface = surface
             activeQualityLabel = quality.label
             activeFps = actualFps
+
+            Log.i(
+                TAG,
+                "Starting record encoder=${codec.name} size=${targetWidth}x${targetHeight} fps=$actualFps bitrate=${bitrateMbps}Mbps audio=$effectiveAudio"
+            )
+
+            stopRequested.set(false)
+            stopping.set(false)
+            muxWriteFailed.set(false)
+            muxStartedWithVideo = false
+            paused = false
+            awaitingResumeKeyFrame = false
+            videoSamplesWritten = 0L
+            audioSamplesWritten = 0L
+
+            val queue = LinkedBlockingQueue<MuxEvent>(320)
+            muxerQueue = queue
+            val expectAudio = effectiveAudio != ScreenRecordAudioMode.OFF
+
+            startMuxerWriter(queue, outFile, expectAudio)
+
+            // Start the encoder before creating the VirtualDisplay so early frames land on an active input surface.
+            codec.start()
+
+            startVideoDrainThread(codec, queue, actualFps)
+
+            var audioStarted = false
+            if (expectAudio) {
+                val capture = GameDeckAudioCapture(
+                    mediaProjection = projection,
+                    mode = effectiveAudio,
+                    onFormatReady = { fmt ->
+                        queue.offer(MuxEvent.AudioFormat(fmt))
+                    },
+                    onEncodedSample = { data, _ ->
+                        if (!stopRequested.get()) {
+                            queue.offer(MuxEvent.AudioSample(data), 50L, TimeUnit.MILLISECONDS)
+                        }
+                    }
+                )
+                audioStarted = capture.start()
+                if (audioStarted) {
+                    audioCapture = capture
+                } else {
+                    Log.w(TAG, "Audio capture unavailable; continuing video-only")
+                    queue.offer(MuxEvent.AudioUnavailable)
+                }
+            }
 
             virtualDisplay = projection.createVirtualDisplay(
                 "LuminaGameDeckRecord",
@@ -260,32 +339,16 @@ class GameDeckRecordService : Service() {
                 targetHeight,
                 densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                recorder.surface,
+                surface,
                 null,
                 null
             )
             if (virtualDisplay == null) {
-                throw IllegalStateException("VirtualDisplay gagal dibuat")
+                throw IllegalStateException("VirtualDisplay unavailable")
             }
 
-            if (effectiveAudio != ScreenRecordAudioMode.OFF) {
-                val capture = GameDeckAudioCapture(
-                    mediaProjection = projection,
-                    mode = effectiveAudio,
-                    outputFile = audioFile
-                )
-                if (capture.start()) {
-                    audioCapture = capture
-                } else {
-                    Log.w(TAG, "Audio capture unavailable; continuing video-only")
-                }
-            }
-
-            recorder.start()
             accumulatedMs = 0L
             segmentStartMs = SystemClock.elapsedRealtime()
-            paused = false
-            stopping.set(false)
             recordingActive = true
 
             _sessionState.update {
@@ -308,96 +371,379 @@ class GameDeckRecordService : Service() {
         }
     }
 
-    private fun prepareRecorderWithFallback(
+    private data class PreparedEncoder(
+        val codec: MediaCodec,
+        val surface: Surface,
+        val fps: Int
+    )
+
+    private fun prepareVideoEncoder(
         width: Int,
         height: Int,
         preferredFps: Int,
-        bitrateBps: Int,
-        outputFile: File
-    ): Pair<MediaRecorder, Int> {
-        val candidates = buildList {
+        bitrateBps: Int
+    ): PreparedEncoder {
+        val fpsCandidates = buildList {
             add(preferredFps)
             if (preferredFps > 90) add(90)
             if (preferredFps > 60) add(60)
+            if (preferredFps > 30) add(30)
         }
         var lastError: Exception? = null
-        for (fps in candidates) {
-            try {
-                return createPreparedRecorder(width, height, fps, bitrateBps, outputFile) to fps
-            } catch (e: Exception) {
-                lastError = e
-                Log.w(TAG, "MediaRecorder prepare failed at ${fps}fps", e)
-                runCatching { outputFile.delete() }
+        for (fps in fpsCandidates) {
+            val profiles = listOf(
+                buildVideoFormat(width, height, fps, bitrateBps, tuned = true),
+                buildVideoFormat(width, height, fps, bitrateBps, tuned = false)
+            )
+            for (format in profiles) {
+                var codec: MediaCodec? = null
+                var surface: Surface? = null
+                try {
+                    codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    surface = codec.createInputSurface()
+                    val name = runCatching { codec.name }.getOrDefault("unknown")
+                    if (name.startsWith("c2.android.") || name.startsWith("OMX.google.") || name.contains(".sw.", ignoreCase = true)) {
+                        Log.w(TAG, "Using software AVC encoder: $name")
+                    }
+                    return PreparedEncoder(codec, surface, fps)
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "AVC encoder configure failed at ${width}x${height}@${fps}fps: ${e.message}")
+                    runCatching { surface?.release() }
+                    runCatching { codec?.release() }
+                }
             }
         }
-        throw lastError ?: IllegalStateException("MediaRecorder prepare failed")
+        throw lastError ?: IllegalStateException("AVC encoder init failed")
     }
 
-    private fun createPreparedRecorder(
+    private fun buildVideoFormat(
         width: Int,
         height: Int,
         fps: Int,
         bitrateBps: Int,
-        outputFile: File
-    ): MediaRecorder {
-        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(this)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
-        }
-        try {
-            recorder.apply {
-                setVideoSource(MediaRecorder.VideoSource.SURFACE)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setOutputFile(outputFile.absolutePath)
-                setVideoSize(width, height)
-                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                setVideoEncodingBitRate(bitrateBps)
-                setVideoFrameRate(fps)
-                prepare()
+        tuned: Boolean
+    ): MediaFormat {
+        val framePeriodUs = (1_000_000L / fps.coerceAtLeast(15)).coerceAtLeast(8_333L)
+        return MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps.coerceAtLeast(1_000_000))
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, framePeriodUs)
+            if (tuned) {
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                setInteger(MediaFormat.KEY_PRIORITY, 1)
+                setFloat("max-fps-to-encoder", fps.toFloat())
             }
-            return recorder
-        } catch (e: Exception) {
-            runCatching { recorder.reset() }
-            runCatching { recorder.release() }
-            throw e
+        }
+    }
+
+    private fun startVideoDrainThread(
+        codec: MediaCodec,
+        queue: LinkedBlockingQueue<MuxEvent>,
+        fps: Int
+    ) {
+        val framePeriodUs = (1_000_000L / fps.coerceAtLeast(15)).coerceAtLeast(8_333L)
+        videoDrainThread = Thread({
+            val info = MediaCodec.BufferInfo()
+            var eosSignaled = false
+            var eosDeadlineMs = 0L
+            var basePtsUs: Long? = null
+            var pausedOffsetUs = 0L
+            var lastVideoPtsUs = -1L
+
+            try {
+                while (true) {
+                    if (stopRequested.get() && !eosSignaled) {
+                        eosSignaled = true
+                        eosDeadlineMs = SystemClock.elapsedRealtime() + VIDEO_EOS_TIMEOUT_MS
+                        runCatching { codec.signalEndOfInputStream() }
+                            .onFailure { Log.w(TAG, "signalEndOfInputStream warning: ${it.message}") }
+                    }
+                    if (eosSignaled && SystemClock.elapsedRealtime() >= eosDeadlineMs) {
+                        Log.w(TAG, "Video encoder EOS timeout reached; finalizing stream")
+                        break
+                    }
+
+                    val outIndex = try {
+                        codec.dequeueOutputBuffer(info, 50_000L)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Video dequeueOutputBuffer ended: ${e.message}")
+                        break
+                    }
+
+                    when {
+                        outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            queue.offer(MuxEvent.CheckStart)
+                            if (eosSignaled && basePtsUs == null) break
+                        }
+                        outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            queue.offer(MuxEvent.VideoFormat(codec.outputFormat))
+                        }
+                        outIndex >= 0 -> {
+                            val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            val isKeyFrame = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            val isEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+
+                            if (!isConfig && info.size > 0 && !paused) {
+                                val rawPts = info.presentationTimeUs
+                                val shouldEmit = if (awaitingResumeKeyFrame) {
+                                    if (isKeyFrame) {
+                                        awaitingResumeKeyFrame = false
+                                        val base = basePtsUs
+                                        if (base != null && lastVideoPtsUs >= 0L) {
+                                            pausedOffsetUs = (rawPts - base) - (lastVideoPtsUs + framePeriodUs)
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    true
+                                }
+
+                                if (shouldEmit) {
+                                    val buffer = codec.getOutputBuffer(outIndex)
+                                    if (buffer != null) {
+                                        buffer.position(info.offset)
+                                        buffer.limit(info.offset + info.size)
+                                        val packet = ByteArray(info.size)
+                                        buffer.get(packet)
+
+                                        val base = basePtsUs ?: rawPts.also { basePtsUs = it }
+                                        var relPts = (rawPts - base - pausedOffsetUs).coerceAtLeast(0L)
+                                        if (relPts <= lastVideoPtsUs) {
+                                            relPts = lastVideoPtsUs + MIN_PTS_STEP_US
+                                        }
+                                        lastVideoPtsUs = relPts
+                                        queue.offer(
+                                            MuxEvent.VideoSample(packet, relPts, isKeyFrame),
+                                            200L,
+                                            TimeUnit.MILLISECONDS
+                                        )
+                                    }
+                                }
+                            }
+
+                            runCatching { codec.releaseOutputBuffer(outIndex, false) }
+                            if (isEos) break
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Video drain loop crashed", e)
+            }
+        }, "Lumina-VideoDrain").apply {
+            priority = Thread.NORM_PRIORITY + 1
+            start()
+        }
+    }
+
+    private fun startMuxerWriter(
+        queue: LinkedBlockingQueue<MuxEvent>,
+        outputFile: File,
+        initialExpectAudio: Boolean
+    ) {
+        muxerThread = Thread({
+            val activeMuxer = try {
+                MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            } catch (e: Exception) {
+                Log.e(TAG, "MediaMuxer init failed", e)
+                muxWriteFailed.set(true)
+                stopRequested.set(true)
+                return@Thread
+            }
+            var videoTrack = -1
+            var audioTrack = -1
+            var expectAudio = initialExpectAudio
+            var started = false
+            var videoFormatAtMs = 0L
+            var videoAnchored = false
+            var lastVideoPts = -1L
+            var audioFramesWritten = 0L
+            val pendingVideo = ArrayDeque<MuxEvent.VideoSample>(MAX_PENDING_VIDEO_SAMPLES)
+            val info = MediaCodec.BufferInfo()
+            val bufCapacity = 1024 * 1024
+            var writeBuf = ByteBuffer.allocateDirect(bufCapacity)
+
+            fun ensureBuffer(size: Int): ByteBuffer {
+                if (writeBuf.capacity() < size) {
+                    writeBuf = ByteBuffer.allocateDirect(size)
+                }
+                writeBuf.clear()
+                return writeBuf
+            }
+
+            fun writeVideoSample(sample: MuxEvent.VideoSample) {
+                if (!started || videoTrack < 0 || muxWriteFailed.get()) return
+                if (!videoAnchored && !sample.isKeyFrame) return
+                val pts = if (sample.ptsUs <= lastVideoPts) lastVideoPts + MIN_PTS_STEP_US else sample.ptsUs
+                lastVideoPts = pts
+                videoAnchored = true
+                val target = ensureBuffer(sample.data.size)
+                target.put(sample.data)
+                target.flip()
+                info.set(
+                    0,
+                    sample.data.size,
+                    pts,
+                    if (sample.isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                )
+                runCatching {
+                    activeMuxer.writeSampleData(videoTrack, target, info)
+                    videoSamplesWritten++
+                }.onFailure { err ->
+                    if (!muxWriteFailed.getAndSet(true)) {
+                        Log.e(TAG, "MediaMuxer write video failed", err)
+                        stopRequested.set(true)
+                    }
+                }
+            }
+
+            fun tryStart() {
+                if (started || videoTrack < 0) return
+                val audioReady = !expectAudio ||
+                    audioTrack >= 0 ||
+                    (videoFormatAtMs > 0L && SystemClock.elapsedRealtime() - videoFormatAtMs >= AUDIO_FORMAT_TIMEOUT_MS)
+                if (!audioReady) return
+                if (expectAudio && audioTrack < 0) {
+                    Log.w(TAG, "Audio format timeout; continuing video-only")
+                    expectAudio = false
+                }
+                runCatching {
+                    activeMuxer.start()
+                    started = true
+                    muxStartedWithVideo = true
+                }.onFailure { err ->
+                    Log.e(TAG, "MediaMuxer.start() failed", err)
+                    muxWriteFailed.set(true)
+                    stopRequested.set(true)
+                    return
+                }
+                while (pendingVideo.isNotEmpty()) {
+                    writeVideoSample(pendingVideo.removeFirst())
+                }
+            }
+
+            try {
+                while (true) {
+                    val event = queue.poll(100L, TimeUnit.MILLISECONDS)
+                    if (event == null) {
+                        tryStart()
+                        continue
+                    }
+                    when (event) {
+                        is MuxEvent.VideoFormat -> {
+                            if (videoTrack < 0 && !started) {
+                                videoTrack = activeMuxer.addTrack(event.format)
+                                videoFormatAtMs = SystemClock.elapsedRealtime()
+                                tryStart()
+                            }
+                        }
+                        is MuxEvent.AudioFormat -> {
+                            if (audioTrack < 0 && !started) {
+                                audioTrack = activeMuxer.addTrack(event.format)
+                                tryStart()
+                            }
+                        }
+                        MuxEvent.AudioUnavailable -> {
+                            expectAudio = false
+                            tryStart()
+                        }
+                        MuxEvent.CheckStart -> {
+                            tryStart()
+                        }
+                        is MuxEvent.VideoSample -> {
+                            tryStart()
+                            if (started) {
+                                writeVideoSample(event)
+                            } else {
+                                if (pendingVideo.size >= MAX_PENDING_VIDEO_SAMPLES) {
+                                    pendingVideo.removeFirst()
+                                }
+                                pendingVideo.addLast(event)
+                            }
+                        }
+                        is MuxEvent.AudioSample -> {
+                            if (started && audioTrack >= 0 && videoAnchored && !muxWriteFailed.get()) {
+                                val pts = (audioFramesWritten * AAC_SAMPLES_PER_FRAME * 1_000_000L) /
+                                    GameDeckAudioCapture.SAMPLE_RATE.toLong()
+                                audioFramesWritten++
+                                val target = ensureBuffer(event.data.size)
+                                target.put(event.data)
+                                target.flip()
+                                info.set(0, event.data.size, pts, 0)
+                                runCatching {
+                                    activeMuxer.writeSampleData(audioTrack, target, info)
+                                    audioSamplesWritten++
+                                }.onFailure { err ->
+                                    if (!muxWriteFailed.getAndSet(true)) {
+                                        Log.e(TAG, "MediaMuxer write audio failed", err)
+                                        stopRequested.set(true)
+                                    }
+                                }
+                            }
+                        }
+                        MuxEvent.Finish -> break
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Muxer writer error", e)
+                muxWriteFailed.set(true)
+            } finally {
+                pendingVideo.clear()
+                if (started) {
+                    runCatching { activeMuxer.stop() }
+                        .onFailure { Log.w(TAG, "MediaMuxer.stop() warning: ${it.message}") }
+                }
+                runCatching { activeMuxer.release() }
+                Log.i(
+                    TAG,
+                    "Muxer closed started=$started videoFrames=$videoSamplesWritten audioFrames=$audioSamplesWritten failed=${muxWriteFailed.get()}"
+                )
+            }
+        }, "Lumina-MuxWriter").apply {
+            start()
         }
     }
 
     private fun handleTogglePause() {
         if (!recordingActive || stopping.get()) return
-        val recorder = mediaRecorder ?: return
         val now = SystemClock.elapsedRealtime()
         if (!paused) {
-            runCatching {
-                recorder.pause()
-                audioCapture?.setPaused(true)
-                accumulatedMs += (now - segmentStartMs).coerceAtLeast(0L)
-                paused = true
-                _sessionState.update {
-                    it.copy(
-                        isPaused = true,
-                        elapsedSec = (accumulatedMs / 1000L).toInt().coerceAtLeast(0)
-                    )
-                }
-                updateNotification(deckText(this, "Rekaman dijeda · ${formatRecordDuration((accumulatedMs / 1000L).toInt())}", "Recording paused · ${formatRecordDuration((accumulatedMs / 1000L).toInt())}"))
-            }.onFailure { e ->
-                Log.w(TAG, "MediaRecorder.pause() failed", e)
-                emitNotice(deckText(this, "Jeda tidak didukung perangkat ini", "Pause not supported on this device"), "error")
+            paused = true
+            audioCapture?.setPaused(true)
+            accumulatedMs += (now - segmentStartMs).coerceAtLeast(0L)
+            _sessionState.update {
+                it.copy(
+                    isPaused = true,
+                    elapsedSec = (accumulatedMs / 1000L).toInt().coerceAtLeast(0)
+                )
             }
+            updateNotification(
+                deckText(
+                    this,
+                    "Rekaman dijeda · ${formatRecordDuration((accumulatedMs / 1000L).toInt())}",
+                    "Recording paused · ${formatRecordDuration((accumulatedMs / 1000L).toInt())}"
+                )
+            )
         } else {
-            runCatching {
-                recorder.resume()
-                audioCapture?.setPaused(false)
-                segmentStartMs = now
-                paused = false
-                _sessionState.update { it.copy(isPaused = false) }
-                updateNotification(deckText(this, "Merekam $activeQualityLabel · $activeFps FPS", "Recording $activeQualityLabel · $activeFps FPS"))
-            }.onFailure { e ->
-                Log.w(TAG, "MediaRecorder.resume() failed", e)
-                emitNotice(deckText(this, "Gagal melanjutkan rekaman", "Failed to resume recording"), "error")
+            awaitingResumeKeyFrame = true
+            videoCodec?.let { codec ->
+                runCatching {
+                    val sync = Bundle().apply {
+                        putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+                    }
+                    codec.setParameters(sync)
+                }
             }
+            audioCapture?.setPaused(false)
+            segmentStartMs = now
+            paused = false
+            _sessionState.update { it.copy(isPaused = false) }
+            updateNotification(deckText(this, "Merekam $activeQualityLabel · $activeFps FPS", "Recording $activeQualityLabel · $activeFps FPS"))
         }
     }
 
@@ -453,17 +799,30 @@ class GameDeckRecordService : Service() {
                 delay(750L - totalActiveMs)
             }
 
-            runCatching { mediaRecorder?.stop() }
-                .onFailure { Log.w(TAG, "MediaRecorder.stop() warning: ${it.message}") }
-            runCatching { mediaRecorder?.reset() }
-            runCatching { mediaRecorder?.release() }
-            mediaRecorder = null
+            stopRequested.set(true)
 
             runCatching { virtualDisplay?.release() }
             virtualDisplay = null
 
             runCatching { audioCapture?.stop() }
             audioCapture = null
+
+            runCatching { videoDrainThread?.join(VIDEO_EOS_TIMEOUT_MS + 1_500L) }
+            videoDrainThread = null
+
+            muxerQueue?.let { q ->
+                runCatching { q.put(MuxEvent.Finish) }
+            }
+            runCatching { muxerThread?.join(3_000L) }
+            muxerThread = null
+            muxerQueue = null
+
+            runCatching { videoCodec?.stop() }
+            runCatching { videoCodec?.release() }
+            videoCodec = null
+
+            runCatching { inputSurface?.release() }
+            inputSurface = null
 
             projectionCallback?.let { cb ->
                 runCatching { mediaProjection?.unregisterCallback(cb) }
@@ -472,17 +831,23 @@ class GameDeckRecordService : Service() {
             runCatching { mediaProjection?.stop() }
             mediaProjection = null
 
-            val videoFile = tempVideoFile
-            val audioFile = tempAudioFile
+            val outFile = tempOutputFile
             var saved = false
             try {
-                if (videoFile != null && videoFile.exists() && videoFile.length() > 1024L) {
-                    val finalFile = if (audioFile != null && audioFile.exists() && audioFile.length() > 1024L) {
-                        muxVideoAndAudio(videoFile, audioFile)
-                    } else {
-                        videoFile
-                    }
-                    saved = saveToMovies(finalFile)
+                if (
+                    muxStartedWithVideo &&
+                    !muxWriteFailed.get() &&
+                    outFile != null &&
+                    outFile.exists() &&
+                    outFile.length() > 1024L
+                ) {
+                    saved = saveToMovies(outFile)
+                    Log.i(TAG, "Recording saved=$saved bytes=${outFile.length()}")
+                } else {
+                    Log.w(
+                        TAG,
+                        "Skipping save: started=$muxStartedWithVideo failed=${muxWriteFailed.get()} bytes=${outFile?.length() ?: 0L}"
+                    )
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error finalizing recording", e)
@@ -503,93 +868,6 @@ class GameDeckRecordService : Service() {
                     }
                 }
             }
-        }
-    }
-
-    private fun muxVideoAndAudio(videoFile: File, audioFile: File): File {
-        val finalFile = tempFinalFile ?: File(cacheDir, "lumina_rec_f_${System.currentTimeMillis()}.mp4")
-        if (finalFile.exists()) finalFile.delete()
-
-        val videoExtractor = MediaExtractor()
-        val audioExtractor = MediaExtractor()
-        var muxer: MediaMuxer? = null
-
-        return try {
-            videoExtractor.setDataSource(videoFile.absolutePath)
-            var videoTrack = -1
-            for (i in 0 until videoExtractor.trackCount) {
-                val fmt = videoExtractor.getTrackFormat(i)
-                if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
-                    videoExtractor.selectTrack(i)
-                    videoTrack = i
-                    break
-                }
-            }
-            if (videoTrack < 0) return videoFile
-
-            var audioTrack = -1
-            runCatching {
-                audioExtractor.setDataSource(audioFile.absolutePath)
-                for (i in 0 until audioExtractor.trackCount) {
-                    val fmt = audioExtractor.getTrackFormat(i)
-                    if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
-                        audioExtractor.selectTrack(i)
-                        audioTrack = i
-                        break
-                    }
-                }
-            }
-            if (audioTrack < 0) return videoFile
-
-            muxer = MediaMuxer(finalFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val muxVideo = muxer.addTrack(videoExtractor.getTrackFormat(videoTrack))
-            val muxAudio = muxer.addTrack(audioExtractor.getTrackFormat(audioTrack))
-            muxer.start()
-
-            val buffer = ByteBuffer.allocateDirect(1024 * 1024)
-            val info = MediaCodec.BufferInfo()
-            var videoDone = false
-            var audioDone = false
-
-            while (!videoDone || !audioDone) {
-                val vPts = if (!videoDone) videoExtractor.sampleTime else -1L
-                val aPts = if (!audioDone) audioExtractor.sampleTime else -1L
-                if (vPts < 0L) videoDone = true
-                if (aPts < 0L) audioDone = true
-                if (videoDone && audioDone) break
-
-                val writeAudio = !audioDone && (videoDone || aPts <= vPts)
-                buffer.clear()
-                if (writeAudio) {
-                    val size = audioExtractor.readSampleData(buffer, 0)
-                    if (size >= 0) {
-                        info.set(0, size, audioExtractor.sampleTime, audioExtractor.sampleFlags)
-                        muxer.writeSampleData(muxAudio, buffer, info)
-                        audioExtractor.advance()
-                    } else {
-                        audioDone = true
-                    }
-                } else {
-                    val size = videoExtractor.readSampleData(buffer, 0)
-                    if (size >= 0) {
-                        info.set(0, size, videoExtractor.sampleTime, videoExtractor.sampleFlags)
-                        muxer.writeSampleData(muxVideo, buffer, info)
-                        videoExtractor.advance()
-                    } else {
-                        videoDone = true
-                    }
-                }
-            }
-
-            muxer.stop()
-            if (finalFile.exists() && finalFile.length() > 1024L) finalFile else videoFile
-        } catch (e: Exception) {
-            Log.w(TAG, "Muxing failed, falling back to video-only: ${e.message}")
-            videoFile
-        } finally {
-            runCatching { videoExtractor.release() }
-            runCatching { audioExtractor.release() }
-            runCatching { muxer?.release() }
         }
     }
 
@@ -652,12 +930,22 @@ class GameDeckRecordService : Service() {
         timerJob = null
         recordingActive = false
         paused = false
-        runCatching { mediaRecorder?.release() }
-        mediaRecorder = null
+        stopRequested.set(true)
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         runCatching { audioCapture?.stop() }
         audioCapture = null
+        runCatching { videoDrainThread?.join(1_500L) }
+        videoDrainThread = null
+        muxerQueue?.offer(MuxEvent.Finish)
+        runCatching { muxerThread?.join(1_500L) }
+        muxerThread = null
+        muxerQueue = null
+        runCatching { videoCodec?.stop() }
+        runCatching { videoCodec?.release() }
+        videoCodec = null
+        runCatching { inputSurface?.release() }
+        inputSurface = null
         projectionCallback?.let { cb ->
             runCatching { mediaProjection?.unregisterCallback(cb) }
         }
@@ -673,12 +961,8 @@ class GameDeckRecordService : Service() {
     }
 
     private fun cleanupTempFiles() {
-        runCatching { tempVideoFile?.delete() }
-        runCatching { tempAudioFile?.delete() }
-        runCatching { tempFinalFile?.delete() }
-        tempVideoFile = null
-        tempAudioFile = null
-        tempFinalFile = null
+        runCatching { tempOutputFile?.delete() }
+        tempOutputFile = null
     }
 
     private fun buildNotification(contentText: String): Notification {

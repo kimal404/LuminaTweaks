@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -124,6 +125,7 @@ import com.luminatweaks.ui.theme.FullBleedArtworkLayer
 import com.luminatweaks.ui.theme.LoopingVideoView
 import com.luminatweaks.ui.theme.LuminaArtworkManager
 import com.luminatweaks.ui.theme.LuminaArtworkState
+import com.luminatweaks.ui.theme.computeFullBleedLayout
 import com.luminatweaks.ui.theme.computeFullBleedPanRange
 import com.luminatweaks.util.DeviceUtil
 import java.io.File
@@ -542,7 +544,7 @@ fun HeaderArtworkEditorOverlay(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     CompactTransformChip(
                         modifier = Modifier.weight(1f),
@@ -928,7 +930,7 @@ private fun EditorInteractiveArtworkBox(
     val midStop = (0.78f - fade * 0.20f).coerceIn(clearStop + 0.12f, 0.76f)
     val endStop = (0.98f - fade * 0.10f).coerceIn(midStop + 0.10f, 0.98f)
 
-    BoxWithConstraints(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier.clipToBounds()) {
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
         val curBoxW by rememberUpdatedState(boxW)
@@ -963,10 +965,11 @@ private fun EditorInteractiveArtworkBox(
                         }
                         curOnTransform(nextX, nextY, nextZoom)
                     }
-                }
+                },
+            contentAlignment = Alignment.Center
         ) {
-            val (maxPanX, maxPanY) = remember(boxW, boxH, mediaWidth, mediaHeight, rotationDegrees, zoom) {
-                computeFullBleedPanRange(
+            val layout = remember(boxW, boxH, mediaWidth, mediaHeight, rotationDegrees, zoom) {
+                computeFullBleedLayout(
                     containerWidthPx = boxW,
                     containerHeightPx = boxH,
                     mediaWidth = mediaWidth,
@@ -975,30 +978,19 @@ private fun EditorInteractiveArtworkBox(
                     zoom = zoom
                 )
             }
-            val rotated = (rotationDegrees % 180) != 0
-            val baseExtraScale = if (rotated && boxW > 0f && boxH > 0f && mediaWidth > 0 && mediaHeight > 0) {
-                val origAspect = mediaWidth.toFloat() / mediaHeight.toFloat()
-                val rotAspect = mediaHeight.toFloat() / mediaWidth.toFloat()
-                val boxAspect = boxW / boxH
-                val origW = if (origAspect > boxAspect) boxH * origAspect else boxW
-                val origH = if (origAspect > boxAspect) boxH else boxW / origAspect
-                val targetW = if (rotAspect > boxAspect) boxH * rotAspect else boxW
-                val targetH = if (rotAspect > boxAspect) boxH else boxW / rotAspect
-                maxOf(targetW / origH, targetH / origW).coerceAtLeast(1f)
-            } else {
-                1f
-            }
+            val childWidthDp = with(density) { layout.childWidthPx.toDp() }
+            val childHeightDp = with(density) { layout.childHeightPx.toDp() }
+            val safeZoom = zoom.coerceAtLeast(1f)
 
             val mediaTransformModifier = Modifier
-                .fillMaxSize()
+                .requiredSize(width = childWidthDp, height = childHeightDp)
                 .then(if (blurDp > 0.5f) Modifier.blur(blurDp.dp) else Modifier)
                 .graphicsLayer {
-                    val totalScale = zoom * baseExtraScale
-                    scaleX = if (flipHorizontal) -totalScale else totalScale
-                    scaleY = if (flipVertical) -totalScale else totalScale
+                    scaleX = if (flipHorizontal) -safeZoom else safeZoom
+                    scaleY = if (flipVertical) -safeZoom else safeZoom
                     rotationZ = rotationDegrees.toFloat()
-                    translationX = offsetX * maxPanX
-                    translationY = offsetY * maxPanY
+                    translationX = offsetX.coerceIn(-1f, 1f) * layout.maxPanX
+                    translationY = offsetY.coerceIn(-1f, 1f) * layout.maxPanY
                     this.alpha = effectiveAlpha
                 }
 
@@ -1680,7 +1672,7 @@ private fun CompactTransformChip(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1689,10 +1681,10 @@ private fun CompactTransformChip(
             contentDescription = label,
             tint = fg,
             modifier = Modifier
-                .size(16.dp)
+                .size(15.dp)
                 .graphicsLayer { rotationZ = iconRotation }
         )
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
