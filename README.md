@@ -23,7 +23,7 @@
 <p align="center">
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-v2.3.0-informational?style=flat-square&logo=readthedocs&logoColor=white" alt="Changelog"></a>
   <a href="https://github.com/kimal404/LuminaTweaks/releases"><img src="https://img.shields.io/github/downloads/kimal404/LuminaTweaks/total?style=flat-square&logo=github&label=Downloads" alt="GitHub Downloads"></a>
-  <a href="https://t.me/MallArchiven"><img src="https://img.shields.io/badge/Telegram-Channel-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram Channel"></a>
+  <a href="https://t.me/LuminaArchID"><img src="https://img.shields.io/badge/Telegram-Channel-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram Channel"></a>
 </p>
 
 ---
@@ -102,7 +102,7 @@ See [NOTICE.md](NOTICE.md) for full third-party licenses and attributions.
 ## Community & Links
 
 - [GitHub Repository](https://github.com/kimal404/LuminaTweaks)
-- [Telegram Channel](https://t.me/MallArchiven)
+- [Telegram Channel](https://t.me/LuminaArchID)
 
 ---
 
