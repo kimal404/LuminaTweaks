@@ -946,8 +946,8 @@ Fitur di halaman ini hanya aktif ketika sistem berada pada profil Performance. P
     <string name="deck_gl_handle">Handle</string>
     <string name="deck_gl_edge_protection">Area EdgeGuard</string>
     <string name="deck_gl_edge_width">Lebar EdgeGuard</string>
-    <string name="deck_gl_caption_nav">Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang. Blokir nav aktif (min %1$d/%2$d dp).</string>
-    <string name="deck_gl_caption">Aktif di landscape pada 4 sisi dengan celah otomatis untuk handle Side Panel. Otomatis jeda di portrait supaya keyboard tidak terhalang.</string>
+    <string name="deck_gl_caption_nav">Aktif di semua sisi saat landscape dan jeda di portrait. Blokir nav aktif (min %1$d/%2$d dp).</string>
+    <string name="deck_gl_caption">Aktif di semua sisi saat main (landscape), otomatis jeda di portrait biar nggak ganggu keyboard.</string>
     <string name="deck_mp_imported_ok">Diimpor: %1$d makro, %2$d trigger</string>
     <string name="deck_mp_imported_drop">Diimpor: %1$d makro, %2$d trigger (%3$d dilewati)</string>
     <string name="deck_mp_import_desc">Tempel kode LUMINA-MACRO atau pilih file .json</string>
