@@ -946,8 +946,8 @@ Fitur di halaman ini hanya aktif ketika sistem berada pada profil Performance. P
     <string name="deck_gl_handle">Handle</string>
     <string name="deck_gl_edge_protection">Area EdgeGuard</string>
     <string name="deck_gl_edge_width">Lebar EdgeGuard</string>
-    <string name="deck_gl_caption_nav">Melindungi semua tepi layar saat landscape, dan nonaktif di portrait (blokir nav min %1$d/%2$d dp).</string>
-    <string name="deck_gl_caption">Melindungi semua tepi layar saat landscape, dan otomatis nonaktif di portrait.</string>
+    <string name="deck_gl_caption_nav">Aktif di semua tepi layar pada mode lanskap, dan nonaktif pada mode potret (blokir navigasi min. %1$d/%2$d dp).</string>
+    <string name="deck_gl_caption">Aktif di semua tepi layar pada mode lanskap, dan nonaktif otomatis pada mode potret.</string>
     <string name="deck_mp_imported_ok">Diimpor: %1$d makro, %2$d trigger</string>
     <string name="deck_mp_imported_drop">Diimpor: %1$d makro, %2$d trigger (%3$d dilewati)</string>
     <string name="deck_mp_import_desc">Tempel kode LUMINA-MACRO atau pilih file .json</string>
