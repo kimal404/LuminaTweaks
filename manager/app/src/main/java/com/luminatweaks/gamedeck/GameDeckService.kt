@@ -2523,22 +2523,41 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         } else {
             screenRecordConfig
         }
+        val (preW, preH) = GameDeckCodecHelper.resolveTargetSize(this, effectiveConfig.quality.maxShortSide)
+        val wasLandscape = preW > preH
         val launchRecord = {
             if (!effectiveConfig.audioMode.usesInternal) {
                 serviceScope.launch(Dispatchers.IO) {
                     val hasRootSr = GameDeckRecordService.isRootScreenRecordAvailable()
                     if (hasRootSr) {
                         withContext(Dispatchers.Main) {
-                            GameDeckRecordService.startRecordingRootOnly(this@GameDeckService, effectiveConfig)
+                            GameDeckRecordService.startRecordingRootOnly(
+                                this@GameDeckService,
+                                effectiveConfig,
+                                targetWidth = preW,
+                                targetHeight = preH
+                            )
                         }
                     } else {
                         withContext(Dispatchers.Main) {
-                            GameDeckRecordPermissionActivity.launch(this@GameDeckService, effectiveConfig)
+                            GameDeckRecordPermissionActivity.launch(
+                                this@GameDeckService,
+                                effectiveConfig,
+                                targetWidth = preW,
+                                targetHeight = preH,
+                                wasLandscape = wasLandscape
+                            )
                         }
                     }
                 }
             } else {
-                GameDeckRecordPermissionActivity.launch(this, effectiveConfig)
+                GameDeckRecordPermissionActivity.launch(
+                    this,
+                    effectiveConfig,
+                    targetWidth = preW,
+                    targetHeight = preH,
+                    wasLandscape = wasLandscape
+                )
             }
         }
         if (effectiveConfig.autoCollapse && isExpanded) {

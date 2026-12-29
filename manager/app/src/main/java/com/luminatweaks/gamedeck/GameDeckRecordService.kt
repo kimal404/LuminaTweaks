@@ -99,6 +99,8 @@ class GameDeckRecordService : Service() {
         private const val EXTRA_FPS = "extra_fps"
         private const val EXTRA_BITRATE = "extra_bitrate"
         private const val EXTRA_AUDIO = "extra_audio"
+        private const val EXTRA_TARGET_WIDTH = "extra_target_width"
+        private const val EXTRA_TARGET_HEIGHT = "extra_target_height"
 
         private val _sessionState = MutableStateFlow(GameDeckRecordSessionState())
         internal val sessionState: StateFlow<GameDeckRecordSessionState> = _sessionState.asStateFlow()
@@ -123,7 +125,9 @@ class GameDeckRecordService : Service() {
             context: Context,
             resultCode: Int,
             resultData: Intent,
-            config: ScreenRecordConfig
+            config: ScreenRecordConfig,
+            targetWidth: Int = 0,
+            targetHeight: Int = 0
         ) {
             val intent = Intent(context, GameDeckRecordService::class.java).apply {
                 action = ACTION_START
@@ -134,13 +138,17 @@ class GameDeckRecordService : Service() {
                 putExtra(EXTRA_FPS, config.fps)
                 putExtra(EXTRA_BITRATE, config.bitrateMbps)
                 putExtra(EXTRA_AUDIO, config.audioMode.key)
+                putExtra(EXTRA_TARGET_WIDTH, targetWidth)
+                putExtra(EXTRA_TARGET_HEIGHT, targetHeight)
             }
             ContextCompat.startForegroundService(context, intent)
         }
 
         internal fun startRecordingRootOnly(
             context: Context,
-            config: ScreenRecordConfig
+            config: ScreenRecordConfig,
+            targetWidth: Int = 0,
+            targetHeight: Int = 0
         ) {
             val intent = Intent(context, GameDeckRecordService::class.java).apply {
                 action = ACTION_START
@@ -149,6 +157,8 @@ class GameDeckRecordService : Service() {
                 putExtra(EXTRA_FPS, config.fps)
                 putExtra(EXTRA_BITRATE, config.bitrateMbps)
                 putExtra(EXTRA_AUDIO, config.audioMode.key)
+                putExtra(EXTRA_TARGET_WIDTH, targetWidth)
+                putExtra(EXTRA_TARGET_HEIGHT, targetHeight)
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -354,15 +364,21 @@ class GameDeckRecordService : Service() {
                 null
             }
 
+            val preW = intent.getIntExtra(EXTRA_TARGET_WIDTH, 0)
+            val preH = intent.getIntExtra(EXTRA_TARGET_HEIGHT, 0)
             serviceScope.launch {
                 try {
                     // Let translucent permission activity finish dismissing so display.rotation matches the game.
                     delay(if (rootOnly) 80L else 220L)
 
-                    val (targetWidth, targetHeight) = GameDeckCodecHelper.resolveTargetSize(
-                        this@GameDeckRecordService,
-                        quality.maxShortSide
-                    )
+                    val (targetWidth, targetHeight) = if (preW >= 320 && preH >= 320) {
+                        (preW and 15.inv()).coerceAtLeast(320) to (preH and 15.inv()).coerceAtLeast(320)
+                    } else {
+                        GameDeckCodecHelper.resolveTargetSize(
+                            this@GameDeckRecordService,
+                            quality.maxShortSide
+                        )
+                    }
                     val densityDpi = resources.displayMetrics.densityDpi
                     val bitrateBps = bitrateMbps * 1_000_000
                     val outFile = File(cacheDir, "lumina_rec_${System.currentTimeMillis()}.mp4")
@@ -373,7 +389,7 @@ class GameDeckRecordService : Service() {
 
                     Log.i(
                         TAG,
-                        "Preparing record rootOnly=$rootOnly ${GameDeckCodecHelper.describeDisplay(this@GameDeckRecordService)} target=${targetWidth}x${targetHeight} fps=$requestedFps bitrate=${bitrateMbps}Mbps audio=$effectiveAudio"
+                        "Preparing record rootOnly=$rootOnly pre=${preW}x${preH} ${GameDeckCodecHelper.describeDisplay(this@GameDeckRecordService)} target=${targetWidth}x${targetHeight} fps=$requestedFps bitrate=${bitrateMbps}Mbps audio=$effectiveAudio"
                     )
 
                     stopRequested.set(false)
