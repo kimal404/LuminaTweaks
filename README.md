@@ -84,11 +84,35 @@ LuminaTweaks is free and open source. If you enjoy using it, consider supporting
 
 ## Credits
 
-- Maintained by [@kimal404](https://github.com/kimal404).
-- [Encore Tweaks](https://github.com/Rem01Gaming/encore) — performance tuning references and binder process-observer logic.
-- [AZenith](https://github.com/Liliya2727/AZenith) — ColorEngine theme system and UI/UX references.
+<table align="center">
+  <tr>
+    <td align="center" width="240">
+      <a href="https://github.com/kimal404">
+        <img src="https://github.com/kimal404.png?size=80" width="64" height="64" alt="kimal404"><br>
+        <b>kimal404</b>
+      </a><br>
+      <sub>Creator &amp; Maintainer</sub>
+    </td>
+    <td align="center" width="240">
+      <a href="https://github.com/Rem01Gaming/encore">
+        <img src="https://github.com/Rem01Gaming.png?size=80" width="64" height="64" alt="Encore Tweaks"><br>
+        <b>Encore Tweaks</b>
+      </a><br>
+      <sub>Performance tuning &amp; binder observer</sub>
+    </td>
+    <td align="center" width="240">
+      <a href="https://github.com/Liliya2727/AZenith">
+        <img src="https://github.com/Liliya2727.png?size=80" width="64" height="64" alt="AZenith"><br>
+        <b>AZenith</b>
+      </a><br>
+      <sub>ColorEngine &amp; UI/UX references</sub>
+    </td>
+  </tr>
+</table>
 
-See [NOTICE.md](NOTICE.md) for full third-party licenses and attributions.
+<p align="center">
+  See <a href="NOTICE.md">NOTICE.md</a> for full third-party licenses and attributions.
+</p>
 
 ---
 
