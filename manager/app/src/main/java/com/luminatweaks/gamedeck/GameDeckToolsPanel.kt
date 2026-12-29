@@ -307,8 +307,6 @@ internal fun DeckToolsPanel(
                     if (state.autoBrightnessLocked) add(deckLabel("Cerah", "Brightness"))
                     if (state.keepScreenOn) add(deckLabel("Layar", "Screen"))
                 }
-                val recLive = state.isScreenRecording && !state.isScreenRecordPaused
-                val recPaused = state.isScreenRecording && state.isScreenRecordPaused
                 val edgeAntiTouchDp = state.gameLock.edgeAntiTouchDp.coerceIn(0, GameLockConfig.MAX_EDGE_ANTI_TOUCH_DP)
                 val edgeAntiTouchOn = edgeAntiTouchDp > 0
 
@@ -324,36 +322,11 @@ internal fun DeckToolsPanel(
                         pillText = if (activeUtils.isNotEmpty()) "${activeUtils.size} ON" else null,
                         active = activeUtils.isNotEmpty(),
                         spinBadge = false,
-                        shape = deckGroupedShape(0, 7, radius, innerRadius),
+                        shape = deckGroupedShape(0, 6, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             subpage = ToolsSubpage.UTILITIES
-                        }
-                    )
-
-                    ToolsUniformFeatureRow(
-                        icon = Icons.Rounded.Videocam,
-                        title = deckLabel("Rekam Layar", "Screen Record"),
-                        subtitle = when {
-                            state.isScreenRecordSaving -> deckLabel("Menyimpan rekaman...", "Saving recording...")
-                            recPaused -> "${deckLabel("Dijeda", "Paused")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                            recLive -> "${deckLabel("Merekam", "Recording")} · ${formatRecordDuration(state.screenRecordElapsedSec)}"
-                            else -> "${state.screenRecordConfig.quality.localizedLabel()} · ${state.screenRecordConfig.fps} FPS · ${state.screenRecordConfig.audioMode.localizedLabel()}"
-                        },
-                        pillText = when {
-                            state.isScreenRecordSaving -> deckLabel("SIMPAN", "SAVING")
-                            recPaused -> deckLabel("JEDA", "PAUSED")
-                            recLive -> "LIVE"
-                            else -> null
-                        },
-                        active = state.isScreenRecording || state.isScreenRecordSaving,
-                        spinBadge = recLive,
-                        shape = deckGroupedShape(1, 7, radius, innerRadius),
-                        height = featureHeight,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            subpage = ToolsSubpage.SCREEN_RECORD
                         }
                     )
 
@@ -368,7 +341,7 @@ internal fun DeckToolsPanel(
                         pillText = if (state.floatingHud.enabled) "ON" else null,
                         active = state.floatingHud.enabled,
                         spinBadge = false,
-                        shape = deckGroupedShape(2, 7, radius, innerRadius),
+                        shape = deckGroupedShape(1, 6, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -387,7 +360,7 @@ internal fun DeckToolsPanel(
                         pillText = if (state.colorFilter.enabled) "ON" else null,
                         active = state.colorFilter.enabled,
                         spinBadge = false,
-                        shape = deckGroupedShape(3, 7, radius, innerRadius),
+                        shape = deckGroupedShape(2, 6, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -406,7 +379,7 @@ internal fun DeckToolsPanel(
                         pillText = if (state.crosshair.enabled) "ON" else null,
                         active = state.crosshair.enabled,
                         spinBadge = false,
-                        shape = deckGroupedShape(4, 7, radius, innerRadius),
+                        shape = deckGroupedShape(3, 6, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -427,7 +400,7 @@ internal fun DeckToolsPanel(
                         pillText = if (state.mapping.enabled) "ON" else null,
                         active = state.mapping.enabled,
                         spinBadge = false,
-                        shape = deckGroupedShape(5, 7, radius, innerRadius),
+                        shape = deckGroupedShape(4, 6, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -446,7 +419,7 @@ internal fun DeckToolsPanel(
                         pillText = if (edgeAntiTouchOn) "${edgeAntiTouchDp}dp" else null,
                         active = edgeAntiTouchOn,
                         spinBadge = false,
-                        shape = deckGroupedShape(6, 7, radius, innerRadius),
+                        shape = deckGroupedShape(5, 6, radius, innerRadius),
                         height = featureHeight,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

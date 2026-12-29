@@ -587,32 +587,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                 ) {
                                     DeckConnectedActionRow(
                                         index = 0,
-                                        count = 6,
-                                        icon = Icons.Rounded.Videocam,
-                                        title = deckLabel("Rekam layar", "Screen record"),
-                                        subtitle = when {
-                                            recordSession.isSaving -> deckLabel("Menyimpan rekaman...", "Saving recording...")
-                                            recPaused -> "${deckLabel("Dijeda", "Paused")} · ${formatRecordDuration(recordSession.elapsedSec)}"
-                                            recLive -> "${deckLabel("Merekam", "Recording")} · ${formatRecordDuration(recordSession.elapsedSec)}"
-                                            else -> "${screenRecord.quality.localizedLabel()} · ${screenRecord.fps} FPS · ${screenRecord.audioMode.localizedLabel()}"
-                                        },
-                                        trailingLabel = when {
-                                            recordSession.isSaving -> deckLabel("SIMPAN", "SAVING")
-                                            recPaused -> deckLabel("JEDA", "PAUSED")
-                                            recLive -> "LIVE"
-                                            else -> null
-                                        },
-                                        trailingIsError = recLive,
-                                        iconActive = recLive || recPaused || recordSession.isSaving,
-                                        onClick = {
-                                            tick()
-                                            page = DeckSettingsPage.SCREEN_RECORD
-                                        }
-                                    )
-
-                                    DeckConnectedActionRow(
-                                        index = 1,
-                                        count = 6,
+                                        count = 5,
                                         icon = Icons.Rounded.Speed,
                                         title = "FPS Meter",
                                         subtitle = if (fpsConfig.enabled) {
@@ -632,8 +607,8 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     )
 
                                     DeckConnectedActionRow(
-                                        index = 2,
-                                        count = 6,
+                                        index = 1,
+                                        count = 5,
                                         icon = Icons.Rounded.Palette,
                                         title = deckLabel("Skema warna", "Color filter"),
                                         subtitle = if (colorFilter.enabled) {
@@ -651,8 +626,8 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     )
 
                                     DeckConnectedActionRow(
-                                        index = 3,
-                                        count = 6,
+                                        index = 2,
+                                        count = 5,
                                         icon = Icons.Rounded.GpsFixed,
                                         title = "Crosshair",
                                         subtitle = if (crosshair.enabled) {
@@ -669,8 +644,8 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     )
 
                                     DeckConnectedActionRow(
-                                        index = 4,
-                                        count = 6,
+                                        index = 3,
+                                        count = 5,
                                         icon = Icons.Rounded.Gesture,
                                         title = deckLabel("Mapping & makro", "Mapping & macro"),
                                         subtitle = when {
@@ -693,8 +668,8 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
                                     )
 
                                     DeckConnectedActionRow(
-                                        index = 5,
-                                        count = 6,
+                                        index = 4,
+                                        count = 5,
                                         icon = Icons.Rounded.Shield,
                                         title = "EdgeGuard",
                                         subtitle = if (gameLock.edgeAntiTouchDp > 0) {
