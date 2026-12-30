@@ -617,7 +617,10 @@ impl EngineRuntime {
             self.target_game_pid.max(self.active_target_pid),
             perf_boost_active,
         );
+    }
 
+    fn apply_display_and_renderer(&mut self, target_pkg: Option<&str>) {
+        let target_cfg = target_pkg.and_then(get_app_config);
         let global_rr = display::get_saved_mode_id();
         let desired_rr = if let Some(ref cfg) = target_cfg {
             if cfg.refresh_rate != "default" && !cfg.refresh_rate.is_empty() {
@@ -1206,8 +1209,13 @@ fn main() {
                 detector::find_pid_for_pkg(pkg)
             };
             let task_gone = !detector::package_has_task_fresh(pkg);
-            if !task_gone {
-                if let Some(alive_pid) = surviving_pid {
+            if let Some(alive_pid) = surviving_pid {
+                let still_foreground = !task_gone
+                    || detector::get_top_resumed_package_cached()
+                        .as_deref()
+                        .map(detector::sanitize_pkg_name)
+                        == Some(pkg.as_str());
+                if still_foreground {
                     if !target_alive {
                         runtime.target_game_pid = alive_pid;
                         runtime.active_target_pid = alive_pid;
@@ -1418,7 +1426,9 @@ fn main() {
             let newly_focused_target = focused.as_deref().filter(|pkg| {
                 is_app_enabled(pkg)
                     && ((active_pid > 0 && detector::pid_matches_package(active_pid, pkg))
-                        || detector::find_main_pid_for_pkg(pkg).is_some())
+                        || detector::find_main_pid_for_pkg(pkg)
+                            .or_else(|| detector::find_pid_for_pkg(pkg))
+                            .is_some())
             });
 
             let target = if let Some(pkg) = newly_focused_target {
@@ -1428,7 +1438,9 @@ fn main() {
                 let resolved_pid = if active_pid > 0 && detector::pid_matches_package(active_pid, &pkg_str) {
                     active_pid
                 } else {
-                    detector::find_main_pid_for_pkg(&pkg_str).unwrap_or(0)
+                    detector::find_main_pid_for_pkg(&pkg_str)
+                        .or_else(|| detector::find_pid_for_pkg(&pkg_str))
+                        .unwrap_or(0)
                 };
                 if resolved_pid > 0 {
                     runtime.active_target_pid = resolved_pid;
@@ -1443,6 +1455,7 @@ fn main() {
                     Some(runtime.target_game_pid)
                 } else {
                     detector::find_main_pid_for_pkg(saved_pkg)
+                        .or_else(|| detector::find_pid_for_pkg(saved_pkg))
                 };
 
                 if !screen_awake {
@@ -1597,6 +1610,7 @@ fn main() {
         };
 
         sync_game_session(&mut active_session, current_target.as_deref());
+        runtime.apply_display_and_renderer(current_target.as_deref());
 
         if current_target != last_battery_target {
             last_battery_target = current_target.clone();

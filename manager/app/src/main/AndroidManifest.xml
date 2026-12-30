@@ -148,6 +148,11 @@
             android:authorities="${applicationId}.record.bridge"
             android:exported="true" />
 
+        <provider
+            android:name=".receiver.LuminaNotifyProvider"
+            android:authorities="${applicationId}.notify.bridge"
+            android:exported="true" />
+
         <service
             android:name=".gamedeck.LuminaMediaListenerService"
             android:exported="true"

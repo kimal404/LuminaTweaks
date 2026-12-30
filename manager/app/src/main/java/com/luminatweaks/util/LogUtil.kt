@@ -176,12 +176,21 @@ object LogUtil {
             timeout 3 dumpsys media.audio_flinger 2>/dev/null | grep -iE "Standby|Sample rate|HAL" | head -n 15 >> "${d}INFO_FILE" || true
             echo "    -- Movies/LuminaTweaks --" >> "${d}INFO_FILE"
             ls -lh /storage/emulated/0/Movies/LuminaTweaks 2>/dev/null | tail -n 20 >> "${d}INFO_FILE" || true
+            echo "  [Notification & Background Policy]" >> "${d}INFO_FILE"
+            echo "    standby_bucket : ${d}(am get-standby-bucket com.luminatweaks 2>/dev/null | tr '\n' ' ')" >> "${d}INFO_FILE"
+            echo "    millet_norestr : ${d}(settings get system MILLET_NO_RESTRICT_APP 2>/dev/null | tr '\n' ' ')" >> "${d}INFO_FILE"
+            echo "    game_allowlist : ${d}(settings get system com.miui.game.allowlist 2>/dev/null | tr '\n' ' ')" >> "${d}INFO_FILE"
+            echo "    -- appops com.luminatweaks --" >> "${d}INFO_FILE"
+            timeout 3 cmd appops get com.luminatweaks 2>/dev/null | grep -iE "POST_NOTIFICATION|RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|START_FOREGROUND|SYSTEM_ALERT_WINDOW|10008|10053|10021|10022|10026" | head -n 20 >> "${d}INFO_FILE" || true
+            echo "    -- dumpsys notification (lumina) --" >> "${d}INFO_FILE"
+            timeout 3 dumpsys notification --noredact 2>/dev/null | grep -iE -A 2 "com\.luminatweaks|lumina_profile|lumina_startup|lumina_summary" | head -n 30 >> "${d}INFO_FILE" || true
             echo "" >> "${d}INFO_FILE"
             echo "================================================================" >> "${d}INFO_FILE"
 
             # 3. Ambil logcat, log fitur Lumina, & dmesg terbaru (ukuran tetap ringan)
             timeout 5 logcat -d -t 4000 > ${d}TMP_DIR/system/logcat_recent.txt 2>/dev/null || true
-            timeout 5 logcat -d -t 4000 -v threadtime 2>/dev/null | grep -iE "GameDeckRecord|GameDeckRecordRoot|LuminaRoot|GameDeckAudio|GameDeckService|FloatingFpsService|MediaCodec|CCodec|ACodec|OMX|MediaRecorder|MediaMuxer|VirtualDisplay|MediaProjection|AudioRecord|AudioPlaybackCapture|SurfaceFlinger|BufferQueue|screenrecord" | tail -n 1500 > ${d}TMP_DIR/system/lumina_features.log 2>/dev/null || true
+            timeout 5 logcat -d -s LuminaReceiver:V LuminaNotifyProvider:V GameDeckService:V FloatingFpsService:V -v threadtime 2>/dev/null | tail -n 500 > ${d}TMP_DIR/system/lumina_components.log 2>/dev/null || true
+            timeout 5 logcat -d -t 4000 -v threadtime 2>/dev/null | grep -iE "LuminaReceiver|LuminaNotifyProvider|GameDeckRecord|GameDeckRecordRoot|LuminaRoot|GameDeckAudio|GameDeckService|FloatingFpsService|MediaCodec|CCodec|ACodec|OMX|MediaRecorder|MediaMuxer|VirtualDisplay|MediaProjection|AudioRecord|AudioPlaybackCapture|SurfaceFlinger|BufferQueue|screenrecord" | tail -n 1500 > ${d}TMP_DIR/system/lumina_features.log 2>/dev/null || true
             dmesg 2>/dev/null | tail -n 300 > ${d}TMP_DIR/system/dmesg_recent.txt 2>/dev/null || true
 
             # Ambil log root manager terbaru (dibatasi 300 baris terakhir)

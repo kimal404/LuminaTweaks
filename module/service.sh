@@ -45,12 +45,42 @@ isolate_bg_pid() {
     return 0
 }
 
-cmd appops set com.luminatweaks AUTO_START allow >/dev/null 2>&1
+cmd appops set com.luminatweaks POST_NOTIFICATION allow >/dev/null 2>&1
 cmd appops set com.luminatweaks RUN_IN_BACKGROUND allow >/dev/null 2>&1
 cmd appops set com.luminatweaks RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1
 cmd appops set com.luminatweaks START_FOREGROUND allow >/dev/null 2>&1
+cmd appops set com.luminatweaks SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1
+# HyperOS / MIUI vendor numeric ops: AutoStart (10008, 10053), BG pop-up/FGS (10021, 10022, 10026)
+for op in 10008 10053 10021 10022 10026; do
+    cmd appops set com.luminatweaks "$op" allow >/dev/null 2>&1
+done
+pm grant com.luminatweaks android.permission.POST_NOTIFICATIONS >/dev/null 2>&1
 am set-standby-bucket com.luminatweaks active >/dev/null 2>&1
 dumpsys deviceidle whitelist +com.luminatweaks >/dev/null 2>&1
+
+# HyperOS China ROM Millet/PowerKeeper freezer exemption (append safely, never wipe existing list)
+if [ -n "$(getprop ro.miui.ui.version.name 2>/dev/null)" ]; then
+    ensure_hyperos_csv() {
+        key="$1"
+        allow_create="$2"
+        pkg="com.luminatweaks"
+        cur="$(settings get system "$key" 2>/dev/null | tr -d '\r\n')"
+        if [ -z "$cur" ]; then
+            sleep 0.2
+            cur="$(settings get system "$key" 2>/dev/null | tr -d '\r\n')"
+        fi
+        case ",$cur," in
+            *",$pkg,"*) return 0 ;;
+        esac
+        if [ "$cur" = "null" ]; then
+            [ "$allow_create" = "1" ] && settings put system "$key" "$pkg" >/dev/null 2>&1
+        elif [ -n "$cur" ]; then
+            settings put system "$key" "${cur},${pkg}" >/dev/null 2>&1
+        fi
+    }
+    ensure_hyperos_csv "MILLET_NO_RESTRICT_APP" 1
+    ensure_hyperos_csv "com.miui.game.allowlist" 0
+fi
 
 # Reuse a live watchdog from an earlier invocation, but never trust a stale
 # PID that may have been recycled by an unrelated process.
