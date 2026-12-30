@@ -1072,23 +1072,8 @@ fun TweaksScreen(
                     ConnectedSectionGroup(
                         title = localizedLabel("Performa", "Performance")
                     ) {
-                        DisableTweaksCard(
-                            shape = connectedContainerShape(index = 0, count = 2),
-                            checked = isTweaksDisabled,
-                            onCheckedChange = { newState ->
-                                val previous = isTweaksDisabled
-                                isTweaksDisabled = newState
-                                coroutineScope.launch {
-                                    applyTweakChange(
-                                        snackbarHostState = snackbarHostState,
-                                        errorMessage = applyFailedText,
-                                        revert = { isTweaksDisabled = previous }
-                                    ) { ConfigRepository.setMasterTweaksEnabled(!newState) }
-                                }
-                            }
-                        )
                         LiteModeExpandableCard(
-                            shape = connectedContainerShape(index = 1, count = 2),
+                            shape = connectedContainerShape(index = 0, count = 1),
                             modifier = Modifier.alpha(if (isTweaksDisabled) 0.55f else 1f),
                             enabled = !isTweaksDisabled,
                             checked = isGlobalLiteMode,
@@ -1505,6 +1490,28 @@ fun TweaksScreen(
                             title = stringResource(R.string.utility_screen_title),
                             subtitle = stringResource(R.string.utility_screen_desc),
                             onClick = { openSubpage(TweaksSubpage.UTILITY) }
+                        )
+                    }
+                }
+
+                item(key = "master_control_group") {
+                    ConnectedSectionGroup(
+                        title = localizedLabel("Kontrol Utama", "Master Control")
+                    ) {
+                        DisableTweaksCard(
+                            shape = connectedContainerShape(index = 0, count = 1),
+                            checked = isTweaksDisabled,
+                            onCheckedChange = { newState ->
+                                val previous = isTweaksDisabled
+                                isTweaksDisabled = newState
+                                coroutineScope.launch {
+                                    applyTweakChange(
+                                        snackbarHostState = snackbarHostState,
+                                        errorMessage = applyFailedText,
+                                        revert = { isTweaksDisabled = previous }
+                                    ) { ConfigRepository.setMasterTweaksEnabled(!newState) }
+                                }
+                            }
                         )
                     }
                 }
