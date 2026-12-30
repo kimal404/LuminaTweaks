@@ -217,7 +217,7 @@ internal fun DeckModePanel(
                 when (key) {
                     "sliders" -> state.showSlidersWidget
                     else -> isDeckWidgetEnabled(state, key) && when (key) {
-                        "telemetry", "profile", "charge_hold", "fps_monitor", "screen_record", "fps_log" -> true
+                        "telemetry", "profile", "charge_hold", "fps_monitor", "fps_log" -> true
                         "refresh_rate" -> rrModes.isNotEmpty()
                         "music" -> hasMusic
                         else -> false

@@ -174,10 +174,14 @@ import com.luminatweaks.ui.component.LocalAppSharedTransitionScope
 import com.luminatweaks.ui.component.LuminaBackButton
 import com.luminatweaks.ui.component.RootAppDialog
 import com.luminatweaks.ui.component.SharedBoundsAnchor
+import com.luminatweaks.ui.component.TouchOriginDialog
 import com.luminatweaks.ui.component.luminaDialogBoundsTransform
 import com.luminatweaks.ui.component.luminaGlassSurface
 import com.luminatweaks.ui.component.luminaHazeHeader
 import com.luminatweaks.ui.component.pressScale
+import com.luminatweaks.util.RootUtil
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.ui.text.style.TextAlign
 import com.luminatweaks.ui.component.rememberSliderHaptics
 import com.luminatweaks.ui.component.trackSubpageBounds
 import com.luminatweaks.ui.theme.LocalCornerRadius
@@ -366,6 +370,7 @@ fun TweaksScreen(
 
     var showRefreshRateDialog by rememberSaveable { mutableStateOf(false) }
     var showRenderDialog by rememberSaveable { mutableStateOf(false) }
+    var showDisableTweaksRebootDialog by rememberSaveable { mutableStateOf(false) }
     var showZramSizeDialog by rememberSaveable { mutableStateOf(false) }
     var showZramAlgoDialog by rememberSaveable { mutableStateOf(false) }
     var zramApplyJob by remember { mutableStateOf<Job?>(null) }
@@ -645,7 +650,11 @@ fun TweaksScreen(
                         snackbarHostState = snackbarHostState,
                         errorMessage = applyFailedText,
                         revert = { isTweaksDisabled = previous }
-                    ) { ConfigRepository.setMasterTweaksEnabled(!next) }
+                    ) {
+                        ConfigRepository.setMasterTweaksEnabled(!next)
+                        showDisableTweaksRebootDialog = true
+                        true
+                    }
                 }
             }
         ),
@@ -1509,11 +1518,88 @@ fun TweaksScreen(
                                         snackbarHostState = snackbarHostState,
                                         errorMessage = applyFailedText,
                                         revert = { isTweaksDisabled = previous }
-                                    ) { ConfigRepository.setMasterTweaksEnabled(!newState) }
+                                    ) {
+                                        ConfigRepository.setMasterTweaksEnabled(!newState)
+                                        showDisableTweaksRebootDialog = true
+                                        true
+                                    }
                                 }
                             }
                         )
                     }
+                }
+            }
+        }
+    }
+
+    TouchOriginDialog(
+        visible = showDisableTweaksRebootDialog,
+        onDismiss = { showDisableTweaksRebootDialog = false }
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.dialog_reboot_required_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (isTweaksDisabled) {
+                    localizedLabel(
+                        "Tweaks performa sudah dimatikan. Mulai ulang perangkat agar semua setelan kernel kembali ke bawaan sepenuhnya.",
+                        "Performance tweaks have been turned off. Reboot your device so all kernel settings fully return to stock."
+                    )
+                } else {
+                    localizedLabel(
+                        "Tweaks performa sudah diaktifkan kembali. Mulai ulang perangkat agar semua perubahan berjalan bersih.",
+                        "Performance tweaks have been turned back on. Reboot your device so all changes apply cleanly."
+                    )
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = { showDisableTweaksRebootDialog = false }) {
+                    Text(
+                        text = stringResource(R.string.action_later),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        showDisableTweaksRebootDialog = false
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.toast_rebooting_device),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        coroutineScope.launch {
+                            RootUtil.rebootDevice("")
+                        }
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_reboot_now),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }

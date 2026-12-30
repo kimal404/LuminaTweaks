@@ -17,7 +17,6 @@ internal val DECK_WIDGET_SPECS: Map<String, DeckWidgetSpec> = mapOf(
     "music" to DeckWidgetSpec("music", mergeGroup = null),
     "charge_hold" to DeckWidgetSpec("charge_hold", mergeGroup = null),
     "fps_monitor" to DeckWidgetSpec("fps_monitor", mergeGroup = null),
-    "screen_record" to DeckWidgetSpec("screen_record", mergeGroup = null),
     "fps_log" to DeckWidgetSpec("fps_log", mergeGroup = null),
     "sliders" to DeckWidgetSpec("sliders", mergeGroup = null)
 )

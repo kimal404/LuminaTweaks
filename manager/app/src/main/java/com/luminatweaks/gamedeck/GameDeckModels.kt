@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.luminatweaks.ui.screen.FloatingFpsConfig
 import java.util.Locale
 
-val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "refresh_rate", "music", "charge_hold", "fps_monitor", "screen_record", "fps_log", "sliders")
+val DEFAULT_DASHBOARD_WIDGET_ORDER = listOf("telemetry", "profile", "refresh_rate", "music", "charge_hold", "fps_monitor", "fps_log", "sliders")
 
 enum class GameDeckSide(val key: String) {
     LEFT("left"),
@@ -147,7 +147,7 @@ data class GameDeckUiState(
     val showRefreshRateWidget: Boolean = true,
     val showChargeHoldWidget: Boolean = true,
     val showFpsMonitorWidget: Boolean = true,
-    val showScreenRecordWidget: Boolean = true,
+    val showScreenRecordWidget: Boolean = false,
     val showFpsLogWidget: Boolean = true,
     val showKeepScreenOnWidget: Boolean = true,
     val showSlidersWidget: Boolean = true,
@@ -253,7 +253,7 @@ object GameDeckPrefs {
         val showRefreshRate: Boolean = true,
         val showChargeHold: Boolean = true,
         val showFpsMonitor: Boolean = true,
-        val showScreenRecord: Boolean = true,
+        val showScreenRecord: Boolean = false,
         val showFpsLog: Boolean = true,
         val showKeepScreenOn: Boolean = true,
         val showSliders: Boolean = true,
@@ -269,7 +269,7 @@ object GameDeckPrefs {
             showRefreshRate = sp.getBoolean("widget_refresh_rate", true),
             showChargeHold = sp.getBoolean("widget_charge_hold", true),
             showFpsMonitor = sp.getBoolean("widget_fps_monitor", true),
-            showScreenRecord = sp.getBoolean("widget_screen_record", true),
+            showScreenRecord = false,
             showFpsLog = sp.getBoolean("widget_fps_log", true),
             showKeepScreenOn = sp.getBoolean("widget_keep_screen_on", true),
             showSliders = sp.getBoolean("widget_sliders", true),
