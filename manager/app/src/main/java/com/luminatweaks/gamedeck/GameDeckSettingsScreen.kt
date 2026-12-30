@@ -233,7 +233,7 @@ fun GameDeckSettingsScreen(onBack: () -> Unit) {
             autoGame = true,
             telemetryStyle = GameDeckTelemetryStyle.RING,
             density = GameDeckDensity.COMFORTABLE,
-            blurRadiusDp = 24,
+            blurRadiusDp = 0,
             cornerRadiusDp = 24,
             panelHeightPercent = 86,
             showRailApps = true,
