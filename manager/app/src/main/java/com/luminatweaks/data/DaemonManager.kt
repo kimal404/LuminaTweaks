@@ -80,6 +80,7 @@ object DaemonManager {
 
     fun normalizeProfileLabel(raw: String?): String {
         return when (raw?.trim()?.lowercase()) {
+            "disabled", "nonaktif", "stock", "off" -> "Disabled"
             "eco", "powersave", "power save", "hemat daya" -> "Eco"
             "performance lite", "performance_lite", "performance-lite", "performa lite" ->
                 "Performance Lite"

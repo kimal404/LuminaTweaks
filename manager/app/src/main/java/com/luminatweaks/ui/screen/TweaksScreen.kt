@@ -314,6 +314,7 @@ fun TweaksScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val cached = ConfigRepository.cachedTweaksState
 
+    var isTweaksDisabled by remember { mutableStateOf(cached?.isTweaksDisabled ?: false) }
     var isGlobalLiteMode by remember { mutableStateOf(cached?.isGlobalLiteMode ?: false) }
     var liteCpuFreqLimit by remember { mutableIntStateOf(cached?.liteCpuFreqLimit ?: 80) }
     var cpuFreqSliderValue by remember { mutableFloatStateOf((cached?.liteCpuFreqLimit ?: 80).toFloat()) }
@@ -467,6 +468,7 @@ fun TweaksScreen(
     LaunchedEffect(Unit) {
         awaitPagerSettled(pagerState)
         val state = ConfigRepository.getTweaksState(forceRefresh = true)
+        isTweaksDisabled = state.isTweaksDisabled
         isGlobalLiteMode = state.isGlobalLiteMode
         liteCpuFreqLimit = state.liteCpuFreqLimit
         cpuFreqSliderValue = state.liteCpuFreqLimit.toFloat()
@@ -623,6 +625,30 @@ fun TweaksScreen(
     }
 
     val allSearchEntries = listOf(
+        TweakSearchEntry(
+            id = "disable_tweaks",
+            title = localizedLabel("Nonaktifkan Tweaks", "Disable Tweaks"),
+            subtitle = if (isTweaksDisabled) {
+                localizedLabel("Aktif · Setelan kernel bawaan", "On · Stock kernel settings")
+            } else {
+                localizedLabel("Nonaktif · Tweaks berjalan", "Off · Tweaks active")
+            },
+            keywords = "nonaktifkan disable tweaks off stock bawaan reset matikan",
+            icon = Icons.Rounded.RestartAlt,
+            onClick = {
+                closeSearch()
+                val previous = isTweaksDisabled
+                val next = !isTweaksDisabled
+                isTweaksDisabled = next
+                coroutineScope.launch {
+                    applyTweakChange(
+                        snackbarHostState = snackbarHostState,
+                        errorMessage = applyFailedText,
+                        revert = { isTweaksDisabled = previous }
+                    ) { ConfigRepository.setMasterTweaksEnabled(!next) }
+                }
+            }
+        ),
         TweakSearchEntry(
             id = "lite_mode",
             title = stringResource(R.string.tweaks_lite_mode),
@@ -958,6 +984,7 @@ fun TweaksScreen(
                     }.getOrDefault(false)
                     if (ok) {
                         val refreshed = ConfigRepository.getTweaksState(forceRefresh = true)
+                        isTweaksDisabled = refreshed.isTweaksDisabled
                         isGlobalLiteMode = refreshed.isGlobalLiteMode
                         liteCpuFreqLimit = refreshed.liteCpuFreqLimit
                         cpuFreqSliderValue = refreshed.liteCpuFreqLimit.toFloat()
@@ -1044,8 +1071,24 @@ fun TweaksScreen(
                     ConnectedSectionGroup(
                         title = localizedLabel("Performa", "Performance")
                     ) {
+                        DisableTweaksCard(
+                            shape = connectedContainerShape(index = 0, count = 2),
+                            checked = isTweaksDisabled,
+                            onCheckedChange = { newState ->
+                                val previous = isTweaksDisabled
+                                isTweaksDisabled = newState
+                                coroutineScope.launch {
+                                    applyTweakChange(
+                                        snackbarHostState = snackbarHostState,
+                                        errorMessage = applyFailedText,
+                                        revert = { isTweaksDisabled = previous }
+                                    ) { ConfigRepository.setMasterTweaksEnabled(!newState) }
+                                }
+                            }
+                        )
                         LiteModeExpandableCard(
-                            shape = connectedContainerShape(index = 0, count = 1),
+                            shape = connectedContainerShape(index = 1, count = 2),
+                            modifier = Modifier.alpha(if (isTweaksDisabled) 0.55f else 1f),
                             checked = isGlobalLiteMode,
                             sliderValue = cpuFreqSliderValue,
                             onCheckedChange = { newState ->
@@ -1502,6 +1545,96 @@ fun TweaksScreen(
                     onBack = { fallbackSubpage = null }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DisableTweaksCard(
+    shape: Shape,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val hapticConfig = LocalHapticConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(pressScale(interactionSource, 0.985f))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null
+                ) {
+                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                    onCheckedChange(!checked)
+                }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TweakSquircleIcon(icon = Icons.Rounded.RestartAlt)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = localizedLabel("Nonaktifkan Tweaks", "Disable Tweaks"),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = localizedLabel(
+                        "Matikan tweak performa dan kembalikan setelan kernel ke bawaan. FPS Meter, Side Panel, ChargeHold, Refresh Rate, Aggressive Doze, dan GMS Limit akan tetap berfungsi.",
+                        "Stop performance tweaks and restore stock kernel settings. FPS Meter, Side Panel, ChargeHold, Refresh Rate, Aggressive Doze, and GMS Limit stay active."
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    color = if (checked) scheme.primary else scheme.onSurfaceVariant
+                )
+            }
+
+            Switch(
+                checked = checked,
+                onCheckedChange = { next ->
+                    LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
+                    onCheckedChange(next)
+                },
+                interactionSource = interactionSource,
+                thumbContent = {
+                    if (checked) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = scheme.surfaceContainerHighest,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
+                }
+            )
         }
     }
 }

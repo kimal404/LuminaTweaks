@@ -40,7 +40,8 @@ data class TweaksUiState(
     val zramAlgorithm: String = "zstd",
     val swappiness: Int = 100,
     val isLoaded: Boolean = false,
-    val liteCpuFreqLimit: Int = 80
+    val liteCpuFreqLimit: Int = 80,
+    val isTweaksDisabled: Boolean = false
 )
 
 object ConfigRepository {
@@ -225,7 +226,9 @@ object ConfigRepository {
             "echo '$BATCH_SEP'",
             "cat $APP_CONFIG_PATH 2>/dev/null",
             "echo '$BATCH_SEP'",
-            "dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | sed -n 's/.*{[^ ]* [^ ]* \\([^ \\/}]*\\)[\\/}].*/\\1/p'"
+            "dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | sed -n 's/.*{[^ ]* [^ ]* \\([^ \\/}]*\\)[\\/}].*/\\1/p'",
+            "echo '$BATCH_SEP'",
+            "mst=\$(cat $CONFIG_DIR/master.conf 2>/dev/null); [ -z \"\$mst\" ] && mst=\$(getprop persist.lumina.master); [ -z \"\$mst\" ] && mst=\"1\"; echo \"\$mst\""
         ).joinToString(" ; ")
 
         val output = runSuCmd(batchScript, 5)
@@ -316,6 +319,9 @@ object ConfigRepository {
             it.equals(foregroundPkg, ignoreCase = true)
         }
 
+        val masterRaw = if (parts.size > 6) parts[6].trim().lowercase() else "1"
+        val isTweaksDisabled = masterRaw == "0" || masterRaw == "false"
+
         val newState = TweaksUiState(
             isGlobalLiteMode = isLite,
             isGlobalTextureEnabled = isTextureGlobal,
@@ -327,7 +333,8 @@ object ConfigRepository {
             zramAlgorithm = zramAlgo,
             swappiness = swappiness,
             isLoaded = true,
-            liteCpuFreqLimit = liteCpuFreqLimit
+            liteCpuFreqLimit = liteCpuFreqLimit,
+            isTweaksDisabled = isTweaksDisabled
         )
         cachedTweaksState = newState
         newState
@@ -384,6 +391,18 @@ object ConfigRepository {
             runSuCmd("mkdir -p $CONFIG_DIR && setprop persist.lumina.litemode $propVal && echo '$propVal' > $CONFIG_DIR/lite_mode.conf", 4)
             updateGlobalConfigInternal { it.put("lite_mode_global", enabled) }
         }
+    }
+
+    suspend fun setMasterTweaksEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+        cachedTweaksState = cachedTweaksState?.copy(isTweaksDisabled = !enabled)
+        fileMutex.withLock {
+            val propVal = if (enabled) "1" else "0"
+            runSuCmd(
+                "mkdir -p $CONFIG_DIR && setprop persist.lumina.master $propVal && echo '$propVal' > $CONFIG_DIR/master.conf",
+                4
+            )
+        }
+        DaemonManager.reloadConfig()
     }
 
     suspend fun getToastNotifications(): Boolean = withContext(Dispatchers.IO) {

@@ -75,6 +75,7 @@ const LEGACY_PID_FILE_PATH: &str = "/data/local/tmp/lumina.pid";
 const LEGACY_HEARTBEAT_FILE_PATH: &str = "/data/local/tmp/lumina.alive";
 const PROFILE_FILE_PATH: &str = "/data/adb/.config/lumina/current_profile";
 const LEGACY_PROFILE_FILE_PATH: &str = "/data/local/tmp/lumina.profile";
+const PROFILE_DISABLED: &str = "Disabled";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 const SCREEN_OFF_RELEASE_GRACE: Duration = Duration::from_secs(10);
@@ -648,6 +649,31 @@ impl EngineRuntime {
         }
     }
 
+    fn disable_tweaks(&mut self, trigger: &str, binder: &mut binder_client::BinderClient) {
+        self.clear_profile_override(trigger);
+
+        if self.dnd_override {
+            let restore = engine::zen_to_dnd_arg(&self.prev_zen_mode);
+            set_dnd(binder, restore);
+            self.dnd_override = false;
+            log!("[SYSTEM] DND restored -> {}", restore);
+        }
+
+        tweaks::state::restore_all();
+        engine::flush_framework_cmds();
+        set_system_profile_prop(PROFILE_DISABLED);
+
+        self.current_profile = None;
+        self.current_lite = false;
+        self.left_foreground_at = None;
+        self.screen_off_at = None;
+        self.active_target_pkg = None;
+        self.last_notified_target = None;
+        self.active_target_pid = 0;
+        self.target_game_pid = 0;
+        log!("[SYSTEM] Tweaks disabled -> stock restored [Trigger: {}]", trigger);
+    }
+
     fn reset_to_balance(&mut self, binder: &mut binder_client::BinderClient) {
         self.reset_to_balance_with_lite("Inactive", false, binder);
     }
@@ -797,19 +823,24 @@ fn main() {
     display::init_display_subsystem();
     renderer::init_renderer_subsystem();
     tweaks::state::restore_all();
-    engine::init_baseline_governor();
-    engine::sync_global_tweaks();
-    engine::apply_boot_profile();
-
     let _ = std::fs::remove_file(LEGACY_PROFILE_STATE_PATH);
-    let boot_lite = is_master_enabled() && is_lite_mode_active();
-    engine::balance_profile(boot_lite);
-    let boot_display = Profile::Balance.display_name(boot_lite);
-    set_system_profile_prop(boot_display);
-    log!(
-        "[PROFILE] Boot reset -> auto/{} (legacy manual state cleared)",
-        boot_display
-    );
+    let boot_master = is_master_enabled();
+    if boot_master {
+        engine::init_baseline_governor();
+        engine::sync_global_tweaks();
+        engine::apply_boot_profile();
+        let boot_lite = is_lite_mode_active();
+        engine::balance_profile(boot_lite);
+        let boot_display = Profile::Balance.display_name(boot_lite);
+        set_system_profile_prop(boot_display);
+        log!(
+            "[PROFILE] Boot reset -> auto/{} (legacy manual state cleared)",
+            boot_display
+        );
+    } else {
+        set_system_profile_prop(PROFILE_DISABLED);
+        log!("[PROFILE] Boot reset -> Disabled (master tweaks off)");
+    }
     capability::log_summary("boot");
     soc::vendor();
 
@@ -834,6 +865,7 @@ fn main() {
     notify::notify_startup_ready(std::process::id());
 
     let mut config_watcher = watcher::ConfigWatcher::new();
+    let mut was_master_enabled = boot_master;
     let mut last_pkg_for_texture: Option<String> = None;
     let mut last_battery_target: Option<String> = None;
     let mut fallback_blocked_until = Instant::now();
@@ -855,8 +887,12 @@ fn main() {
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
             log!("[SYSTEM] Shutdown signal | Restoring baseline");
-            runtime.reset_to_balance(&mut binder_client);
-            engine::restore_balance();
+            if is_master_enabled() {
+                runtime.reset_to_balance(&mut binder_client);
+                engine::restore_balance();
+            } else {
+                runtime.disable_tweaks("Shutdown", &mut binder_client);
+            }
             engine::flush_framework_cmds();
             utility_ctrl.restore();
             TextureController::restore();
@@ -876,7 +912,9 @@ fn main() {
         if let Some(request) = shared_state.take_profile_override_request() {
             match request {
                 ProfileOverrideRequest::Set(name) => {
-                    if let Some((profile, lite)) = decode_profile_override(&name) {
+                    if !is_master_enabled() {
+                        log!("[PROFILE] Ignored deck override while tweaks disabled: {}", name);
+                    } else if let Some((profile, lite)) = decode_profile_override(&name) {
                         runtime.apply_profile_override(
                             profile,
                             lite,
@@ -971,7 +1009,9 @@ fn main() {
                 log!("[SYSTEM] Config reload applied");
                 detector::invalidate_config_cache();
                 renderer::invalidate_cache();
-                engine::sync_global_tweaks();
+                if is_master_enabled() {
+                    engine::sync_global_tweaks();
+                }
             }
         }
 
@@ -1179,7 +1219,13 @@ fn main() {
             0
         };
 
-        let current_target = if is_master_enabled() {
+        let master_enabled = is_master_enabled();
+        let current_target = if master_enabled {
+            if !was_master_enabled {
+                log!("[SYSTEM] Master tweaks enabled -> resuming profile engine");
+                engine::sync_global_tweaks();
+                utility_ctrl.mark_dirty();
+            }
             let newly_focused_target = focused.as_deref().filter(|pkg| {
                 is_app_enabled(pkg)
                     && ((active_pid > 0 && detector::pid_matches_package(active_pid, pkg))
@@ -1356,11 +1402,15 @@ fn main() {
             runtime.apply_target(target.as_deref(), &mut binder_client, !override_active);
             target
         } else {
-            runtime.reset_to_balance(&mut binder_client);
-            TextureController::restore();
-            last_pkg_for_texture = None;
+            if was_master_enabled {
+                runtime.disable_tweaks("Master Disabled", &mut binder_client);
+                TextureController::restore();
+                last_pkg_for_texture = None;
+                utility_ctrl.mark_dirty();
+            }
             None
         };
+        was_master_enabled = master_enabled;
 
         if current_target != last_battery_target {
             last_battery_target = current_target.clone();
@@ -1396,14 +1446,16 @@ fn main() {
             0
         };
 
-        if screen_awake
+        if master_enabled
+            && screen_awake
             && runtime.current_profile == Some(Profile::Performance)
             && !runtime.current_lite
             && last_perf_lock.elapsed() >= PERF_LOCK_REASSERT_INTERVAL
         {
             engine::enforce_performance_lock();
             last_perf_lock = Instant::now();
-        } else if screen_awake
+        } else if master_enabled
+            && screen_awake
             && runtime.current_lite
             && matches!(
                 runtime.current_profile,
@@ -1415,10 +1467,14 @@ fn main() {
             last_lite_lock = Instant::now();
         }
 
-        let fps_profile = runtime
-            .current_profile
-            .map(|p| p.display_name(runtime.current_lite))
-            .unwrap_or("Balanced");
+        let fps_profile = if master_enabled {
+            runtime
+                .current_profile
+                .map(|p| p.display_name(runtime.current_lite))
+                .unwrap_or("Balanced")
+        } else {
+            PROFILE_DISABLED
+        };
         let fps_target_hz =
             if (fps_game_active && runtime.left_foreground_at.is_none())
                 || preview_active
