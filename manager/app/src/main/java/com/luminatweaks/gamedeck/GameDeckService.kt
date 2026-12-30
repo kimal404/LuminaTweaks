@@ -431,6 +431,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         edgeYOffsetState.value = edgeYOffsetPx
         when (intent?.action) {
             ACTION_GAME_START -> {
+                startForegroundCompat()
                 if (!activeConfig.enabled || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this))) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -438,7 +439,6 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 daemonGameActive = true
                 manualOverride = null
                 lastGameSeenMs = System.currentTimeMillis()
-                startForegroundCompat()
                 if (!isAttached && !isKeyguardLocked()) {
                     attachOverlay()
                 }
@@ -456,12 +456,12 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 return START_STICKY
             }
             ACTION_SHOW_NOW -> {
+                startForegroundCompat()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
                 manualOverride = true
-                startForegroundCompat()
                 startTelemetryLoop()
                 lastMetricsMs = 0L
                 return START_STICKY

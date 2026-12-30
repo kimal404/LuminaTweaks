@@ -47,6 +47,9 @@ isolate_bg_pid() {
 
 cmd appops set com.luminatweaks AUTO_START allow >/dev/null 2>&1
 cmd appops set com.luminatweaks RUN_IN_BACKGROUND allow >/dev/null 2>&1
+cmd appops set com.luminatweaks RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1
+cmd appops set com.luminatweaks START_FOREGROUND allow >/dev/null 2>&1
+am set-standby-bucket com.luminatweaks active >/dev/null 2>&1
 dumpsys deviceidle whitelist +com.luminatweaks >/dev/null 2>&1
 
 # Reuse a live watchdog from an earlier invocation, but never trust a stale

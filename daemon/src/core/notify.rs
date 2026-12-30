@@ -175,7 +175,13 @@ fn worker_loop() {
                 profile.as_ref(),
                 toast.as_ref(),
             );
-            run_am_broadcast(&args);
+            let label = format!(
+                "deck={} prof={} toast={}",
+                gamedeck.map(|v| if v { "start" } else { "stop" }).unwrap_or("-"),
+                profile.as_ref().map(|p| p.title.as_str()).unwrap_or("-"),
+                if toast.is_some() { "1" } else { "0" }
+            );
+            run_am_broadcast(&label, &args);
         }
         if let Some(item) = system {
             send_notification(&item);
@@ -211,14 +217,24 @@ fn grant_notification_permissions() {
     } else {
         "cmd"
     };
-    let _ = Command::new(cmd)
-        .args([
-            "appops",
-            "set",
-            "com.luminatweaks",
-            "POST_NOTIFICATION",
-            "allow",
-        ])
+    for op in [
+        "POST_NOTIFICATION",
+        "RUN_IN_BACKGROUND",
+        "RUN_ANY_IN_BACKGROUND",
+        "START_FOREGROUND",
+    ] {
+        let _ = Command::new(cmd)
+            .args(["appops", "set", "com.luminatweaks", op, "allow"])
+            .output();
+    }
+
+    let am = if Path::new("/system/bin/am").exists() {
+        "/system/bin/am"
+    } else {
+        "am"
+    };
+    let _ = Command::new(am)
+        .args(["set-standby-bucket", "com.luminatweaks", "active"])
         .output();
 }
 
@@ -226,13 +242,14 @@ fn grant_notification_permissions() {
 // | FLAG_INCLUDE_STOPPED_PACKAGES (0x00000020)
 const BROADCAST_URGENT_FLAGS: &str = "0x11000020";
 
-fn run_am_broadcast(args: &[String]) {
+fn run_am_broadcast(label: &str, args: &[String]) {
     let am = if Path::new("/system/bin/am").exists() {
         "/system/bin/am"
     } else {
         "am"
     };
-    let _ = Command::new(am)
+    let started = Instant::now();
+    let res = Command::new(am)
         .args([
             "broadcast",
             "--user",
@@ -246,6 +263,25 @@ fn run_am_broadcast(args: &[String]) {
         ])
         .args(args)
         .output();
+    let ms = started.elapsed().as_millis();
+    match res {
+        Ok(out) if out.status.success() => {
+            crate::log!("[NOTIFY] {} ({}ms)", label, ms);
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            crate::log!(
+                "[NOTIFY] failed {} rc={:?} ({}ms) {}",
+                label,
+                out.status.code(),
+                ms,
+                err.trim()
+            );
+        }
+        Err(e) => {
+            crate::log!("[NOTIFY] exec error {} ({}ms): {}", label, ms, e);
+        }
+    }
 }
 
 fn build_combined_broadcast_args(
@@ -331,7 +367,7 @@ fn send_notification(item: &BroadcastNotif) {
         args.push("timeout".to_string());
         args.push(item.timeout_ms.to_string());
     }
-    run_am_broadcast(&args);
+    run_am_broadcast(item.notif_type, &args);
 }
 
 pub fn notify_startup_init() {
@@ -520,7 +556,7 @@ fn send_session_summary(item: &SessionSummary) {
         "peak_temp_x10".to_string(),
         item.peak_temp_x10.to_string(),
     ];
-    run_am_broadcast(&args);
+    run_am_broadcast("session_summary", &args);
 }
 
 pub fn notify_session_summary(

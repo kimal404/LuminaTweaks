@@ -1200,9 +1200,29 @@ fn main() {
             let target_alive = runtime.target_game_pid > 0
                 && detector::process_exists(runtime.target_game_pid)
                 && detector::pid_matches_package(runtime.target_game_pid, pkg);
+            let surviving_pid = if target_alive {
+                Some(runtime.target_game_pid)
+            } else {
+                detector::find_pid_for_pkg(pkg)
+            };
             let task_gone = !detector::package_has_task_fresh(pkg);
+            if !task_gone {
+                if let Some(alive_pid) = surviving_pid {
+                    if !target_alive {
+                        runtime.target_game_pid = alive_pid;
+                        runtime.active_target_pid = alive_pid;
+                        log!(
+                            "[SYSTEM] Subprocess died (pid={}) -> keeping {} on surviving pid={}",
+                            died.pid,
+                            pkg,
+                            alive_pid
+                        );
+                    }
+                    continue;
+                }
+            }
             let confirmed_dead = task_gone
-                || (!target_alive
+                || (surviving_pid.is_none()
                     && (died_is_target_pid
                         || died_is_active_pid
                         || died.pid <= 0
@@ -1693,7 +1713,12 @@ fn main() {
                 LITE_LOCK_REASSERT_INTERVAL.saturating_sub(last_lite_lock.elapsed()),
             );
         }
-        if screen_awake && is_master_enabled() && runtime.active_target_pkg.is_none() && binder_push {
+        if screen_awake
+            && is_master_enabled()
+            && runtime.active_target_pkg.is_none()
+            && binder_push
+            && stale_binder_focus.is_none()
+        {
             if suppress_fallback {
                 let unblock_in = fallback_blocked_until.saturating_duration_since(now);
                 if !unblock_in.is_zero() {
