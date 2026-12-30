@@ -254,13 +254,11 @@ fn set_dnd(binder: &mut binder_client::BinderClient, mode: &str) {
     }
 }
 
-fn send_toast_with_fallback(binder: &mut binder_client::BinderClient, text: &str) {
+fn send_toast_with_fallback(_binder: &mut binder_client::BinderClient, text: &str) {
     if !detector::is_toast_enabled() {
         return;
     }
-    if !binder.show_toast(text) {
-        notify::notify_toast(text);
-    }
+    notify::notify_toast(text);
 }
 
 fn dispatch_profile_feedback(
@@ -1144,7 +1142,9 @@ fn main() {
                 log!("[SYSTEM] Config reload applied");
                 detector::invalidate_config_cache();
                 renderer::invalidate_cache();
-                engine::sync_global_tweaks();
+                if is_master_enabled() {
+                    engine::sync_global_tweaks();
+                }
                 benchmark::reload_auto_config();
             } else if reload_force {
                 detector::invalidate_config_cache();
@@ -1215,7 +1215,12 @@ fn main() {
                     format!("Died 0ms | uid {}", died.uid)
                 };
                 runtime.reset_to_balance_triggered(&trigger, &mut binder_client);
-                fps_monitor.observe(None, false, 0, "Balanced", 0);
+                let idle_profile = if is_master_enabled() {
+                    "Balanced"
+                } else {
+                    PROFILE_DISABLED
+                };
+                fps_monitor.observe(None, false, 0, idle_profile, 0);
                 TextureController::sync_config(None);
                 last_pkg_for_texture = None;
                 let dead_focus = binder_client
@@ -1243,7 +1248,11 @@ fn main() {
             .filter(|package| !package.is_empty());
 
         if let Some(ref stale) = stale_binder_focus {
-            if *stale != raw_binder_focus {
+            let is_transient = raw_binder_focus
+                .as_deref()
+                .map(detector::is_transient_overlay)
+                .unwrap_or(false);
+            if *stale != raw_binder_focus && !is_transient {
                 stale_binder_focus = None;
             }
         }

@@ -143,6 +143,18 @@ fn worker_loop() {
                 }
             }
 
+            // Brief coalesce window so profile + toast + gamedeck queued in the same tick
+            // travel in one foreground broadcast instead of 3 separate `am` spawns.
+            if (guard.profile.is_some() || guard.toast.is_some() || guard.gamedeck.is_some())
+                && !(guard.profile.is_some() && guard.toast.is_some() && guard.gamedeck.is_some())
+            {
+                let (next_guard, _) = hub
+                    .cv
+                    .wait_timeout(guard, Duration::from_millis(25))
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard = next_guard;
+            }
+
             let grant = std::mem::take(&mut guard.grant_requested);
             let system = guard.system.take();
             let profile = guard.profile.take();
@@ -157,13 +169,15 @@ fn worker_loop() {
         if grant {
             grant_notification_permissions();
         }
-        if let Some(active) = gamedeck {
-            send_gamedeck_event(active);
+        if gamedeck.is_some() || profile.is_some() || toast.is_some() {
+            let args = build_combined_broadcast_args(
+                gamedeck,
+                profile.as_ref(),
+                toast.as_ref(),
+            );
+            run_am_broadcast(&args);
         }
         if let Some(item) = system {
-            send_notification(&item);
-        }
-        if let Some(item) = profile {
             send_notification(&item);
         }
         if let Some(item) = thermal {
@@ -174,9 +188,6 @@ fn worker_loop() {
         }
         if let Some(item) = summary {
             send_session_summary(&item);
-        }
-        if let Some(item) = toast {
-            send_toast(&item);
         }
     }
 }
@@ -211,6 +222,10 @@ fn grant_notification_permissions() {
         .output();
 }
 
+// FLAG_RECEIVER_FOREGROUND (0x10000000) | FLAG_RECEIVER_INCLUDE_BACKGROUND (0x01000000)
+// | FLAG_INCLUDE_STOPPED_PACKAGES (0x00000020)
+const BROADCAST_URGENT_FLAGS: &str = "0x11000020";
+
 fn run_am_broadcast(args: &[String]) {
     let am = if Path::new("/system/bin/am").exists() {
         "/system/bin/am"
@@ -222,6 +237,8 @@ fn run_am_broadcast(args: &[String]) {
             "broadcast",
             "--user",
             "0",
+            "-f",
+            BROADCAST_URGENT_FLAGS,
             "-a",
             RECEIVER_ACTION,
             "-n",
@@ -229,6 +246,62 @@ fn run_am_broadcast(args: &[String]) {
         ])
         .args(args)
         .output();
+}
+
+fn build_combined_broadcast_args(
+    gamedeck: Option<bool>,
+    profile: Option<&BroadcastNotif>,
+    toast: Option<&BroadcastToast>,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(active) = gamedeck {
+        args.push("--es".to_string());
+        args.push("gamedeck_event".to_string());
+        args.push(if active { "start" } else { "stop" }.to_string());
+    }
+    if let Some(item) = profile {
+        args.push("--es".to_string());
+        args.push("notif_type".to_string());
+        args.push(item.notif_type.to_string());
+        args.push("--ei".to_string());
+        args.push("notif_id".to_string());
+        args.push(item.id.to_string());
+        args.push("--es".to_string());
+        args.push("notifytitle".to_string());
+        args.push(item.title.clone());
+        args.push("--es".to_string());
+        args.push("notifytext".to_string());
+        args.push(item.text.clone());
+        if item.timeout_ms > 0 {
+            args.push("--el".to_string());
+            args.push("timeout".to_string());
+            args.push(item.timeout_ms.to_string());
+        }
+    }
+    if let Some(item) = toast {
+        args.push("--es".to_string());
+        args.push("toasttext".to_string());
+        args.push(item.text.clone());
+        if let Some(mode) = item.mode {
+            args.push("--es".to_string());
+            args.push("toast_mode".to_string());
+            args.push(mode.to_string());
+        }
+    }
+    let target_pkg = profile
+        .and_then(|p| p.target_pkg.as_deref())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            toast
+                .and_then(|t| t.target_pkg.as_deref())
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(pkg) = target_pkg {
+        args.push("--es".to_string());
+        args.push("targetpkg".to_string());
+        args.push(pkg.to_string());
+    }
+    args
 }
 
 fn send_notification(item: &BroadcastNotif) {
@@ -257,27 +330,6 @@ fn send_notification(item: &BroadcastNotif) {
         args.push("--el".to_string());
         args.push("timeout".to_string());
         args.push(item.timeout_ms.to_string());
-    }
-    run_am_broadcast(&args);
-}
-
-fn send_toast(item: &BroadcastToast) {
-    let mut args = vec![
-        "--es".to_string(),
-        "toasttext".to_string(),
-        item.text.clone(),
-    ];
-    if let Some(mode) = item.mode {
-        args.push("--es".to_string());
-        args.push("toast_mode".to_string());
-        args.push(mode.to_string());
-    }
-    if let Some(ref pkg) = item.target_pkg {
-        if !pkg.is_empty() {
-            args.push("--es".to_string());
-            args.push("targetpkg".to_string());
-            args.push(pkg.clone());
-        }
     }
     run_am_broadcast(&args);
 }
@@ -471,15 +523,6 @@ fn send_session_summary(item: &SessionSummary) {
     run_am_broadcast(&args);
 }
 
-fn send_gamedeck_event(active: bool) {
-    let args = vec![
-        "--es".to_string(),
-        "gamedeck_event".to_string(),
-        if active { "start" } else { "stop" }.to_string(),
-    ];
-    run_am_broadcast(&args);
-}
-
 pub fn notify_session_summary(
     target_pkg: &str,
     played_min: u32,
@@ -512,4 +555,31 @@ pub fn notify_gamedeck_state(active: bool) {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     guard.gamedeck = Some(active);
     hub.cv.notify_one();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_combined_broadcast_args, BroadcastNotif, BroadcastToast, NOTIF_ID_PROFILE};
+
+    #[test]
+    fn coalesces_gamedeck_profile_and_toast_into_one_broadcast() {
+        let profile = BroadcastNotif {
+            id: NOTIF_ID_PROFILE,
+            notif_type: "profile",
+            title: "Performance Lite".to_string(),
+            text: "Sustained boost active for {app}".to_string(),
+            target_pkg: Some("com.mobile.legends".to_string()),
+            timeout_ms: 0,
+        };
+        let toast = BroadcastToast {
+            text: "Game Mode: com.mobile.legends".to_string(),
+            mode: Some("game_mode"),
+            target_pkg: Some("com.mobile.legends".to_string()),
+        };
+        let args = build_combined_broadcast_args(Some(true), Some(&profile), Some(&toast));
+        assert!(args.windows(3).any(|w| w == ["--es", "gamedeck_event", "start"]));
+        assert!(args.windows(3).any(|w| w == ["--es", "notif_type", "profile"]));
+        assert!(args.windows(3).any(|w| w == ["--es", "toast_mode", "game_mode"]));
+        assert_eq!(args.iter().filter(|a| a.as_str() == "targetpkg").count(), 1);
+    }
 }

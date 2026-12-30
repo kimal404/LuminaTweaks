@@ -26,6 +26,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -33,12 +36,14 @@ import com.luminatweaks.MainActivity
 import com.luminatweaks.R
 import com.luminatweaks.data.ConfigRepository
 import com.luminatweaks.gamedeck.GameDeckService
+import com.luminatweaks.util.DeviceUtil
 import java.lang.ref.WeakReference
 import java.util.Locale
 
 class LuminaReceiver : BroadcastReceiver() {
 
     companion object {
+        private const val TAG = "LuminaReceiver"
         const val ACTION_NOTIFY = "com.luminatweaks.ACTION_NOTIFY"
         private const val CHANNEL_PROFILES = "lumina_profiles"
         private const val CHANNEL_SYSTEM = "lumina_system"
@@ -49,22 +54,49 @@ class LuminaReceiver : BroadcastReceiver() {
 
         @Volatile
         private var activeToast: WeakReference<Toast>? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
 
-        fun showToastIfEnabled(context: Context, message: String, longDuration: Boolean = false) {
-            if (message.isBlank() || !ConfigRepository.cachedToastEnabled) return
+        private fun isToastAllowed(fromDaemon: Boolean): Boolean {
+            val prop = DeviceUtil.readSystemProperty("persist.lumina.toast")?.trim()
+            if (prop == "0" || prop.equals("false", ignoreCase = true)) return false
+            if (prop == "1" || prop.equals("true", ignoreCase = true)) return true
+            return fromDaemon || ConfigRepository.cachedToastEnabled
+        }
+
+        fun showToastIfEnabled(
+            context: Context,
+            message: String,
+            longDuration: Boolean = false,
+            fromDaemon: Boolean = false
+        ) {
+            if (message.isBlank() || !isToastAllowed(fromDaemon)) return
             val appCtx = context.applicationContext
-            activeToast?.get()?.cancel()
             val duration = if (longDuration) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-            val toast = Toast.makeText(appCtx, message, duration)
-            activeToast = WeakReference(toast)
-            toast.show()
+            mainHandler.post {
+                runCatching {
+                    activeToast?.get()?.cancel()
+                    val toast = Toast.makeText(appCtx, message, duration)
+                    activeToast = WeakReference(toast)
+                    toast.show()
+                }.onFailure { err ->
+                    Log.w(TAG, "Toast failed: ${err.message}")
+                }
+            }
         }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_NOTIFY) return
 
-        when (intent.getStringExtra("gamedeck_event")) {
+        val gameDeckEvent = intent.getStringExtra("gamedeck_event")
+        val notifType = intent.getStringExtra("notif_type")
+        val toastRaw = intent.getStringExtra("toasttext")
+        Log.i(
+            TAG,
+            "onReceive gamedeck=$gameDeckEvent notifType=$notifType hasToast=${!toastRaw.isNullOrBlank()}"
+        )
+
+        when (gameDeckEvent) {
             "start" -> GameDeckService.onGameStart(context)
             "stop" -> GameDeckService.onGameStop(context)
         }
@@ -76,7 +108,6 @@ class LuminaReceiver : BroadcastReceiver() {
             ""
         }
 
-        val toastRaw = intent.getStringExtra("toasttext")
         if (!toastRaw.isNullOrBlank()) {
             val toastMode = intent.getStringExtra("toast_mode").orEmpty()
             val finalToast = when {
@@ -86,12 +117,11 @@ class LuminaReceiver : BroadcastReceiver() {
                     toastRaw.replace("{app}", resolvedAppName)
                 else -> toastRaw
             }
-            showToastIfEnabled(context, finalToast, longDuration = false)
+            showToastIfEnabled(context, finalToast, longDuration = false, fromDaemon = true)
         }
 
-        if (intent.getStringExtra("notif_type") == "session_summary") {
+        if (notifType == "session_summary") {
             handleSessionSummary(context, intent, resolvedAppName)
-            return
         }
 
         val notifyText = intent.getStringExtra("notifytext")
