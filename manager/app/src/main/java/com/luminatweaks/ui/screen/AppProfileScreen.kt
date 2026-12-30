@@ -158,6 +158,9 @@ fun AppProfileScreen(
             val isFloating = LocalFloatingNavBar.current
 
             var rrModes by remember { mutableStateOf<List<DisplayRrMode>>(emptyList()) }
+            var isGlobalTweaksDisabled by remember {
+                mutableStateOf(ConfigRepository.cachedTweaksState?.isTweaksDisabled ?: false)
+            }
 
             var showLiteModeSheet by remember { mutableStateOf(false) }
             var showRefreshRateSheet by remember { mutableStateOf(false) }
@@ -166,6 +169,7 @@ fun AppProfileScreen(
 
             LaunchedEffect(Unit) {
                 rrModes = ConfigRepository.getRefreshRateModes()
+                isGlobalTweaksDisabled = ConfigRepository.getTweaksState().isTweaksDisabled
             }
 
             val triStateOptions = remember {
@@ -418,16 +422,18 @@ fun AppProfileScreen(
                             exit = fadeOut() + shrinkVertically()
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                ProfileSectionHeader(title = stringResource(R.string.profile_section_performance))
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    ProfileActionRow(
-                                        index = 0,
-                                        count = 1,
-                                        icon = Icons.Rounded.BatterySaver,
-                                        title = stringResource(R.string.profile_lite_mode),
-                                        subtitle = OptionItem.fromValue(profile.liteMode).getLabel(),
-                                        onClick = { showLiteModeSheet = true }
-                                    )
+                                if (!isGlobalTweaksDisabled) {
+                                    ProfileSectionHeader(title = stringResource(R.string.profile_section_performance))
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        ProfileActionRow(
+                                            index = 0,
+                                            count = 1,
+                                            icon = Icons.Rounded.BatterySaver,
+                                            title = stringResource(R.string.profile_lite_mode),
+                                            subtitle = OptionItem.fromValue(profile.liteMode).getLabel(),
+                                            onClick = { showLiteModeSheet = true }
+                                        )
+                                    }
                                 }
 
                                 ProfileSectionHeader(title = stringResource(R.string.profile_section_display_render))
@@ -491,7 +497,7 @@ fun AppProfileScreen(
             }
 
             ProfileOptionSheet(
-                show = showLiteModeSheet,
+                show = showLiteModeSheet && !isGlobalTweaksDisabled,
                 title = stringResource(R.string.dialog_select_lite_mode),
                 options = triStateOptions.map { ProfileSheetOption(it.value, it.getLabel()) },
                 isSelected = { it == profile.liteMode },
