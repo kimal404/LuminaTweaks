@@ -311,20 +311,7 @@ object GameDeckPrefs {
 }
 
 internal fun deckIsIndonesian(context: Context): Boolean {
-    val appLang = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        context.getSystemService(LocaleManager::class.java)
-            ?.applicationLocales
-            ?.takeIf { !it.isEmpty }
-            ?.get(0)
-            ?.language
-    } else {
-        null
-    }
-    val lang = (appLang
-        ?: context.resources.configuration.locales.takeIf { !it.isEmpty }?.get(0)?.language
-        ?: Locale.getDefault().language)
-        .lowercase(Locale.ROOT)
-    return lang == "in" || lang == "id"
+    return com.luminatweaks.util.AppLocaleHelper.getEffectiveLanguage(context) == "id"
 }
 
 internal fun deckText(context: Context, id: String, en: String): String =

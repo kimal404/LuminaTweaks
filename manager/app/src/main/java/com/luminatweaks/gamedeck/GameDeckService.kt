@@ -74,6 +74,7 @@ import com.luminatweaks.util.DeviceUtil
 import com.luminatweaks.util.TempSensorSource
 import com.luminatweaks.util.ThermalSensorReader
 import com.luminatweaks.util.RootUtil
+import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -137,6 +138,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         @Volatile
         private var isServiceRunning = false
 
+        @Volatile
+        private var runningInstance: WeakReference<GameDeckService>? = null
+
         suspend fun ensureOverlayPermission(context: Context): Boolean =
             FloatingFpsService.ensureOverlayPermission(context)
 
@@ -170,12 +174,13 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
 
         fun onGameStop(context: Context) {
+            val instance = runningInstance?.get()
+            instance?.daemonGameActive = false
             val config = GameDeckPrefs.load(context)
-            if (!config.enabled || !config.autoGame || !isServiceRunning) return
+            if (!config.enabled || !config.autoGame) return
+            if (instance?.manualOverride == true) return
             runCatching {
-                context.startService(Intent(context, GameDeckService::class.java).apply {
-                    action = ACTION_GAME_STOP
-                })
+                context.stopService(Intent(context, GameDeckService::class.java))
             }
         }
 
@@ -331,6 +336,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     override fun onCreate() {
         super.onCreate()
+        isServiceRunning = true
+        runningInstance = WeakReference(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
         savedStateRegistryController.performRestore(null)
@@ -512,6 +519,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
     override fun onDestroy() {
         isServiceRunning = false
+        if (runningInstance?.get() === this) {
+            runningInstance = null
+        }
         daemonGameActive = false
         recordStateJob?.cancel()
         GameDeckRecordService.stopRecording(this)
@@ -547,9 +557,12 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 }
 
                 val feed = withContext(Dispatchers.IO) { LiveSessionFeed.read(this@GameDeckService) }
-                val gameActive = daemonGameActive ||
-                    (feed?.gameActive == true) ||
-                    withContext(Dispatchers.IO) { isForegroundGameActive(now) }
+                val fgGame = withContext(Dispatchers.IO) { isForegroundGameActive(now) }
+                val feedGame = feed?.gameActive
+                if (daemonGameActive && feedGame == false && !fgGame) {
+                    daemonGameActive = false
+                }
+                val gameActive = daemonGameActive || (feedGame == true) || fgGame
                 if (gameActive) {
                     lastGameSeenMs = now
                 }

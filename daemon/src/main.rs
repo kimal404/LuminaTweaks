@@ -814,6 +814,24 @@ fn read_battery_capacity() -> Option<i32> {
             }
         }
     }
+    if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let is_battery = std::fs::read_to_string(dir.join("type"))
+                .map(|t| t.trim().eq_ignore_ascii_case("battery"))
+                .unwrap_or(false);
+            if !is_battery {
+                continue;
+            }
+            if let Ok(raw) = std::fs::read_to_string(dir.join("capacity")) {
+                if let Ok(val) = raw.trim().parse::<i32>() {
+                    if (0..=100).contains(&val) {
+                        return Some(val);
+                    }
+                }
+            }
+        }
+    }
     None
 }
 

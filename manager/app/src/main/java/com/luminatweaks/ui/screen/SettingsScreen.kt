@@ -1664,28 +1664,9 @@ private suspend fun uninstallModule(context: Context) {
 }
 
 private fun getCurrentLanguage(context: Context): String {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val locales = context.getSystemService(LocaleManager::class.java)?.applicationLocales
-        if (locales != null && !locales.isEmpty) {
-            locales[0].language
-        } else {
-            Locale.getDefault().language
-        }
-    } else {
-        val config = context.resources.configuration
-        config.locales[0].language
-    }
+    return com.luminatweaks.util.AppLocaleHelper.getEffectiveLanguage(context)
 }
 
 private fun setAppLanguage(context: Context, languageTag: String) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        context.getSystemService(LocaleManager::class.java)?.applicationLocales =
-            LocaleList.forLanguageTags(languageTag)
-    } else {
-        val locale = Locale.forLanguageTag(languageTag)
-        Locale.setDefault(locale)
-        val config = context.resources.configuration
-        config.setLocale(locale)
-        context.resources.updateConfiguration(config, context.resources.displayMetrics)
-    }
+    com.luminatweaks.util.AppLocaleHelper.applyAndSaveLanguage(context, languageTag)
 }

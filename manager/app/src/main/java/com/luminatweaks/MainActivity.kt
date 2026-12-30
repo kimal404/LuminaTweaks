@@ -46,6 +46,7 @@ import com.luminatweaks.ui.theme.LocalHapticConfig
 import com.luminatweaks.ui.theme.LuminaHapticFeedback
 import com.luminatweaks.ui.theme.LuminaTheme
 import com.luminatweaks.ui.theme.ThemeController
+import com.luminatweaks.util.AppLocaleHelper
 import com.luminatweaks.util.RootUtil
 import java.io.DataOutputStream
 import java.util.concurrent.TimeUnit
@@ -95,8 +96,13 @@ class MainActivity : ComponentActivity() {
         runCatching { RootUtil.checkRootAccess() }.getOrDefault(false)
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLocaleHelper.syncSystemLocaleManager(this)
         enableEdgeToEdge()
         syncLuminaSpaceDynamicShortcut(this)
 
