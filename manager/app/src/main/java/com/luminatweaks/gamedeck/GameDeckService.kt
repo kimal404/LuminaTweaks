@@ -131,6 +131,11 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         const val ACTION_SHOW_NOW = "com.luminatweaks.action.GAME_DECK_SHOW_NOW"
         const val ACTION_HIDE_NOW = "com.luminatweaks.action.GAME_DECK_HIDE_NOW"
         const val ACTION_STOP = "com.luminatweaks.action.GAME_DECK_STOP"
+        const val ACTION_GAME_START = "com.luminatweaks.action.GAME_DECK_GAME_START"
+        const val ACTION_GAME_STOP = "com.luminatweaks.action.GAME_DECK_GAME_STOP"
+
+        @Volatile
+        private var isServiceRunning = false
 
         suspend fun ensureOverlayPermission(context: Context): Boolean =
             FloatingFpsService.ensureOverlayPermission(context)
@@ -140,9 +145,38 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 context.stopService(Intent(context, GameDeckService::class.java))
                 return
             }
+            if (config.autoGame) {
+                if (isServiceRunning) {
+                    runCatching {
+                        context.startService(Intent(context, GameDeckService::class.java).apply {
+                            action = ACTION_SYNC
+                        })
+                    }
+                }
+                return
+            }
             startCompat(context, Intent(context, GameDeckService::class.java).apply {
                 action = ACTION_SYNC
             })
+        }
+
+        fun onGameStart(context: Context) {
+            val config = GameDeckPrefs.load(context)
+            if (!config.enabled) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) return
+            startCompat(context, Intent(context, GameDeckService::class.java).apply {
+                action = ACTION_GAME_START
+            })
+        }
+
+        fun onGameStop(context: Context) {
+            val config = GameDeckPrefs.load(context)
+            if (!config.enabled || !config.autoGame || !isServiceRunning) return
+            runCatching {
+                context.startService(Intent(context, GameDeckService::class.java).apply {
+                    action = ACTION_GAME_STOP
+                })
+            }
         }
 
         fun showNow(context: Context) {
@@ -262,6 +296,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     private var edgeYOffsetPx = 0
     private var reopenBlockedUntilMs = 0L
     private var manualOverride: Boolean? = null
+    private var daemonGameActive = false
     private var wasGameActive = false
     private var lastGameSeenMs = 0L
     private var lastMetricsMs = 0L
@@ -388,7 +423,36 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         edgeYOffsetPx = activeConfig.edgeYOffsetPx
         edgeYOffsetState.value = edgeYOffsetPx
         when (intent?.action) {
+            ACTION_GAME_START -> {
+                if (!activeConfig.enabled || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this))) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                daemonGameActive = true
+                manualOverride = null
+                lastGameSeenMs = System.currentTimeMillis()
+                startForegroundCompat()
+                if (!isAttached && !isKeyguardLocked()) {
+                    attachOverlay()
+                }
+                startTelemetryLoop()
+                lastMetricsMs = 0L
+                return START_STICKY
+            }
+            ACTION_GAME_STOP -> {
+                daemonGameActive = false
+                if (activeConfig.autoGame && manualOverride != true) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startTelemetryLoop()
+                return START_STICKY
+            }
             ACTION_SHOW_NOW -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 manualOverride = true
                 startForegroundCompat()
                 startTelemetryLoop()
@@ -397,12 +461,9 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             }
             ACTION_HIDE_NOW -> {
                 manualOverride = false
-                if (!activeConfig.enabled) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                startTelemetryLoop()
-                return START_STICKY
+                daemonGameActive = false
+                stopSelf()
+                return START_NOT_STICKY
             }
             ACTION_STOP -> {
                 GameDeckPrefs.save(
@@ -410,15 +471,25 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                     activeConfig.copy(enabled = false, edgeYOffsetPx = edgeYOffsetPx)
                 )
                 manualOverride = false
+                daemonGameActive = false
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_SYNC -> {
                 manualOverride = null
+                if (activeConfig.autoGame && !daemonGameActive && !wasGameActive) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
 
         if (!activeConfig.enabled && manualOverride != true) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (activeConfig.autoGame && !daemonGameActive && !wasGameActive && manualOverride != true) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -440,6 +511,8 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
+        daemonGameActive = false
         recordStateJob?.cancel()
         GameDeckRecordService.stopRecording(this)
         telemetryJob?.cancel()
@@ -468,14 +541,14 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 if (!interactive) {
                     if (isAttached) {
                         detachOverlay()
-                        updateNotification(false)
                     }
                     delay(HIDDEN_POLL_MS)
                     continue
                 }
 
                 val feed = withContext(Dispatchers.IO) { LiveSessionFeed.read(this@GameDeckService) }
-                val gameActive = (feed?.gameActive == true) ||
+                val gameActive = daemonGameActive ||
+                    (feed?.gameActive == true) ||
                     withContext(Dispatchers.IO) { isForegroundGameActive(now) }
                 if (gameActive) {
                     lastGameSeenMs = now
@@ -506,7 +579,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
                 if (!visible) {
                     if (isAttached) {
                         detachOverlay()
-                        updateNotification(false)
+                    }
+                    if (config.autoGame && manualOverride != true && !isKeyguardLocked()) {
+                        stopSelf()
+                        break
                     }
                     delay(HIDDEN_POLL_MS)
                     continue
@@ -514,7 +590,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
 
                 if (!isAttached) {
                     attachOverlay()
-                    updateNotification(true)
+                    updateNotification()
                 }
 
                 val nextKey = "${config.side.key}|${isWindowExpandedState.value}|${config.blurRadiusDp}|$isWidgetEditorOpen"
@@ -3032,7 +3108,7 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
     }
 
     private fun startForegroundCompat() {
-        val notification = buildNotification(isAttached)
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -3044,12 +3120,12 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
         }
     }
 
-    private fun updateNotification(visible: Boolean) {
+    private fun updateNotification() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        manager.notify(NOTIFICATION_ID, buildNotification(visible))
+        manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
-    private fun buildNotification(visible: Boolean): Notification {
+    private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -3064,15 +3140,10 @@ class GameDeckService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSta
             Intent(this, GameDeckService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val status = if (visible) {
-            localizedText("Panel siap digunakan", "Panel ready to use")
-        } else {
-            localizedText("Siaga · menunggu sesi game", "Standby · waiting for game session")
-        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_lumina_mono)
             .setContentTitle("Game Deck")
-            .setContentText(status)
+            .setContentText(localizedText("Side Panel aktif", "Side Panel active"))
             .setSubText("LuminaTweaks")
             .setContentIntent(openIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

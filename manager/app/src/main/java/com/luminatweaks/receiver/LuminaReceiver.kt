@@ -17,6 +17,7 @@
 package com.luminatweaks.receiver
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -31,7 +32,9 @@ import androidx.core.content.ContextCompat
 import com.luminatweaks.MainActivity
 import com.luminatweaks.R
 import com.luminatweaks.data.ConfigRepository
+import com.luminatweaks.gamedeck.GameDeckService
 import java.lang.ref.WeakReference
+import java.util.Locale
 
 class LuminaReceiver : BroadcastReceiver() {
 
@@ -39,8 +42,10 @@ class LuminaReceiver : BroadcastReceiver() {
         const val ACTION_NOTIFY = "com.luminatweaks.ACTION_NOTIFY"
         private const val CHANNEL_PROFILES = "lumina_profiles"
         private const val CHANNEL_SYSTEM = "lumina_system"
+        private const val CHANNEL_SUMMARY = "lumina_summary"
         private const val PROFILE_NOTIFICATION_ID = 1002
         private const val SYSTEM_NOTIFICATION_ID = 1001
+        private const val SUMMARY_NOTIFICATION_ID = 1005
 
         @Volatile
         private var activeToast: WeakReference<Toast>? = null
@@ -58,6 +63,11 @@ class LuminaReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_NOTIFY) return
+
+        when (intent.getStringExtra("gamedeck_event")) {
+            "start" -> GameDeckService.onGameStart(context)
+            "stop" -> GameDeckService.onGameStop(context)
+        }
 
         val targetPkg = intent.getStringExtra("targetpkg")?.trim().orEmpty()
         val resolvedAppName = if (targetPkg.isNotEmpty()) {
@@ -79,6 +89,11 @@ class LuminaReceiver : BroadcastReceiver() {
             showToastIfEnabled(context, finalToast, longDuration = false)
         }
 
+        if (intent.getStringExtra("notif_type") == "session_summary") {
+            handleSessionSummary(context, intent, resolvedAppName)
+            return
+        }
+
         val notifyText = intent.getStringExtra("notifytext")
         if (!notifyText.isNullOrBlank()) {
             handleNotification(context, intent, notifyText, resolvedAppName)
@@ -98,19 +113,95 @@ class LuminaReceiver : BroadcastReceiver() {
         }.getOrDefault(pkg)
     }
 
+    private fun canPostNotifications(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun handleSessionSummary(
+        context: Context,
+        intent: Intent,
+        resolvedAppName: String
+    ) {
+        if (!canPostNotifications(context)) return
+        val playedMin = intent.getIntExtra("played_min", 0)
+        if (playedMin < 1) return
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_SUMMARY,
+                "Game Session Summary",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+                setSound(null, null)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
+        }
+
+        val title = resolvedAppName.ifBlank { "LuminaTweaks" }
+        val durationLabel = if (playedMin >= 60) {
+            val hours = playedMin / 60
+            val mins = playedMin % 60
+            if (mins > 0) "${hours}h ${mins}m" else "${hours}h"
+        } else {
+            "$playedMin min"
+        }
+
+        val batteryUsed = intent.getIntExtra("battery_used", -1)
+        val peakTempX10 = intent.getIntExtra("peak_temp_x10", 0)
+
+        val parts = mutableListOf("Played $durationLabel")
+        if (batteryUsed >= 0) {
+            parts.add("Battery used $batteryUsed%")
+        }
+        if (peakTempX10 > 0) {
+            val tempC = peakTempX10 / 10.0
+            parts.add("Peak ${String.format(Locale.getDefault(), "%.1f", tempC)} °C")
+        }
+        val summaryText = parts.joinToString(" · ")
+
+        val notificationId = intent.getIntExtra("notif_id", SUMMARY_NOTIFICATION_ID)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val contentIntent = PendingIntent.getActivity(context, notificationId, launchIntent, pendingFlags)
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_SUMMARY)
+            .setSmallIcon(R.drawable.ic_lumina_mono)
+            .setContentTitle(title)
+            .setContentText(summaryText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(summaryText))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(contentIntent)
+            .setSilent(true)
+            .setOngoing(false)
+            .setAutoCancel(true)
+
+        runCatching {
+            manager.notify(notificationId, builder.build())
+        }
+    }
+
     private fun handleNotification(
         context: Context,
         intent: Intent,
         rawText: String,
         resolvedAppName: String
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
+        if (!canPostNotifications(context)) return
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return

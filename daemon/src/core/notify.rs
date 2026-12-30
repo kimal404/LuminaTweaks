@@ -27,6 +27,7 @@ const NOTIF_ID_SYSTEM: i32 = 1001;
 const NOTIF_ID_PROFILE: i32 = 1002;
 const NOTIF_ID_THERMAL: i32 = 1003;
 const NOTIF_ID_MODULE: i32 = 1004;
+const NOTIF_ID_SUMMARY: i32 = 1005;
 
 #[derive(Clone)]
 struct BroadcastNotif {
@@ -45,13 +46,23 @@ struct BroadcastToast {
     target_pkg: Option<String>,
 }
 
+#[derive(Clone)]
+struct SessionSummary {
+    target_pkg: String,
+    played_min: u32,
+    battery_used: i32,
+    peak_temp_x10: i32,
+}
+
 #[derive(Default)]
 struct NotifyQueue {
     system: Option<BroadcastNotif>,
     profile: Option<BroadcastNotif>,
     thermal: Option<BroadcastNotif>,
     module: Option<BroadcastNotif>,
+    summary: Option<SessionSummary>,
     toast: Option<BroadcastToast>,
+    gamedeck: Option<bool>,
     welcome_at: Option<Instant>,
     grant_requested: bool,
 }
@@ -79,7 +90,7 @@ fn hub() -> &'static NotifyHub {
 fn worker_loop() {
     let hub = hub();
     loop {
-        let (grant, system, profile, thermal, module, toast) = {
+        let (grant, system, profile, thermal, module, summary, toast, gamedeck) = {
             let mut guard = hub
                 .queue
                 .lock()
@@ -109,7 +120,9 @@ fn worker_loop() {
                     || guard.profile.is_some()
                     || guard.thermal.is_some()
                     || guard.module.is_some()
-                    || guard.toast.is_some();
+                    || guard.summary.is_some()
+                    || guard.toast.is_some()
+                    || guard.gamedeck.is_some();
 
                 if has_work {
                     break;
@@ -135,12 +148,17 @@ fn worker_loop() {
             let profile = guard.profile.take();
             let thermal = guard.thermal.take();
             let module = guard.module.take();
+            let summary = guard.summary.take();
             let toast = guard.toast.take();
-            (grant, system, profile, thermal, module, toast)
+            let gamedeck = guard.gamedeck.take();
+            (grant, system, profile, thermal, module, summary, toast, gamedeck)
         };
 
         if grant {
             grant_notification_permissions();
+        }
+        if let Some(active) = gamedeck {
+            send_gamedeck_event(active);
         }
         if let Some(item) = system {
             send_notification(&item);
@@ -153,6 +171,9 @@ fn worker_loop() {
         }
         if let Some(item) = module {
             send_notification(&item);
+        }
+        if let Some(item) = summary {
+            send_session_summary(&item);
         }
         if let Some(item) = toast {
             send_toast(&item);
@@ -423,5 +444,72 @@ pub fn notify_game_toast(target_pkg: &str) {
         mode: Some("game_mode"),
         target_pkg: Some(clean.to_string()),
     });
+    hub.cv.notify_one();
+}
+
+fn send_session_summary(item: &SessionSummary) {
+    let args = vec![
+        "--es".to_string(),
+        "notif_type".to_string(),
+        "session_summary".to_string(),
+        "--ei".to_string(),
+        "notif_id".to_string(),
+        NOTIF_ID_SUMMARY.to_string(),
+        "--es".to_string(),
+        "targetpkg".to_string(),
+        item.target_pkg.clone(),
+        "--ei".to_string(),
+        "played_min".to_string(),
+        item.played_min.to_string(),
+        "--ei".to_string(),
+        "battery_used".to_string(),
+        item.battery_used.to_string(),
+        "--ei".to_string(),
+        "peak_temp_x10".to_string(),
+        item.peak_temp_x10.to_string(),
+    ];
+    run_am_broadcast(&args);
+}
+
+fn send_gamedeck_event(active: bool) {
+    let args = vec![
+        "--es".to_string(),
+        "gamedeck_event".to_string(),
+        if active { "start" } else { "stop" }.to_string(),
+    ];
+    run_am_broadcast(&args);
+}
+
+pub fn notify_session_summary(
+    target_pkg: &str,
+    played_min: u32,
+    battery_used: i32,
+    peak_temp_x10: i32,
+) {
+    let clean = target_pkg.trim();
+    if clean.is_empty() || played_min == 0 {
+        return;
+    }
+    let hub = hub();
+    let mut guard = hub
+        .queue
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.summary = Some(SessionSummary {
+        target_pkg: clean.to_string(),
+        played_min,
+        battery_used,
+        peak_temp_x10,
+    });
+    hub.cv.notify_one();
+}
+
+pub fn notify_gamedeck_state(active: bool) {
+    let hub = hub();
+    let mut guard = hub
+        .queue
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.gamedeck = Some(active);
     hub.cv.notify_one();
 }

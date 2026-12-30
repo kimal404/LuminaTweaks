@@ -77,6 +77,8 @@ const PROFILE_FILE_PATH: &str = "/data/adb/.config/lumina/current_profile";
 const LEGACY_PROFILE_FILE_PATH: &str = "/data/local/tmp/lumina.profile";
 const PROFILE_DISABLED: &str = "Disabled";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+const SESSION_MIN_DURATION_SECS: u64 = 60;
+const SESSION_SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 const SCREEN_OFF_RELEASE_GRACE: Duration = Duration::from_secs(10);
 const BACKGROUND_GRACE_DURATION: Duration = Duration::from_secs(30);
@@ -791,6 +793,128 @@ fn isolate_process_cpuset() {
     }
 }
 
+struct GameSession {
+    pkg: String,
+    started_at: Instant,
+    battery_start: Option<i32>,
+    peak_temp_x10: i32,
+    last_sample: Instant,
+}
+
+fn read_battery_capacity() -> Option<i32> {
+    for path in [
+        "/sys/class/power_supply/battery/capacity",
+        "/sys/class/power_supply/bms/capacity",
+    ] {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(val) = raw.trim().parse::<i32>() {
+                if (0..=100).contains(&val) {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn normalize_temp_x10(raw: i32) -> Option<i32> {
+    if (10_000..=100_000).contains(&raw) {
+        Some(raw / 100)
+    } else if (100..=1000).contains(&raw) {
+        Some(raw)
+    } else if (10..100).contains(&raw) {
+        Some(raw * 10)
+    } else {
+        None
+    }
+}
+
+fn read_battery_temp_x10() -> Option<i32> {
+    for path in [
+        "/sys/class/power_supply/battery/temp",
+        "/sys/class/power_supply/bms/temp",
+    ] {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(val) = raw.trim().parse::<i32>() {
+                if let Some(norm) = normalize_temp_x10(val) {
+                    return Some(norm);
+                }
+            }
+        }
+    }
+    for idx in 0..40 {
+        let type_path = format!("/sys/class/thermal/thermal_zone{}/type", idx);
+        let Ok(zone_type) = std::fs::read_to_string(&type_path) else {
+            continue;
+        };
+        let lower = zone_type.trim().to_ascii_lowercase();
+        if lower.contains("battery") || lower == "bat" || lower.contains("skin") {
+            let temp_path = format!("/sys/class/thermal/thermal_zone{}/temp", idx);
+            if let Ok(raw) = std::fs::read_to_string(&temp_path) {
+                if let Ok(val) = raw.trim().parse::<i32>() {
+                    if let Some(norm) = normalize_temp_x10(val) {
+                        return Some(norm);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn sync_game_session(session: &mut Option<GameSession>, current_target: Option<&str>) {
+    let changed = match (session.as_ref(), current_target) {
+        (Some(active), Some(target)) => active.pkg != target,
+        (Some(_), None) => true,
+        _ => false,
+    };
+
+    if changed {
+        if let Some(mut ended) = session.take() {
+            if let Some(temp) = read_battery_temp_x10() {
+                ended.peak_temp_x10 = ended.peak_temp_x10.max(temp);
+            }
+            let elapsed_secs = ended.started_at.elapsed().as_secs();
+            if elapsed_secs >= SESSION_MIN_DURATION_SECS {
+                let played_min = (elapsed_secs / 60) as u32;
+                let battery_used = match (ended.battery_start, read_battery_capacity()) {
+                    (Some(start), Some(end)) => (start - end).max(0),
+                    _ => -1,
+                };
+                notify::notify_session_summary(
+                    &ended.pkg,
+                    played_min,
+                    battery_used,
+                    ended.peak_temp_x10,
+                );
+            }
+        }
+        if current_target.is_none() {
+            notify::notify_gamedeck_state(false);
+        }
+    }
+
+    if let Some(pkg) = current_target {
+        if let Some(active) = session.as_mut() {
+            if active.last_sample.elapsed() >= SESSION_SAMPLE_INTERVAL {
+                active.last_sample = Instant::now();
+                if let Some(temp) = read_battery_temp_x10() {
+                    active.peak_temp_x10 = active.peak_temp_x10.max(temp);
+                }
+            }
+        } else {
+            *session = Some(GameSession {
+                pkg: pkg.to_string(),
+                started_at: Instant::now(),
+                battery_start: read_battery_capacity(),
+                peak_temp_x10: read_battery_temp_x10().unwrap_or(0),
+                last_sample: Instant::now(),
+            });
+            notify::notify_gamedeck_state(true);
+        }
+    }
+}
+
 fn main() {
     if std::env::args_os().any(|arg| arg == "--restore-all") {
         engine::unlock_cpu_limits();
@@ -879,6 +1003,7 @@ fn main() {
     let mut was_master_enabled = boot_master;
     let mut last_pkg_for_texture: Option<String> = None;
     let mut last_battery_target: Option<String> = None;
+    let mut active_session: Option<GameSession> = None;
     let mut fallback_blocked_until = Instant::now();
     let mut last_screen_state: Option<bool> = None;
     let mut fps_monitor = fps::FpsMonitor::new();
@@ -898,6 +1023,7 @@ fn main() {
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
             log!("[SYSTEM] Shutdown signal | Restoring baseline");
+            sync_game_session(&mut active_session, None);
             if is_master_enabled() {
                 runtime.reset_to_balance(&mut binder_client);
                 engine::restore_balance();
@@ -1422,6 +1548,8 @@ fn main() {
             );
             target
         };
+
+        sync_game_session(&mut active_session, current_target.as_deref());
 
         if current_target != last_battery_target {
             last_battery_target = current_target.clone();
