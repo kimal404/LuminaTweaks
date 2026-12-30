@@ -649,10 +649,15 @@ impl EngineRuntime {
         }
     }
 
-    fn disable_tweaks(&mut self, trigger: &str, binder: &mut binder_client::BinderClient) {
+    fn disable_tweaks(
+        &mut self,
+        trigger: &str,
+        binder: &mut binder_client::BinderClient,
+        clear_session: bool,
+    ) {
         self.clear_profile_override(trigger);
 
-        if self.dnd_override {
+        if clear_session && self.dnd_override {
             let restore = engine::zen_to_dnd_arg(&self.prev_zen_mode);
             set_dnd(binder, restore);
             self.dnd_override = false;
@@ -665,13 +670,15 @@ impl EngineRuntime {
 
         self.current_profile = None;
         self.current_lite = false;
-        self.left_foreground_at = None;
-        self.screen_off_at = None;
-        self.active_target_pkg = None;
         self.last_notified_target = None;
-        self.active_target_pid = 0;
-        self.target_game_pid = 0;
-        log!("[SYSTEM] Tweaks disabled -> stock restored [Trigger: {}]", trigger);
+        if clear_session {
+            self.left_foreground_at = None;
+            self.screen_off_at = None;
+            self.active_target_pkg = None;
+            self.active_target_pid = 0;
+            self.target_game_pid = 0;
+        }
+        log!("[SYSTEM] Performance tweaks disabled -> stock restored [Trigger: {}]", trigger);
     }
 
     fn reset_to_balance(&mut self, binder: &mut binder_client::BinderClient) {
@@ -683,7 +690,11 @@ impl EngineRuntime {
         trigger: &str,
         binder: &mut binder_client::BinderClient,
     ) {
-        let lite = is_master_enabled() && is_lite_mode_active();
+        if !is_master_enabled() {
+            self.disable_tweaks(trigger, binder, true);
+            return;
+        }
+        let lite = is_lite_mode_active();
         self.reset_to_balance_with_lite(trigger, lite, binder);
     }
 
@@ -891,7 +902,7 @@ fn main() {
                 runtime.reset_to_balance(&mut binder_client);
                 engine::restore_balance();
             } else {
-                runtime.disable_tweaks("Shutdown", &mut binder_client);
+                runtime.disable_tweaks("Shutdown", &mut binder_client, true);
             }
             engine::flush_framework_cmds();
             utility_ctrl.restore();
@@ -1220,12 +1231,17 @@ fn main() {
         };
 
         let master_enabled = is_master_enabled();
-        let current_target = if master_enabled {
-            if !was_master_enabled {
-                log!("[SYSTEM] Master tweaks enabled -> resuming profile engine");
-                engine::sync_global_tweaks();
-                utility_ctrl.mark_dirty();
-            }
+        if master_enabled && !was_master_enabled {
+            log!("[SYSTEM] Master tweaks enabled -> resuming profile engine");
+            engine::sync_global_tweaks();
+            utility_ctrl.mark_dirty();
+        } else if !master_enabled && was_master_enabled {
+            runtime.disable_tweaks("Master Disabled", &mut binder_client, false);
+            utility_ctrl.mark_dirty();
+        }
+        was_master_enabled = master_enabled;
+
+        let current_target = {
             let newly_focused_target = focused.as_deref().filter(|pkg| {
                 is_app_enabled(pkg)
                     && ((active_pid > 0 && detector::pid_matches_package(active_pid, pkg))
@@ -1399,18 +1415,13 @@ fn main() {
                 runtime.clear_profile_override("Target changed");
             }
             let override_active = runtime.profile_override.is_some();
-            runtime.apply_target(target.as_deref(), &mut binder_client, !override_active);
+            runtime.apply_target(
+                target.as_deref(),
+                &mut binder_client,
+                master_enabled && !override_active,
+            );
             target
-        } else {
-            if was_master_enabled {
-                runtime.disable_tweaks("Master Disabled", &mut binder_client);
-                TextureController::restore();
-                last_pkg_for_texture = None;
-                utility_ctrl.mark_dirty();
-            }
-            None
         };
-        was_master_enabled = master_enabled;
 
         if current_target != last_battery_target {
             last_battery_target = current_target.clone();
