@@ -129,6 +129,10 @@ object LogUtil {
             DAEMON_PID=${d}(pidof luminad 2>/dev/null)
             ACTIVE_PROFILE=${d}(getprop sys.lumina.profile 2>/dev/null)
             [ -z "${d}ACTIVE_PROFILE" ] && ACTIVE_PROFILE="Balanced"
+            MASTER_CONF=${d}(cat /data/adb/.config/lumina/master.conf 2>/dev/null | tr -d '[:space:]')
+            [ -z "${d}MASTER_CONF" ] && MASTER_CONF="(unset)"
+            MASTER_PROP=${d}(getprop persist.lumina.master 2>/dev/null)
+            [ -z "${d}MASTER_PROP" ] && MASTER_PROP="(unset)"
 
             echo "================================================================" > "${d}INFO_FILE"
             echo "                     LuminaTweaks Diagnostics                   " >> "${d}INFO_FILE"
@@ -146,6 +150,7 @@ object LogUtil {
             echo "    Module Version : ${d}MODULE_VER" >> "${d}INFO_FILE"
             echo "    Daemon PID     : ${d}DAEMON_PID" >> "${d}INFO_FILE"
             echo "    Active Profile : ${d}ACTIVE_PROFILE" >> "${d}INFO_FILE"
+            echo "    Master Tweaks  : conf=${d}MASTER_CONF prop=${d}MASTER_PROP" >> "${d}INFO_FILE"
             echo "" >> "${d}INFO_FILE"
             echo "  [Active System Properties]" >> "${d}INFO_FILE"
             getprop | grep -iE "lumina|fpsgo|ged" >> "${d}INFO_FILE" 2>/dev/null
