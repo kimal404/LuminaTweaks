@@ -659,6 +659,7 @@ fun TweaksScreen(
             },
             keywords = "lite mode performa cpu freq hemat",
             icon = Icons.Rounded.BatterySaver,
+            enabled = !isTweaksDisabled,
             onClick = {
                 closeSearch()
                 val previous = isGlobalLiteMode
@@ -1089,6 +1090,7 @@ fun TweaksScreen(
                         LiteModeExpandableCard(
                             shape = connectedContainerShape(index = 1, count = 2),
                             modifier = Modifier.alpha(if (isTweaksDisabled) 0.55f else 1f),
+                            enabled = !isTweaksDisabled,
                             checked = isGlobalLiteMode,
                             sliderValue = cpuFreqSliderValue,
                             onCheckedChange = { newState ->
@@ -1647,7 +1649,8 @@ private fun LiteModeExpandableCard(
     onCheckedChange: (Boolean) -> Unit,
     onSliderChange: (Float) -> Unit,
     onSliderChangeFinished: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -1665,8 +1668,9 @@ private fun LiteModeExpandableCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(pressScale(interactionSource, 0.985f))
+                .then(if (enabled) pressScale(interactionSource, 0.985f) else Modifier)
                 .clickable(
+                    enabled = enabled,
                     interactionSource = interactionSource,
                     indication = null
                 ) {
@@ -1694,16 +1698,18 @@ private fun LiteModeExpandableCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (checked) {
+                    text = if (!enabled) {
+                        localizedLabel("Nonaktif · Tweaks dimatikan", "Off · Tweaks disabled")
+                    } else if (checked) {
                         localizedLabel("Plafon CPU $displayed%", "CPU cap $displayed%")
                     } else {
                         localizedLabel("Nonaktif", "Off")
                     },
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (enabled && checked) FontWeight.SemiBold else FontWeight.Normal,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
-                    color = if (checked) scheme.primary else scheme.onSurfaceVariant,
+                    color = if (enabled && checked) scheme.primary else scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1711,6 +1717,7 @@ private fun LiteModeExpandableCard(
 
             Switch(
                 checked = checked,
+                enabled = enabled,
                 onCheckedChange = { next ->
                     LuminaHapticEngine.perform(context, hapticConfig, LuminaHapticPulse.Tick)
                     onCheckedChange(next)
@@ -1737,7 +1744,7 @@ private fun LiteModeExpandableCard(
         }
 
         AnimatedVisibility(
-            visible = checked,
+            visible = enabled && checked,
             enter = expandVertically(
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
             ) + fadeIn(animationSpec = tween(durationMillis = 180)),
