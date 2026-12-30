@@ -25,7 +25,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -42,8 +41,6 @@ import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -190,40 +187,23 @@ class LuminaReceiver : BroadcastReceiver() {
 
                 val bg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(22f).toFloat()
-                    setColor(Color.argb(232, 22, 24, 31))
-                    setStroke(dp(1f).coerceAtLeast(1), Color.argb(46, 255, 255, 255))
-                }
-
-                val container = LinearLayout(uiCtx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = bg
-                    elevation = dp(8f).toFloat()
-                    setPadding(dp(14f), dp(9f), dp(16f), dp(9f))
-                    alpha = 0f
-                }
-
-                val icon = ImageView(uiCtx).apply {
-                    setImageResource(R.drawable.ic_lumina_mono)
-                    imageTintList = ColorStateList.valueOf(Color.rgb(198, 214, 255))
-                    layoutParams = LinearLayout.LayoutParams(dp(16f), dp(16f)).apply {
-                        marginEnd = dp(8f)
-                    }
+                    cornerRadius = dp(24f).toFloat()
+                    setColor(Color.argb(222, 34, 34, 38))
                 }
 
                 val label = TextView(uiCtx).apply {
                     text = message
-                    setTextColor(Color.rgb(244, 246, 252))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    background = bg
+                    setTextColor(Color.rgb(245, 245, 247))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(20f), dp(11f), dp(20f), dp(11f))
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                     maxWidth = dp(300f)
+                    alpha = 0f
                 }
-
-                container.addView(icon)
-                container.addView(label)
 
                 val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -243,28 +223,28 @@ class LuminaReceiver : BroadcastReceiver() {
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    y = dp(68f)
+                    y = dp(64f)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         layoutInDisplayCutoutMode =
                             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     }
                 }
 
-                wm.addView(container, params)
-                activeOverlayView = container
+                wm.addView(label, params)
+                activeOverlayView = label
                 activeOverlayWm = wm
-                container.animate().alpha(1f).setDuration(150L).start()
+                label.animate().alpha(1f).setDuration(140L).start()
 
                 val dismiss = Runnable {
-                    if (activeOverlayView !== container) return@Runnable
-                    container.animate()
+                    if (activeOverlayView !== label) return@Runnable
+                    label.animate()
                         .alpha(0f)
-                        .setDuration(200L)
+                        .setDuration(180L)
                         .withEndAction {
-                            if (activeOverlayView === container) {
+                            if (activeOverlayView === label) {
                                 removeActiveOverlay()
                             } else {
-                                runCatching { wm.removeViewImmediate(container) }
+                                runCatching { wm.removeViewImmediate(label) }
                             }
                         }
                         .start()

@@ -659,7 +659,11 @@ fn build_combined_broadcast_args(
 
 fn send_notification(item: &BroadcastNotif) {
     let json = build_notification_json(item);
-    let outcome = dispatch_via_content_bridge(item.notif_type, &json);
+    let mut outcome = dispatch_via_content_bridge(item.notif_type, &json);
+    if !outcome.reached && item.notif_type == "startup" {
+        std::thread::sleep(Duration::from_millis(350));
+        outcome = dispatch_via_content_bridge(item.notif_type, &json);
+    }
     if !outcome.reached {
         let mut args = vec![
             "--es".to_string(),
@@ -689,7 +693,7 @@ fn send_notification(item: &BroadcastNotif) {
         }
         run_am_broadcast(item.notif_type, &args);
     }
-    if !outcome.notif_posted {
+    if !outcome.notif_posted && item.notif_type != "startup_init" {
         let tag = format!("lumina_{}", item.notif_type);
         post_shell_notification(
             &tag,
@@ -709,7 +713,7 @@ pub fn notify_startup_init() {
     if detector::is_startup_notif_enabled() {
         guard.system = Some(BroadcastNotif {
             id: NOTIF_ID_SYSTEM,
-            notif_type: "startup",
+            notif_type: "startup_init",
             title: "Lumina Engine".to_string(),
             text: "Starting daemon service...".to_string(),
             target_pkg: None,
